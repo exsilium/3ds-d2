@@ -482,6 +482,17 @@ The game starts a frame when its clock passes the next 40 ms. A pair of refreshe
 - **The push:** small, 85 ms in about 9 minutes (0.016%). The refresh measures 50.01 Hz, so the natural drift is about 8 µs a frame. The lock holds the swaps at about 9 ms into the refresh.
 - **The whole stretch after the arrival:** frames on screen for exactly 2 refreshes went from 95.9% with the lock off to 97.9% with it on. Most of that difference is the game's own slow frames: 5.9% against 3.2%, over play that wasn't the same.
 
+### The top screen 800 wide (issue #170, a probe)
+
+The top screen has 800 columns of half-width pixels in 2D, and the port drew on 400 of them. With the option on, the whole frame is drawn over all 800, 240 rows as before.
+
+- **Switching it:** the OPTIONS page's **top screen 800 wide** row (`wide` in `port=`), off by default. It takes effect at the next frame, in both directions.
+- **What is drawn:** an 800 wide frame goes column for column; a 640 wide one is blended across its 5:4 step. Down, two source rows are averaged, as before. The Select zoom and the cinematics are drawn as before and each column shown twice.
+- **What to look for:** a tooltip and a line of chat with the option off and on; `draw` on the INFO tab (ms a frame), and whether frames are skipped (`skipped` in game.log's `prof hitch` lines during a profiler run).
+- **Not handled yet:** the original 2DS, which has no wide mode (libctru does not check). The report page switches the screen back to 400 columns.
+- **Memory:** none added. libctru's two top buffers already hold 800 columns.
+- **Azahar 2127.0.1** (AOT `9f839b4c5f70-aot0f28a4`, Cold Plains, 200 s, one run each): no stop either way. With the option on, 565 of 3,804 frames (14.9%) were skipped because the frame before was still being drawn, against 89 of 3,468 (2.6%) with it off: the wide draw costs clearly more there. What Azahar's window shows of the mode was not looked at.
+
 ## The native sprite decoder (issue #83)
 
 0x60bff0 decodes a DCC sprite group into the sprite cache's run-length frames. `src/game/dcc_decode.cpp` does the same in native code, byte for byte, and `src/game/dcc_native.cpp` puts it in the game.

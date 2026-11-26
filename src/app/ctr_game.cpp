@@ -337,6 +337,7 @@ uint16_t g_pal565[256];
 // so four entries sum in plain adds without carries between channels: the
 // 2x2 filter then costs four table loads and three adds per output pixel.
 uint32_t g_pal_wide[256];
+std::atomic<bool> g_wide_want{false};   // the top screen's 800-column mode asked for (the OPTIONS page, issue #170)
 
 // ---- bottom screen -------------------------------------------------------------------
 //
@@ -761,6 +762,72 @@ void draw_stretched(uint16_t *fb, const rt::Frame &f)
             // sum = 4r << 20 | 4g << 10 | 4b: the top 5/6/5 bits of each average.
             *out = (uint16_t)(((sum >> 14) & 0xF800) | ((sum >> 9) & 0x07E0) | ((sum >> 5) & 0x001F));
         }
+    }
+}
+
+// The same over the screen's 800 columns (its wide mode, issue #170: pixel
+// (x, y) of 800x240 at [x * 240 + (239 - y)], each half as wide as it is
+// tall). Down, the two source rows at the pixel's position are averaged, as
+// above. Across, an 800 wide frame goes column for column; a narrower one
+// is blended between its two nearest columns in quarters (640: the 5:4 step
+// is s0, (s0 + 3 s1) / 4, (s1 + s2) / 2, (3 s2 + s3) / 4, s3). A row's
+// column sums are made once (two table loads a source pixel), then spread.
+void draw_stretched_wide(uint16_t *fb, const rt::Frame &f)
+{
+    static uint16_t idx[800];
+    static uint8_t wgt[800];
+    static uint32_t sums[801];
+    static uint32_t for_width = 0;
+    const int w = (int)f.width < 800 ? (int)f.width : 800;
+    if (for_width != f.width) {
+        for_width = f.width;
+        for (int x = 0; x < 800; x++) {
+            // The source position of the pixel's middle, in eighths of a column.
+            int pos = ((2 * x + 1) * w * 4) / 800 - 4;
+            pos = pos < 0 ? 0 : pos;
+            int i = pos / 8, q = ((pos % 8) + 1) / 2;   // quarters, rounded
+            if (q == 4)
+                i++, q = 0;
+            if (i >= w - 1)
+                i = w - 1, q = 0;
+            idx[x] = (uint16_t)i;
+            wgt[x] = (uint8_t)q;
+        }
+    }
+    for (int y = 0; y < 240; y++) {
+        const int sy = y * (int)f.height / 240;
+        const uint8_t *r0 = f.pixels + (ptrdiff_t)sy * f.stride;
+        const uint8_t *r1 = sy + 1 < (int)f.height ? r0 + f.stride : r0;
+        for (int i = 0; i < w; i++)
+            sums[i] = g_pal_wide[r0[i]] + g_pal_wide[r1[i]];   // 2r << 20 | 2g << 10 | 2b
+        sums[w] = sums[w - 1];
+        uint16_t *out = fb + (239 - y);
+        if (w == 800) {
+            for (int x = 0; x < 800; x++, out += 240) {
+                const uint32_t s = sums[x];
+                *out = (uint16_t)(((s >> 13) & 0xF800) | ((s >> 8) & 0x07E0) | ((s >> 4) & 0x001F));
+            }
+            continue;
+        }
+        for (int x = 0; x < 800; x++, out += 240) {
+            // Red and blue in one word and green in another: times four, a
+            // field is 11 bits and would run into its neighbour.
+            const uint32_t a = sums[idx[x]], b = sums[idx[x] + 1], q = wgt[x];
+            const uint32_t rb = (a & 0x3FF003FF) * (4 - q) + (b & 0x3FF003FF) * q;
+            const uint32_t g = (a & 0x000FFC00) * (4 - q) + (b & 0x000FFC00) * q;
+            *out = (uint16_t)(((rb >> 15) & 0xF800) | ((g >> 10) & 0x07E0) | ((rb >> 6) & 0x001F));
+        }
+    }
+}
+
+// A picture drawn over 400 columns (the 1:1 window, a cinematic) for the
+// 800-column screen: each column twice, from the last one back.
+void widen_columns(uint16_t *fb)
+{
+    for (int x = 399; x >= 0; x--) {
+        std::memcpy(fb + (2 * x + 1) * 240, fb + x * 240, 240 * sizeof(uint16_t));
+        if (x)
+            std::memcpy(fb + 2 * x * 240, fb + x * 240, 240 * sizeof(uint16_t));
     }
 }
 
@@ -1202,6 +1269,12 @@ bool draw_staged_bottom()
 void draw_staged()
 {
     const Staged &st = g_staged;
+    // The OPTIONS page's wide row (issue #170): the mode is the next
+    // present's, and both of the screen's buffers already hold 800 columns
+    // (libctru allocates them for the stereo pair).
+    const bool wide = g_wide_want.load(std::memory_order_relaxed);
+    if (gfxIsWide() != wide)
+        gfxSetWide(wide);
     uint16_t *top = (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, nullptr, nullptr);
     if (st.yuv) {
         const uint32_t cw = (st.width + 1) / 2, ch = (st.height + 1) / 2;
@@ -1209,6 +1282,8 @@ void draw_staged()
                                     st.pixels.data() + (size_t)st.width * st.height + (size_t)cw * ch};
         const uint32_t strides[3] = {st.width, cw, cw};
         draw_yuv(top, planes, strides, st.width, st.height, st.display_height);
+        if (wide)
+            widen_columns(top);
         const bool bottom_drawn = draw_staged_bottom();
         gfxFlushBuffers();
         swap_screens(bottom_drawn);
@@ -1225,10 +1300,15 @@ void draw_staged()
     f.height = st.height;
     f.stride = (int32_t)st.width;
     f.palette = st.palette;
-    if (st.zoom)
+    if (st.zoom) {
         draw_window(top, f, st.cursor_x, st.cursor_y);
-    else
+        if (wide)
+            widen_columns(top);
+    } else if (wide) {
+        draw_stretched_wide(top, f);
+    } else {
         draw_stretched(top, f);
+    }
     const bool bottom_drawn = draw_staged_bottom();
     gfxFlushBuffers();
     swap_screens(bottom_drawn);
@@ -1482,6 +1562,15 @@ void present(const rt::Frame &f)
         logline(line);
         if (game::frame_trace_on())
             game::frame_trace_note(g_screen50.load() ? "screen: 50 Hz" : "screen: 60 Hz");
+    }
+    {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
+        const bool wide = (g_ss.port_options() & game::kPortWide) != 0;
+        if (wide != g_wide_want.load(std::memory_order_relaxed)) {
+            g_wide_want.store(wide, std::memory_order_relaxed);
+            logline(wide ? "top screen: 800 columns (wide mode)" : "top screen: 400 columns");
+            if (game::frame_trace_on())
+                game::frame_trace_note(wide ? "top screen: wide" : "top screen: not wide");
+        }
     }
     {   // the OPTIONS page's frame lock (issue #86)
         const bool lock = (g_ss.port_options() & game::kPortFrameLock) != 0;

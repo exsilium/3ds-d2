@@ -1288,6 +1288,7 @@ bool manage(const Host &host, const std::string &open_dir)
 {
     game::report::Dsn dsn;
     game::report::parse_dsn(kDsn, dsn);
+    gfxSetWide(false);   // the game's wide mode (issue #170): this page's text is 400 columns
     consoleInit(GFX_TOP, &g_top);
     std::vector<Entry> list = list_reports();
     size_t sel = 0, first = 0;

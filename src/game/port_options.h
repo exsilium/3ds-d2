@@ -52,6 +52,11 @@ enum PortOption : uint32_t {
     // build's coverage list, aot_spike.h's register-signature mode): Box86
     // enters each compiled function it calls. Not on the page either.
     kPortAot = 1u << 7,
+    // The top screen in its 800-column mode (issue #170): each of its 400
+    // pixels across is two half-width ones, and the frame is drawn over all
+    // 800, so every column of a 640 or 800 wide frame reaches the screen.
+    // 240 rows as before. ctr_game.cpp's draw_stretched_wide.
+    kPortWide = 1u << 8,
 };
 
 struct PortOptionInfo {
@@ -66,13 +71,14 @@ struct PortOptionInfo {
     const char *alt_note = nullptr;
 };
 
-// In the OPTIONS page's order (issue #97): the drawing and the screen's
-// timing together, then the reading. settings.txt names them, so the order
+// In the OPTIONS page's order (issue #97): the drawing, then the screen's
+// timing and its width, then the reading. settings.txt names them, so the order
 // is the page's only.
 inline constexpr PortOptionInfo kPortOptions[] = {
     {kPortCore2Draw, "core2draw", "draw on core 2", "floor and frame copy on core 2"},
     {kPortScreen50, "screen50", "screen at 50 Hz", "each frame 40 ms on the screen"},
     {kPortFrameLock, "framelock", "frame lock at 50 Hz", "game frames timed by the screen"},
+    {kPortWide, "wide", "top screen 800 wide", "all 800 columns of the top screen"},
     {kPortNativeDcc, "dcc", "native sprite decoder", "new sprites decoded off core 0"},
     {kPortTilePrefetch, "tiles", "read tiles ahead", "tiles near the player read on core 2"},
     {kPortSoundLimit, "limiter", "sound limiter", "loud mixes turned down, not clipped"},
@@ -91,7 +97,7 @@ constexpr bool port_options_fit(int i = 0)
 static_assert(port_options_fit(), "an OPTIONS label or note is longer than the 36 characters the page shows");
 inline constexpr uint32_t kPortDefault = kPortCore2Draw | kPortScreen50 | kPortNativeDcc | kPortTilePrefetch | kPortSoundLimit;
 inline constexpr uint32_t kPortAll = kPortCore2Draw | kPortScreen50 | kPortNativeDcc | kPortFrameLock |
-                                     kPortTilePrefetch | kPortAotBench | kPortSoundLimit | kPortAot;
+                                     kPortTilePrefetch | kPortAotBench | kPortSoundLimit | kPortAot | kPortWide;
 // The options of the first "port=" lines, which named only those on.
 inline constexpr uint32_t kPortFirst = kPortCore2Draw;
 

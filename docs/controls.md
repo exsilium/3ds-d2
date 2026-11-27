@@ -9,7 +9,7 @@ The mapping lives in `src/game/controls.cpp`. It follows the ideas D2Vita proved
 
 | Screen | Shows |
 | --- | --- |
-| Top | The whole 800×600 frame stretched over all 400×240 (2:1 across, 2.5:1 down), each pixel averaging a 2×2 block. **Select** switches to a 1:1 400×240 window that follows the cursor, for reading text. |
+| Top | The whole frame stretched over the screen, filtered: 640×480 in play (the port's default) and 800×600 in the menus. Normally it is drawn over 400×240 (640×480: 1.6:1 across, 2:1 down; 800×600: 2:1 and 2.5:1). With **top screen 800 wide** on (INFO → OPTIONS), it is drawn over the screen's 800 half-width columns, so every column of the frame is shown and text is much easier to read; the 240 rows are the same. **Select** switches to a 1:1 400×240 window that follows the cursor, for reading small text; it looks the same in both modes. The original 2DS has no wide mode. |
 | Bottom | A row of tabs (MAP, KEYS, ZOOM, INFO, and PANEL while a panel is open) over a 320×222 area. See [Bottom screen](#bottom-screen) below. Until the game shows its first frame, it shows the startup messages. |
 
 ## Buttons

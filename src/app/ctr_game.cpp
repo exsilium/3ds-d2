@@ -1063,10 +1063,11 @@ void save_staged_shot()
 // game's end get 413 back (apt_hook, main), and a return gets 50 Hz again.
 constexpr u32 kPdcTopVTotal = 0x400424;
 constexpr u32 kVTotal60 = 413, kVTotal50 = 494;
-// The wide mode's own (issue #170), if it is twice the lines' count, and its
-// 50 Hz by the same ratio. Not read on a console yet: a value that is none
-// of the four is left alone and logged.
-constexpr u32 kVTotalWide60 = 826, kVTotalWide50 = 988;
+// The wide mode's own (issue #170), as read on a New 3DS XL (event
+// 982c0e69): 827, and 989 for 50 Hz by the same ratio (827 * 494 / 413 =
+// 989.2; 989 lines are 19,987 us where 494 of the 400-column mode's are
+// 19,991). A value that is none of the four is left alone and logged.
+constexpr u32 kVTotalWide60 = 827, kVTotalWide50 = 989;
 constexpr uint64_t kRefresh60Us = 16713, kRefresh50Us = 19983;
 u32 g_vtotal_read = 0;            // VTotal as last read (0: not yet, ~0: the read failed)
 std::atomic<bool> g_screen50{false};   // the screen runs at 50 Hz now

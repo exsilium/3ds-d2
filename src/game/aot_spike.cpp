@@ -120,10 +120,16 @@ static void aot_sample_lines(std::vector<std::string> &out)
     if (!all)
         return;
     std::sort(top, top + n, [](const SampleSlot &a, const SampleSlot &b) { return a.n > b.n; });
+    // 32 places, 12 a line: a fight has many small places (issue #110), and
+    // the heartbeat cuts a line at 359 characters (seen in Azahar).
     std::string line = "aot samples: " + std::to_string(all) + " (" + std::to_string(n) + " places, " +
                        std::to_string((unsigned)g_sample_lost) + " lost; 1: switched away, 003xxxxx: a shim):";
     char w[40];
-    for (uint32_t k = 0; k < n && k < 16; k++) {
+    for (uint32_t k = 0; k < n && k < 32; k++) {
+        if (k && k % 12 == 0) {
+            out.push_back(line);
+            line = "aot samples, from the " + std::to_string(k + 1) + "th:";
+        }
         std::snprintf(w, sizeof w, " %08x %.1f%%", (unsigned)top[k].va, 100.0 * top[k].n / all);
         line += w;
     }

@@ -482,6 +482,34 @@ The game starts a frame when its clock passes the next 40 ms. A pair of refreshe
 - **The push:** small, 85 ms in about 9 minutes (0.016%). The refresh measures 50.01 Hz, so the natural drift is about 8 µs a frame. The lock holds the swaps at about 9 ms into the refresh.
 - **The whole stretch after the arrival:** frames on screen for exactly 2 refreshes went from 95.9% with the lock off to 97.9% with it on. Most of that difference is the game's own slow frames: 5.9% against 3.2%, over play that wasn't the same.
 
+### The top screen 800 wide (issue #170, a probe)
+
+The top screen has 800 columns of half-width pixels in 2D, and the port drew on 400 of them. With the option on, the whole frame is drawn over all 800, 240 rows as before.
+
+- **Switching it:** the OPTIONS page's **top screen 800 wide** row (`wide` in `port=`), off by default. It takes effect at the next frame, in both directions.
+- **What is drawn:** an 800 wide frame goes column for column; a 640 wide one is blended across its 5:4 step. Down, two source rows are averaged, as before. The Select zoom and the cinematics are drawn as before and each column shown twice.
+- **What to look for:** a tooltip and a line of chat with the option off and on; `draw` on the INFO tab (ms a frame), and whether frames are skipped (`skipped` in game.log's `prof hitch` lines during a profiler run).
+- **The original 2DS** has no wide mode: the row does nothing there (libctru itself does not check). The report page switches the screen back to 400 columns.
+- **Memory:** none added. libctru's two top buffers already hold 800 columns.
+- **The screen's rate.** GSP writes the mode's own timing again whenever the top screen's mode changes, which undid the 50 Hz setting without the port knowing: on the console the refresh measured 50.01 Hz, then 59.5 Hz from the first switch to 800 columns on, and stayed there after the switch back (3DS-D2-1F, event `142ab11b`, build `9f839b4c5f70-aot0f28a4`). For the HOME menu and at the game's end the port then wrote the 400-column VTotal (413) into the 800-column mode, and the top screen faded to grey. Now `screen_hz_set` reads VTotal each time and writes only from a value it knows (413 or 494 with 400 columns; 827 or 989 with 800), and the game's thread applies the option again once a second. game.log's `screen:` line gives the value read at each change; a value that is none of the four is left alone ("not a value known") and the screen keeps the mode's own rate. The wide mode's own VTotal read 827 on a New 3DS XL (event `982c0e69`); 989 for its 50 Hz is by the same ratio as 494 to 413 (below: 50.01 Hz measured).
+- **The draw** makes eight rows at a time and writes them a column at a time, since the screen's memory is column-major (row by row, each pixel is in a cache line of its own). The first probe's row-by-row draw was never timed on the console, so what this gained is not known.
+- **On the console, the first probe** (event `142ab11b`, one session, the owner's report: text much more readable, play less smooth): frames skipped for the frame before still being drawn were 510 of 6,439 (7.9%) with the option on against 168 of 2,267 (7.4%) off, so the draw's own cost did not show; the screen was at 60 Hz for nearly all of both. The session's stop (the game's own assert at 0x5ff2e0: a sprite in its list neither loaded nor loading) is 3DS-D2-1F's, seen three times before this option existed.
+- **On the console, with the rate's fix** (3DS-D2-1J, event `982c0e69`, AOT `7ac315226830-aot0f28a4`, New 3DS XL, about 17 minutes, the option on for nearly all of it; the owner's report: "feels really good"): no stop, the HOME menu and back twice, a normal exit. 24,878 frames with the option on: 229 of 50-100 ms, 22 of 100-250 ms, 7 over 250 ms; 1,858 skipped (7.5%). VTotal read 827 in wide mode, which that build did not know, so wide mode ran at 59.80 Hz: 15,179 frames were on the screen for two refreshes and 7,504 for three.
+- **On the console, wide mode at 50 Hz** (3DS-D2-1J, event `dda09c0a`, AOT `330cdb975339-aot0f28a4`, New 3DS XL, about 14 minutes with the option on, the end of Act II into Act III; the owner's report: "works great"): VTotal read 827 and then 989, and the refresh measured 50.01 Hz. No stop, the HOME menu and back, a normal exit. 19,765 frames: 234 of 50-100 ms, 22 of 100-250 ms, 15 over 250 ms; 331 skipped (1.7%, against 7.5% at 59.80 Hz); 18,062 on the screen for two refreshes and 995 for three. One session each, in different places.
+- **On the console, off against on in one session** (3DS-D2-1J, event `78c0b18e`, AOT `fe76e7e81200-aot0f28a4`, New 3DS XL, about 3 hours in Act III, the option on for 761 windows of 10 s and off for 306; no stop, the HOME menu and back five times, three cinematics, a normal exit):
+
+  | | Wide on | Wide off |
+  |---|---|---|
+  | Frames | 193,242 | 77,357 |
+  | Draw, ms a frame (both screens and the swap's wait) | 19.5 | 15.9 |
+  | Refresh measured, median | 50.01 Hz | 50.01 Hz |
+  | 50-100 ms | 2,277 (1.2%) | 1,090 (1.4%) |
+  | On the screen for three refreshes | 6,710 (3.6%) | 632 (0.8%) |
+  | Skipped, outside the windows over 27 frames a second | 0.9% | 0.4% |
+
+  The stretches are different places and fights. Most skipped frames in any long session are in the windows where the game makes more than 27 frames a second, with the option or without (event `08d867d3`, 3.3 hours with it on: 34,299 of 36,169).
+- **Azahar 2127.0.1** (Cold Plains, 200 s, one run each): no stop with the option on or off (AOT `9f839b4c5f70-aot0f28a4`) nor on with the fixes (AOT `7ac315226830-aot0f28a4`). Azahar skipped far more frames with it on (15% and 23% against 3%) and drew a wide frame in 37 to 58 ms against 12 to 18 ms, which the console did not; it keeps VTotal at 413 in either mode, so the rate's handling in wide mode is not exercised there. What Azahar's window shows of the mode was not looked at.
+
 ## The native sprite decoder (issue #83)
 
 0x60bff0 decodes a DCC sprite group into the sprite cache's run-length frames. `src/game/dcc_decode.cpp` does the same in native code, byte for byte, and `src/game/dcc_native.cpp` puts it in the game.

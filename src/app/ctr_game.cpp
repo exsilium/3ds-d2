@@ -6,10 +6,13 @@
 //   sdmc:/3ds/3ds-d2/logs/   game.log (runtime diagnostics), a profiler run's traces
 //   sdmc:/3ds/3ds-d2/reports/  a crashed or reported session's files (ctr_report.cpp)
 //
-// Display: the game draws an 800x600 8-bit frame. The top screen shows all of
-// it stretched over the full 400x240 (2:1 across, 2.5:1 down, filtered), or a
-// 1:1 400x240 window that follows the cursor, for reading text; Select
-// switches. The bottom screen (game::SecondScreen) has tabs: the automap,
+// Display: the game draws an 8-bit frame, 640x480 in play (this port's
+// default) and 800x600 in the menus. The top screen shows all of it stretched
+// over the full screen, filtered: over 400x240 (640x480: 1.6:1 across, 2:1
+// down; 800x600: 2:1 and 2.5:1), or, with the OPTIONS page's wide row, over
+// the screen's 800 half-width columns (640: 1.25 columns a source column;
+// 800: one each), 240 rows either way. Or a 1:1 400x240 window that follows
+// the cursor, for reading text; Select switches. The bottom screen (game::SecondScreen) has tabs: the automap,
 // touch buttons for the hotkeys, a 1:1 view around the cursor, diagnostics
 // (frame rate, memory, the runtime's messages), and an open panel at 1:1 to
 // touch directly; it is also the touchpad. When the game focuses a text
@@ -337,6 +340,29 @@ uint16_t g_pal565[256];
 // so four entries sum in plain adds without carries between channels: the
 // 2x2 filter then costs four table loads and three adds per output pixel.
 uint32_t g_pal_wide[256];
+std::atomic<bool> g_wide_want{false};   // the top screen's 800-column mode asked for (the OPTIONS page, issue #170)
+
+// The time one frame took to draw (both screens and the swap's wait): the
+// INFO tab's, and game.log's "[rt] screen:" line, which says for how many
+// frames and whether in wide mode (issue #170: off against on, on a console).
+std::atomic<uint32_t> g_draw_log_us{0}, g_draw_log_frames{0}, g_draw_log_wide{0};
+void note_draw(uint64_t us);
+
+// The original 2DS has no 800-column mode (libctru's gfxSetWide does not check).
+bool wide_possible()
+{
+    static int possible = -1;
+    if (possible < 0) {
+        u8 model = 0;
+        possible = 1;
+        if (R_SUCCEEDED(cfguInit())) {
+            if (R_SUCCEEDED(CFGU_GetSystemModel(&model)) && model == CFG_MODEL_2DS)
+                possible = 0;
+            cfguExit();
+        }
+    }
+    return possible > 0;
+}
 
 // ---- bottom screen -------------------------------------------------------------------
 //
@@ -483,6 +509,15 @@ void update_stats()
     g_timing.frames = 0;
     g_timing.draw_us = 0;
     g_timing.worst_gap_us = 0;
+}
+
+void note_draw(uint64_t us)
+{
+    g_timing.draw_us += us;
+    g_draw_log_us.fetch_add((uint32_t)us, std::memory_order_relaxed);
+    g_draw_log_frames.fetch_add(1, std::memory_order_relaxed);
+    if (g_wide_want.load(std::memory_order_relaxed))
+        g_draw_log_wide.fetch_add(1, std::memory_order_relaxed);
 }
 
 // game.log: its lines go to a ring that the writer thread writes to the SD
@@ -764,17 +799,109 @@ void draw_stretched(uint16_t *fb, const rt::Frame &f)
     }
 }
 
-// A 400x240 window of the frame at 1:1, centred on the cursor.
-void draw_window(uint16_t *fb, const rt::Frame &f, int cx, int cy)
+// The same over the screen's 800 columns (its wide mode, issue #170: pixel
+// (x, y) of 800x240 at [x * 240 + (239 - y)], each half as wide as it is
+// tall). Down, the two source rows at the pixel's position are averaged, as
+// above; a 600-row frame has all of its rows weighed in (above, two rows in
+// five are passed over). Across, an 800 wide frame goes column for column; a narrower one
+// is blended between its two nearest columns in quarters (640: the 5:4 step
+// is s0, (s0 + 3 s1) / 4, (s1 + s2) / 2, (3 s2 + s3) / 4, s3). A row's
+// column sums are made once (two table loads a source pixel), then spread.
+// Eight rows are made at a time and then written a column at a time: the
+// screen's memory is column-major, so a band's eight pixels of a column
+// lie together in it, where row by row each pixel is in a cache line of
+// its own (192,000 of them a frame).
+void draw_stretched_wide(uint16_t *fb, const rt::Frame &f)
+{
+    constexpr int kBand = 8;   // 240 = 30 bands
+    static uint16_t idx[800];
+    static uint8_t wgt[800];
+    static uint32_t sums[801];
+    static uint16_t rows[kBand][800];
+    static uint32_t for_width = 0;
+    const int w = (int)f.width < 800 ? (int)f.width : 800;
+    const bool five = f.height == 600;   // 2.5 rows a screen row: the menus, and the game at 800x600
+    if (for_width != f.width) {
+        for_width = f.width;
+        for (int x = 0; x < 800; x++) {
+            // The source position of the pixel's middle, in eighths of a column.
+            int pos = ((2 * x + 1) * w * 4) / 800 - 4;
+            pos = pos < 0 ? 0 : pos;
+            int i = pos / 8, q = ((pos % 8) + 1) / 2;   // quarters, rounded
+            if (q == 4)
+                i++, q = 0;
+            if (i >= w - 1)
+                i = w - 1, q = 0;
+            idx[x] = (uint16_t)i;
+            wgt[x] = (uint8_t)q;
+        }
+    }
+    for (int y0 = 0; y0 < 240; y0 += kBand) {
+        for (int r = 0; r < kBand; r++) {
+            if (five) {
+                // 600 rows: screen row y is source rows [2.5 y, 2.5 y + 2.5), so
+                // two whole rows and half of a third, in fifths (2, 2, 1 or 1,
+                // 2, 2). A channel's sum is up to 5 * 255: red and blue in one
+                // word and green in another, then each times 2/5 into the form
+                // of the two-row sum.
+                const int y = y0 + r, k = (5 * y) / 2;
+                const uint8_t *s0 = f.pixels + (ptrdiff_t)k * f.stride, *s1 = s0 + f.stride, *s2 = s1 + f.stride;
+                const uint32_t w0 = (y & 1) ? 1 : 2, w2 = 3 - w0;
+                for (int i = 0; i < w; i++) {
+                    const uint32_t a = g_pal_wide[s0[i]], b = g_pal_wide[s1[i]], c = g_pal_wide[s2[i]];
+                    const uint32_t rb = (a & 0x0FF000FF) * w0 + (b & 0x0FF000FF) * 2 + (c & 0x0FF000FF) * w2;
+                    const uint32_t g = ((a >> 10) & 0xFF) * w0 + ((b >> 10) & 0xFF) * 2 + ((c >> 10) & 0xFF) * w2;
+                    sums[i] = ((((rb >> 20) * 13108) >> 15) << 20) | (((g * 13108) >> 15) << 10) |
+                              (((rb & 0x7FF) * 13108) >> 15);
+                }
+            } else {
+                const int sy = (y0 + r) * (int)f.height / 240;
+                const uint8_t *r0 = f.pixels + (ptrdiff_t)sy * f.stride;
+                const uint8_t *r1 = sy + 1 < (int)f.height ? r0 + f.stride : r0;
+                for (int i = 0; i < w; i++)
+                    sums[i] = g_pal_wide[r0[i]] + g_pal_wide[r1[i]];   // 2r << 20 | 2g << 10 | 2b
+            }
+            sums[w] = sums[w - 1];
+            uint16_t *out = rows[r];
+            if (w == 800) {
+                for (int x = 0; x < 800; x++) {
+                    const uint32_t s = sums[x];
+                    out[x] = (uint16_t)(((s >> 13) & 0xF800) | ((s >> 8) & 0x07E0) | ((s >> 4) & 0x001F));
+                }
+                continue;
+            }
+            for (int x = 0; x < 800; x++) {
+                // Red and blue in one word and green in another: times four, a
+                // field is 11 bits and would run into its neighbour.
+                const uint32_t a = sums[idx[x]], b = sums[idx[x] + 1], q = wgt[x];
+                const uint32_t rb = (a & 0x3FF003FF) * (4 - q) + (b & 0x3FF003FF) * q;
+                const uint32_t g = (a & 0x000FFC00) * (4 - q) + (b & 0x000FFC00) * q;
+                out[x] = (uint16_t)(((rb >> 15) & 0xF800) | ((g >> 10) & 0x07E0) | ((rb >> 6) & 0x001F));
+            }
+        }
+        uint16_t *col = fb + (239 - (y0 + kBand - 1));   // pixel (0, the band's last row): the band's lowest address
+        for (int x = 0; x < 800; x++, col += 240)
+            for (int r = 0; r < kBand; r++)
+                col[kBand - 1 - r] = rows[r][x];
+    }
+}
+
+// A 400x240 window of the frame at 1:1, centred on the cursor. In wide mode
+// (issue #170) each column is written twice: a source pixel as wide as it
+// is tall is two of the screen's, so 1:1 has nothing to gain from them.
+void draw_window(uint16_t *fb, const rt::Frame &f, int cx, int cy, bool wide)
 {
     int left = cx - 200, top = cy - 120;
     left = left < 0 ? 0 : left > (int)f.width - 400 ? (int)f.width - 400 : left;
     top = top < 0 ? 0 : top > (int)f.height - 240 ? (int)f.height - 240 : top;
     for (int x = 0; x < 400; x++) {
-        uint16_t *col = fb + x * 240 + 239;
+        uint16_t *const first = fb + (wide ? 2 * x : x) * 240;
+        uint16_t *col = first + 239;
         const uint8_t *src = f.pixels + (ptrdiff_t)top * f.stride + left + x;
         for (int y = 0; y < 240; y++, src += f.stride)
             *col-- = g_pal565[*src];
+        if (wide)
+            std::memcpy(first + 240, first, 240 * sizeof(uint16_t));
     }
 }
 
@@ -804,20 +931,39 @@ struct YuvTables {
 };
 
 void draw_yuv(uint16_t *fb, const uint8_t *const plane[3], const uint32_t stride[3], uint32_t width, uint32_t height,
-              uint32_t display_height)
+              uint32_t display_height, bool wide)
 {
     static const YuvTables t;
-    static int sx[400];
-    std::memset(fb, 0, 400 * 240 * sizeof(uint16_t));
-    // Fit width x display_height into 400x240.
-    int ow = 400, oh = (int)(display_height * 400 / width);
+    static uint16_t sx[800];
+    static uint8_t sq[800];
+    // The screen's columns: 800 in wide mode (issue #170), each half as wide.
+    const int cols = wide ? 800 : 400;
+    std::memset(fb, 0, (size_t)cols * 240 * sizeof(uint16_t));
+    // Fit width x display_height into the screen's 400x240 (5:3).
+    int ow = cols, oh = (int)(display_height * 400 / width);
     if (oh > 240)
-        oh = 240, ow = (int)(width * 240 / display_height);
-    const int x0 = (400 - ow) / 2, y0 = (240 - oh) / 2;
+        oh = 240, ow = (int)(width * 240 / display_height) * (cols / 400);
+    const int x0 = (cols - ow) / 2, y0 = (240 - oh) / 2;
     for (int x = 0; x < ow; x++) {
-        sx[x] = x * (int)width / ow;
-        if (sx[x] + 1 >= (int)width)
-            sx[x] = (int)width - 2;
+        if (ow > (int)width) {
+            // More columns than the luma has (640 over 800): between its two
+            // nearest, in quarters, as draw_stretched_wide does.
+            int pos = ((2 * x + 1) * (int)width * 4) / ow - 4;
+            pos = pos < 0 ? 0 : pos;
+            int i = pos / 8, q = ((pos % 8) + 1) / 2;
+            if (q == 4)
+                i++, q = 0;
+            if (i + 1 >= (int)width)
+                i = (int)width - 2, q = 4;
+            sx[x] = (uint16_t)i;
+            sq[x] = (uint8_t)q;
+        } else {
+            int i = x * (int)width / ow;   // fewer: the two under the pixel, averaged
+            if (i + 1 >= (int)width)
+                i = (int)width - 2;
+            sx[x] = (uint16_t)i;
+            sq[x] = 2;
+        }
     }
     for (int y = 0; y < oh; y++) {
         const int sy = y * (int)height / oh;
@@ -826,8 +972,8 @@ void draw_yuv(uint16_t *fb, const uint8_t *const plane[3], const uint32_t stride
         const uint8_t *u = plane[1] + (size_t)(sy >> 1) * stride[1], *v = plane[2] + (size_t)(sy >> 1) * stride[2];
         uint16_t *out = fb + (size_t)x0 * 240 + (239 - (y0 + y));
         for (int x = 0; x < ow; x++, out += 240) {
-            const int i = sx[x], c = i >> 1;
-            const int yy = t.y[(r0[i] + r0[i + 1] + r1[i] + r1[i + 1] + 2) >> 2];
+            const int i = sx[x], q = sq[x], c = (i + (q > 2)) >> 1;
+            const int yy = t.y[((r0[i] + r1[i]) * (4 - q) + (r0[i + 1] + r1[i + 1]) * q + 4) >> 3];
             const int cu = u[c], cv = v[c];
             *out = (uint16_t)(t.r[512 + ((yy + t.rv[cv]) >> 8)] | t.g[512 + ((yy + t.gu[cu] + t.gv[cv]) >> 8)] |
                               t.b[512 + ((yy + t.bu[cu]) >> 8)]);
@@ -968,28 +1114,39 @@ void save_staged_shot()
 // game's end get 413 back (apt_hook, main), and a return gets 50 Hz again.
 constexpr u32 kPdcTopVTotal = 0x400424;
 constexpr u32 kVTotal60 = 413, kVTotal50 = 494;
+// The wide mode's own (issue #170), as read on a New 3DS XL (event
+// 982c0e69): 827, and 989 for 50 Hz by the same ratio (827 * 494 / 413 =
+// 989.2; 989 lines are 19,987 us where 494 of the 400-column mode's are
+// 19,991). A value that is none of the four is left alone and logged.
+constexpr u32 kVTotalWide60 = 827, kVTotalWide50 = 989;
 constexpr uint64_t kRefresh60Us = 16713, kRefresh50Us = 19983;
-u32 g_vtotal_read = 0;            // VTotal as first read (0: not yet, ~0: the read failed)
+u32 g_vtotal_read = 0;            // VTotal as last read (0: not yet, ~0: the read failed)
 std::atomic<bool> g_screen50{false};   // the screen runs at 50 Hz now
 bool g_screen50_want = false;     // the option, as present last applied it
 LightLock g_screen_lock;          // the game's thread and APT's
 
-// 1: as asked; 0: left as it was (VTotal is not the console's own); -1: GSP refused.
+// 1: as asked; 0: left as it was (VTotal is none of the values known); -1: GSP refused.
+// The register is read each time: GSP writes the mode's own timing again
+// when the top screen's mode changes (400 or 800 columns), so what was
+// written last is not what is there (3DS-D2-1F's event 142ab11b: 50.01 Hz
+// measured, then 59.5 Hz from the switch to 800 columns on, and after the
+// switch back). And 413 written into the 800-column mode, for the HOME menu
+// or at the end, left the top screen fading to grey.
 int screen_hz_set(bool fifty)
 {
     LightLock_Lock(&g_screen_lock);
-    if (!g_vtotal_read) {
-        u32 v = 0;
-        g_vtotal_read = R_SUCCEEDED(GSPGPU_ReadHWRegs(kPdcTopVTotal, &v, 4)) ? v : ~0u;
-    }
+    u32 v = 0;
+    g_vtotal_read = R_SUCCEEDED(GSPGPU_ReadHWRegs(kPdcTopVTotal, &v, 4)) ? v : ~0u;
+    const u32 own = (v == kVTotal60 || v == kVTotal50)           ? kVTotal60
+                    : (v == kVTotalWide60 || v == kVTotalWide50) ? kVTotalWide60
+                                                                 : 0;
     int r = 0;
-    if (g_vtotal_read == kVTotal60 && fifty != g_screen50.load(std::memory_order_relaxed)) {
-        u32 v = fifty ? kVTotal50 : kVTotal60;
-        r = R_SUCCEEDED(GSPGPU_WriteHWRegs(kPdcTopVTotal, &v, 4)) ? 1 : -1;
-        if (r > 0)
-            g_screen50.store(fifty, std::memory_order_release);
-    } else if (g_vtotal_read == kVTotal60) {
-        r = 1;
+    if (g_vtotal_read != ~0u && own) {
+        u32 want = !fifty ? own : own == kVTotal60 ? kVTotal50 : kVTotalWide50;
+        r = v == want || R_SUCCEEDED(GSPGPU_WriteHWRegs(kPdcTopVTotal, &want, 4)) ? 1 : -1;
+        g_screen50.store(r > 0 ? fifty : v != own, std::memory_order_release);
+    } else {
+        g_screen50.store(false, std::memory_order_release);   // the mode's own rate, as far as is known
     }
     LightLock_Unlock(&g_screen_lock);
     return r;
@@ -1202,13 +1359,19 @@ bool draw_staged_bottom()
 void draw_staged()
 {
     const Staged &st = g_staged;
+    // The OPTIONS page's wide row (issue #170): the mode is the next
+    // present's, and both of the screen's buffers already hold 800 columns
+    // (libctru allocates them for the stereo pair).
+    const bool wide = g_wide_want.load(std::memory_order_relaxed);
+    if (gfxIsWide() != wide)
+        gfxSetWide(wide);
     uint16_t *top = (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, nullptr, nullptr);
     if (st.yuv) {
         const uint32_t cw = (st.width + 1) / 2, ch = (st.height + 1) / 2;
         const uint8_t *planes[3] = {st.pixels.data(), st.pixels.data() + (size_t)st.width * st.height,
                                     st.pixels.data() + (size_t)st.width * st.height + (size_t)cw * ch};
         const uint32_t strides[3] = {st.width, cw, cw};
-        draw_yuv(top, planes, strides, st.width, st.height, st.display_height);
+        draw_yuv(top, planes, strides, st.width, st.height, st.display_height, wide);
         const bool bottom_drawn = draw_staged_bottom();
         gfxFlushBuffers();
         swap_screens(bottom_drawn);
@@ -1225,10 +1388,13 @@ void draw_staged()
     f.height = st.height;
     f.stride = (int32_t)st.width;
     f.palette = st.palette;
-    if (st.zoom)
-        draw_window(top, f, st.cursor_x, st.cursor_y);
-    else
+    if (st.zoom) {
+        draw_window(top, f, st.cursor_x, st.cursor_y, wide);
+    } else if (wide) {
+        draw_stretched_wide(top, f);
+    } else {
         draw_stretched(top, f);
+    }
     const bool bottom_drawn = draw_staged_bottom();
     gfxFlushBuffers();
     swap_screens(bottom_drawn);
@@ -1254,7 +1420,7 @@ void render_main(void *)
             svcSleepThread(100000);   // the game's thread copying it (copy_wait): ~1 ms
         const uint64_t t0 = host_us();
         draw_staged();
-        g_timing.draw_us += host_us() - t0;
+        note_draw(host_us() - t0);
         save_staged_shot();
         __atomic_store_n(&g_render_busy, false, __ATOMIC_RELEASE);
         await_shown();
@@ -1472,16 +1638,36 @@ void present(const rt::Frame &f)
     if (game::set_floor_queue_on(core2_draw()) && game::frame_trace_on())
         game::frame_trace_note(core2_draw() ? "floor queue: on" : "floor queue: off");
     const bool fifty = (g_ss.port_options() & game::kPortScreen50) != 0;
-    if (fifty != g_screen50_want) {   // the OPTIONS page's screen row
-        g_screen50_want = fifty;
-        const int r = screen_hz_set(fifty);
-        char line[160];
-        std::snprintf(line, sizeof line, "screen: %s (the top LCD's VTotal read %u)%s",
-                      g_screen50.load() ? "50 Hz" : "59.83 Hz", (unsigned)g_vtotal_read,
-                      r == 0 ? ", not the console's own 413: left alone" : r < 0 ? ", GSP refused the write" : "");
-        logline(line);
-        if (game::frame_trace_on())
-            game::frame_trace_note(g_screen50.load() ? "screen: 50 Hz" : "screen: 60 Hz");
+    {   // the OPTIONS page's screen row, and once a second what the screen's mode left of it (screen_hz_set)
+        static uint32_t since = 0, logged_vtotal = 0;
+        static bool logged_fifty = false;
+        const bool asked = fifty != g_screen50_want;
+        if (asked || ++since >= 25) {
+            since = 0;
+            g_screen50_want = fifty;
+            const int r = screen_hz_set(fifty);
+            const bool now50 = g_screen50.load();
+            if (asked || g_vtotal_read != logged_vtotal || now50 != logged_fifty) {
+                logged_vtotal = g_vtotal_read;
+                logged_fifty = now50;
+                char line[160];
+                std::snprintf(line, sizeof line, "screen: %s (the top LCD's VTotal read %u)%s",
+                              now50 ? "50 Hz" : "59.83 Hz", (unsigned)g_vtotal_read,
+                              r == 0 ? ", not a value known: left alone" : r < 0 ? ", GSP refused the write" : "");
+                logline(line);
+                if (game::frame_trace_on())
+                    game::frame_trace_note(now50 ? "screen: 50 Hz" : "screen: 60 Hz");
+            }
+        }
+    }
+    {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
+        const bool wide = (g_ss.port_options() & game::kPortWide) != 0 && wide_possible();
+        if (wide != g_wide_want.load(std::memory_order_relaxed)) {
+            g_wide_want.store(wide, std::memory_order_relaxed);
+            logline(wide ? "top screen: 800 columns (wide mode)" : "top screen: 400 columns");
+            if (game::frame_trace_on())
+                game::frame_trace_note(wide ? "top screen: wide" : "top screen: not wide");
+        }
     }
     {   // the OPTIONS page's frame lock (issue #86)
         const bool lock = (g_ss.port_options() & game::kPortFrameLock) != 0;
@@ -1572,7 +1758,7 @@ void present(const rt::Frame &f)
             LightEvent_Signal(&g_render_go);
         } else {
             draw_staged();
-            g_timing.draw_us += host_us() - t0;
+            note_draw(host_us() - t0);
             save_staged_shot();
         }
     } else {
@@ -1608,7 +1794,7 @@ void present(const rt::Frame &f)
             LightEvent_Signal(&g_render_go);
         } else {
             draw_staged();
-            g_timing.draw_us += host_us() - t0;
+            note_draw(host_us() - t0);
             save_staged_shot();
         }
     }
@@ -2488,12 +2674,17 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
     g_glass = Glass{};
     LightLock_Unlock(&g_glass_lock);
     const uint32_t hz100 = g.span_us ? (uint32_t)(100000000ull * g.refreshes / g.span_us) : 0;
+    const uint32_t drawn = g_draw_log_frames.exchange(0), drawn_us = g_draw_log_us.exchange(0);
+    const uint32_t drawn_wide = g_draw_log_wide.exchange(0);
+    const uint32_t draw100 = drawn ? (uint32_t)((uint64_t)drawn_us / 10 / drawn) : 0;   // hundredths of a ms
     std::snprintf(line, sizeof line,
                   "[rt] screen: %s, refresh %u.%02u Hz measured; frames on it for 1 refresh %u, 2 %u, 3 %u, "
-                  "4+ %u; held back a refresh %u; ready in a refresh's last 2 ms %u (held %u)",
+                  "4+ %u; held back a refresh %u; ready in a refresh's last 2 ms %u (held %u); "
+                  "drawn %u frames in %u.%02u ms each, %u of them 800 wide",
                   g_screen50.load() ? "50 Hz" : "59.83 Hz", (unsigned)(hz100 / 100), (unsigned)(hz100 % 100),
                   (unsigned)g.shown[0], (unsigned)g.shown[1], (unsigned)g.shown[2], (unsigned)g.shown[3],
-                  (unsigned)g.held, (unsigned)g.edge, (unsigned)g.edge_held);
+                  (unsigned)g.held, (unsigned)g.edge, (unsigned)g.edge_held, (unsigned)drawn,
+                  (unsigned)(draw100 / 100), (unsigned)(draw100 % 100), (unsigned)drawn_wide);
     logline_held(line);
     // The frame lock (issue #86): where in a refresh the swaps fell, and how
     // far the game's clock has been moved ahead.

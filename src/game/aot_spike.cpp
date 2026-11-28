@@ -8,6 +8,7 @@
 #include "game/aot_rt.h"
 
 #include "runtime/bridge.h"
+#include "runtime/trapcnt.h"
 #include "runtime/cpu.h"
 #include "runtime/guest_thread.h"
 #include "runtime/rt_host.h"
@@ -83,6 +84,7 @@ volatile uint32_t aot_at = 0;
 #define AOT_AT_SAVE const uint32_t at_was = aot_at
 #define AOT_AT_SET(v) (aot_at = (v))
 #define AOT_AT_BACK (aot_at = at_was)
+extern "C" const char *wx86_slot_tag(uint32_t idx);   // bridge.cpp: a trap slot's name
 namespace {
 constexpr uint32_t kSampleSlots = 4096;   // open addressing; the sampler thread alone writes
 struct SampleSlot {
@@ -120,17 +122,24 @@ static void aot_sample_lines(std::vector<std::string> &out)
     if (!all)
         return;
     std::sort(top, top + n, [](const SampleSlot &a, const SampleSlot &b) { return a.n > b.n; });
-    // 32 places, 12 a line: a fight has many small places (issue #110), and
-    // the heartbeat cuts a line at 359 characters (seen in Azahar).
+    // 32 places: a fight has many small places (issue #110). A trap's
+    // address is given its name (the shim's "DLL!name", a native's): the
+    // addresses are the bridge's slots, in the order a build registers them.
+    // The heartbeat cuts a line at 359 characters, so a new line past 300.
     std::string line = "aot samples: " + std::to_string(all) + " (" + std::to_string(n) + " places, " +
                        std::to_string((unsigned)g_sample_lost) + " lost; 1: switched away, 003xxxxx: a shim):";
-    char w[40];
+    char w[120];
     for (uint32_t k = 0; k < n && k < 32; k++) {
-        if (k && k % 12 == 0) {
+        const uint32_t va = top[k].va, base = d2rt::trapcnt::base;
+        const char *tag = base && va >= base && va < base + d2rt::trapcnt::kMax * 16 ? wx86_slot_tag((va - base) >> 4) : nullptr;
+        if (tag)
+            std::snprintf(w, sizeof w, " %08x %.60s %.1f%%", (unsigned)va, tag, 100.0 * top[k].n / all);
+        else
+            std::snprintf(w, sizeof w, " %08x %.1f%%", (unsigned)va, 100.0 * top[k].n / all);
+        if (line.size() + std::strlen(w) > 300) {
             out.push_back(line);
             line = "aot samples, from the " + std::to_string(k + 1) + "th:";
         }
-        std::snprintf(w, sizeof w, " %08x %.1f%%", (unsigned)top[k].va, 100.0 * top[k].n / all);
         line += w;
     }
     out.push_back(line);

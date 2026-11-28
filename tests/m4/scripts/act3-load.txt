@@ -1,0 +1,44 @@
+# Loading, measured: Act III's load and the arrival in the Kurast Docks, with
+# the frame trace (tools/frame_report.py --all --timeline). A character that
+# has finished Act II (dist/save/BeforeCh2End: Duriel dead, Jerhyn spoken to)
+# into the game in Lut Gholein, a profiler run with the frame trace from the
+# start, east to the harbour wall and along it to Meshif (monstats class
+# 210, who is loaded only once the player is near), Sail East, then 60 s of
+# walking loops in the Kurast Docks while its sprites and sounds load. Azahar:
+#   scripts/measure-smoothness.sh --save BeforeCh2End --script tests/m4/scripts/act3-load.txt --seconds 330
+# The Linux lane, from a copy of the save as its write folder:
+#   M4_FAST=1 M4_VIRTUAL_CLOCK=1 M4_SCRIPT="$(cat tests/m4/scripts/act3-load.txt)"
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+35000 profile frames
+# East from the town's entrance, as far as the wall over the harbour.
+42000 circle 140 0
+51500 circle 0 0
+# Along the wall's top (taps: the game finds the way; the circle pad's spot
+# is over the water there), until Meshif is loaded.
+52000 tap 500 70
+54500 tap 500 70
+57000 tap 500 70
+59500 tapunit 210
+60000 tapmenu 2
+60500 wait act3
+# In the Kurast Docks: 4 s standing, then walking loops; panels the walk
+# clicks open closed with START.
+64500 closepanels
+64500 circle 120 0
+68500 circle 0 120
+72500 circle -120 0
+76500 circle 0 -120
+80500 circle 120 120
+84500 circle -120 -120
+88500 circle 120 -120
+92500 circle -120 120
+96500 circle 120 0
+100500 circle 0 120
+104500 circle -120 0
+108500 circle 0 -120
+112500 circle 120 120
+116500 circle -120 -120
+120500 circle 0 0
+123000 profile off

@@ -3,6 +3,8 @@
 #include "plugy/stash.h"
 
 #include "game/native_sites.h"
+#include "plugy/guest.h"
+#include "plugy/points.h"
 #include "runtime/rt_host.h"
 
 #include <algorithm>
@@ -16,7 +18,6 @@
 namespace plugy {
 namespace {
 
-using d2rt::Cpu;
 
 // ---- the game's (Game.exe 1.14d; d2_funcs.inc, each convention read from the code) -----------
 constexpr uint32_t kInventoryFirstItem = 0x0063b2c0;   // (inventory): ret 4
@@ -26,8 +27,6 @@ constexpr uint32_t kInvRemoveItem = 0x0063ad90;        // (inventory, item): the
 constexpr uint32_t kInvAddItem = 0x0063bcc0;           // (inventory, item, x, y, 0xc, client, page): ret 0x1c
 constexpr uint32_t kLoadInventory = 0x005335e0;        // (ecx game, edx char, data, 0x60, max, 0, &read): ret 0x14
 constexpr uint32_t kSaveItem = 0x006313e0;             // (item, data, max, 1, 1, 0): bytes written, ret 0x18
-constexpr uint32_t kGameGetObject = 0x00552f60;        // (ecx game, edx type, id): ret 4
-constexpr uint32_t kGetClient = 0x005531c0;            // (ecx unit, edx file, line): the NetClient, ret 4
 constexpr uint32_t kSendPacket = 0x0053b280;           // (edi client, data, size): ret 8
 constexpr uint32_t kFogGetSavePath = 0x00407050;       // (ecx buffer, edx size)
 constexpr uint32_t kFogMemAlloc = 0x0040b380;          // (ecx size, edx file, line, 0): ret 8
@@ -38,21 +37,12 @@ constexpr uint32_t kItemQuality = 0x00627e70;          // (item): ret 4
 constexpr uint32_t kItemUniqueId = 0x00629da0;         // (item): its row of UniqueItems, ret 4
 constexpr uint32_t kItemsBin = 0x006335f0;             // (class): the item's row of the items' tables, ret 4
 constexpr uint32_t kVerifyCarry1 = 0x0055ca40;         // (item; ebx its ItemsBIN, eax the inventory's first item): ret 4
-constexpr uint32_t kGetMaxGold = 0x00622e70;           // (unit): ret 4
-constexpr uint32_t kAddPlayerStat = 0x006272b0;        // (unit, stat, amount, index): ret 0x10
-constexpr uint32_t kGetPlayerStat = 0x00625480;        // (unit, stat, index): ret 0xc
-constexpr uint32_t kStatGold = 14;
-constexpr uint32_t kDataTablesVa = 0x00744304;         // the data tables (PlugY's SgptDataTables)
 constexpr uint32_t kTablesUniques = 0xc24, kTablesUniqueCount = 0xc28, kUniqueSize = 0x14c, kUniqueFlag = 0x2c,
                    kUniqueCarry1 = 4, kQualityUnique = 7;
-constexpr uint32_t kClientPlayerVa = 0x007A6A70;       // the client's player unit (src/game/d2_units.cpp)
 // A unit, an item's data, a player's data, a game, a net client.
-constexpr uint32_t kUnitType = 0x00, kUnitClass = 0x04, kUnitId = 0x0c, kUnitData = 0x14, kUnitPath = 0x2c, kUnitInventory = 0x60,
-                   kUnitGame = 0x80;
 constexpr uint32_t kItemPage = 0x45, kItemNext = 0x64, kItemData2 = 0x69;
-constexpr uint32_t kGamePool = 0x1c, kGameIsLod = 0x70;
 constexpr uint32_t kClientFlags = 0x0a;   // a word; bit 2: a hardcore game
-constexpr uint32_t kPlayer = 0, kItem = 4, kStashPage = 4;
+constexpr uint32_t kStashPage = 4;
 
 // ---- PlugY's own data, here the host's ------------------------------------------------------
 constexpr uint16_t kStashTag = 0x5453, kJmTag = 0x4d4a;      // "ST", "JM"
@@ -88,45 +78,6 @@ struct Window {
 } g_w;
 StashView g_view;
 std::atomic_flag g_view_lock = ATOMIC_FLAG_INIT;
-
-uint32_t std_call(Cpu &c, uint32_t va, std::initializer_list<uint32_t> a) { return rt::guest_call(c, va, a); }
-uint32_t fast_call(Cpu &c, uint32_t va, uint32_t ecx, uint32_t edx, std::initializer_list<uint32_t> a)
-{
-    c.set_reg(d2rt::R_ECX, ecx);
-    c.set_reg(d2rt::R_EDX, edx);
-    return rt::guest_call(c, va, a);
-}
-uint8_t rd8(Cpu &c, uint32_t va)
-{
-    uint8_t v = 0;
-    c.read(va, &v, 1);
-    return v;
-}
-void wr8(Cpu &c, uint32_t va, uint8_t v) { c.write(va, &v, 1); }
-
-// The registers a native must hand back as it found them.
-struct Saved {
-    Cpu &c;
-    uint32_t r[8];
-    explicit Saved(Cpu &cpu) : c(cpu) { c.regs_gp(r); }
-    ~Saved()
-    {
-        for (int i : {d2rt::R_ECX, d2rt::R_EDX, d2rt::R_EBX, d2rt::R_ESI, d2rt::R_EDI, d2rt::R_EBP, d2rt::R_ESP})
-            c.set_reg(i, r[i]);
-    }
-};
-// Guest memory under the native's caller's stack, for what a game function
-// is handed a pointer to: the stack pointer is lowered past it while held.
-struct Below {
-    Cpu &c;
-    uint32_t esp, va;
-    Below(Cpu &cpu, uint32_t bytes) : c(cpu), esp(cpu.reg(d2rt::R_ESP))
-    {
-        va = (esp - bytes - 64) & ~15u;
-        c.set_reg(d2rt::R_ESP, va - 16);
-    }
-    ~Below() { c.set_reg(d2rt::R_ESP, esp); }
-};
 
 Player *player_of(Cpu &c, uint32_t ch, bool make)
 {
@@ -1171,7 +1122,8 @@ bool install_stash(Cpu &c)
 
 void set_stash(bool pages, bool shared)
 {
-    if (pages != g_pages_on.exchange(pages) || (pages && shared) != g_shared_on.exchange(pages && shared))
+    const bool was_pages = g_pages_on.exchange(pages), was_shared = g_shared_on.exchange(pages && shared);
+    if (pages != was_pages || (pages && shared) != was_shared)
         rt::logf("plugy stash: %s%s (from the next character entered)", pages ? "pages on" : "off",
                  pages && shared ? ", the shared stash on" : "");
 }
@@ -1197,11 +1149,12 @@ void stash_frame(Cpu &c, uint32_t game)
         return;
     Saved keep(c);
     const uint32_t ch = fast_call(c, kGameGetObject, game, kPlayer, {c.read_u32(me + kUnitId)});
-    Player *p = ch ? player_of(c, ch, false) : nullptr;
-    if (!p || !(p->flags & kSelfOpened))
+    if (!ch)
         return;
-    for (const Ask &a : asks)
-        server_command(c, ch, *p, a.command, a.arg, a.text, me, ch != me ? player_of(c, me, false) : nullptr);
+    Player *p = player_of(c, ch, false);
+    for (const Ask &a : asks)   // handleServerUpdate: the points' commands, then the stash's
+        if (!points_command(c, ch, a.command) && p && (p->flags & kSelfOpened))
+            server_command(c, ch, *p, a.command, a.arg, a.text, me, ch != me ? player_of(c, me, false) : nullptr);
 }
 
 StashView stash_view()

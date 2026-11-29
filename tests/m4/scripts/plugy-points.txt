@@ -1,0 +1,20 @@
+# PlugY's points (issue #175), D2_PLAY=statpts,skillpts: the character's
+# page opened (R+A) and the bottom screen's row used: a point back from
+# each of strength, dexterity, vitality and energy, then five from
+# vitality. (The skills' button is not in it: the save has no skill point
+# spent, and the lane's script closes that page before a touch.)
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+43000 press R
+43100 press A
+43300 release A
+43400 release R
+45000 shot
+46000 touch 32 232
+47000 touch 96 232
+48000 touch 160 232
+49000 touch 224 232
+50000 touch 288 232
+51000 touch 160 232
+53000 shot

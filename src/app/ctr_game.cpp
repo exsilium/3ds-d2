@@ -44,6 +44,7 @@
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
+#include "plugy/points.h"
 #include "plugy/stash.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
@@ -1675,6 +1676,7 @@ void present(const rt::Frame &f)
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
@@ -2352,6 +2354,8 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
         g_ss.set_stash_row(row.label, sv.has_shared, row.more, row.index);
         plugy::stash_button(sv, g_ss.take_stash_button());
+        g_ss.set_tool_row(plugy::points_row(gs.in_game, gs.ui));   // and its points' buttons, the character's or the skills' page open
+        plugy::points_button(g_ss.take_tool_button());
     }
     if (g_controls.take_keyboard_request())   // R+Select
         g_osk.open();

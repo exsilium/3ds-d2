@@ -44,6 +44,7 @@
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
+#include "plugy/points.h"
 #include "plugy/stash.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
@@ -273,6 +274,7 @@ int main(int argc, char **argv)
         {
             const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
         }
         game::install_gold_pickup(c);
         game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &
@@ -667,6 +669,8 @@ int main(int argc, char **argv)
             const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
             second_screen.set_stash_row(row.label, sv.has_shared, row.more, row.index);
             plugy::stash_button(sv, second_screen.take_stash_button());
+            second_screen.set_tool_row(plugy::points_row(gs.in_game, gs.ui));
+            plugy::points_button(second_screen.take_tool_button());
         }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker

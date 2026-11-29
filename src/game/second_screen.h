@@ -82,6 +82,7 @@ struct BottomView {
     };
     std::vector<ItemRow> items;
     // kViewport: PlugY's stash row (empty: none), and whether it has a shared stash to go to.
+    std::vector<std::string> tools;
     std::string stash_label, stash_more;
     bool stash_share = false;
     int stash_index = 0;
@@ -101,6 +102,7 @@ struct BottomView {
     uint32_t port = 0;                // its ticks
     bool gameplay = false;            // kInfo: the GAMEPLAY page, reached from OPTIONS (play_options.h)
     uint32_t play = 0;                // its ticks
+    int play_page = 0;                // which of its pages (SecondScreen::kPlayPageRows rows each)
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -171,7 +173,12 @@ public:
     // The GAMEPLAY page (issue #173): OPTIONS' left-hand button opens it,
     // its rows are OPTIONS' in form, and its right-hand button goes back to
     // OPTIONS.
-    static_assert(kOptRowY + kPlayOptionCount * kOptRowH <= kMapBtnY,
+    // Its rows are shown kPlayPageRows at a time (issue #175: PlugY's rows
+    // are more than a screen); the left-hand button goes on to the next of
+    // its pages, round to the first.
+    static constexpr int kPlayPageRows = 7;
+    static constexpr int kPlayPages = (kPlayOptionCount + kPlayPageRows - 1) / kPlayPageRows;
+    static_assert(kOptRowY + kPlayPageRows * kOptRowH <= kMapBtnY,
                   "the GAMEPLAY page's rows run into the buttons under them");
     bool profiling() const { return profiling_; }
     uint32_t profile_choice() const { return profile_; }
@@ -202,6 +209,14 @@ public:
     // 5 index, 6 insert, 7 delete, 8 put, 9 take; -1 none.
     void set_stash_row(const std::string &label, bool can_share, const std::string &more = std::string(), int index = 0);
     int take_stash_button() { const int r = stash_button_; stash_button_ = -1; return r; }
+    // A row of buttons under the 1:1 view for the panel that is open (PlugY's
+    // points, src/plugy/points.h): up to kToolSlots labels, each a slot wide
+    // (an empty label: no button there; one label alone: the row's width).
+    // No labels: no row; the stash's rows come before it. A button tapped,
+    // once: its slot; -1 none.
+    static constexpr int kToolSlots = 5;
+    void set_tool_row(const std::vector<std::string> &labels);
+    int take_tool_button() { const int r = tool_button_; tool_button_ = -1; return r; }
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
@@ -259,8 +274,11 @@ private:
     TraceWrites trace_writes_ = TraceWrites::Buffered;
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
+    int play_page_ = 0;
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
+    std::vector<std::string> tools_;
+    int tool_button_ = -1;
     std::string stash_label_, stash_more_;
     bool stash_share_ = false;
     int stash_index_ = 0;

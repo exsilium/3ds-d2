@@ -241,6 +241,16 @@ void SecondScreen::set_stash_row(const std::string &label, bool can_share, const
     dirty_ = true;
 }
 
+void SecondScreen::set_tool_row(const std::vector<std::string> &labels)
+{
+    if (labels == tools_)
+        return;
+    tools_ = labels;
+    if ((int)tools_.size() > kToolSlots)
+        tools_.resize(kToolSlots);
+    dirty_ = true;
+}
+
 // The stash rows' buttons: x and width of first, previous, next, last, own/shared (the lower row), and of
 // index, insert, delete, put, take (the upper).
 static const int kStashBtn[10][2] = {{2, 34}, {38, 34}, {208, 34}, {244, 34}, {280, 38},
@@ -455,6 +465,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 for (int i = first; i < first + 5; i++)
                     if (pad.touch_x >= kStashBtn[i][0] && pad.touch_x < kStashBtn[i][0] + kStashBtn[i][1])
                         key_ = 400 + i;
+            } else if (kind == BottomView::kViewport && gs_.in_game && !tools_.empty() && pad.touch_y >= kMapBtnY) {
+                grip_ = Grip::MapButton;
+                const int slot = tools_.size() == 1 ? 0 : clampi(pad.touch_x * kToolSlots / kWidth, 0, kToolSlots - 1);
+                key_ = slot < (int)tools_.size() && !tools_[slot].empty() ? 420 + slot : 499;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
             } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
@@ -488,9 +502,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 grip_ = Grip::MapButton;
                 key_ = 5 + (pad.touch_y - kProfRowY) / kProfRowH;   // a row of the checklist
             } else if (kind == BottomView::kInfo && options_ && gameplay_ && pad.touch_y >= kOptRowY &&
-                       pad.touch_y < kOptRowY + kPlayOptionCount * kOptRowH) {
+                       pad.touch_y < kOptRowY + kPlayPageRows * kOptRowH) {
                 grip_ = Grip::MapButton;
-                key_ = 200 + (pad.touch_y - kOptRowY) / kOptRowH;   // a row of the GAMEPLAY page
+                const int row = play_page_ * kPlayPageRows + (pad.touch_y - kOptRowY) / kOptRowH;
+                key_ = row < kPlayOptionCount ? 200 + row : 499;   // a row of the GAMEPLAY page
             } else if (kind == BottomView::kInfo && options_ && !gameplay_ && pad.touch_y >= kOptRowY &&
                        pad.touch_y < kOptRowY + kPortOptionCount * kOptRowH) {
                 grip_ = Grip::MapButton;
@@ -553,6 +568,9 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 options_ = true;
                 gameplay_ = false;
                 dirty_ = true;
+            } else if (key_ >= 420) {
+                if (key_ < 420 + kToolSlots)
+                    tool_button_ = key_ - 420;
             } else if (key_ >= 400) {
                 if (key_ < 410 && ((key_ != 404 && key_ < 408) || stash_share_))
                     stash_button_ = key_ - 400;
@@ -564,10 +582,13 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             } else if (key_ >= 100) {
                 set_port_options(port_option_tap(port_, kPortOptions[key_ - 100]));   // at once
             } else if (key_ == 4 && options_) {
-                if (!gameplay_) {   // OPTIONS' left-hand button: the GAMEPLAY page (it has none itself)
+                if (!gameplay_) {   // OPTIONS' left-hand button: the GAMEPLAY page
                     gameplay_ = true;
-                    dirty_ = true;
+                    play_page_ = 0;
+                } else {            // the GAMEPLAY page's: its next page
+                    play_page_ = (play_page_ + 1) % kPlayPages;
                 }
+                dirty_ = true;
             } else if (key_ == 3) {
                 report_ = !report_;
                 dirty_ = true;
@@ -745,6 +766,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.scroll_h = scroll_h_;
         v.stash_label = gs_.in_game ? stash_label_ : std::string();
         v.stash_share = stash_share_;
+        if (gs_.in_game && stash_label_.empty())
+            v.tools = tools_;
         v.stash_more = stash_more_;
         v.stash_index = stash_index_;
         // The frame changes all the time: every other present is enough.
@@ -766,6 +789,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.options = options_;
             v.port = port_;
             v.gameplay = options_ && gameplay_;
+            v.play_page = play_page_;
             v.play = play_;
             const int rows = (kAreaH - kMapBtnH) / 8 - (int)stats_.size();
             const uint32_t n = log_head_ < (uint32_t)kLogLines ? log_head_ : (uint32_t)kLogLines;
@@ -1031,6 +1055,15 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             cv.centred(74, y1 + 4, 132, v.stash_label.substr(0, 16).c_str(), kGold);
             cv.centred(110, y0 + 4, 132, v.stash_more.substr(0, 16).c_str(), kBarText);
         }
+        if (v.stash_label.empty() && !v.tools.empty()) {
+            // The open panel's own buttons (PlugY's points).
+            cv.fill(0, SecondScreen::kMapBtnY, kW, SecondScreen::kMapBtnH, kBarBg);
+            const int slot = kW / SecondScreen::kToolSlots;
+            for (int i = 0; i < (int)v.tools.size(); i++)
+                if (!v.tools[i].empty())
+                    draw_map_button(cv, v.tools.size() == 1 ? 2 : i * slot + 1, v.tools.size() == 1 ? kW - 4 : slot - 2,
+                                    v.tools[i].substr(0, v.tools.size() == 1 ? 36 : 8).c_str());
+        }
         break;
     }
     case BottomView::kInfo:
@@ -1062,9 +1095,10 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             // The gameplay options (play_options.h), in OPTIONS' form: all
             // off is the vanilla game.
             cv.text(4, kBarH + 6, "GAMEPLAY: off, the game as it was made", kGold);
-            for (int i = 0; i < kPlayOptionCount; i++) {
+            for (int i = v.play_page * SecondScreen::kPlayPageRows;
+                 i < kPlayOptionCount && i < (v.play_page + 1) * SecondScreen::kPlayPageRows; i++) {
                 const PlayOptionInfo &o = kPlayOptions[i];
-                const int y = SecondScreen::kOptRowY + i * SecondScreen::kOptRowH + 3;
+                const int y = SecondScreen::kOptRowY + (i - v.play_page * SecondScreen::kPlayPageRows) * SecondScreen::kOptRowH + 3;
                 const uint16_t ink = rgb(230, 220, 200);
                 cv.fill(8, y, 14, 14, ink);
                 cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? kGold : kBg);
@@ -1101,6 +1135,11 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 } else {
                     draw_map_button(cv, x, w, "gameplay");
                 }
+            }
+            if (v.gameplay && SecondScreen::kPlayPages > 1) {
+                char more[24];
+                std::snprintf(more, sizeof more, "more (%d/%d)", v.play_page + 1, SecondScreen::kPlayPages);
+                draw_map_button(cv, SecondScreen::kProfBtnX, SecondScreen::kProfBtnW, more);
             }
             if (v.checklist && v.profiling) {
                 const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;

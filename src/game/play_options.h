@@ -35,6 +35,11 @@ enum PlayOption : uint32_t {
     // And a stash the characters share (_LOD_SharedStashSave.sss); with
     // the pages on.
     kPlayPlugyShared = 1u << 4,
+    // PlugY's points (src/plugy/points.h): stat points taken back on the
+    // character's page, all skill points on the skills' page, by buttons
+    // on the bottom screen.
+    kPlayPlugyStatPoints = 1u << 5,
+    kPlayPlugySkillPoints = 1u << 6,
 };
 
 struct PlayOptionInfo {
@@ -51,6 +56,8 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters"},
+    {kPlayPlugyStatPoints, "statpts", "PlugY: stat points back", "buttons under the character page"},
+    {kPlayPlugySkillPoints, "skillpts", "PlugY: skill points back", "a button under the skill tree"},
 };
 inline constexpr int kPlayOptionCount = sizeof kPlayOptions / sizeof kPlayOptions[0];
 constexpr bool play_options_fit(int i = 0)
@@ -60,7 +67,8 @@ constexpr bool play_options_fit(int i = 0)
 }
 static_assert(play_options_fit(), "a GAMEPLAY label or note is longer than the 36 characters the page shows");
 inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
-inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared;
+inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
+                                     kPlayPlugyStatPoints | kPlayPlugySkillPoints;
 
 // settings.txt's "play=": the options that are on, by name ("gold"); none,
 // "-". Unknown names are left out.

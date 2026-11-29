@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -266,8 +267,11 @@ uint32_t load_stash(Cpu &c, uint32_t ch, Stash *s, uint32_t data, uint32_t size,
         }
         return t;
     };
-    if (at + 2 > size || u16(at) != kStashTag)
+    if (at + 2 > size || u16(at) != kStashTag) {
+        rt::logf("plugy stash: page %u: no ST at byte %u of %u (%04x there)", (unsigned)s->id + 1, (unsigned)at, (unsigned)size,
+                 at + 2 <= size ? u16(at) : 0);
         return 7;   // bad inventory data
+    }
     at += 2;
     // The flags, unless the file is of a PlugY that had none: then "JM" follows the name.
     const uint32_t len = (uint32_t)text(at).size();
@@ -277,11 +281,34 @@ uint32_t load_stash(Cpu &c, uint32_t ch, Stash *s, uint32_t data, uint32_t size,
     }
     s->name = text(at);
     at += (uint32_t)s->name.size() + 1;
-    Below read(c, 4);
+    // The count of bytes read goes to the spare words after the file's bytes (Loaded).
+    struct { uint32_t va; } read = {data + size + 8};
     c.write_u32(read.va, 0);
     const uint32_t game = c.read_u32(ch + kUnitGame);
     const uint32_t ret = fast_call(c, kLoadInventory, game, ch, {data + at, 0x60, size - at, 0, read.va});
-    at += c.read_u32(read.va);
+    if (ret)
+        rt::logf("plugy stash: page %u: the game's reader of items gave %u (%u bytes read of %u from byte %u)", (unsigned)s->id + 1,
+                 (unsigned)ret, (unsigned)c.read_u32(read.va), (unsigned)(size - at), (unsigned)at);
+    uint32_t used = c.read_u32(read.va);
+    if (!ret && !used) {
+        // The reader gave no count (seen on the lane: the page's items read,
+        // 0, and the count's word untouched; not yet understood). The page
+        // ends where the next begins: "ST", its flags, a name of at most 20
+        // characters and the items' "JM"; or at the file's end.
+        used = size - at;
+        for (uint32_t o = at + 4; o + 9 <= size; o++) {
+            if (u16(o) != kStashTag)
+                continue;
+            uint32_t n = o + 6;
+            while (n < size && n < o + 27 && rd8(c, data + n) >= 0x20 && rd8(c, data + n) < 0x7f)
+                n++;
+            if (n + 3 <= size && rd8(c, data + n) == 0 && u16(n + 1) == kJmTag) {
+                used = o - at;
+                break;
+            }
+        }
+    }
+    at += used;
     g_w.pages_read++;
     return ret;
 }
@@ -599,20 +626,21 @@ struct Loaded {
     }
 };
 
-// A page's items as the game saves them, sorted: what two pages hold, compared.
-std::vector<std::string> saved_items(Cpu &c, uint32_t first, bool in_inventory)
+// What a page holds, to compare two pages: each item's class, place and
+// quality, sorted. (Not the items' saved bytes: an item taken out of the
+// inventory does not save as it did in it.)
+std::vector<std::string> page_items(Cpu &c, uint32_t first, bool in_inventory)
 {
     std::vector<std::string> out;
-    Buffer b(c);
-    for (uint32_t item = first; item; item = std_call(c, kUnitNextItem, {item})) {
+    int guard = 0;
+    for (uint32_t item = first; item && guard < 512; item = std_call(c, kUnitNextItem, {item}), guard++) {
         if (in_inventory && (std_call(c, kItemGetPage, {item}) & 0xff) != kStashPage)
             continue;
-        if (!b.va)
-            break;
-        const uint32_t n = std_call(c, kSaveItem, {item, b.va, b.max, 1, 1, 0});
-        std::string bytes(n, '\0');
-        c.read(b.va, &bytes[0], n);
-        out.push_back(bytes);
+        const uint32_t path = c.read_u32(item + kUnitPath), data = c.read_u32(item + kUnitData);
+        char key[64];
+        std::snprintf(key, sizeof key, "%u@%u,%u q%u", (unsigned)c.read_u32(item + 4), path ? (unsigned)c.read_u32(path + 0x0c) : 0,
+                      path ? (unsigned)c.read_u32(path + 0x10) : 0, data ? (unsigned)c.read_u32(data) : 0);
+        out.push_back(key);
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -685,12 +713,12 @@ uint32_t load_custom_data(Cpu &c, uint32_t ch)
         p->flags |= kSharedOpened;
     }
     if (kept.items) {
-        const std::vector<std::string> mine = saved_items(c, kept.items, false);
+        const std::vector<std::string> mine = page_items(c, kept.items, false);
         bool held = false;
         for (Stash *list : {p->self, p->shared})
             for (Stash *s = list; s && !held; s = s->next)
-                held = mine == (s == p->current ? saved_items(c, std_call(c, kInventoryFirstItem, {c.read_u32(ch + kUnitInventory)}), true)
-                                                : saved_items(c, s->items, false));
+                held = mine == (s == p->current ? page_items(c, std_call(c, kInventoryFirstItem, {c.read_u32(ch + kUnitInventory)}), true)
+                                                : page_items(c, s->items, false));
         if (!held) {
             Stash *s = add_stash(*p, false, false, nullptr);
             s->items = kept.items;

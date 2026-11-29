@@ -474,6 +474,19 @@ bool install_fatal_exit(d2rt::Cpu &c)
     const uint32_t trap = rt::native_entry("FatalExit", 0, [](d2rt::Cpu &c) -> uint32_t {
         g_fatal_caller = c.read_u32(c.reg(d2rt::R_ESP));
         rt::logf("game: fatal exit(-1), called from %08x", g_fatal_caller);
+        // Its callers, by the frames' chain (those that keep one), and the registers.
+        char line[160];
+        int n = 0;
+        uint32_t bp = c.reg(d2rt::R_EBP);
+        for (int i = 0; i < 10 && bp && n < (int)sizeof line - 12; i++) {
+            const uint32_t next = c.read_u32(bp), ret = c.read_u32(bp + 4);
+            n += std::snprintf(line + n, sizeof line - n, " %08x", ret);
+            if (next <= bp)
+                break;
+            bp = next;
+        }
+        rt::logf("game: fatal exit's frames:%s; ecx %08x edx %08x ebx %08x esi %08x edi %08x", n ? line : " none",
+                 c.reg(d2rt::R_ECX), c.reg(d2rt::R_EDX), c.reg(d2rt::R_EBX), c.reg(d2rt::R_ESI), c.reg(d2rt::R_EDI));
         rt::request_exit(0xFFFFFFFFu);
         return 0;
     });

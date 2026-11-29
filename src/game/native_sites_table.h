@@ -184,6 +184,10 @@ SITE(plugy_stash, 0x00555b33, "e8 68 84 0e 00", "e8 {PlugyNextItemServer}")
 SITE(plugy_stash, 0x00466d01, "e8 9a 72 1d 00", "e8 {PlugyNextItemClient}")
 SITE(plugy_stash, 0x005978f2, "e8 69 b6 fb ff", "e8 {PlugyUpdateItem}")
 SITE(plugy_stash, 0x00597942, "e8 19 b6 fb ff", "e8 {PlugyUpdateItem}")
+// The inventory's remove of an item gives the item though it was not in the inventory (PlugY's "already
+// removed" patch, PlayerCustomData.cpp): the items of the pages not shown are freed with the character's
+// (PlugyNextItemServer, PlugyNextItemClient), and the game stops on a remove that gives none (0x555c7d).
+SITE(plugy_stash, 0x0063adb4, "74 0e", "74 07")
 
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game

@@ -11,6 +11,7 @@
 #include "game/port_options.h"   // port_text_fits
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -40,6 +41,12 @@ enum PlayOption : uint32_t {
     // on the bottom screen.
     kPlayPlugyStatPoints = 1u << 5,
     kPlayPlugySkillPoints = 1u << 6,
+    // PlugY's extra options (src/plugy/extras.h).
+    kPlayPlugyItemLevel = 1u << 7,
+    kPlayPlugyLifeMana = 1u << 8,
+    kPlayPlugyRegenMap = 1u << 9,
+    kPlayPlugyCowPortal = 1u << 10,
+    kPlayPlugyNihlathak = 1u << 11,
 };
 
 struct PlayOptionInfo {
@@ -58,6 +65,11 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters"},
     {kPlayPlugyStatPoints, "statpts", "PlugY: stat points back", "buttons under the character page"},
     {kPlayPlugySkillPoints, "skillpts", "PlugY: skill points back", "a button under the skill tree"},
+    {kPlayPlugyItemLevel, "ilvl", "PlugY: item level shown", "in an item's description"},
+    {kPlayPlugyLifeMana, "lifemana", "PlugY: life and mana shown", "their numbers always over the globes"},
+    {kPlayPlugyRegenMap, "regenmap", "PlugY: a new map each game", "single player's maps are not kept"},
+    {kPlayPlugyCowPortal, "cowportal", "PlugY: cow portal always", "though the Cow King was killed"},
+    {kPlayPlugyNihlathak, "nihlathak", "PlugY: Nihlathak's portal stays", "it is not closed after the quest"},
 };
 inline constexpr int kPlayOptionCount = sizeof kPlayOptions / sizeof kPlayOptions[0];
 constexpr bool play_options_fit(int i = 0)
@@ -68,10 +80,68 @@ constexpr bool play_options_fit(int i = 0)
 static_assert(play_options_fit(), "a GAMEPLAY label or note is longer than the 36 characters the page shows");
 inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
-                                     kPlayPlugyStatPoints | kPlayPlugySkillPoints;
+                                     kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
+                                     kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak;
 
-// settings.txt's "play=": the options that are on, by name ("gold"); none,
-// "-". Unknown names are left out.
+// The page's rows with a number (issue #175, PlugY's): a tap steps to the
+// next of its values, round to the first, which is the game's own.
+struct PlayNumberInfo {
+    const char *name;    // in settings.txt, as name:value
+    const char *label;
+    const char *note;
+    uint8_t values[8];
+    int count;
+};
+enum PlayNumber : int { kPlayStatsPerLevel, kPlaySkillsPerLevel, kPlayPlayers, kPlayNumberCount };
+inline constexpr PlayNumberInfo kPlayNumbers[kPlayNumberCount] = {
+    {"statlvl", "PlugY: stat points a level", "5 is the game's own", {5, 6, 7, 8, 10, 12, 15, 20}, 8},
+    {"skilllvl", "PlugY: skill points a level", "1 is the game's own", {1, 2, 3, 4, 5}, 5},
+    {"players", "PlugY: /players at a game's start", "monsters as for so many players", {1, 2, 3, 4, 5, 6, 7, 8}, 8},
+};
+constexpr bool play_numbers_fit(int i = 0)
+{
+    return i == kPlayNumberCount ||
+           (port_text_fits(kPlayNumbers[i].label) && port_text_fits(kPlayNumbers[i].note) && play_numbers_fit(i + 1));
+}
+static_assert(play_numbers_fit(), "a GAMEPLAY number's label or note is longer than the 36 characters the page shows");
+// Each row's value.
+struct PlayNumbers {
+    uint8_t v[kPlayNumberCount] = {kPlayNumbers[0].values[0], kPlayNumbers[1].values[0], kPlayNumbers[2].values[0]};
+    bool operator==(const PlayNumbers &o) const { return std::memcmp(v, o.v, sizeof v) == 0; }
+    bool operator!=(const PlayNumbers &o) const { return !(*this == o); }
+};
+inline uint8_t play_number_next(int row, uint8_t value)
+{
+    const PlayNumberInfo &n = kPlayNumbers[row];
+    for (int i = 0; i < n.count; i++)
+        if (n.values[i] == value)
+            return n.values[(i + 1) % n.count];
+    return n.values[0];
+}
+
+// settings.txt's "play=": the options that are on, by name ("gold"), and
+// the numbers that are not the game's own ("statlvl:7"); none, "-".
+// Unknown names are left out.
+inline PlayNumbers play_numbers(const char *names)
+{
+    PlayNumbers out;
+    while (*names) {
+        const size_t n = std::strcspn(names, ", \r\n");
+        for (int i = 0; i < kPlayNumberCount; i++) {
+            const size_t len = std::strlen(kPlayNumbers[i].name);
+            if (n > len + 1 && std::strncmp(names, kPlayNumbers[i].name, len) == 0 && names[len] == ':') {
+                const int value = std::atoi(names + len + 1);
+                for (int k = 0; k < kPlayNumbers[i].count; k++)
+                    if (kPlayNumbers[i].values[k] == value)
+                        out.v[i] = (uint8_t)value;
+            }
+        }
+        names += n;
+        names += *names ? 1 : 0;
+    }
+    return out;
+}
+
 inline uint32_t play_bits(const char *names)
 {
     uint32_t bits = 0;
@@ -86,7 +156,7 @@ inline uint32_t play_bits(const char *names)
     return bits;
 }
 
-inline std::string play_names(uint32_t bits)
+inline std::string play_names(uint32_t bits, const PlayNumbers &numbers = PlayNumbers())
 {
     std::string s;
     for (const PlayOptionInfo &o : kPlayOptions)
@@ -94,6 +164,14 @@ inline std::string play_names(uint32_t bits)
             if (!s.empty())
                 s += ',';
             s += o.name;
+        }
+    for (int i = 0; i < kPlayNumberCount; i++)
+        if (numbers.v[i] != kPlayNumbers[i].values[0]) {
+            if (!s.empty())
+                s += ',';
+            s += kPlayNumbers[i].name;
+            s += ':';
+            s += std::to_string(numbers.v[i]);
         }
     return s.empty() ? "-" : s;
 }

@@ -212,6 +212,36 @@ SITE(plugy_stash, 0x0055cadd, "8b 7d fc 85 ff", "e9 {=0x6cbcf0}")
 SITE(plugy_stash, 0x00486773, "e8 48 4b 1b 00", "e8 {PlugySetFirstItem}")
 SITE(plugy_stash, 0x00486806, "e8 95 77 1b 00", "e8 {PlugySetNextItem}")
 
+// PlugY's extra options and its points a level (src/plugy/extras.h, issue #175). An option PlugY turns on
+// by other bytes is a stub that reads a byte of the port's (0x6cbfe0 on, in .text's last bytes: 0 off, the
+// game's own way), each a jump to the stub and back.
+NATIVE(PlugyItemLevel, 2)
+NATIVE(PlugyLevelStats, 4)
+NATIVE(PlugyLevelSkills, 4)
+GROUP(plugy_extras, 1)
+// A new map at each single-player game: the seed kept from the save (cmp [ebp+0xc],0; je) is not taken.
+SITE(plugy_extras, 0x006cbd10, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 7d 0c 00 0f 84 {=0x56a21a} 80 3d e0 bf 6c 00 00 0f 85 {=0x56a21a} e9 {=0x56a211}")
+SITE(plugy_extras, 0x0056a20b, "83 7d 0c 00 74 09", "e9 {=0x6cbd10} 90")
+// The cow level's portal though the Cow King was killed: the quest's flag read as 0 (PlugY: test to xor).
+SITE(plugy_extras, 0x006cbd30, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e1 bf 6c 00 00 74 02 33 c0 85 c0 0f 85 {=0x59424b} e9 {=0x594181}")
+SITE(plugy_extras, 0x00594179, "85 c0 0f 85 ca 00 00 00", "e9 {=0x6cbd30} 90 90 90")
+// Nihlathak's portal stays open: the branch that closes it not taken (PlugY: six nops).
+SITE(plugy_extras, 0x006cbd50, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e2 bf 6c 00 00 75 08 85 c0 0f 85 {=0x58baa2} e9 {=0x58b9dd}")
+SITE(plugy_extras, 0x0058b9d5, "85 c0 0f 85 c5 00 00 00", "e9 {=0x6cbd50} 90 90 90")
+// Life and mana written over their globes always, not under the cursor alone.
+SITE(plugy_extras, 0x006cbd70, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "0f 85 {=0x4981ac} 80 3d e3 bf 6c 00 00 0f 85 {=0x4981ac} 8d 46 e2 e9 {=0x498188}")
+SITE(plugy_extras, 0x00498183, "75 27 8d 46 e2", "e9 {=0x6cbd70}")
+SITE(plugy_extras, 0x006cbd90, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e3 bf 6c 00 00 0f 85 {=0x498285} 8d 79 91 3b f7 e9 {=0x498262}")
+SITE(plugy_extras, 0x0049825d, "8d 79 91 3b f7", "e9 {=0x6cbd90}")
+// An item's level in its popup, and in a set item's: the text added before the game's push of 0x100.
+SITE(plugy_extras, 0x006cbdb0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "51 50 51 8d 85 cc db ff ff 50 e8 {PlugyItemLevel} 58 59 68 00 01 00 00 e9 {=0x48e988}")
+SITE(plugy_extras, 0x0048e983, "68 00 01 00 00", "e9 {=0x6cbdb0}")
+SITE(plugy_extras, 0x006cbdd0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "51 52 51 8d 85 c8 de ff ff 50 e8 {PlugyItemLevel} 5a 59 68 00 01 00 00 e9 {=0x48d779}")
+SITE(plugy_extras, 0x0048d774, "68 00 01 00 00", "e9 {=0x6cbdd0}")
+// Stat and skill points a level: the game's two calls of 0x6272b0 at a level gained.
+SITE(plugy_extras, 0x005709c5, "e8 e6 68 0b 00", "e8 {PlugyLevelStats}")
+SITE(plugy_extras, 0x005709d0, "e8 db 68 0b 00", "e8 {PlugyLevelSkills}")
+
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game
 // in edi; the native makes that call and then, with the option on, looks

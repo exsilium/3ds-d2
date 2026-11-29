@@ -102,6 +102,7 @@ struct BottomView {
     uint32_t port = 0;                // its ticks
     bool gameplay = false;            // kInfo: the GAMEPLAY page, reached from OPTIONS (play_options.h)
     uint32_t play = 0;                // its ticks
+    PlayNumbers play_numbers;
     int play_page = 0;                // which of its pages (SecondScreen::kPlayPageRows rows each)
     // kKeyboard.
     std::string osk_title;
@@ -177,7 +178,8 @@ public:
     // are more than a screen); the left-hand button goes on to the next of
     // its pages, round to the first.
     static constexpr int kPlayPageRows = 7;
-    static constexpr int kPlayPages = (kPlayOptionCount + kPlayPageRows - 1) / kPlayPageRows;
+    static constexpr int kPlayRowCount = kPlayOptionCount + kPlayNumberCount,
+                         kPlayPages = (kPlayRowCount + kPlayPageRows - 1) / kPlayPageRows;
     static_assert(kOptRowY + kPlayPageRows * kOptRowH <= kMapBtnY,
                   "the GAMEPLAY page's rows run into the buttons under them");
     bool profiling() const { return profiling_; }
@@ -191,6 +193,9 @@ public:
     uint32_t port_options() const { return port_; }
     void set_port_options(uint32_t bits);
     uint32_t play_options() const { return play_; }
+    // And its rows with a number, after the ticks.
+    const PlayNumbers &play_numbers() const { return play_numbers_; }
+    void set_play_numbers(const PlayNumbers &numbers);
     // The item pickup helper's list (play_options.h's kPlayItemList): the
     // rows to show on MAP, none for no list; a tap on a row, or on "pick
     // nearest" (row 0), once (-1: none).
@@ -284,6 +289,7 @@ private:
     int stash_index_ = 0;
     int stash_button_ = -1;
     int item_tap_ = -1;
+    PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits
     const Osk *osk_ = nullptr;
 

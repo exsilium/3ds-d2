@@ -4,6 +4,7 @@
 #include "game/d2_state.h"
 #include "game/item_pick.h"
 #include "game/native_sites.h"
+#include "plugy/extras.h"
 #include "plugy/stash.h"
 #include "runtime/rt_host.h"
 
@@ -118,6 +119,7 @@ uint32_t on_frame(d2rt::Cpu &c)
                    esi = c.reg(d2rt::R_ESI), edi = c.reg(d2rt::R_EDI);
     const uint32_t r = rt::guest_call(c, kSweep, {});   // the game's call, the game in edi
     if (edi)
+        plugy::extras_frame(c, edi);   // PlugY's extra options: their bytes, /players (issue #175)
         plugy::stash_frame(c, edi);   // PlugY's stash: a change of page asked for by its controls (issue #175)
     if (++g_frame % kEvery == 0 && edi) {
         if (g_on.load(std::memory_order_relaxed))

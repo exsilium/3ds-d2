@@ -1,0 +1,10 @@
+# PlugY's extra options (issue #175), D2_PLAY=ilvl,lifemana: the inventory
+# opened and the cursor put on an item (its description has "Item Level");
+# life and mana are written over their globes with the cursor elsewhere.
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+43000 press X
+43200 release X
+45000 hover 355 280
+47000 shot

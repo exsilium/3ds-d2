@@ -256,6 +256,14 @@ void SecondScreen::set_tool_row(const std::vector<std::string> &labels)
 static const int kStashBtn[10][2] = {{2, 34}, {38, 34}, {208, 34}, {244, 34}, {280, 38},
                                      {2, 34}, {38, 34}, {74, 34},  {244, 34}, {280, 38}};
 
+void SecondScreen::set_play_numbers(const PlayNumbers &numbers)
+{
+    if (numbers != play_numbers_)
+        settings_changed_ = true;
+    play_numbers_ = numbers;
+    dirty_ = true;
+}
+
 void SecondScreen::set_play_options(uint32_t bits)
 {
     bits &= kPlayAll;
@@ -505,7 +513,7 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                        pad.touch_y < kOptRowY + kPlayPageRows * kOptRowH) {
                 grip_ = Grip::MapButton;
                 const int row = play_page_ * kPlayPageRows + (pad.touch_y - kOptRowY) / kOptRowH;
-                key_ = row < kPlayOptionCount ? 200 + row : 499;   // a row of the GAMEPLAY page
+                key_ = row < kPlayRowCount ? 200 + row : 499;   // a row of the GAMEPLAY page
             } else if (kind == BottomView::kInfo && options_ && !gameplay_ && pad.touch_y >= kOptRowY &&
                        pad.touch_y < kOptRowY + kPortOptionCount * kOptRowH) {
                 grip_ = Grip::MapButton;
@@ -578,7 +586,14 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 if (key_ - 300 < (int)item_rows_.size())
                     item_tap_ = item_rows_[key_ - 300].row;
             } else if (key_ >= 200) {
-                set_play_options(play_ ^ kPlayOptions[key_ - 200].bit);   // at once
+                if (key_ - 200 < kPlayOptionCount) {
+                    set_play_options(play_ ^ kPlayOptions[key_ - 200].bit);   // at once
+                } else {
+                    PlayNumbers n = play_numbers_;
+                    const int row = key_ - 200 - kPlayOptionCount;
+                    n.v[row] = play_number_next(row, n.v[row]);
+                    set_play_numbers(n);
+                }
             } else if (key_ >= 100) {
                 set_port_options(port_option_tap(port_, kPortOptions[key_ - 100]));   // at once
             } else if (key_ == 4 && options_) {
@@ -791,6 +806,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.gameplay = options_ && gameplay_;
             v.play_page = play_page_;
             v.play = play_;
+            v.play_numbers = play_numbers_;
             const int rows = (kAreaH - kMapBtnH) / 8 - (int)stats_.size();
             const uint32_t n = log_head_ < (uint32_t)kLogLines ? log_head_ : (uint32_t)kLogLines;
             const uint32_t show = rows > 0 ? ((uint32_t)rows < n ? (uint32_t)rows : n) : 0;
@@ -1096,9 +1112,19 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             // off is the vanilla game.
             cv.text(4, kBarH + 6, "GAMEPLAY: off, the game as it was made", kGold);
             for (int i = v.play_page * SecondScreen::kPlayPageRows;
-                 i < kPlayOptionCount && i < (v.play_page + 1) * SecondScreen::kPlayPageRows; i++) {
-                const PlayOptionInfo &o = kPlayOptions[i];
+                 i < SecondScreen::kPlayRowCount && i < (v.play_page + 1) * SecondScreen::kPlayPageRows; i++) {
                 const int y = SecondScreen::kOptRowY + (i - v.play_page * SecondScreen::kPlayPageRows) * SecondScreen::kOptRowH + 3;
+                if (i >= kPlayOptionCount) {   // a number: its value where a tick's box is
+                    const PlayNumberInfo &n = kPlayNumbers[i - kPlayOptionCount];
+                    const uint8_t value = v.play_numbers.v[i - kPlayOptionCount];
+                    char text[8];
+                    std::snprintf(text, sizeof text, "%d", value);
+                    cv.centred(2, y + 3, 28, text, value != n.values[0] ? kGold : rgb(230, 220, 200));
+                    cv.text(32, y + 3, n.label, rgb(230, 220, 200));
+                    cv.text(32, y + 15, n.note, kHint);
+                    continue;
+                }
+                const PlayOptionInfo &o = kPlayOptions[i];
                 const uint16_t ink = rgb(230, 220, 200);
                 cv.fill(8, y, 14, 14, ink);
                 cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? kGold : kBg);

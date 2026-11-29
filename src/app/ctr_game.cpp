@@ -44,6 +44,7 @@
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
+#include "plugy/extras.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
 #include "game/sprite_headers.h"
@@ -1669,10 +1670,15 @@ void present(const rt::Frame &f)
     }
     {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
         static uint32_t said = ~0u;
+        static game::PlayNumbers said_numbers;
         const uint32_t play = g_ss.play_options();
-        if (play != said) {
+        const game::PlayNumbers numbers = g_ss.play_numbers();
+        if (play != said || numbers != said_numbers) {
             said = play;
-            logline(("gameplay options: " + (play ? game::play_names(play) : std::string("none (the vanilla game)"))).c_str());
+            said_numbers = numbers;
+            const std::string names = game::play_names(play, numbers);
+            logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
+            plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
@@ -1926,7 +1932,10 @@ void load_settings()
         else if (std::strncmp(line, "port=", 5) == 0)   // the OPTIONS page's ticks (port_options.h)
             g_ss.set_port_options(game::port_bits(line + 5));
         else if (std::strncmp(line, "play=", 5) == 0)   // the GAMEPLAY page's (play_options.h)
+        {
             g_ss.set_play_options(game::play_bits(line + 5));
+            g_ss.set_play_numbers(game::play_numbers(line + 5));
+        }
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -1965,7 +1974,7 @@ void save_settings()
                      game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
                      g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
                      game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
-                     game::play_names(g_ss.play_options()).c_str());
+                     game::play_names(g_ss.play_options(), g_ss.play_numbers()).c_str());
         std::fclose(f);
     }
 }
@@ -3173,6 +3182,7 @@ int main()
         game::install_monster_pace(c, g_monster_pace);
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
+        plugy::install_extras(c);       // and its extra options
         plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);

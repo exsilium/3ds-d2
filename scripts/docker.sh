@@ -25,6 +25,7 @@
 #   scripts/docker.sh game-3dsx          the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh)
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
+#   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
 #   scripts/docker.sh repro              two clean release builds must match byte-for-byte
 #   scripts/docker.sh shell [hosttest]   interactive shell in a build image
 set -euo pipefail
@@ -563,6 +564,14 @@ plugy-sites)   # <game-dir> (issue #175): PlugY's patch sites on Game.exe 1.14d,
     run_in "$HOSTTEST_IMAGE" sh -c 'build/plugy-rs/target/release/plugy-sites third_party/PlugY/PlugY /aot/Game.exe --md > build/plugy-rs/SITES.md'
     cp "$ROOT/build/plugy-rs/SITES.md" "$ROOT/src/plugy/SITES.md"
     echo "src/plugy/SITES.md: $(grep -c '^| Install_\|^|  |' "$ROOT/src/plugy/SITES.md" || true) rows"
+    ;;
+plugy-funcs)   # (issue #175): the game's functions and variables PlugY names, at their 1.14d addresses, from
+               # third_party/PlugY's D2Funcs.h (tools/plugy/funcs, Rust): src/plugy/d2_funcs.inc
+    [ -f "$ROOT/third_party/PlugY/Commons/D2Funcs.h" ] || die "plugy-funcs: no third_party/PlugY (git submodule update --init third_party/PlugY)"
+    aot_recompiler_build tools/plugy/funcs build/plugy-rs/target
+    run_in "$HOSTTEST_IMAGE" sh -c 'build/plugy-rs/target/release/plugy-funcs third_party/PlugY/Commons/D2Funcs.h > build/plugy-rs/d2_funcs.inc'
+    cp "$ROOT/build/plugy-rs/d2_funcs.inc" "$ROOT/src/plugy/d2_funcs.inc"
+    echo "src/plugy/d2_funcs.inc: $(grep -c '^PLUGY_' "$ROOT/src/plugy/d2_funcs.inc") lines"
     ;;
 repro)
     ensure_image toolchain "$TOOLCHAIN_IMAGE"

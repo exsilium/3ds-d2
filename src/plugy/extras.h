@@ -35,6 +35,8 @@ struct Extras {
 void set_extras(const Extras &e);
 // The GAMEPLAY page's ticks and numbers (src/game/play_options.h) as an Extras.
 Extras extras_of(uint32_t play_bits, const uint8_t *numbers);
+// /dl, /dm, /dlm, /dml: life and mana over the globes switched, until the GAMEPLAY page's next change.
+void toggle_life_mana();
 // From the server frame's native, with its game.
 void extras_frame(d2rt::Cpu &c, uint32_t game);
 

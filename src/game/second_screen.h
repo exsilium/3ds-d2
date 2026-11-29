@@ -82,7 +82,8 @@ struct BottomView {
     };
     std::vector<ItemRow> items;
     // kViewport: PlugY's stash row (empty: none), and whether it has a shared stash to go to.
-    std::vector<std::string> tools;
+    std::vector<std::string> tools, page_lines;
+    std::string page_title;
     std::string stash_label, stash_more;
     bool stash_share = false;
     int stash_index = 0;
@@ -219,8 +220,11 @@ public:
     // (an empty label: no button there; one label alone: the row's width).
     // No labels: no row; the stash's rows come before it. A button tapped,
     // once: its slot; -1 none.
-    static constexpr int kToolSlots = 5;
+    static constexpr int kToolSlots = 6;
     void set_tool_row(const std::vector<std::string> &labels);
+    // A page of text in the 1:1 view's place (PlugY's pages, src/plugy/pages.h):
+    // its title and its lines, 40 characters each. No lines: the view.
+    void set_text_page(const std::string &title, const std::vector<std::string> &lines);
     int take_tool_button() { const int r = tool_button_; tool_button_ = -1; return r; }
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
@@ -282,7 +286,8 @@ private:
     int play_page_ = 0;
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
-    std::vector<std::string> tools_;
+    std::vector<std::string> tools_, page_lines_;
+    std::string page_title_;
     int tool_button_ = -1;
     std::string stash_label_, stash_more_;
     bool stash_share_ = false;

@@ -45,6 +45,8 @@
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
 #include "plugy/extras.h"
+#include "plugy/commands.h"
+#include "plugy/pages.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
 #include "plugy/uber_quest.h"
@@ -275,6 +277,7 @@ int main(int argc, char **argv)
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
         plugy::install_stash(c);   // PlugY's stash (D2_PLAY=stash,shared)
         plugy::install_world_event(c);
+        plugy::install_commands(c);
         plugy::install_uber_quest(c);
         plugy::install_extras(c);  // and its extra options (D2_PLAY=ilvl,lifemana,statlvl:7,...)
         {
@@ -282,6 +285,8 @@ int main(int argc, char **argv)
             plugy::set_extras(plugy::extras_of(play, game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v));
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
+            plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
+            plugy::set_pages((play & game::kPlayPlugyPages) != 0);
             plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
             plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
         }
@@ -678,8 +683,10 @@ int main(int argc, char **argv)
             const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
             second_screen.set_stash_row(row.label, sv.has_shared, row.more, row.index);
             plugy::stash_button(sv, second_screen.take_stash_button());
-            second_screen.set_tool_row(plugy::points_row(gs.in_game, gs.ui));
-            plugy::points_button(second_screen.take_tool_button());
+            second_screen.set_tool_row(plugy::panel_row(gs.in_game, gs.ui));
+            plugy::panel_button(second_screen.take_tool_button());
+            const plugy::PagesView pv = plugy::pages_view();
+            second_screen.set_text_page(pv.title, pv.lines);
         }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker

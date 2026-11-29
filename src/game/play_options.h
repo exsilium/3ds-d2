@@ -55,6 +55,10 @@ enum PlayOption : uint32_t {
     // PlugY's Uber Quest (src/plugy/uber_quest.h).
     kPlayPlugyUberQuest = 1u << 16,
     kPlayPlugyNoBattleNet = 1u << 17,
+    // PlugY's commands typed into the chat (src/plugy/commands.h) and its
+    // pages of the character's page (src/plugy/pages.h).
+    kPlayPlugyCommands = 1u << 18,
+    kPlayPlugyPages = 1u << 19,
 };
 
 struct PlayOptionInfo {
@@ -82,6 +86,8 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayPlugyFullExperience, "fullexp", "PlugY: full experience past 70", "no less of it; at the next start"},
     {kPlayPlugyCain, "cain", "PlugY: Cain by Harrogath's waypoint", "he stands beside it; the next start"},
     {kPlayPlugyWorldEvent, "worldevent", "PlugY: World Event", "Stones of Jordan sold; Hell's Clone"},
+    {kPlayPlugyPages, "pages", "PlugY: more character pages", "stats, breakpoints, rune words"},
+    {kPlayPlugyCommands, "commands", "PlugY: chat commands", "/save /renamepage /swappage ..."},
     {kPlayPlugyUberQuest, "uber", "PlugY: Uber Quest", "Hell's Pandemonium portals, bosses"},
     {kPlayPlugyNoBattleNet, "nobnet", "PlugY: Battle.net button off", "the main menu's button does nothing"},
 };
@@ -97,7 +103,7 @@ inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayI
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
                                      kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
-                                     kPlayPlugyNoBattleNet;
+                                     kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.

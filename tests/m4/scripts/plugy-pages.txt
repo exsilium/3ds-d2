@@ -1,0 +1,21 @@
+# PlugY's pages (issue #175), D2_PLAY=pages: the character's page opened
+# (R+A), the bottom screen's "pages" button, and its pages one after the
+# other: the stats (two), the class's and the mercenaries' breakpoints,
+# the first of the rune words.
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+43000 press R
+43100 press A
+43300 release A
+43400 release R
+45000 touch 293 232
+47000 shot
+48000 touch 80 232
+50000 shot
+51000 touch 80 232
+53000 shot
+54000 touch 80 232
+56000 shot
+57000 touch 80 232
+59000 shot

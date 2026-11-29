@@ -241,6 +241,15 @@ void SecondScreen::set_stash_row(const std::string &label, bool can_share, const
     dirty_ = true;
 }
 
+void SecondScreen::set_text_page(const std::string &title, const std::vector<std::string> &lines)
+{
+    if (title == page_title_ && lines == page_lines_)
+        return;
+    page_title_ = title;
+    page_lines_ = lines;
+    dirty_ = true;
+}
+
 void SecondScreen::set_tool_row(const std::vector<std::string> &labels)
 {
     if (labels == tools_)
@@ -781,8 +790,11 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.scroll_h = scroll_h_;
         v.stash_label = gs_.in_game ? stash_label_ : std::string();
         v.stash_share = stash_share_;
-        if (gs_.in_game && stash_label_.empty())
+        if (gs_.in_game && stash_label_.empty()) {
             v.tools = tools_;
+            v.page_title = page_title_;
+            v.page_lines = page_lines_;
+        }
         v.stash_more = stash_more_;
         v.stash_index = stash_index_;
         // The frame changes all the time: every other present is enough.
@@ -1070,6 +1082,14 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                                     i < 5 ? y1 : y0);
             cv.centred(74, y1 + 4, 132, v.stash_label.substr(0, 16).c_str(), kGold);
             cv.centred(110, y0 + 4, 132, v.stash_more.substr(0, 16).c_str(), kBarText);
+        }
+        if (!v.page_lines.empty()) {
+            // A page of text over the view (PlugY's pages).
+            cv.fill(0, kBarH, kW, kAreaH, kBg);
+            cv.text(0, kBarH + 2, v.page_title.substr(0, 40).c_str(), kGold);
+            for (size_t i = 0; i < v.page_lines.size() && (int)i < (kAreaH - SecondScreen::kMapBtnH - 12) / 8; i++)
+                cv.text(0, kBarH + 12 + (int)i * 8, v.page_lines[i].substr(0, 40).c_str(),
+                        v.page_lines[i].compare(0, 2, "  ") == 0 ? kHint : rgb(230, 220, 200));
         }
         if (v.stash_label.empty() && !v.tools.empty()) {
             // The open panel's own buttons (PlugY's points).

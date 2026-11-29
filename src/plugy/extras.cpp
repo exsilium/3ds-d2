@@ -167,6 +167,14 @@ void set_extras(const Extras &e)
     g_lock.clear(std::memory_order_release);
 }
 
+void toggle_life_mana()
+{
+    while (g_lock.test_and_set(std::memory_order_acquire)) {}
+    g_want.life_mana = !g_want.life_mana;
+    g_changed = true;
+    g_lock.clear(std::memory_order_release);
+}
+
 Extras extras_of(uint32_t play, const uint8_t *numbers)
 {
     Extras e;

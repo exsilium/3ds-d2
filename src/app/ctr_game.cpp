@@ -45,6 +45,8 @@
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
 #include "plugy/extras.h"
+#include "plugy/commands.h"
+#include "plugy/pages.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
 #include "plugy/uber_quest.h"
@@ -1685,6 +1687,8 @@ void present(const rt::Frame &f)
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
+            plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
+            plugy::set_pages((play & game::kPlayPlugyPages) != 0);
             plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
             plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
         }
@@ -2367,8 +2371,10 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
         g_ss.set_stash_row(row.label, sv.has_shared, row.more, row.index);
         plugy::stash_button(sv, g_ss.take_stash_button());
-        g_ss.set_tool_row(plugy::points_row(gs.in_game, gs.ui));   // and its points' buttons, the character's or the skills' page open
-        plugy::points_button(g_ss.take_tool_button());
+        g_ss.set_tool_row(plugy::panel_row(gs.in_game, gs.ui));   // its points' buttons and its pages', the character's or the skills' page open
+        plugy::panel_button(g_ss.take_tool_button());
+        const plugy::PagesView pv = plugy::pages_view();
+        g_ss.set_text_page(pv.title, pv.lines);
     }
     if (g_controls.take_keyboard_request())   // R+Select
         g_osk.open();
@@ -3190,6 +3196,7 @@ int main()
         game::install_player_modes(c, g_player_modes);
         plugy::install_extras(c);       // and its extra options
         plugy::install_world_event(c);
+        plugy::install_commands(c);
         plugy::install_uber_quest(c);
         plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says

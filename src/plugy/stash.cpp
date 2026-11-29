@@ -3,6 +3,7 @@
 #include "plugy/stash.h"
 
 #include "game/native_sites.h"
+#include "plugy/commands.h"
 #include "plugy/guest.h"
 #include "plugy/points.h"
 #include "runtime/rt_host.h"
@@ -1152,8 +1153,8 @@ void stash_frame(Cpu &c, uint32_t game)
     if (!ch)
         return;
     Player *p = player_of(c, ch, false);
-    for (const Ask &a : asks)   // handleServerUpdate: the points' commands, then the stash's
-        if (!points_command(c, ch, a.command) && p && (p->flags & kSelfOpened))
+    for (const Ask &a : asks)   // handleServerUpdate: the points' commands, the save's and the name's, then the stash's
+        if (!points_command(c, ch, a.command) && !commands_server(c, game, ch, a.command, a.text) && p && (p->flags & kSelfOpened))
             server_command(c, ch, *p, a.command, a.arg, a.text, me, ch != me ? player_of(c, me, false) : nullptr);
 }
 

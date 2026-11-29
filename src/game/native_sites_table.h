@@ -288,6 +288,14 @@ SITE(plugy_uber_quest, 0x005f81c0, "c2 04 00 cc cc cc cc cc cc cc cc cc", "ff 74
 SITE(plugy_uber_quest, 0x005e9df0, "c2 04 00 cc cc cc cc cc cc cc cc cc", "ff 74 24 04 e8 {PlugyUberDiablo} c2 04 00")
 SITE(plugy_uber_quest, 0x0052d1db, "e8 60 59 01 00", "e8 {PlugySpawnUber}")
 
+// PlugY's commands (src/plugy/commands.h, issue #175): a line typed into the chat that is not the game's
+// first command (0x47c548, after its compare: add esp,8; test eax,eax) is offered to the native; taken (0),
+// the game goes on as if the line were done with (0x47c554).
+NATIVE(PlugyCommand, 1)
+GROUP(plugy_commands, 1)
+SITE(plugy_commands, 0x006cbe10, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 c4 08 85 c0 0f 84 {=0x47c54f} 57 e8 {PlugyCommand} 85 c0 0f 85 {=0x47c559} e9 {=0x47c554}")
+SITE(plugy_commands, 0x0047c548, "83 c4 08 85 c0", "e9 {=0x6cbe10}")
+
 NATIVE(GoldSweep, 0)
 GROUP(gold_pickup, 1)
 SITE(gold_pickup, 0x0052d96c, "e8 9f f9 ff ff", "e8 {GoldSweep}")

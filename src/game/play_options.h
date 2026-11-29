@@ -47,6 +47,11 @@ enum PlayOption : uint32_t {
     kPlayPlugyRegenMap = 1u << 9,
     kPlayPlugyCowPortal = 1u << 10,
     kPlayPlugyNihlathak = 1u << 11,
+    kPlayPlugyLadderRunes = 1u << 12,
+    kPlayPlugyFullExperience = 1u << 13,
+    kPlayPlugyCain = 1u << 14,
+    // PlugY's World Event (src/plugy/world_event.h).
+    kPlayPlugyWorldEvent = 1u << 15,
 };
 
 struct PlayOptionInfo {
@@ -70,6 +75,10 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayPlugyRegenMap, "regenmap", "PlugY: a new map each game", "single player's maps are not kept"},
     {kPlayPlugyCowPortal, "cowportal", "PlugY: cow portal always", "though the Cow King was killed"},
     {kPlayPlugyNihlathak, "nihlathak", "PlugY: Nihlathak's portal stays", "it is not closed after the quest"},
+    {kPlayPlugyLadderRunes, "ladder", "PlugY: ladder rune words", "made anywhere; at the next start"},
+    {kPlayPlugyFullExperience, "fullexp", "PlugY: full experience past 70", "no less of it; at the next start"},
+    {kPlayPlugyCain, "cain", "PlugY: Cain by Harrogath's waypoint", "he stands beside it; the next start"},
+    {kPlayPlugyWorldEvent, "worldevent", "PlugY: World Event", "Stones of Jordan sold; Hell's Clone"},
 };
 inline constexpr int kPlayOptionCount = sizeof kPlayOptions / sizeof kPlayOptions[0];
 constexpr bool play_options_fit(int i = 0)
@@ -81,7 +90,8 @@ static_assert(play_options_fit(), "a GAMEPLAY label or note is longer than the 3
 inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
-                                     kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak;
+                                     kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
+                                     kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.

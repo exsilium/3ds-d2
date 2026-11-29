@@ -22,6 +22,10 @@ struct Extras {
     bool life_mana = false;         // life and mana written over their globes always (AlwaysDisplayLifeMana)
     bool cow_portal = false;        // the cow level's portal though the Cow King was killed
     bool nihlathak_portal = false;  // Nihlathak's portal stays open
+    // Read as the game reads its tables and its maps' files: a change is the next start's.
+    bool ladder_runewords = false;  // the ladder's rune words made anywhere (LadderRunewords)
+    bool full_experience = false;   // no less experience from level 70 on (RemoveExperienceDiminushingReturn)
+    bool cain_at_waypoint = false;  // Deckard Cain beside Harrogath's waypoint (MoveCainNearHarrogathWaypoint)
     uint32_t stats_per_level = 5;   // 5: the game's own (the class's row of CharStats)
     uint32_t skills_per_level = 1;  // 1: the game's own
     uint32_t players = 1;           // /players at a game's start; 1: the game's own

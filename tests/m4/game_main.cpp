@@ -47,6 +47,7 @@
 #include "plugy/extras.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
+#include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
 #include "game/d2_units.h"
@@ -272,12 +273,14 @@ int main(int argc, char **argv)
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
         plugy::install_stash(c);   // PlugY's stash (D2_PLAY=stash,shared)
+        plugy::install_world_event(c);
         plugy::install_extras(c);  // and its extra options (D2_PLAY=ilvl,lifemana,statlvl:7,...)
         {
             const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
             plugy::set_extras(plugy::extras_of(play, game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v));
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
+            plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
         }
         game::install_gold_pickup(c);
         game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &

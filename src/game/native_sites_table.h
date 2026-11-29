@@ -218,6 +218,9 @@ SITE(plugy_stash, 0x00486806, "e8 95 77 1b 00", "e8 {PlugySetNextItem}")
 NATIVE(PlugyItemLevel, 2)
 NATIVE(PlugyLevelStats, 4)
 NATIVE(PlugyLevelSkills, 4)
+NATIVE(PlugyRunesTxt, 5)
+NATIVE(PlugyExperienceTxt, 5)
+NATIVE(PlugyTownFile, 3)
 GROUP(plugy_extras, 1)
 // A new map at each single-player game: the seed kept from the save (cmp [ebp+0xc],0; je) is not taken.
 SITE(plugy_extras, 0x006cbd10, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 7d 0c 00 0f 84 {=0x56a21a} 80 3d e0 bf 6c 00 00 0f 85 {=0x56a21a} e9 {=0x56a211}")
@@ -241,11 +244,29 @@ SITE(plugy_extras, 0x0048d774, "68 00 01 00 00", "e9 {=0x6cbdd0}")
 // Stat and skill points a level: the game's two calls of 0x6272b0 at a level gained.
 SITE(plugy_extras, 0x005709c5, "e8 e6 68 0b 00", "e8 {PlugyLevelStats}")
 SITE(plugy_extras, 0x005709d0, "e8 db 68 0b 00", "e8 {PlugyLevelSkills}")
+// Tables changed as the game compiles them (Runes.txt: no rune word the ladder's alone; Experience.txt:
+// no less experience from level 70 on), and Harrogath's map file as it is read (Cain beside the waypoint).
+SITE(plugy_extras, 0x00639c3f, "e8 ac 86 fd ff", "e8 {PlugyRunesTxt}")
+SITE(plugy_extras, 0x00613e41, "e8 aa e4 ff ff", "e8 {PlugyExperienceTxt}")
+SITE(plugy_extras, 0x00665971, "e8 03 17 eb ff", "e8 {PlugyTownFile}")
 
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game
 // in edi; the native makes that call and then, with the option on, looks
 // for gold near the player.
+// PlugY's World Event (src/plugy/world_event.h, issue #175): the game's calls of 0x5a09e0 (a super unique
+// spawned), 0x6280a0 (an item sold to a merchant tested), 0x52e860 (a client's game looked up as its
+// messages are read) and 0x52c550 (a client added).
+NATIVE(PlugyWorldEvent, 0)
+NATIVE(PlugySpawnClone, 6)
+NATIVE(PlugyItemSold, 4)
+NATIVE(PlugyAddClient, 0)
+GROUP(plugy_world_event, 1)
+SITE(plugy_world_event, 0x005a4a4e, "e8 8d bf ff ff", "e8 {PlugySpawnClone}")
+SITE(plugy_world_event, 0x00579666, "e8 35 ea 0a 00", "e8 {PlugyItemSold}")
+SITE(plugy_world_event, 0x0052feec, "e8 6f e9 ff ff", "e8 {PlugyWorldEvent}")
+SITE(plugy_world_event, 0x0053f2d1, "e8 7a d2 fe ff", "e8 {PlugyAddClient}")
+
 NATIVE(GoldSweep, 0)
 GROUP(gold_pickup, 1)
 SITE(gold_pickup, 0x0052d96c, "e8 9f f9 ff ff", "e8 {GoldSweep}")

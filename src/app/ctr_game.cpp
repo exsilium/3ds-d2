@@ -47,6 +47,7 @@
 #include "plugy/extras.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
+#include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
@@ -1683,6 +1684,7 @@ void present(const rt::Frame &f)
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
+            plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
@@ -3023,6 +3025,8 @@ int main()
     g_bench_path = game_dir + "/d2data.mpq";
 
     load_settings();
+    // PlugY's options that change a table as the game reads it are asked for before the game starts.
+    plugy::set_extras(plugy::extras_of(g_ss.play_options(), g_ss.play_numbers().v));
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {
@@ -3183,6 +3187,7 @@ int main()
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
         plugy::install_extras(c);       // and its extra options
+        plugy::install_world_event(c);
         plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);

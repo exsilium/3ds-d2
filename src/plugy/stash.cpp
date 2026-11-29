@@ -400,7 +400,7 @@ void send_update(Cpu &c, uint32_t ch, uint32_t func, uint32_t p1, uint32_t p2, u
     const uint32_t id = c.read_u32(ch + kUnitId);
     std::memcpy(packet + 0x0c, &id, 4);
     if (text) {
-        std::strncpy((char *)packet + 0x10, text, 20);
+        std::memcpy(packet + 0x10, text, std::min<size_t>(std::strlen(text), 20));
     } else {
         std::memcpy(packet + 0x18, &p1, 4);
         std::memcpy(packet + 0x1c, &p2, 4);

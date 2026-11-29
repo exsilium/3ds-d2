@@ -47,6 +47,7 @@
 #include "plugy/extras.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
+#include "plugy/uber_quest.h"
 #include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
@@ -274,6 +275,7 @@ int main(int argc, char **argv)
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
         plugy::install_stash(c);   // PlugY's stash (D2_PLAY=stash,shared)
         plugy::install_world_event(c);
+        plugy::install_uber_quest(c);
         plugy::install_extras(c);  // and its extra options (D2_PLAY=ilvl,lifemana,statlvl:7,...)
         {
             const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
@@ -281,6 +283,7 @@ int main(int argc, char **argv)
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
             plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
+            plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
         }
         game::install_gold_pickup(c);
         game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &

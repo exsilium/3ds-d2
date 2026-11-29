@@ -52,6 +52,9 @@ enum PlayOption : uint32_t {
     kPlayPlugyCain = 1u << 14,
     // PlugY's World Event (src/plugy/world_event.h).
     kPlayPlugyWorldEvent = 1u << 15,
+    // PlugY's Uber Quest (src/plugy/uber_quest.h).
+    kPlayPlugyUberQuest = 1u << 16,
+    kPlayPlugyNoBattleNet = 1u << 17,
 };
 
 struct PlayOptionInfo {
@@ -79,6 +82,8 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayPlugyFullExperience, "fullexp", "PlugY: full experience past 70", "no less of it; at the next start"},
     {kPlayPlugyCain, "cain", "PlugY: Cain by Harrogath's waypoint", "he stands beside it; the next start"},
     {kPlayPlugyWorldEvent, "worldevent", "PlugY: World Event", "Stones of Jordan sold; Hell's Clone"},
+    {kPlayPlugyUberQuest, "uber", "PlugY: Uber Quest", "Hell's Pandemonium portals, bosses"},
+    {kPlayPlugyNoBattleNet, "nobnet", "PlugY: Battle.net button off", "the main menu's button does nothing"},
 };
 inline constexpr int kPlayOptionCount = sizeof kPlayOptions / sizeof kPlayOptions[0];
 constexpr bool play_options_fit(int i = 0)
@@ -91,7 +96,8 @@ inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
-                                     kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent;
+                                     kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
+                                     kPlayPlugyNoBattleNet;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.

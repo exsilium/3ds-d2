@@ -21,7 +21,7 @@ constexpr uint32_t kRuneSize = 0x120, kRuneServer = 0x81, kExperienceSize = 0x20
 constexpr uint32_t kPlayersVa = 0x00883d70;         // /players' number (D2SetNbPlayers, 0x535780, writes it if 8 or less)
 // The stubs' bytes (native_sites_table.h, plugy_extras): 0 off.
 constexpr uint32_t kFlags = 0x006cbfe0;
-enum : uint32_t { kFlagRegenMap, kFlagCowPortal, kFlagNihlathak, kFlagLifeMana, kFlagCount };
+enum : uint32_t { kFlagRegenMap, kFlagCowPortal, kFlagNihlathak, kFlagLifeMana, kFlagNoBattleNet, kFlagCount };
 
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 Extras g_want;            // under g_lock
@@ -175,6 +175,7 @@ Extras extras_of(uint32_t play, const uint8_t *numbers)
     e.life_mana = (play & game::kPlayPlugyLifeMana) != 0;
     e.cow_portal = (play & game::kPlayPlugyCowPortal) != 0;
     e.nihlathak_portal = (play & game::kPlayPlugyNihlathak) != 0;
+    e.no_battle_net = (play & game::kPlayPlugyNoBattleNet) != 0;
     e.ladder_runewords = (play & game::kPlayPlugyLadderRunes) != 0;
     e.full_experience = (play & game::kPlayPlugyFullExperience) != 0;
     e.cain_at_waypoint = (play & game::kPlayPlugyCain) != 0;
@@ -195,7 +196,7 @@ void extras_frame(Cpu &c, uint32_t game)
     }
     g_lock.clear(std::memory_order_release);
     if (changed) {
-        const uint8_t flags[kFlagCount] = {g_now.regen_map, g_now.cow_portal, g_now.nihlathak_portal, g_now.life_mana};
+        const uint8_t flags[kFlagCount] = {g_now.regen_map, g_now.cow_portal, g_now.nihlathak_portal, g_now.life_mana, g_now.no_battle_net};
         c.write(kFlags, flags, sizeof flags);
     }
     // SendPlayersCommand: the number given once to each game (PlugY's message of it is not sent).

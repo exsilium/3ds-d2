@@ -22,6 +22,7 @@ struct Extras {
     bool life_mana = false;         // life and mana written over their globes always (AlwaysDisplayLifeMana)
     bool cow_portal = false;        // the cow level's portal though the Cow King was killed
     bool nihlathak_portal = false;  // Nihlathak's portal stays open
+    bool no_battle_net = false;     // the main menu's Battle.net button does nothing (ActiveDisableBattleNet)
     // Read as the game reads its tables and its maps' files: a change is the next start's.
     bool ladder_runewords = false;  // the ladder's rune words made anywhere (LadderRunewords)
     bool full_experience = false;   // no less experience from level 70 on (RemoveExperienceDiminushingReturn)

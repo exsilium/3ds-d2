@@ -47,6 +47,7 @@
 #include "plugy/extras.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
+#include "plugy/uber_quest.h"
 #include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
@@ -1685,6 +1686,7 @@ void present(const rt::Frame &f)
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
             plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
+            plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
@@ -3188,6 +3190,7 @@ int main()
         game::install_player_modes(c, g_player_modes);
         plugy::install_extras(c);       // and its extra options
         plugy::install_world_event(c);
+        plugy::install_uber_quest(c);
         plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);

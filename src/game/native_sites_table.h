@@ -249,6 +249,10 @@ SITE(plugy_extras, 0x005709d0, "e8 db 68 0b 00", "e8 {PlugyLevelSkills}")
 SITE(plugy_extras, 0x00639c3f, "e8 ac 86 fd ff", "e8 {PlugyRunesTxt}")
 SITE(plugy_extras, 0x00613e41, "e8 aa e4 ff ff", "e8 {PlugyExperienceTxt}")
 SITE(plugy_extras, 0x00665971, "e8 03 17 eb ff", "e8 {PlugyTownFile}")
+// Battle.net's button on the main menu does nothing (PlugY's ActiveDisableBattleNet): its handler
+// (0x435330) leaves before its frame is made.
+SITE(plugy_extras, 0x006cbdf0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e4 bf 6c 00 00 74 02 5d c3 81 ec 00 04 00 00 e9 {=0x435341}")
+SITE(plugy_extras, 0x0043533b, "81 ec 00 04 00 00", "e9 {=0x6cbdf0} 90")
 
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game
@@ -266,6 +270,23 @@ SITE(plugy_world_event, 0x005a4a4e, "e8 8d bf ff ff", "e8 {PlugySpawnClone}")
 SITE(plugy_world_event, 0x00579666, "e8 35 ea 0a 00", "e8 {PlugyItemSold}")
 SITE(plugy_world_event, 0x0052feec, "e8 6f e9 ff ff", "e8 {PlugyWorldEvent}")
 SITE(plugy_world_event, 0x0053f2d1, "e8 7a d2 fe ff", "e8 {PlugyAddClient}")
+
+// PlugY's Uber Quest (src/plugy/uber_quest.h, issue #175). The game's two functions that open the
+// Pandemonium portals (xor eax,eax; ret off Battle.net) and its three uber AIs (ret 4) are natives, written
+// in the functions' own bytes and their pad; the game's call of 0x542b40 for a room spawns the bosses first.
+NATIVE(PlugyPandPortal, 0)
+NATIVE(PlugyPandFinalPortal, 0)
+NATIVE(PlugySpawnUber, 0)
+NATIVE(PlugyUberMeph, 1)
+NATIVE(PlugyUberDiablo, 1)
+NATIVE(PlugyUberBaal, 1)
+GROUP(plugy_uber_quest, 1)
+SITE(plugy_uber_quest, 0x00594270, "33 c0 c3 cc cc cc", "e8 {PlugyPandPortal} c3")
+SITE(plugy_uber_quest, 0x00594280, "33 c0 c3 cc cc cc", "e8 {PlugyPandFinalPortal} c3")
+SITE(plugy_uber_quest, 0x005fd200, "c2 04 00 cc cc cc cc cc cc cc cc cc", "ff 74 24 04 e8 {PlugyUberBaal} c2 04 00")
+SITE(plugy_uber_quest, 0x005f81c0, "c2 04 00 cc cc cc cc cc cc cc cc cc", "ff 74 24 04 e8 {PlugyUberMeph} c2 04 00")
+SITE(plugy_uber_quest, 0x005e9df0, "c2 04 00 cc cc cc cc cc cc cc cc cc", "ff 74 24 04 e8 {PlugyUberDiablo} c2 04 00")
+SITE(plugy_uber_quest, 0x0052d1db, "e8 60 59 01 00", "e8 {PlugySpawnUber}")
 
 NATIVE(GoldSweep, 0)
 GROUP(gold_pickup, 1)

@@ -89,6 +89,21 @@ The panels are found from the UI table at `0x7A27C0` (see [Telling menus from th
 
 On the Linux lane, `M4_BOTTOM=map|help|keys|zoom|info` picks the starting tab. The script event `<ms> touch <x> <y> [ms]` touches the bottom screen, and each `shot` also saves the bottom screen as `b<ms>.png`.
 
+## Gameplay options
+
+Changes to how the game plays, for those who want more than the game as it was made. They are apart from the engine's options and **all off unless you switch them on**; with all of them off the game is the vanilla one.
+
+- **Where:** INFO → **options** → **gameplay** (the left-hand button, lit while any gameplay option is on). Tap a row to switch it, at once; **back to OPTIONS** returns.
+- **Saved** in `settings.txt` as `play=` (the names of those on, or `-`).
+- **In the log:** `gameplay options: ...` at the start and at each change, so a problem report shows whether the session was the vanilla game.
+- **Saves** are not changed by them: a character played with them loads in the vanilla game.
+
+| Row | What it does |
+| --- | --- |
+| **gold pickup** | Gold on the ground within three tiles of the character is picked up without walking onto it, five times a second. It goes through the game's own pickup: the limit on carried gold, what is left over and the sound are the game's. A pile behind a wall is left, as the game would make you walk round. Gold you drop yourself from the inventory is left where it falls until you have walked out of its reach and come back. |
+
+How it works, and what was checked: `src/game/gold_pickup.h`.
+
 ## Screenshots
 
 **L + R + Select** saves what the game is showing into the console's Camera album, the way L + R does in Animal Crossing: New Leaf. Hold L and R, then press Select. `src/app/ctr_screenshot.cpp` writes the file.

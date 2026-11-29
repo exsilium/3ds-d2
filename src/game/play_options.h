@@ -1,0 +1,76 @@
+// Gameplay options (issue #173): changes to how the game plays, for those
+// who want more than the vanilla game. Apart from the port's options
+// (port_options.h: how the engine runs): every one is off unless asked for,
+// a session's log says which were on, and a save made with them loads in
+// the vanilla game. They live on the GAMEPLAY page, reached from the INFO
+// tab's OPTIONS page (second_screen.h), and are saved in settings.txt as
+// "play=" (play_names).
+#ifndef D2_GAME_PLAY_OPTIONS_H
+#define D2_GAME_PLAY_OPTIONS_H
+
+#include "game/port_options.h"   // port_text_fits
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+namespace game {
+
+enum PlayOption : uint32_t {
+    // Gold on the ground near the player is picked up without walking onto
+    // it (gold_pickup.h).
+    kPlayGoldPickup = 1u << 0,
+};
+
+struct PlayOptionInfo {
+    uint32_t bit;
+    const char *name;    // in settings.txt
+    const char *label;   // on the page
+    const char *note;    // under it: what it does
+};
+
+// In the GAMEPLAY page's order.
+inline constexpr PlayOptionInfo kPlayOptions[] = {
+    {kPlayGoldPickup, "gold", "gold pickup", "gold within three tiles picked up"},
+};
+inline constexpr int kPlayOptionCount = sizeof kPlayOptions / sizeof kPlayOptions[0];
+constexpr bool play_options_fit(int i = 0)
+{
+    return i == kPlayOptionCount ||
+           (port_text_fits(kPlayOptions[i].label) && port_text_fits(kPlayOptions[i].note) && play_options_fit(i + 1));
+}
+static_assert(play_options_fit(), "a GAMEPLAY label or note is longer than the 36 characters the page shows");
+inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
+inline constexpr uint32_t kPlayAll = kPlayGoldPickup;
+
+// settings.txt's "play=": the options that are on, by name ("gold"); none,
+// "-". Unknown names are left out.
+inline uint32_t play_bits(const char *names)
+{
+    uint32_t bits = 0;
+    while (*names) {
+        const size_t n = std::strcspn(names, ", \r\n");
+        for (const PlayOptionInfo &o : kPlayOptions)
+            if (n == std::strlen(o.name) && std::strncmp(names, o.name, n) == 0)
+                bits |= o.bit;
+        names += n;
+        names += *names ? 1 : 0;
+    }
+    return bits;
+}
+
+inline std::string play_names(uint32_t bits)
+{
+    std::string s;
+    for (const PlayOptionInfo &o : kPlayOptions)
+        if (bits & o.bit) {
+            if (!s.empty())
+                s += ',';
+            s += o.name;
+        }
+    return s.empty() ? "-" : s;
+}
+
+}  // namespace game
+
+#endif

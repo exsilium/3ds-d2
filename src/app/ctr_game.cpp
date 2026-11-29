@@ -40,7 +40,9 @@
 #include "game/frame_reads.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
+#include "game/play_options.h"
 #include "game/player_modes.h"
+#include "game/gold_pickup.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
@@ -1660,6 +1662,15 @@ void present(const rt::Frame &f)
             }
         }
     }
+    {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
+        static uint32_t said = ~0u;
+        const uint32_t play = g_ss.play_options();
+        if (play != said) {
+            said = play;
+            logline(("gameplay options: " + (play ? game::play_names(play) : std::string("none (the vanilla game)"))).c_str());
+            game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+        }
+    }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
         const bool wide = (g_ss.port_options() & game::kPortWide) != 0 && wide_possible();
         if (wide != g_wide_want.load(std::memory_order_relaxed)) {
@@ -1906,6 +1917,8 @@ void load_settings()
             g_storm_direct = std::atoi(line + 12) != 0;
         else if (std::strncmp(line, "port=", 5) == 0)   // the OPTIONS page's ticks (port_options.h)
             g_ss.set_port_options(game::port_bits(line + 5));
+        else if (std::strncmp(line, "play=", 5) == 0)   // the GAMEPLAY page's (play_options.h)
+            g_ss.set_play_options(game::play_bits(line + 5));
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -1940,10 +1953,11 @@ void load_settings()
 void save_settings()
 {
     if (FILE *f = std::fopen(kSettings, "w")) {
-        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\n",
+        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\nplay=%s\n",
                      game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
                      g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
-                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str());
+                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
+                     game::play_names(g_ss.play_options()).c_str());
         std::fclose(f);
     }
 }
@@ -2728,6 +2742,8 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
         logline_held(l.c_str());
     for (const std::string &l : game::player_modes_lines())
         logline_held(l.c_str());
+    for (const std::string &l : game::gold_pickup_lines())
+        logline_held(l.c_str());
     for (const std::string &l : game::sprite_headers_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::sound_defer_lines())
@@ -3108,6 +3124,7 @@ int main()
         game::install_monster_pace(c, g_monster_pace);
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
+        game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);
         if (g_sprite_keep_kib) {
             void *keep = memalign(64, g_sprite_keep_kib << 10);

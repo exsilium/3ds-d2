@@ -40,7 +40,9 @@
 #include "game/frame_reads.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
+#include "game/play_options.h"
 #include "game/player_modes.h"
+#include "game/gold_pickup.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
 #include "game/d2_units.h"
@@ -263,6 +265,10 @@ int main(int argc, char **argv)
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
+        // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
+        game::install_gold_pickup(c);
+        game::set_gold_own_rule(!std::getenv("D2_PLAY_GOLD_OWN") || std::string(std::getenv("D2_PLAY_GOLD_OWN")) != "0");
+        game::set_gold_pickup((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayGoldPickup) != 0);
         // DCC headers kept (D2_SPRITE_HEADERS=0: each read; D2_SPRITE_HEADERS_FILE: kept there between runs).
         game::install_sprite_headers(c, std::getenv("D2_SPRITE_HEADERS_FILE"), 1,
                                      !std::getenv("D2_SPRITE_HEADERS") || std::string(std::getenv("D2_SPRITE_HEADERS")) != "0");
@@ -315,6 +321,8 @@ int main(int argc, char **argv)
         for (const std::string &l : game::monster_pace_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::player_modes_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : game::gold_pickup_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::sprite_headers_lines())
             rt::logf("%s", l.c_str() + 5);

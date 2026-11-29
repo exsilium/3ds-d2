@@ -216,6 +216,15 @@ void SecondScreen::set_profiling(bool on)
     dirty_ = true;
 }
 
+void SecondScreen::set_play_options(uint32_t bits)
+{
+    bits &= kPlayAll;
+    if (bits != play_)
+        settings_changed_ = true;
+    play_ = bits;
+    dirty_ = true;
+}
+
 void SecondScreen::set_port_options(uint32_t bits)
 {
     bits &= kPortAll;
@@ -431,7 +440,11 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                        pad.touch_y < kProfRowY + kProfRows * kProfRowH) {
                 grip_ = Grip::MapButton;
                 key_ = 5 + (pad.touch_y - kProfRowY) / kProfRowH;   // a row of the checklist
-            } else if (kind == BottomView::kInfo && options_ && pad.touch_y >= kOptRowY &&
+            } else if (kind == BottomView::kInfo && options_ && gameplay_ && pad.touch_y >= kOptRowY &&
+                       pad.touch_y < kOptRowY + kPlayOptionCount * kOptRowH) {
+                grip_ = Grip::MapButton;
+                key_ = 200 + (pad.touch_y - kOptRowY) / kOptRowH;   // a row of the GAMEPLAY page
+            } else if (kind == BottomView::kInfo && options_ && !gameplay_ && pad.touch_y >= kOptRowY &&
                        pad.touch_y < kOptRowY + kPortOptionCount * kOptRowH) {
                 grip_ = Grip::MapButton;
                 key_ = 100 + (pad.touch_y - kOptRowY) / kOptRowH;   // a row of the OPTIONS page
@@ -483,16 +496,25 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             // INFO's ask for a report, or take the request back; its
             // profiler run's checklist, where the ticks change only between
             // runs, and a run starts only with something ticked.
-            if (key_ == 3 && (checklist_ || options_)) {
+            if (key_ == 3 && gameplay_) {
+                gameplay_ = false;   // back to OPTIONS
+                dirty_ = true;
+            } else if (key_ == 3 && (checklist_ || options_)) {
                 checklist_ = options_ = false;
                 dirty_ = true;
             } else if (key_ == kKeyOptions) {
                 options_ = true;
+                gameplay_ = false;
                 dirty_ = true;
+            } else if (key_ >= 200) {
+                set_play_options(play_ ^ kPlayOptions[key_ - 200].bit);   // at once
             } else if (key_ >= 100) {
                 set_port_options(port_option_tap(port_, kPortOptions[key_ - 100]));   // at once
             } else if (key_ == 4 && options_) {
-                // the OPTIONS page has no left-hand button
+                if (!gameplay_) {   // OPTIONS' left-hand button: the GAMEPLAY page (it has none itself)
+                    gameplay_ = true;
+                    dirty_ = true;
+                }
             } else if (key_ == 3) {
                 report_ = !report_;
                 dirty_ = true;
@@ -683,6 +705,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.trace_writes = trace_writes_;
             v.options = options_;
             v.port = port_;
+            v.gameplay = options_ && gameplay_;
+            v.play = play_;
             const int rows = (kAreaH - kMapBtnH) / 8 - (int)stats_.size();
             const uint32_t n = log_head_ < (uint32_t)kLogLines ? log_head_ : (uint32_t)kLogLines;
             const uint32_t show = rows > 0 ? ((uint32_t)rows < n ? (uint32_t)rows : n) : 0;
@@ -922,6 +946,19 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 cv.text(32, y + 3, w.label, w.mode == TraceWrites::Buffered ? rgb(230, 220, 200) : kGold);
                 cv.text(32, y + 15, w.note, kHint);
             }
+        } else if (v.gameplay) {
+            // The gameplay options (play_options.h), in OPTIONS' form: all
+            // off is the vanilla game.
+            cv.text(4, kBarH + 6, "GAMEPLAY: off, the game as it was made", kGold);
+            for (int i = 0; i < kPlayOptionCount; i++) {
+                const PlayOptionInfo &o = kPlayOptions[i];
+                const int y = SecondScreen::kOptRowY + i * SecondScreen::kOptRowH + 3;
+                const uint16_t ink = rgb(230, 220, 200);
+                cv.fill(8, y, 14, 14, ink);
+                cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? kGold : kBg);
+                cv.text(32, y + 3, o.label, ink);
+                cv.text(32, y + 15, o.note, kHint);
+            }
         } else if (v.options) {
             // The port's options: a box, its name, and under it what it
             // does; never greyed (a profiler run can compare them).
@@ -941,7 +978,18 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 cv.text(0, kBarH + 1 + (int)i * 8, v.lines[i].text.c_str(), v.lines[i].color);
         }
         if (v.checklist || v.options) {
-            draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW, "back to INFO");
+            draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW,
+                            v.gameplay ? "back to OPTIONS" : "back to INFO");
+            if (v.options && !v.gameplay) {
+                // Lit while a gameplay option is on: the game is not the vanilla one.
+                const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;
+                if (v.play) {
+                    cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
+                    cv.centred(x, y + 4, w, "gameplay", kBg);
+                } else {
+                    draw_map_button(cv, x, w, "gameplay");
+                }
+            }
             if (v.checklist && v.profiling) {
                 const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;
                 cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);

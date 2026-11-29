@@ -41,6 +41,7 @@
 #include "game/controls.h"
 #include "game/d2_state.h"
 #include "game/osk.h"
+#include "game/play_options.h"
 #include "game/port_options.h"
 #include "game/profiler.h"
 
@@ -84,6 +85,8 @@ struct BottomView {
     TraceWrites trace_writes = TraceWrites::Buffered;   // the checklist's last row
     bool options = false;             // kInfo: the OPTIONS page instead of the lines (port_options.h)
     uint32_t port = 0;                // its ticks
+    bool gameplay = false;            // kInfo: the GAMEPLAY page, reached from OPTIONS (play_options.h)
+    uint32_t play = 0;                // its ticks
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -151,6 +154,11 @@ public:
     static constexpr int kOptRowY = kBarH + 20, kOptRowH = 26;
     static_assert(kOptRowY + kPortOptionCount * kOptRowH <= kMapBtnY,
                   "the OPTIONS page's rows run into the buttons under them");
+    // The GAMEPLAY page (issue #173): OPTIONS' left-hand button opens it,
+    // its rows are OPTIONS' in form, and its right-hand button goes back to
+    // OPTIONS.
+    static_assert(kOptRowY + kPlayOptionCount * kOptRowH <= kMapBtnY,
+                  "the GAMEPLAY page's rows run into the buttons under them");
     bool profiling() const { return profiling_; }
     uint32_t profile_choice() const { return profile_; }
     void set_profile_choice(uint32_t bits);
@@ -161,6 +169,8 @@ public:
     void set_trace_writes(TraceWrites m);
     uint32_t port_options() const { return port_; }
     void set_port_options(uint32_t bits);
+    uint32_t play_options() const { return play_; }
+    void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
     // (both showing the map, not HELP). Not while the keyboard is open.
@@ -217,6 +227,8 @@ private:
     TraceWrites trace_writes_ = TraceWrites::Buffered;
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
+    bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
+    uint32_t play_ = kPlayDefault;    // play_options.h's bits
     const Osk *osk_ = nullptr;
 
     // The cinematic playing.

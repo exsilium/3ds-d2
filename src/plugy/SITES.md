@@ -1,6 +1,6 @@
 # PlugY's patch sites on Game.exe 1.14d
 
-Made by `tools/plugy_sites.py third_party/PlugY/PlugY <Game.exe>` from PlugY v14.03's source: every `mem_seek` its
+Made by `scripts/docker.sh plugy-sites <game-dir>` (`tools/plugy/sites`) from PlugY v14.03's source: every `mem_seek` its
 source reaches for 1.14d and the writes after it, each checked against the game's bytes. The work list for the
 natives in this directory (issue #175): a line here becomes a row of the natives' site table, or is noted as not
 needed on this port.

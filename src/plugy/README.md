@@ -16,7 +16,7 @@ Issue #175. PlugY, The Survival Kit (Yohann Nicolas; v14.03 from https://github.
 | PlugY's buttons drawn in the stash and stats panels | The bottom screen's PANEL tab |
 | `<name>.d2x`, `_LOD_SharedStashSave.sss` | The same files, in PlugY's formats: a save goes between this port and a PC with PlugY |
 
-`SITES.md` is the work list: every site PlugY's source reaches for 1.14d, checked against the game's bytes (`tools/plugy_sites.py`).
+`SITES.md` is the work list: every site PlugY's source reaches for 1.14d, checked against the game's bytes. It is made by `scripts/docker.sh plugy-sites <game-dir>` (`tools/plugy/sites`, Rust). PlugY's tools are written in Rust, as the recompiler is (the owner, 2026-11-29).
 
 ## Order of work
 
@@ -30,6 +30,8 @@ All of it lands on one branch (the owner's decision). The order:
 6. **The World Event and the Uber Quest.**
 7. **Commands**, and what is left.
 
-## What of PlugY has no place on a console
+## What of PlugY is left out
 
-To be confirmed by the owner before it is left out: the windowed mode, more than one game at once, the save path's change, the language's change, files opened by Microsoft Excel, Battle.net's access (the port has none), PlugY's own update check and version text.
+The owner's decision (2026-11-29). Left out, as having no place on a console: the windowed mode, more than one game at once, the save path's change, the language's change, files opened by Microsoft Excel, PlugY's own update check and version text.
+
+**Kept: Battle.net's access disabled.** A later version of the port is to play over the local network and in ad hoc mode, and the block belongs with that.

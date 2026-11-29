@@ -24,6 +24,7 @@
 #                                             default packaging/cia/report.dsn (scripts/sentry-setup.sh), empty: none
 #   scripts/docker.sh game-3dsx          the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh)
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
+#   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
 #   scripts/docker.sh repro              two clean release builds must match byte-for-byte
 #   scripts/docker.sh shell [hosttest]   interactive shell in a build image
 set -euo pipefail
@@ -552,6 +553,16 @@ sdcard-folder)   # [--full] <game-dir>: dist/sdcard/3ds/3ds-d2/game/ to copy onc
     ls -la "$dest"; du -sh "$ROOT/dist/sdcard"
     echo "copy dist/sdcard/3ds onto the SD card root (it merges into the existing 3ds folder),"
     echo "then install the CIA from: scripts/docker.sh package-cia"
+    ;;
+plugy-sites)   # <game-dir> (issue #175): PlugY's patch sites on Game.exe 1.14d, read from third_party/PlugY's
+               # source and checked against the game's bytes (tools/plugy/sites, Rust): src/plugy/SITES.md
+    [ -n "${1:-}" ] && [ -f "$1/Game.exe" ] || die "plugy-sites <game-dir with Game.exe>"
+    [ -d "$ROOT/third_party/PlugY/PlugY" ] || die "plugy-sites: no third_party/PlugY (git submodule update --init third_party/PlugY)"
+    RUN_EXTRA=(-v "$(host_path "$(cd "$1" && pwd)/Game.exe"):/aot/Game.exe:ro")
+    aot_recompiler_build tools/plugy/sites build/plugy-rs/target
+    run_in "$HOSTTEST_IMAGE" sh -c 'build/plugy-rs/target/release/plugy-sites third_party/PlugY/PlugY /aot/Game.exe --md > build/plugy-rs/SITES.md'
+    cp "$ROOT/build/plugy-rs/SITES.md" "$ROOT/src/plugy/SITES.md"
+    echo "src/plugy/SITES.md: $(grep -c '^| Install_\|^|  |' "$ROOT/src/plugy/SITES.md" || true) rows"
     ;;
 repro)
     ensure_image toolchain "$TOOLCHAIN_IMAGE"

@@ -34,6 +34,12 @@ constexpr uint64_t kClickAfterMs = 160, kClickHoldMs = 120, kDisarmAfterMs = 400
 std::atomic<bool> g_scan_on{false};
 std::atomic<uint32_t> g_asked{0}, g_taken{0}, g_left{0};   // picks, since the last line
 constexpr uint64_t kGiveUpMs = 6000;
+// A click the game did not take (seen in Azahar: one pick in six left its
+// item on the ground, the same pick taken in other runs): made again, twice
+// at most, while the item is still there. On the way to a far item it is
+// the same walk asked for again.
+constexpr uint64_t kAgainMs = 1500;
+constexpr int kClicks = 3;
 std::atomic<uint32_t> g_only{0};
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 std::vector<GroundItem> g_items;
@@ -231,11 +237,11 @@ bool ItemPicker::place(const GroundItem &g, int &x, int &y) const
     return x >= 0 && x < 640 && y >= 0 && y < 400;   // on the frame, above the bottom panel
 }
 
-void ItemPicker::arm(const GroundItem &g, Controls &controls, uint64_t now_ms, bool click)
+bool ItemPicker::arm(const GroundItem &g, Controls &controls, uint64_t now_ms, bool click)
 {
     int x, y;
     if (!place(g, x, y))
-        return;
+        return false;
     g_only.store(g.unit, std::memory_order_relaxed);
     controls.warp_cursor(x, y);
     if (click && !clicking_) {
@@ -245,10 +251,19 @@ void ItemPicker::arm(const GroundItem &g, Controls &controls, uint64_t now_ms, b
         disarm_at_ms_ = release_at_ms_ + kDisarmAfterMs;
         rt::logf("item pick: %s (unit %08x, %.1f subtiles), the cursor to %d,%d", g.name.c_str(), g.unit, g.distance, x,
                  y);
-        g_asked.fetch_add(1, std::memory_order_relaxed);
-        asked_id_ = g.id;
-        asked_until_ms_ = now_ms + kGiveUpMs;
+        bool again = false;
+        for (Asked &a : asked_)
+            if (a.id == g.id) {
+                a.clicks++;
+                again = true;
+            }
+        if (!again) {
+            g_asked.fetch_add(1, std::memory_order_relaxed);
+            asked_.push_back({g.id, now_ms, g.name, 1});
+        }
+        return true;
     }
+    return false;
 }
 
 void ItemPicker::step(Controls &controls, const GameState &state, uint64_t now_ms)
@@ -259,16 +274,36 @@ void ItemPicker::step(Controls &controls, const GameState &state, uint64_t now_m
                         frame_w_ == 640 && frame_h_ == 480;
     rows_ = usable || clicking_ ? ground_items() : std::vector<GroundItem>();
     const Controls::ItemRequest request = controls.take_item_request();
-    if (asked_id_) {   // the last pick: gone from the ground, or given up
-        bool there = false;
-        for (const GroundItem &g : ground_items())
-            there |= g.id == asked_id_;
-        if (!there && now_ms >= click_at_ms_ + 400) {
-            g_taken.fetch_add(1, std::memory_order_relaxed);
-            asked_id_ = 0;
-        } else if (now_ms >= asked_until_ms_) {
-            g_left.fetch_add(1, std::memory_order_relaxed);
-            asked_id_ = 0;
+    if (!asked_.empty()) {   // each pick: its item gone from the ground, or given up
+        const std::vector<GroundItem> now = ground_items();
+        for (size_t i = 0; i < asked_.size();) {
+            const Asked &a = asked_[i];
+            bool there = false;
+            for (const GroundItem &g : now)
+                there |= g.id == a.id;
+            const uint64_t since = now_ms - a.at_ms;
+            if (there && !clicking_ && a.clicks < kClicks && since >= kAgainMs * (uint64_t)a.clicks) {
+                bool again = false;
+                for (const GroundItem &g : now)
+                    if (g.id == a.id && arm(g, controls, now_ms, true)) {
+                        rt::logf("item pick: %s is still there after %u ms: the click again", a.name.c_str(), (unsigned)since);
+                        again = true;
+                    }
+                if (again)
+                    break;   // a click is under way; the rest at a later poll
+            }
+            if (!there && since >= 600) {   // not before the click and a scan after it
+                g_taken.fetch_add(1, std::memory_order_relaxed);
+                rt::logf("item pick: %s left the ground, %u ms after it was asked for", a.name.c_str(), (unsigned)since);
+            } else if (since >= kGiveUpMs) {
+                g_left.fetch_add(1, std::memory_order_relaxed);
+                rt::logf("item pick: %s is still on the ground, %u ms after it was asked for", a.name.c_str(),
+                         (unsigned)since);
+            } else {
+                i++;
+                continue;
+            }
+            asked_.erase(asked_.begin() + (long)i);
         }
     }
     controls.set_item_alt_hidden(clicking_ || chosen_ >= 0);

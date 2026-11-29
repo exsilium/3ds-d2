@@ -77,7 +77,7 @@ public:
     void pick_row(int i) { want_row_ = i; }
 
 private:
-    void arm(const GroundItem &g, Controls &controls, uint64_t now_ms, bool click);
+    bool arm(const GroundItem &g, Controls &controls, uint64_t now_ms, bool click);
     bool place(const GroundItem &g, int &x, int &y) const;
     bool buttons_ = false, list_ = false;
     int frame_w_ = 0, frame_h_ = 0;
@@ -86,8 +86,13 @@ private:
     uint32_t chosen_id_ = 0;
     int want_row_ = -1;
     uint64_t click_at_ms_ = 0, release_at_ms_ = 0, disarm_at_ms_ = 0;
-    uint32_t asked_id_ = 0;      // the item last picked, until it is gone or given up
-    uint64_t asked_until_ms_ = 0;
+    struct Asked {               // a pick, until its item is gone or given up
+        uint32_t id;
+        uint64_t at_ms;
+        std::string name;
+        int clicks = 1;          // the click is made again if the item stays (kAgainMs)
+    };
+    std::vector<Asked> asked_;
     bool clicking_ = false;
 };
 

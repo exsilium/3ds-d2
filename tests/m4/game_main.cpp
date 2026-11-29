@@ -664,14 +664,9 @@ int main(int argc, char **argv)
         }
         {   // PlugY's stash (issue #175): its pages' buttons under the 1:1 view while the stash is open
             const plugy::StashView sv = plugy::stash_view();
-            std::string label;
-            if (sv.active && gs.in_game && (gs.ui >> 0x19 & 1))
-                label = !sv.name.empty() ? sv.name : (sv.shared ? "shared " : "page ") + std::to_string(sv.page + 1);
-            second_screen.set_stash_row(label, sv.has_shared);
-            static const uint32_t kCommand[4] = {plugy::kSelectFirst, plugy::kSelectPrevious, plugy::kSelectNext, plugy::kSelectLast};
-            const int button = second_screen.take_stash_button();
-            if (button >= 0)
-                plugy::stash_ask(button == 4 ? (sv.shared ? plugy::kSelectSelf : plugy::kSelectShared) : kCommand[button]);
+            const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
+            second_screen.set_stash_row(row.label, sv.has_shared, row.more, row.index);
+            plugy::stash_button(sv, second_screen.take_stash_button());
         }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker

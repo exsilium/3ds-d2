@@ -34,9 +34,20 @@ constexpr uint32_t kFogMemAlloc = 0x0040b380;          // (ecx size, edx file, l
 constexpr uint32_t kFogMemDeAlloc = 0x0040b3c0;        // (ecx block, edx file, line, 0): ret 8
 constexpr uint32_t kFreeMem = 0x0040b480;              // (ecx pool, edx block, file, line, 0): ret 0xc
 constexpr uint32_t kSaveSPChar = 0x00532240;           // (ecx game, edx char, a, b): ret 8
+constexpr uint32_t kItemQuality = 0x00627e70;          // (item): ret 4
+constexpr uint32_t kItemUniqueId = 0x00629da0;         // (item): its row of UniqueItems, ret 4
+constexpr uint32_t kItemsBin = 0x006335f0;             // (class): the item's row of the items' tables, ret 4
+constexpr uint32_t kVerifyCarry1 = 0x0055ca40;         // (item; ebx its ItemsBIN, eax the inventory's first item): ret 4
+constexpr uint32_t kGetMaxGold = 0x00622e70;           // (unit): ret 4
+constexpr uint32_t kAddPlayerStat = 0x006272b0;        // (unit, stat, amount, index): ret 0x10
+constexpr uint32_t kGetPlayerStat = 0x00625480;        // (unit, stat, index): ret 0xc
+constexpr uint32_t kStatGold = 14;
+constexpr uint32_t kDataTablesVa = 0x00744304;         // the data tables (PlugY's SgptDataTables)
+constexpr uint32_t kTablesUniques = 0xc24, kTablesUniqueCount = 0xc28, kUniqueSize = 0x14c, kUniqueFlag = 0x2c,
+                   kUniqueCarry1 = 4, kQualityUnique = 7;
 constexpr uint32_t kClientPlayerVa = 0x007A6A70;       // the client's player unit (src/game/d2_units.cpp)
 // A unit, an item's data, a player's data, a game, a net client.
-constexpr uint32_t kUnitType = 0x00, kUnitId = 0x0c, kUnitData = 0x14, kUnitPath = 0x2c, kUnitInventory = 0x60,
+constexpr uint32_t kUnitType = 0x00, kUnitClass = 0x04, kUnitId = 0x0c, kUnitData = 0x14, kUnitPath = 0x2c, kUnitInventory = 0x60,
                    kUnitGame = 0x80;
 constexpr uint32_t kItemPage = 0x45, kItemNext = 0x64, kItemData2 = 0x69;
 constexpr uint32_t kGamePool = 0x1c, kGameIsLod = 0x70;
@@ -66,8 +77,12 @@ struct Player {   // PYPlayerData
     std::vector<std::unique_ptr<Stash>> all;
 };
 std::map<uint32_t, Player> g_players;   // by the unit's PlayerData (guest): the server's and the client's each
-std::atomic<bool> g_pages_on{false}, g_shared_on{false};
-std::atomic<uint32_t> g_ask{0};
+std::atomic<bool> g_pages_on{false}, g_shared_on{false}, g_shared_gold_on{true};
+struct Ask {
+    uint32_t command = 0, arg = 0;
+    std::string text;
+};
+std::vector<Ask> g_asks;   // under g_view_lock
 struct Window {
     uint32_t loads = 0, saves = 0, switches = 0, pages_read = 0, pages_written = 0;
 } g_w;
@@ -505,8 +520,76 @@ void select_index(Cpu &c, uint32_t ch, Player &p, bool forward, uint32_t flag, u
     select_stash(c, ch, p, s);
 }
 
-// handleServerUpdate, the stash's part.
-bool server_command(Cpu &c, uint32_t ch, Player &p, uint32_t command)
+// insertStash: an empty page after the one shown, the pages after it one further each.
+void insert_stash(Player &p)
+{
+    Stash *cur = p.current;
+    Stash *s = add_stash(p, (cur->flags & kShared) != 0, false, cur);
+    while (s->previous != cur) {
+        const uint32_t shared = s->flags & kShared;
+        s->flags = (s->previous->flags & ~kShared) | shared;
+        s->name = s->previous->name;
+        s->items = s->previous->items;
+        s = s->previous;
+    }
+    s->flags &= ~(kIndex | kMainIndex);
+    s->name.clear();
+    s->items = 0;
+}
+
+// deleteStash: the page shown, if it is empty; the pages after it one nearer each.
+bool delete_stash(Cpu &c, uint32_t ch, Player &p, bool client)
+{
+    if (first_stash_item(c, ch))
+        return false;
+    Stash *s = p.current;
+    if (!s->next) {
+        s->flags &= ~(kIndex | kMainIndex);
+        s->name.clear();
+        return true;
+    }
+    s->flags = s->next->flags;
+    s->name = s->next->name;
+    if (s->next->items)
+        change_stash(c, ch, p, s->next, true, client);
+    s = s->next;
+    while (s->next) {
+        s->flags = s->next->flags;
+        s->name = s->next->name;
+        s->items = s->next->items;
+        s = s->next;
+    }
+    s->flags &= ~(kIndex | kMainIndex);
+    s->name.clear();
+    s->items = 0;
+    return true;
+}
+
+// swapStash(page, toggle): the page shown's items for those of page `page` (from 0) of the same list,
+// or with toggle of the other list (own for shared).
+void swap_stash(Cpu &c, uint32_t ch, Player &p, uint32_t page, bool toggle)
+{
+    Stash *cur = p.current;
+    if (!cur || page > 0xffff)
+        return;
+    const bool cur_shared = (cur->flags & kShared) != 0, to_shared = cur_shared != toggle;
+    if (to_shared && !(p.flags & kSharedOpened))
+        return;
+    Stash *to = to_shared ? p.shared : p.self;
+    if (!to)
+        to = add_stash(p, to_shared, true, nullptr);
+    for (uint32_t i = 0; i < page; i++)
+        to = to->next ? to->next : add_stash(p, to_shared, false, to);
+    if (to == cur)
+        return;
+    change_stash(c, ch, p, to, true, false);
+    send_update(c, ch, kUcSelectStash, to->id, to->flags | kReserved, p.flags, nullptr);
+}
+
+// handleServerUpdate, the stash's part. me, mirror: the client's unit and its data (single player: PlugY's
+// commands change the client's pages before they tell the server).
+bool server_command(Cpu &c, uint32_t ch, Player &p, uint32_t command, uint32_t arg, const std::string &text, uint32_t me,
+                    Player *mirror)
 {
     const bool shared_on = (p.flags & kSharedOpened) != 0;
     switch (command) {
@@ -538,6 +621,59 @@ bool server_command(Cpu &c, uint32_t ch, Player &p, uint32_t command)
     }
     case kSelectPreviousIndex2: select_index(c, ch, p, false, kMainIndex, kPagesPerIndex2); return true;
     case kSelectNextIndex2: select_index(c, ch, p, true, kMainIndex, kPagesPerIndex2); return true;
+    case kSetIndex:
+    case kSetMainIndex:
+    case kResetIndex:   // setCurrentStashIndex
+        if (p.current) {
+            p.current->flags &= ~(kIndex | kMainIndex);
+            if (command != kResetIndex)
+                p.current->flags |= command == kSetMainIndex ? kIndex | kMainIndex : kIndex;
+            tell_client(c, ch, p);
+        }
+        return true;
+    case kInsertPage:
+        if (p.current) {
+            if (mirror && mirror->current)
+                insert_stash(*mirror);
+            insert_stash(p);
+            select_next(c, ch, p);
+        }
+        return true;
+    case kDeletePage:   // the client's first, as PlugY's command does, and the server's if it could
+        if (p.current && (!mirror || !mirror->current || delete_stash(c, me, *mirror, true))) {
+            delete_stash(c, ch, p, false);
+            tell_client(c, ch, p);
+        }
+        return true;
+    case kSwapPage:
+    case kTogglePage:
+        swap_stash(c, ch, p, arg, command == kTogglePage);
+        return true;
+    case kPageName:   // renameCurrentStash
+        if (p.current) {
+            p.current->name = text.substr(0, 20);
+            tell_client(c, ch, p);
+        }
+        return true;
+    case kPutGold:
+    case kTakeGold: {   // putGold, takeGold: all that fits (arg 0) or arg at most
+        if (!(p.flags & kSharedOpened) || !g_shared_gold_on.load(std::memory_order_relaxed))
+            return true;
+        const uint32_t gold = std_call(c, kGetPlayerStat, {ch, kStatGold, 0});
+        uint32_t n;
+        if (command == kPutGold) {
+            n = std::min(gold, 0xffffffffu - p.shared_gold);
+        } else {
+            const uint32_t max = std_call(c, kGetMaxGold, {ch});
+            n = std::min(max > gold ? max - gold : 0, p.shared_gold);
+        }
+        if (arg && n > arg)
+            n = arg;
+        std_call(c, kAddPlayerStat, {ch, kStatGold, command == kPutGold ? 0u - n : n, 0});
+        p.shared_gold = command == kPutGold ? p.shared_gold + n : p.shared_gold - n;
+        send_update(c, ch, kUcSharedGold, p.shared_gold, 0, 0, nullptr);
+        return true;
+    }
     default: return false;
     }
 }
@@ -831,6 +967,81 @@ uint32_t next_item_client_native(Cpu &c)
     return next_item_to_free(c, ch, item);
 }
 
+// carry1Limit: one of a unique item that says so (a charm) carried, counted without the stash. An item
+// going anywhere but the stash is checked against the inventory by the game's own check (0x55ca40: the
+// item on the stack, its ItemsBIN in ebx, the inventory's first item in eax; ret 4), which the fourth
+// site makes pass over the items in the stash. Off (0, the game's own rule) with the pages off.
+uint32_t carry1_native(Cpu &c)
+{
+    const uint32_t ch = c.arg(0), given = c.arg(1), id = c.arg(2), page = c.arg(3) & 0xff;
+    Saved keep(c);
+    if (!g_pages_on.load(std::memory_order_relaxed) || !ch || page == kStashPage)
+        return 0;
+    const uint32_t item = given ? given : fast_call(c, kGameGetObject, c.read_u32(ch + kUnitGame), kItem, {id});
+    if (!item || std_call(c, kItemQuality, {item}) != kQualityUnique)
+        return 0;
+    const int32_t unique = (int32_t)std_call(c, kItemUniqueId, {item});
+    const uint32_t tables = c.read_u32(kDataTablesVa);
+    if (!tables || unique < 0 || (uint32_t)unique >= c.read_u32(tables + kTablesUniqueCount))
+        return 0;
+    if (!(rd8(c, c.read_u32(tables + kTablesUniques) + (uint32_t)unique * kUniqueSize + kUniqueFlag) & kUniqueCarry1))
+        return 0;
+    const uint32_t bin = std_call(c, kItemsBin, {c.read_u32(item + kUnitClass)});
+    const uint32_t first = std_call(c, kInventoryFirstItem, {c.read_u32(ch + kUnitInventory)});
+    if (!bin || !first)
+        return 0;
+    c.set_reg(d2rt::R_EBX, bin);
+    c.set_reg(d2rt::R_EAX, first);
+    return std_call(c, kVerifyCarry1, {item});
+}
+// caller_carry1OutOfStash: the game's check passes over an item in the stash (1).
+uint32_t in_stash_native(Cpu &c)
+{
+    const uint32_t item = c.arg(0);
+    Saved keep(c);
+    return g_pages_on.load(std::memory_order_relaxed) && (std_call(c, kItemGetPage, {item}) & 0xff) == kStashPage;
+}
+
+// getNextItemForSet, initGetNextItemForSet (Interface_Stash.cpp): the client's count of a set's items
+// the character has (their names in green) goes on through the pages not shown, the shared ones too.
+Stash *g_set_stash = nullptr;
+uint32_t g_set_seen = 0;
+uint32_t next_item_for_set(Cpu &c, uint32_t item)
+{
+    if (const uint32_t next = item ? std_call(c, kUnitNextItem, {item}) : 0)
+        return next;
+    const uint32_t ch = c.read_u32(kClientPlayerVa);
+    Player *p = ch && g_pages_on.load(std::memory_order_relaxed) ? player_of(c, ch, false) : nullptr;
+    if (!p)
+        return 0;
+    for (;;) {
+        if (g_set_stash) {
+            g_set_stash = g_set_stash->next;
+        } else if (g_set_seen < 2) {
+            g_set_stash = g_set_seen++ == 0 ? p->self : p->shared;
+        } else {
+            return 0;
+        }
+        if (g_set_stash && g_set_stash->items)
+            return g_set_stash->items;
+    }
+}
+uint32_t set_first_native(Cpu &c)
+{
+    const uint32_t inv = c.arg(0);
+    Saved keep(c);
+    g_set_stash = nullptr;
+    g_set_seen = 0;
+    const uint32_t item = std_call(c, kInventoryFirstItem, {inv});
+    return item ? item : next_item_for_set(c, 0);
+}
+uint32_t set_next_native(Cpu &c)
+{
+    const uint32_t item = c.arg(0);
+    Saved keep(c);
+    return next_item_for_set(c, item);
+}
+
 // getStashFromItem
 Stash *stash_of_item(Cpu &c, uint32_t ch, Player &p, uint32_t item)
 {
@@ -937,7 +1148,12 @@ bool install_stash(Cpu &c)
     const uint32_t update_item = rt::native_entry("PlugyUpdateItem", 1, update_item_native);
     const uint32_t on_loading = rt::native_entry("PlugyOnLoading", 1, on_loading_native);
     const uint32_t client_update = rt::native_entry("PlugyClientUpdate", 1, client_update_native);
-    return load && save && free_data && next_server && next_client && update_item && on_loading && client_update &&
+    const uint32_t carry1 = rt::native_entry("PlugyCarry1", 4, carry1_native);
+    const uint32_t in_stash = rt::native_entry("PlugyInStash", 1, in_stash_native);
+    const uint32_t set_first = rt::native_entry("PlugySetFirstItem", 1, set_first_native);
+    const uint32_t set_next = rt::native_entry("PlugySetNextItem", 1, set_next_native);
+    return load && save && free_data && next_server && next_client && update_item && on_loading && client_update && carry1 &&
+           in_stash && set_first && set_next &&
            game::apply_sites(c, "plugy_stash",
                              {{"PlugyLoadSP", load},
                               {"PlugySaveSP", save},
@@ -946,7 +1162,11 @@ bool install_stash(Cpu &c)
                               {"PlugyNextItemClient", next_client},
                               {"PlugyUpdateItem", update_item},
                               {"PlugyOnLoading", on_loading},
-                              {"PlugyClientUpdate", client_update}});
+                              {"PlugyClientUpdate", client_update},
+                              {"PlugyCarry1", carry1},
+                              {"PlugyInStash", in_stash},
+                              {"PlugySetFirstItem", set_first},
+                              {"PlugySetNextItem", set_next}});
 }
 
 void set_stash(bool pages, bool shared)
@@ -956,12 +1176,21 @@ void set_stash(bool pages, bool shared)
                  pages && shared ? ", the shared stash on" : "");
 }
 
-void stash_ask(uint32_t command) { g_ask.store(command, std::memory_order_relaxed); }
+void stash_ask(uint32_t command, uint32_t arg, const std::string &text)
+{
+    while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
+    if (g_asks.size() < 8)
+        g_asks.push_back({command, arg, text});
+    g_view_lock.clear(std::memory_order_release);
+}
 
 void stash_frame(Cpu &c, uint32_t game)
 {
-    const uint32_t command = g_ask.exchange(0, std::memory_order_relaxed);
-    if (!command || !game)
+    std::vector<Ask> asks;
+    while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
+    asks.swap(g_asks);
+    g_view_lock.clear(std::memory_order_release);
+    if (asks.empty() || !game)
         return;
     const uint32_t me = c.read_u32(kClientPlayerVa);
     if (!me)
@@ -969,8 +1198,10 @@ void stash_frame(Cpu &c, uint32_t game)
     Saved keep(c);
     const uint32_t ch = fast_call(c, kGameGetObject, game, kPlayer, {c.read_u32(me + kUnitId)});
     Player *p = ch ? player_of(c, ch, false) : nullptr;
-    if (p && (p->flags & kSelfOpened))
-        server_command(c, ch, *p, command);
+    if (!p || !(p->flags & kSelfOpened))
+        return;
+    for (const Ask &a : asks)
+        server_command(c, ch, *p, a.command, a.arg, a.text, me, ch != me ? player_of(c, me, false) : nullptr);
 }
 
 StashView stash_view()
@@ -979,6 +1210,32 @@ StashView stash_view()
     const StashView v = g_view;
     g_view_lock.clear(std::memory_order_release);
     return v;
+}
+
+StashRow stash_row(const StashView &v, bool open)
+{
+    StashRow r;
+    if (!v.active || !open)
+        return r;
+    r.label = !v.name.empty() ? v.name : (v.shared ? "shared " : "page ") + std::to_string(v.page + 1);
+    r.index = v.main_index ? 2 : v.index ? 1 : 0;
+    if (v.has_shared)
+        r.more = "gold " + std::to_string(v.shared_gold);
+    return r;
+}
+
+void stash_button(const StashView &v, int button)
+{
+    static const uint32_t kCommand[10] = {kSelectFirst, kSelectPrevious, kSelectNext, kSelectLast, 0,
+                                          0,            kInsertPage,     kDeletePage, kPutGold,    kTakeGold};
+    if (button < 0 || button >= 10)
+        return;
+    if (button == 4)
+        stash_ask(v.shared ? kSelectSelf : kSelectShared);
+    else if (button == 5)   // none, an index, a main index, none
+        stash_ask(v.main_index ? kResetIndex : v.index ? kSetMainIndex : kSetIndex);
+    else
+        stash_ask(kCommand[button]);
 }
 
 std::vector<std::string> stash_lines()

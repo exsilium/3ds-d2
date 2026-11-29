@@ -82,8 +82,9 @@ struct BottomView {
     };
     std::vector<ItemRow> items;
     // kViewport: PlugY's stash row (empty: none), and whether it has a shared stash to go to.
-    std::string stash_label;
+    std::string stash_label, stash_more;
     bool stash_share = false;
+    int stash_index = 0;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -193,9 +194,13 @@ public:
     // PlugY's stash (issue #175): with the stash open, a row of buttons
     // under the 1:1 view: the first, previous, next and last page, and the
     // character's own or the shared stash; between them which page it is.
-    // label empty: no row. A button tapped, once: 0 first, 1 previous,
-    // 2 next, 3 last, 4 own or shared; -1 none.
-    void set_stash_row(const std::string &label, bool can_share);
+    // label empty: no row. Above it a second row: the page's index mark
+    // (index: 0 none, 1 an index, 2 a main index), a page inserted after
+    // this one, this page deleted if it is empty, and with a shared stash
+    // its gold (more: the text between) put in and taken out. A button
+    // tapped, once: 0 first, 1 previous, 2 next, 3 last, 4 own or shared,
+    // 5 index, 6 insert, 7 delete, 8 put, 9 take; -1 none.
+    void set_stash_row(const std::string &label, bool can_share, const std::string &more = std::string(), int index = 0);
     int take_stash_button() { const int r = stash_button_; stash_button_ = -1; return r; }
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
@@ -256,8 +261,9 @@ private:
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
-    std::string stash_label_;
+    std::string stash_label_, stash_more_;
     bool stash_share_ = false;
+    int stash_index_ = 0;
     int stash_button_ = -1;
     int item_tap_ = -1;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits

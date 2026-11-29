@@ -171,6 +171,10 @@ NATIVE(PlugyNextItemClient, 1)
 NATIVE(PlugyUpdateItem, 1)
 NATIVE(PlugyOnLoading, 1)
 NATIVE(PlugyClientUpdate, 1)
+NATIVE(PlugyCarry1, 4)
+NATIVE(PlugyInStash, 1)
+NATIVE(PlugySetFirstItem, 1)
+NATIVE(PlugySetNextItem, 1)
 GROUP(plugy_stash, 1)
 SITE(plugy_stash, 0x006cbc00, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "8b f8 85 ff 0f 85 {=0x534493} ff 74 24 18 e8 {PlugyLoadSP} 8b f8 85 ff 0f 85 {=0x534493} e9 {=0x534480}")
 SITE(plugy_stash, 0x0053447a, "8b f8 85 ff 75 13", "e9 {=0x6cbc00} 90")
@@ -188,6 +192,25 @@ SITE(plugy_stash, 0x00597942, "e8 19 b6 fb ff", "e8 {PlugyUpdateItem}")
 // removed" patch, PlayerCustomData.cpp): the items of the pages not shown are freed with the character's
 // (PlugyNextItemServer, PlugyNextItemClient), and the game stops on a remove that gives none (0x555c7d).
 SITE(plugy_stash, 0x0063adb4, "74 0e", "74 07")
+// One of a unique charm carried, the stash not counted (InfinityStash.cpp's carry1 sites). Each is a jump
+// to a stub and back, the game's call made there; a stub that refuses leaves by the function's own way out
+// (PlugY's return past its caller, which compiled code cannot follow).
+//   0x54ac7e, the call of 0x628280 (set an item's page; esi the character, the item and the page pushed).
+//   0x54b178, the call of 0x628250 (an item's page, at a swap; edi the character, the item's id at [ebp-0xc]).
+//   0x563a88, the call of 0x63b950 (room in the inventory, at a pick up; ebx the character, esi the item).
+//   0x55cadd, in the game's check of the inventory (mov edi,[ebp-4]; test edi,edi): an item in the stash passed over.
+SITE(plugy_stash, 0x006cbc60, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "57 6a 00 50 56 e8 {PlugyCarry1} 85 c0 74 0a 83 c4 08 33 c0 e9 {=0x54acbe} e8 {=0x628280} e9 {=0x54ac83}")
+SITE(plugy_stash, 0x006cbc90, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "50 ff 75 f4 6a 00 57 e8 {PlugyCarry1} 85 c0 74 08 83 c4 04 e9 {=0x54b1ce} e8 {=0x628250} e9 {=0x54b17d}")
+SITE(plugy_stash, 0x006cbcc0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "6a 00 6a 00 56 53 e8 {PlugyCarry1} 85 c0 74 0a 83 c4 1c 33 c0 e9 {=0x563a8d} e8 {=0x63b950} e9 {=0x563a8d}")
+SITE(plugy_stash, 0x006cbcf0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "56 e8 {PlugyInStash} 85 c0 0f 85 {=0x55cc5f} 8b 7d fc 85 ff e9 {=0x55cae2}")
+SITE(plugy_stash, 0x0054ac7e, "e8 fd d5 0d 00", "e9 {=0x6cbc60}")
+SITE(plugy_stash, 0x0054b178, "e8 d3 d0 0d 00", "e9 {=0x6cbc90}")
+SITE(plugy_stash, 0x00563a88, "e8 c3 7e 0d 00", "e9 {=0x6cbcc0}")
+SITE(plugy_stash, 0x0055cadd, "8b 7d fc 85 ff", "e9 {=0x6cbcf0}")
+// A set's items the character has, for their names in green: counted through the pages not shown too
+// (Interface_Stash.cpp; the client's calls of 0x63b2c0 and 0x63dfa0 in its walk of the inventory).
+SITE(plugy_stash, 0x00486773, "e8 48 4b 1b 00", "e8 {PlugySetFirstItem}")
+SITE(plugy_stash, 0x00486806, "e8 95 77 1b 00", "e8 {PlugySetNextItem}")
 
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game

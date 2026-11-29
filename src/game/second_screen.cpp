@@ -230,6 +230,18 @@ void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
     dirty_ = true;
 }
 
+void SecondScreen::set_stash_row(const std::string &label, bool can_share)
+{
+    if (label == stash_label_ && can_share == stash_share_)
+        return;
+    stash_label_ = label;
+    stash_share_ = can_share;
+    dirty_ = true;
+}
+
+// The stash row's buttons: x and width of first, previous, next, last, own/shared.
+static const int kStashBtn[5][2] = {{2, 34}, {38, 34}, {208, 34}, {244, 34}, {280, 38}};
+
 void SecondScreen::set_play_options(uint32_t bits)
 {
     bits &= kPlayAll;
@@ -431,6 +443,12 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 if (kKeys[key_].latch)
                     alt_latched_ = !alt_latched_;
                 dirty_ = true;
+            } else if (kind == BottomView::kViewport && gs_.in_game && !stash_label_.empty() && pad.touch_y >= kMapBtnY) {
+                grip_ = Grip::MapButton;
+                key_ = 499;   // the stash row, between its buttons
+                for (int i = 0; i < 5; i++)
+                    if (pad.touch_x >= kStashBtn[i][0] && pad.touch_x < kStashBtn[i][0] + kStashBtn[i][1])
+                        key_ = 400 + i;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
             } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
@@ -529,6 +547,9 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 options_ = true;
                 gameplay_ = false;
                 dirty_ = true;
+            } else if (key_ >= 400) {
+                if (key_ < 405 && (key_ != 404 || stash_share_))
+                    stash_button_ = key_ - 400;
             } else if (key_ >= 300) {
                 if (key_ - 300 < (int)item_rows_.size())
                     item_tap_ = item_rows_[key_ - 300].row;
@@ -716,6 +737,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.vx = vx_;
         v.vy = vy_;
         v.scroll_h = scroll_h_;
+        v.stash_label = gs_.in_game ? stash_label_ : std::string();
+        v.stash_share = stash_share_;
         // The frame changes all the time: every other present is enough.
         redraw |= vx_ != last_vx_ || vy_ != last_vy_ || (presents_ & 1) == 0;
         last_vx_ = vx_;
@@ -985,6 +1008,15 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             const int h = kAreaH * kAreaH / v.scroll_h, y = kBarH + vy * kAreaH / v.scroll_h;
             cv.fill(kW - 3, kBarH, 3, kAreaH, kBarBg);
             cv.fill(kW - 3, y, 3, h, kGold);
+        }
+        if (!v.stash_label.empty()) {
+            // PlugY's stash: its pages' buttons and which page is shown.
+            static const char *const kNames[5] = {"<<", "<", ">", ">>", "swap"};
+            cv.fill(0, SecondScreen::kMapBtnY, kW, SecondScreen::kMapBtnH, kBarBg);
+            for (int i = 0; i < 5; i++)
+                if (i < 4 || v.stash_share)
+                    draw_map_button(cv, kStashBtn[i][0], kStashBtn[i][1], kNames[i]);
+            cv.centred(74, SecondScreen::kMapBtnY + 4, 132, v.stash_label.substr(0, 16).c_str(), kGold);
         }
         break;
     }

@@ -28,6 +28,13 @@ enum PlayOption : uint32_t {
     // a tap picks one up, and a "pick nearest" button. A row of its own:
     // the list covers part of the map.
     kPlayItemList = 1u << 2,
+    // PlugY's stash (src/plugy/stash.h, issue #175): more pages of a
+    // character's own, kept in <name>.d2x beside its save. Read when a
+    // character enters a game.
+    kPlayPlugyStash = 1u << 3,
+    // And a stash the characters share (_LOD_SharedStashSave.sss); with
+    // the pages on.
+    kPlayPlugyShared = 1u << 4,
 };
 
 struct PlayOptionInfo {
@@ -42,6 +49,8 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayGoldPickup, "gold", "gold pickup", "gold within three tiles picked up"},
     {kPlayItemButtons, "items", "item pickup with Y", "Y held: D-pad chooses, B picks up"},
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
+    {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
+    {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters"},
 };
 inline constexpr int kPlayOptionCount = sizeof kPlayOptions / sizeof kPlayOptions[0];
 constexpr bool play_options_fit(int i = 0)
@@ -51,7 +60,7 @@ constexpr bool play_options_fit(int i = 0)
 }
 static_assert(play_options_fit(), "a GAMEPLAY label or note is longer than the 36 characters the page shows");
 inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
-inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList;
+inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared;
 
 // settings.txt's "play=": the options that are on, by name ("gold"); none,
 // "-". Unknown names are left out.

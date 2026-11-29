@@ -81,6 +81,9 @@ struct BottomView {
         int row = 0;           // the helper's own row, for a tap (the list may leave some out)
     };
     std::vector<ItemRow> items;
+    // kViewport: PlugY's stash row (empty: none), and whether it has a shared stash to go to.
+    std::string stash_label;
+    bool stash_share = false;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -187,6 +190,13 @@ public:
     int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
     static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
     static constexpr int kNearBtnX = 2, kNearBtnW = 104;
+    // PlugY's stash (issue #175): with the stash open, a row of buttons
+    // under the 1:1 view: the first, previous, next and last page, and the
+    // character's own or the shared stash; between them which page it is.
+    // label empty: no row. A button tapped, once: 0 first, 1 previous,
+    // 2 next, 3 last, 4 own or shared; -1 none.
+    void set_stash_row(const std::string &label, bool can_share);
+    int take_stash_button() { const int r = stash_button_; stash_button_ = -1; return r; }
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
@@ -246,6 +256,9 @@ private:
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
+    std::string stash_label_;
+    bool stash_share_ = false;
+    int stash_button_ = -1;
     int item_tap_ = -1;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits
     const Osk *osk_ = nullptr;

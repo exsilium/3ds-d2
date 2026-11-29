@@ -44,6 +44,7 @@
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
+#include "plugy/stash.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
@@ -1673,6 +1674,7 @@ void present(const rt::Frame &f)
             logline(("gameplay options: " + (play ? game::play_names(play) : std::string("none (the vanilla game)"))).c_str());
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+            plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
@@ -2345,6 +2347,17 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         }
         g_ss.set_item_rows(rows);
     }
+    {   // PlugY's stash (issue #175): its pages' buttons under the 1:1 view while the stash is open
+        const plugy::StashView sv = plugy::stash_view();
+        std::string label;
+        if (sv.active && gs.in_game && (gs.ui >> 0x19 & 1))
+            label = !sv.name.empty() ? sv.name : (sv.shared ? "shared " : "page ") + std::to_string(sv.page + 1);
+        g_ss.set_stash_row(label, sv.has_shared);
+        static const uint32_t kCommand[4] = {plugy::kSelectFirst, plugy::kSelectPrevious, plugy::kSelectNext, plugy::kSelectLast};
+        const int button = g_ss.take_stash_button();
+        if (button >= 0)
+            plugy::stash_ask(button == 4 ? (sv.shared ? plugy::kSelectSelf : plugy::kSelectShared) : kCommand[button]);
+    }
     if (g_controls.take_keyboard_request())   // R+Select
         g_osk.open();
     if (g_controls.take_screenshot_request())   // L+R+Select
@@ -2779,6 +2792,8 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
         logline_held(l.c_str());
     for (const std::string &l : game::item_pick_lines())
         logline_held(l.c_str());
+    for (const std::string &l : plugy::stash_lines())
+        logline_held(l.c_str());
     for (const std::string &l : game::sprite_headers_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::sound_defer_lines())
@@ -3159,6 +3174,7 @@ int main()
         game::install_monster_pace(c, g_monster_pace);
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
+        plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);
         if (g_sprite_keep_kib) {

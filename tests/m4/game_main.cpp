@@ -44,6 +44,7 @@
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
+#include "plugy/stash.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
 #include "game/d2_units.h"
@@ -268,6 +269,11 @@ int main(int argc, char **argv)
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
+        plugy::install_stash(c);   // PlugY's stash (D2_PLAY=stash,shared)
+        {
+            const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
+            plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+        }
         game::install_gold_pickup(c);
         game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &
                              (game::kPlayItemButtons | game::kPlayItemList)) != 0);
@@ -329,6 +335,8 @@ int main(int argc, char **argv)
         for (const std::string &l : game::gold_pickup_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::item_pick_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : plugy::stash_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::sprite_headers_lines())
             rt::logf("%s", l.c_str() + 5);
@@ -653,6 +661,17 @@ int main(int argc, char **argv)
                 }
             }
             second_screen.set_item_rows(rows);
+        }
+        {   // PlugY's stash (issue #175): its pages' buttons under the 1:1 view while the stash is open
+            const plugy::StashView sv = plugy::stash_view();
+            std::string label;
+            if (sv.active && gs.in_game && (gs.ui >> 0x19 & 1))
+                label = !sv.name.empty() ? sv.name : (sv.shared ? "shared " : "page ") + std::to_string(sv.page + 1);
+            second_screen.set_stash_row(label, sv.has_shared);
+            static const uint32_t kCommand[4] = {plugy::kSelectFirst, plugy::kSelectPrevious, plugy::kSelectNext, plugy::kSelectLast};
+            const int button = second_screen.take_stash_button();
+            if (button >= 0)
+                plugy::stash_ask(button == 4 ? (sv.shared ? plugy::kSelectSelf : plugy::kSelectShared) : kCommand[button]);
         }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker

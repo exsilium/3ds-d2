@@ -157,6 +157,34 @@ SITE(monster_pace, 0x006cb648, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
 SITE(monster_pace, 0x0046ff31, "8b 55 08 52 e8 66 fe ff ff", "e9 {=0x6cb648} 90 90 90 90")
 SITE(monster_pace, 0x0047036b, "81 c1 58 02 00 00", "81 c1 64 00 00 00")
 
+// src/plugy/stash.cpp, install_stash (issue #175; PlugY's stash, GPL-3.0: src/plugy/). PlugY's sites for a
+// character's pages in single player, each in the form compiled code can follow (src/plugy/PORTING.md):
+// 0x53447a (after the game's own load of a character: PlugY's LoadSPCustomData when that gave 0) and 0x539a20
+// (the player entering: the page shown told to the client) jump to stubs and back; 0x45ec97, the client's
+// "no such function" branch for packet 0x9d, goes to a stub that asks the native; the others are calls whose
+// target is a native that makes the game's call itself. The stubs are in .text's slack from 0x6cbc00.
+NATIVE(PlugyLoadSP, 1)
+NATIVE(PlugySaveSP, 2)
+NATIVE(PlugyFreePlayerData, 3)
+NATIVE(PlugyNextItemServer, 1)
+NATIVE(PlugyNextItemClient, 1)
+NATIVE(PlugyUpdateItem, 1)
+NATIVE(PlugyOnLoading, 1)
+NATIVE(PlugyClientUpdate, 1)
+GROUP(plugy_stash, 1)
+SITE(plugy_stash, 0x006cbc00, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "8b f8 85 ff 0f 85 {=0x534493} ff 74 24 18 e8 {PlugyLoadSP} 8b f8 85 ff 0f 85 {=0x534493} e9 {=0x534480}")
+SITE(plugy_stash, 0x0053447a, "8b f8 85 ff 75 13", "e9 {=0x6cbc00} 90")
+SITE(plugy_stash, 0x006cbc30, "00 00 00 00 00 00 00 00 00 00", "54 e8 {PlugyClientUpdate} 8b e5 5d c3")
+SITE(plugy_stash, 0x0045ec97, "0f 87 ce 00 00 00", "0f 87 {=0x6cbc30}")
+SITE(plugy_stash, 0x006cbc40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "ff 74 24 10 e8 {PlugyOnLoading} 5f 5e 33 c0 5b e9 {=0x539a25}")
+SITE(plugy_stash, 0x00539a20, "5f 5e 33 c0 5b", "e9 {=0x6cbc40}")
+SITE(plugy_stash, 0x005324eb, "e8 50 fd ff ff", "e8 {PlugySaveSP}")
+SITE(plugy_stash, 0x006220dc, "e8 9f 93 de ff", "e8 {PlugyFreePlayerData}")
+SITE(plugy_stash, 0x00555b33, "e8 68 84 0e 00", "e8 {PlugyNextItemServer}")
+SITE(plugy_stash, 0x00466d01, "e8 9a 72 1d 00", "e8 {PlugyNextItemClient}")
+SITE(plugy_stash, 0x005978f2, "e8 69 b6 fb ff", "e8 {PlugyUpdateItem}")
+SITE(plugy_stash, 0x00597942, "e8 19 b6 fb ff", "e8 {PlugyUpdateItem}")
+
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game
 // in edi; the native makes that call and then, with the option on, looks

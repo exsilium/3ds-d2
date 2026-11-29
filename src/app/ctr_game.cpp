@@ -43,6 +43,7 @@
 #include "game/play_options.h"
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
+#include "game/item_pick.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
@@ -392,6 +393,7 @@ uint32_t g_prof_refused = 0;   // options that would not start: not again in thi
 uint32_t g_prof_used = 0;      // options that ran: the session's report is offered for them
 std::string g_bench_path;      // the SD card benchmark's file (the game's d2data.mpq)
 game::Autoplay g_autoplay;
+game::ItemPicker g_item_picker;   // the item pickup helper (item_pick.h, issue #174)
 bool g_autoplay_on = false;   // sdmc:/3ds/3ds-d2/autoplay.txt, until the first physical input
 
 struct Timing {
@@ -1630,6 +1632,7 @@ void present(const rt::Frame &f)
     if (!f.yuv[0]) {   // a cinematic's size is not the game's: the cursor keeps the game's frame
         g_controls.set_frame((int)f.width, (int)f.height);
         g_ss.set_frame((int)f.width, (int)f.height);
+        g_item_picker.set_frame((int)f.width, (int)f.height);
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
         game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
     }
@@ -1669,6 +1672,7 @@ void present(const rt::Frame &f)
             said = play;
             logline(("gameplay options: " + (play ? game::play_names(play) : std::string("none (the vanilla game)"))).c_str());
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+            game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
@@ -2312,6 +2316,35 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     if (g_controls.take_zoom_toggle())
         g_zoom = !g_zoom;
     g_ss.request(g_controls.take_bottom_request());   // Select + D-pad
+    {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
+        game::ItemPicker &picker = g_item_picker;
+        const uint32_t play = g_ss.play_options();
+        const bool buttons = (play & game::kPlayItemButtons) != 0, list = (play & game::kPlayItemList) != 0;
+        picker.set_options(buttons, list);
+        g_controls.set_item_buttons(buttons);
+        const int script_row = g_autoplay.take_pick_item(), tapped = g_ss.take_item_tap();
+        if (script_row >= 0 || tapped >= 0)
+            picker.pick_row(script_row >= 0 ? script_row : tapped);
+        picker.step(g_controls, gs, now);
+        std::vector<game::BottomView::ItemRow> rows;
+        if (list) {
+            const std::vector<game::GroundItem> items = picker.rows();
+            const bool no_gold = (play & game::kPlayGoldPickup) != 0;   // gold picks itself up
+            for (size_t i = 0; i < items.size(); i++) {
+                if (items[i].gold && no_gold)
+                    continue;
+                game::BottomView::ItemRow r;
+                r.name = items[i].name;
+                r.quality = items[i].quality;
+                r.grey = items[i].grey;
+                r.chosen = (int)i == picker.chosen();
+                r.steps = (int)(items[i].distance + 0.5f);
+                r.row = (int)i;
+                rows.push_back(r);
+            }
+        }
+        g_ss.set_item_rows(rows);
+    }
     if (g_controls.take_keyboard_request())   // R+Select
         g_osk.open();
     if (g_controls.take_screenshot_request())   // L+R+Select
@@ -2743,6 +2776,8 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
     for (const std::string &l : game::player_modes_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::gold_pickup_lines())
+        logline_held(l.c_str());
+    for (const std::string &l : game::item_pick_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::sprite_headers_lines())
         logline_held(l.c_str());

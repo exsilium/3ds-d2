@@ -100,9 +100,11 @@ Changes to how the game plays, for those who want more than the game as it was m
 
 | Row | What it does |
 | --- | --- |
+| **item pickup with Y** | Picks one item out of a heap. Hold **Y** (show items): every label shows, as always. **D-pad left / right** choose an item, nearest first: from then on only the chosen item's label shows, under the cursor. **B** picks it up (B with nothing chosen yet: the nearest). Let go of **Y** to cancel. While Y is held in the game world, D-pad left and right are not belt potions 4 and 2 and B is not the right skill. Stand still while choosing: the circle pad moves the cursor too. |
+| **item list on the map** | The five nearest items as rows on the right of the MAP tab, nearest first, each name in its quality's colour with the distance in steps; a long name takes two lines. Tap a row to pick that item up. **pick nearest** in the bottom row picks the first. The list shows only while items are near; it covers part of the map, which is why it is a row of its own. With both rows on, the row of the item chosen with the D-pad is framed. Gold is left out while **gold pickup** is on. |
 | **gold pickup** | Gold on the ground within three tiles of the character is picked up without walking onto it, five times a second. It goes through the game's own pickup: the limit on carried gold, what is left over and the sound are the game's. A pile behind a wall is left, as the game would make you walk round. Gold you drop yourself from the inventory is left where it falls until you have walked out of its reach and come back. |
 
-How it works, and what was checked: `src/game/gold_pickup.h`.
+How they work, and what was checked: `src/game/item_pick.h`, `src/game/gold_pickup.h`. The item helper works at 640×480 in play (the port's default) with no panel open.
 
 ## Screenshots
 

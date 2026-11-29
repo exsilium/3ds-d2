@@ -71,6 +71,16 @@ struct BottomView {
     int vx = 0, vy = 0, scroll_h = 0;
     // kMap: 320x222 indices into the frame's palette, 0 = nothing; empty
     // until the first capture.
+    // kMap: the item pickup helper's list over the map's right side (issue
+    // #174), nearest first; empty: no list.
+    struct ItemRow {
+        std::string name;
+        uint8_t quality = 2;   // the game's: 4 magic, 5 set, 6 rare, 7 unique, 8 crafted
+        bool grey = false, chosen = false;
+        int steps = 0;         // how far, subtiles
+        int row = 0;           // the helper's own row, for a tap (the list may leave some out)
+    };
+    std::vector<ItemRow> items;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -170,6 +180,13 @@ public:
     uint32_t port_options() const { return port_; }
     void set_port_options(uint32_t bits);
     uint32_t play_options() const { return play_; }
+    // The item pickup helper's list (play_options.h's kPlayItemList): the
+    // rows to show on MAP, none for no list; a tap on a row, or on "pick
+    // nearest" (row 0), once (-1: none).
+    void set_item_rows(const std::vector<BottomView::ItemRow> &rows);
+    int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
+    static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
+    static constexpr int kNearBtnX = 2, kNearBtnW = 104;
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
@@ -228,6 +245,8 @@ private:
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
+    std::vector<BottomView::ItemRow> item_rows_;
+    int item_tap_ = -1;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits
     const Osk *osk_ = nullptr;
 

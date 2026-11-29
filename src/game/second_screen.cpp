@@ -216,6 +216,20 @@ void SecondScreen::set_profiling(bool on)
     dirty_ = true;
 }
 
+void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
+{
+    bool same = rows.size() == item_rows_.size();
+    for (size_t i = 0; same && i < rows.size(); i++)
+        same = rows[i].name == item_rows_[i].name && rows[i].chosen == item_rows_[i].chosen &&
+               rows[i].steps == item_rows_[i].steps && rows[i].quality == item_rows_[i].quality;
+    if (same)
+        return;
+    item_rows_ = rows;
+    if ((int)item_rows_.size() > kItemRows)
+        item_rows_.resize(kItemRows);
+    dirty_ = true;
+}
+
 void SecondScreen::set_play_options(uint32_t bits)
 {
     bits &= kPlayAll;
@@ -419,6 +433,15 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 dirty_ = true;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
+            } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
+                       pad.touch_x < kItemRowX + kItemRowW && pad.touch_y >= kItemRowY &&
+                       pad.touch_y < kItemRowY + (int)item_rows_.size() * kItemRowH) {
+                grip_ = Grip::MapButton;
+                key_ = 300 + (pad.touch_y - kItemRowY) / kItemRowH;   // a row of the item list
+            } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_y >= kMapBtnY &&
+                       pad.touch_x >= kNearBtnX && pad.touch_x < kNearBtnX + kNearBtnW) {
+                grip_ = Grip::MapButton;
+                key_ = 300;   // "pick nearest": the first row
             } else if ((kind == BottomView::kMap || kind == BottomView::kHelp) &&
                        map_button(pad.touch_x, pad.touch_y, kind == BottomView::kMap && gs_.in_game) >= 0) {
                 grip_ = Grip::MapButton;
@@ -506,6 +529,9 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 options_ = true;
                 gameplay_ = false;
                 dirty_ = true;
+            } else if (key_ >= 300) {
+                if (key_ - 300 < (int)item_rows_.size())
+                    item_tap_ = item_rows_[key_ - 300].row;
             } else if (key_ >= 200) {
                 set_play_options(play_ ^ kPlayOptions[key_ - 200].bit);   // at once
             } else if (key_ >= 100) {
@@ -646,9 +672,12 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     v.note.clear();
     v.lines.clear();
     v.osk_keys.clear();
+    v.items.clear();
     switch (kind) {
     case BottomView::kMap: {
         v.map_scale = map_scale_;
+        if (gs_.in_game)
+            v.items = item_rows_;
         v.map_ms = map_ms_;
         const uint64_t state = gs_.in_game ? automap_state(map_scale_) : 0;
         if (!gs_.in_game) {
@@ -878,6 +907,44 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             draw_map_button(cv, SecondScreen::kMsBtnX, SecondScreen::kMsBtnW, ms);
             draw_map_button(cv, SecondScreen::kScaleBtnX, SecondScreen::kScaleBtnW, v.map_scale == 1 ? "x1" : "x1/2");
             draw_map_button(cv, SecondScreen::kHelpBtnX, SecondScreen::kHelpBtnW, "?");
+        }
+        if (!v.items.empty()) {
+            // The item pickup helper's list (issue #174): a row an item,
+            // nearest first, the name in its quality's colour, the
+            // distance in steps; the chosen one framed. And "pick nearest".
+            const int x = SecondScreen::kItemRowX, w = SecondScreen::kItemRowW, h = SecondScreen::kItemRowH;
+            for (size_t i = 0; i < v.items.size(); i++) {
+                const BottomView::ItemRow &r = v.items[i];
+                const int y = SecondScreen::kItemRowY + (int)i * h;
+                const uint16_t ink = r.grey           ? rgb(120, 120, 120)
+                                     : r.quality == 4 ? rgb(110, 110, 255)
+                                     : r.quality == 5 ? rgb(0, 200, 0)
+                                     : r.quality == 6 ? rgb(255, 255, 100)
+                                     : r.quality == 7 ? kGold
+                                     : r.quality == 8 ? rgb(255, 168, 0)
+                                                      : rgb(230, 230, 230);
+                cv.fill(x, y, w, h - 1, r.chosen ? kGold : kHint);
+                cv.fill(x + 1, y + 1, w - 2, h - 3, kKeyBg);
+                cv.fill(x + 3, y + 3, 3, h - 7, ink);
+                char steps[8];
+                std::snprintf(steps, sizeof steps, "%d", r.steps);
+                // 19 characters of the name beside a distance of one digit,
+                // 18 of two; a longer name goes on at a space on a second line.
+                const size_t fit = (size_t)(w - 20 - 8 * (int)std::strlen(steps)) / 8;
+                std::string first = r.name, second;
+                if (first.size() > fit) {
+                    size_t cut = first.rfind(' ', fit);
+                    if (cut == std::string::npos || cut == 0)
+                        cut = fit;
+                    second = first.substr(first[cut] == ' ' ? cut + 1 : cut, (size_t)(w - 16) / 8);
+                    first.resize(cut);
+                }
+                cv.text(x + 10, y + (second.empty() ? 8 : 3), first.c_str(), ink);
+                if (!second.empty())
+                    cv.text(x + 10, y + 12, second.c_str(), ink);
+                cv.text(x + w - 6 - 8 * (int)std::strlen(steps), y + 8, steps, kHint);
+            }
+            draw_map_button(cv, SecondScreen::kNearBtnX, SecondScreen::kNearBtnW, "pick nearest");
         }
         break;
     case BottomView::kHelp: {

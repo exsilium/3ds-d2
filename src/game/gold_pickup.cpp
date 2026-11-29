@@ -2,6 +2,7 @@
 #include "game/gold_pickup.h"
 
 #include "game/d2_state.h"
+#include "game/item_pick.h"
 #include "game/native_sites.h"
 #include "runtime/rt_host.h"
 
@@ -115,8 +116,11 @@ uint32_t on_frame(d2rt::Cpu &c)
     const uint32_t ebx = c.reg(d2rt::R_EBX), ecx = c.reg(d2rt::R_ECX), edx = c.reg(d2rt::R_EDX),
                    esi = c.reg(d2rt::R_ESI), edi = c.reg(d2rt::R_EDI);
     const uint32_t r = rt::guest_call(c, kSweep, {});   // the game's call, the game in edi
-    if (g_on.load(std::memory_order_relaxed) && ++g_frame % kEvery == 0 && edi)
-        scan(c, edi);
+    if (++g_frame % kEvery == 0 && edi) {
+        if (g_on.load(std::memory_order_relaxed))
+            scan(c, edi);
+        item_scan(c, edi);   // the item pickup helper's list (item_pick.h), when it is on
+    }
     c.set_reg(d2rt::R_EBX, ebx);
     c.set_reg(d2rt::R_ECX, ecx);
     c.set_reg(d2rt::R_EDX, edx);

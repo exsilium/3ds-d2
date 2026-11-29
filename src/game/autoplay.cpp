@@ -303,6 +303,8 @@ const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const
             retry_tap_ = true;
             next_retry_ms_ = now_ms;
             break;
+        } else if (v == "pickitem" && std::sscanf(ev, "%*s %*s %d", &x) == 1) {
+            pick_item_ = x;   // the item pickup helper's row (item_pick.h), for the host to pass on
         } else if (v == "units") {
             log_units(std::strstr(ev, " all") != nullptr);
         } else if (v == "tapobject" && std::sscanf(ev, "%*s %*s %15s", arg) == 1) {

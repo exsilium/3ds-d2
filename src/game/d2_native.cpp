@@ -16,6 +16,7 @@
 #include "game/aot_spike.h"
 #include "game/d2_native.h"
 #include "game/draw_census.h"
+#include "game/item_pick.h"
 #include "game/pklib_explode.h"
 
 #include "runtime/bridge.h"
@@ -2878,6 +2879,11 @@ uint32_t unit_pick_filter(Cpu &c)
     const uint32_t unit = c.reg(R_ECX);
     if (unit_pick_rejected(unit))
         return 0;
+    // The item pickup helper's one item (item_pick.h): no other unit is
+    // under the cursor while it is armed.
+    if (const uint32_t only = game::item_pick_only())
+        if (unit != only)
+            return 0;
     const uint32_t esp = c.reg(R_ESP);
     // The function's compiled code, when it's on (issue #115: else Box86 runs
     // the rest, and enters compiled 470860 about 340k times a fight window):

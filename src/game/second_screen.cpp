@@ -216,6 +216,29 @@ void SecondScreen::set_profiling(bool on)
     dirty_ = true;
 }
 
+void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
+{
+    bool same = rows.size() == item_rows_.size();
+    for (size_t i = 0; same && i < rows.size(); i++)
+        same = rows[i].name == item_rows_[i].name && rows[i].chosen == item_rows_[i].chosen &&
+               rows[i].steps == item_rows_[i].steps && rows[i].quality == item_rows_[i].quality;
+    if (same)
+        return;
+    item_rows_ = rows;
+    if ((int)item_rows_.size() > kItemRows)
+        item_rows_.resize(kItemRows);
+    dirty_ = true;
+}
+
+void SecondScreen::set_play_options(uint32_t bits)
+{
+    bits &= kPlayAll;
+    if (bits != play_)
+        settings_changed_ = true;
+    play_ = bits;
+    dirty_ = true;
+}
+
 void SecondScreen::set_port_options(uint32_t bits)
 {
     bits &= kPortAll;
@@ -410,6 +433,15 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 dirty_ = true;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
+            } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
+                       pad.touch_x < kItemRowX + kItemRowW && pad.touch_y >= kItemRowY &&
+                       pad.touch_y < kItemRowY + (int)item_rows_.size() * kItemRowH) {
+                grip_ = Grip::MapButton;
+                key_ = 300 + (pad.touch_y - kItemRowY) / kItemRowH;   // a row of the item list
+            } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_y >= kMapBtnY &&
+                       pad.touch_x >= kNearBtnX && pad.touch_x < kNearBtnX + kNearBtnW) {
+                grip_ = Grip::MapButton;
+                key_ = 300;   // "pick nearest": the first row
             } else if ((kind == BottomView::kMap || kind == BottomView::kHelp) &&
                        map_button(pad.touch_x, pad.touch_y, kind == BottomView::kMap && gs_.in_game) >= 0) {
                 grip_ = Grip::MapButton;
@@ -431,7 +463,11 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                        pad.touch_y < kProfRowY + kProfRows * kProfRowH) {
                 grip_ = Grip::MapButton;
                 key_ = 5 + (pad.touch_y - kProfRowY) / kProfRowH;   // a row of the checklist
-            } else if (kind == BottomView::kInfo && options_ && pad.touch_y >= kOptRowY &&
+            } else if (kind == BottomView::kInfo && options_ && gameplay_ && pad.touch_y >= kOptRowY &&
+                       pad.touch_y < kOptRowY + kPlayOptionCount * kOptRowH) {
+                grip_ = Grip::MapButton;
+                key_ = 200 + (pad.touch_y - kOptRowY) / kOptRowH;   // a row of the GAMEPLAY page
+            } else if (kind == BottomView::kInfo && options_ && !gameplay_ && pad.touch_y >= kOptRowY &&
                        pad.touch_y < kOptRowY + kPortOptionCount * kOptRowH) {
                 grip_ = Grip::MapButton;
                 key_ = 100 + (pad.touch_y - kOptRowY) / kOptRowH;   // a row of the OPTIONS page
@@ -483,16 +519,28 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             // INFO's ask for a report, or take the request back; its
             // profiler run's checklist, where the ticks change only between
             // runs, and a run starts only with something ticked.
-            if (key_ == 3 && (checklist_ || options_)) {
+            if (key_ == 3 && gameplay_) {
+                gameplay_ = false;   // back to OPTIONS
+                dirty_ = true;
+            } else if (key_ == 3 && (checklist_ || options_)) {
                 checklist_ = options_ = false;
                 dirty_ = true;
             } else if (key_ == kKeyOptions) {
                 options_ = true;
+                gameplay_ = false;
                 dirty_ = true;
+            } else if (key_ >= 300) {
+                if (key_ - 300 < (int)item_rows_.size())
+                    item_tap_ = item_rows_[key_ - 300].row;
+            } else if (key_ >= 200) {
+                set_play_options(play_ ^ kPlayOptions[key_ - 200].bit);   // at once
             } else if (key_ >= 100) {
                 set_port_options(port_option_tap(port_, kPortOptions[key_ - 100]));   // at once
             } else if (key_ == 4 && options_) {
-                // the OPTIONS page has no left-hand button
+                if (!gameplay_) {   // OPTIONS' left-hand button: the GAMEPLAY page (it has none itself)
+                    gameplay_ = true;
+                    dirty_ = true;
+                }
             } else if (key_ == 3) {
                 report_ = !report_;
                 dirty_ = true;
@@ -624,9 +672,12 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     v.note.clear();
     v.lines.clear();
     v.osk_keys.clear();
+    v.items.clear();
     switch (kind) {
     case BottomView::kMap: {
         v.map_scale = map_scale_;
+        if (gs_.in_game)
+            v.items = item_rows_;
         v.map_ms = map_ms_;
         const uint64_t state = gs_.in_game ? automap_state(map_scale_) : 0;
         if (!gs_.in_game) {
@@ -683,6 +734,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.trace_writes = trace_writes_;
             v.options = options_;
             v.port = port_;
+            v.gameplay = options_ && gameplay_;
+            v.play = play_;
             const int rows = (kAreaH - kMapBtnH) / 8 - (int)stats_.size();
             const uint32_t n = log_head_ < (uint32_t)kLogLines ? log_head_ : (uint32_t)kLogLines;
             const uint32_t show = rows > 0 ? ((uint32_t)rows < n ? (uint32_t)rows : n) : 0;
@@ -855,6 +908,44 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             draw_map_button(cv, SecondScreen::kScaleBtnX, SecondScreen::kScaleBtnW, v.map_scale == 1 ? "x1" : "x1/2");
             draw_map_button(cv, SecondScreen::kHelpBtnX, SecondScreen::kHelpBtnW, "?");
         }
+        if (!v.items.empty()) {
+            // The item pickup helper's list (issue #174): a row an item,
+            // nearest first, the name in its quality's colour, the
+            // distance in steps; the chosen one framed. And "pick nearest".
+            const int x = SecondScreen::kItemRowX, w = SecondScreen::kItemRowW, h = SecondScreen::kItemRowH;
+            for (size_t i = 0; i < v.items.size(); i++) {
+                const BottomView::ItemRow &r = v.items[i];
+                const int y = SecondScreen::kItemRowY + (int)i * h;
+                const uint16_t ink = r.grey           ? rgb(120, 120, 120)
+                                     : r.quality == 4 ? rgb(110, 110, 255)
+                                     : r.quality == 5 ? rgb(0, 200, 0)
+                                     : r.quality == 6 ? rgb(255, 255, 100)
+                                     : r.quality == 7 ? kGold
+                                     : r.quality == 8 ? rgb(255, 168, 0)
+                                                      : rgb(230, 230, 230);
+                cv.fill(x, y, w, h - 1, r.chosen ? kGold : kHint);
+                cv.fill(x + 1, y + 1, w - 2, h - 3, kKeyBg);
+                cv.fill(x + 3, y + 3, 3, h - 7, ink);
+                char steps[8];
+                std::snprintf(steps, sizeof steps, "%d", r.steps);
+                // 19 characters of the name beside a distance of one digit,
+                // 18 of two; a longer name goes on at a space on a second line.
+                const size_t fit = (size_t)(w - 20 - 8 * (int)std::strlen(steps)) / 8;
+                std::string first = r.name, second;
+                if (first.size() > fit) {
+                    size_t cut = first.rfind(' ', fit);
+                    if (cut == std::string::npos || cut == 0)
+                        cut = fit;
+                    second = first.substr(first[cut] == ' ' ? cut + 1 : cut, (size_t)(w - 16) / 8);
+                    first.resize(cut);
+                }
+                cv.text(x + 10, y + (second.empty() ? 8 : 3), first.c_str(), ink);
+                if (!second.empty())
+                    cv.text(x + 10, y + 12, second.c_str(), ink);
+                cv.text(x + w - 6 - 8 * (int)std::strlen(steps), y + 8, steps, kHint);
+            }
+            draw_map_button(cv, SecondScreen::kNearBtnX, SecondScreen::kNearBtnW, "pick nearest");
+        }
         break;
     case BottomView::kHelp: {
         cv.fill(0, kBarH, kW, kAreaH, kBg);
@@ -922,6 +1013,19 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 cv.text(32, y + 3, w.label, w.mode == TraceWrites::Buffered ? rgb(230, 220, 200) : kGold);
                 cv.text(32, y + 15, w.note, kHint);
             }
+        } else if (v.gameplay) {
+            // The gameplay options (play_options.h), in OPTIONS' form: all
+            // off is the vanilla game.
+            cv.text(4, kBarH + 6, "GAMEPLAY: off, the game as it was made", kGold);
+            for (int i = 0; i < kPlayOptionCount; i++) {
+                const PlayOptionInfo &o = kPlayOptions[i];
+                const int y = SecondScreen::kOptRowY + i * SecondScreen::kOptRowH + 3;
+                const uint16_t ink = rgb(230, 220, 200);
+                cv.fill(8, y, 14, 14, ink);
+                cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? kGold : kBg);
+                cv.text(32, y + 3, o.label, ink);
+                cv.text(32, y + 15, o.note, kHint);
+            }
         } else if (v.options) {
             // The port's options: a box, its name, and under it what it
             // does; never greyed (a profiler run can compare them).
@@ -941,7 +1045,18 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 cv.text(0, kBarH + 1 + (int)i * 8, v.lines[i].text.c_str(), v.lines[i].color);
         }
         if (v.checklist || v.options) {
-            draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW, "back to INFO");
+            draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW,
+                            v.gameplay ? "back to OPTIONS" : "back to INFO");
+            if (v.options && !v.gameplay) {
+                // Lit while a gameplay option is on: the game is not the vanilla one.
+                const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;
+                if (v.play) {
+                    cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
+                    cv.centred(x, y + 4, w, "gameplay", kBg);
+                } else {
+                    draw_map_button(cv, x, w, "gameplay");
+                }
+            }
             if (v.checklist && v.profiling) {
                 const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;
                 cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);

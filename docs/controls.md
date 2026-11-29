@@ -89,6 +89,23 @@ The panels are found from the UI table at `0x7A27C0` (see [Telling menus from th
 
 On the Linux lane, `M4_BOTTOM=map|help|keys|zoom|info` picks the starting tab. The script event `<ms> touch <x> <y> [ms]` touches the bottom screen, and each `shot` also saves the bottom screen as `b<ms>.png`.
 
+## Gameplay options
+
+Changes to how the game plays, for those who want more than the game as it was made. They are apart from the engine's options and **all off unless you switch them on**; with all of them off the game is the vanilla one.
+
+- **Where:** INFO → **options** → **gameplay** (the left-hand button, lit while any gameplay option is on). Tap a row to switch it, at once; **back to OPTIONS** returns.
+- **Saved** in `settings.txt` as `play=` (the names of those on, or `-`).
+- **In the log:** `gameplay options: ...` at the start and at each change, so a problem report shows whether the session was the vanilla game.
+- **Saves** are not changed by them: a character played with them loads in the vanilla game.
+
+| Row | What it does |
+| --- | --- |
+| **item pickup with Y** | Picks one item out of a heap. Hold **Y** (show items): every label shows, as always. **D-pad left / right** choose an item, nearest first: from then on only the chosen item's label shows, under the cursor. **B** picks it up (B with nothing chosen yet: the nearest). Let go of **Y** to cancel. While Y is held in the game world, D-pad left and right are not belt potions 4 and 2 and B is not the right skill. Stand still while choosing: the circle pad moves the cursor too. |
+| **item list on the map** | The five nearest items as rows on the right of the MAP tab, nearest first, each name in its quality's colour with the distance in steps; a long name takes two lines. Tap a row to pick that item up. **pick nearest** in the bottom row picks the first. The list shows only while items are near; it covers part of the map, which is why it is a row of its own. With both rows on, the row of the item chosen with the D-pad is framed. Gold is left out while **gold pickup** is on. |
+| **gold pickup** | Gold on the ground within three tiles of the character is picked up without walking onto it, five times a second. It goes through the game's own pickup: the limit on carried gold, what is left over and the sound are the game's. A pile behind a wall is left, as the game would make you walk round. Gold you drop yourself from the inventory is left where it falls until you have walked out of its reach and come back. |
+
+How they work, and what was checked: `src/game/item_pick.h`, `src/game/gold_pickup.h`. The item helper works at 640×480 in play (the port's default) with no panel open.
+
 ## Screenshots
 
 **L + R + Select** saves what the game is showing into the console's Camera album, the way L + R does in Animal Crossing: New Leaf. Hold L and R, then press Select. `src/app/ctr_screenshot.cpp` writes the file.

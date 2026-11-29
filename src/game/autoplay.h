@@ -34,6 +34,8 @@
 //   <ms> seek <name>       look for an object by its objects.txt name (Waypoint): walk to
 //                          the nearest room not loaded yet until one is loaded, then to
 //                          it, until within 8 subtiles; "tapobject last" then taps it
+//   <ms> pickitem <n>      pick up the n-th nearest item on the ground (0: the nearest),
+//                          through the item pickup helper (item_pick.h)
 //   <ms> units [all]       log the units and objects near the player (class, id, screen spot);
 //                          all: every one loaded, and the level's preset objects
 //   <ms> skipvideos        from then on, press A (a click) as each cinematic plays: skips it
@@ -60,6 +62,8 @@ namespace game {
 class Autoplay {
 public:
     void load(const std::string &script);
+    // A "pickitem <n>" event's row, once (-1: none).
+    int take_pick_item() { const int r = pick_item_; pick_item_ = -1; return r; }
     bool active() const { return next_ < events_.size() || !waiting_for_.empty() || pad_.held || pad_.touching || click_at_; }
     // Applies the events due at now_ms to the scripted pad and returns it.
     // shot is set when a "shot" event fired.
@@ -94,6 +98,7 @@ private:
     int retry_line_ = 0;             // tapmenu: the line
     uint64_t click_at_ = 0;          // a tap's click, after the cursor is in place
     uint64_t click_until_ = 0;       // a tap's click (A) is held until then
+    int pick_item_ = -1;
     bool skip_videos_ = false;       // skipvideos: A while a cinematic plays
     uint64_t skip_release_ms_ = 0, skip_next_ms_ = 0;
     bool close_panels_ = false;      // closepanels: START while a panel is open

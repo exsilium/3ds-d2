@@ -40,7 +40,10 @@
 #include "game/frame_reads.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
+#include "game/play_options.h"
 #include "game/player_modes.h"
+#include "game/gold_pickup.h"
+#include "game/item_pick.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
@@ -390,6 +393,7 @@ uint32_t g_prof_refused = 0;   // options that would not start: not again in thi
 uint32_t g_prof_used = 0;      // options that ran: the session's report is offered for them
 std::string g_bench_path;      // the SD card benchmark's file (the game's d2data.mpq)
 game::Autoplay g_autoplay;
+game::ItemPicker g_item_picker;   // the item pickup helper (item_pick.h, issue #174)
 bool g_autoplay_on = false;   // sdmc:/3ds/3ds-d2/autoplay.txt, until the first physical input
 
 struct Timing {
@@ -1628,6 +1632,7 @@ void present(const rt::Frame &f)
     if (!f.yuv[0]) {   // a cinematic's size is not the game's: the cursor keeps the game's frame
         g_controls.set_frame((int)f.width, (int)f.height);
         g_ss.set_frame((int)f.width, (int)f.height);
+        g_item_picker.set_frame((int)f.width, (int)f.height);
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
         game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
     }
@@ -1658,6 +1663,16 @@ void present(const rt::Frame &f)
                 if (game::frame_trace_on())
                     game::frame_trace_note(now50 ? "screen: 50 Hz" : "screen: 60 Hz");
             }
+        }
+    }
+    {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
+        static uint32_t said = ~0u;
+        const uint32_t play = g_ss.play_options();
+        if (play != said) {
+            said = play;
+            logline(("gameplay options: " + (play ? game::play_names(play) : std::string("none (the vanilla game)"))).c_str());
+            game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+            game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
@@ -1906,6 +1921,8 @@ void load_settings()
             g_storm_direct = std::atoi(line + 12) != 0;
         else if (std::strncmp(line, "port=", 5) == 0)   // the OPTIONS page's ticks (port_options.h)
             g_ss.set_port_options(game::port_bits(line + 5));
+        else if (std::strncmp(line, "play=", 5) == 0)   // the GAMEPLAY page's (play_options.h)
+            g_ss.set_play_options(game::play_bits(line + 5));
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -1940,10 +1957,11 @@ void load_settings()
 void save_settings()
 {
     if (FILE *f = std::fopen(kSettings, "w")) {
-        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\n",
+        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\nplay=%s\n",
                      game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
                      g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
-                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str());
+                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
+                     game::play_names(g_ss.play_options()).c_str());
         std::fclose(f);
     }
 }
@@ -2298,6 +2316,35 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     if (g_controls.take_zoom_toggle())
         g_zoom = !g_zoom;
     g_ss.request(g_controls.take_bottom_request());   // Select + D-pad
+    {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
+        game::ItemPicker &picker = g_item_picker;
+        const uint32_t play = g_ss.play_options();
+        const bool buttons = (play & game::kPlayItemButtons) != 0, list = (play & game::kPlayItemList) != 0;
+        picker.set_options(buttons, list);
+        g_controls.set_item_buttons(buttons);
+        const int script_row = g_autoplay.take_pick_item(), tapped = g_ss.take_item_tap();
+        if (script_row >= 0 || tapped >= 0)
+            picker.pick_row(script_row >= 0 ? script_row : tapped);
+        picker.step(g_controls, gs, now);
+        std::vector<game::BottomView::ItemRow> rows;
+        if (list) {
+            const std::vector<game::GroundItem> items = picker.rows();
+            const bool no_gold = (play & game::kPlayGoldPickup) != 0;   // gold picks itself up
+            for (size_t i = 0; i < items.size(); i++) {
+                if (items[i].gold && no_gold)
+                    continue;
+                game::BottomView::ItemRow r;
+                r.name = items[i].name;
+                r.quality = items[i].quality;
+                r.grey = items[i].grey;
+                r.chosen = (int)i == picker.chosen();
+                r.steps = (int)(items[i].distance + 0.5f);
+                r.row = (int)i;
+                rows.push_back(r);
+            }
+        }
+        g_ss.set_item_rows(rows);
+    }
     if (g_controls.take_keyboard_request())   // R+Select
         g_osk.open();
     if (g_controls.take_screenshot_request())   // L+R+Select
@@ -2728,6 +2775,10 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
         logline_held(l.c_str());
     for (const std::string &l : game::player_modes_lines())
         logline_held(l.c_str());
+    for (const std::string &l : game::gold_pickup_lines())
+        logline_held(l.c_str());
+    for (const std::string &l : game::item_pick_lines())
+        logline_held(l.c_str());
     for (const std::string &l : game::sprite_headers_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::sound_defer_lines())
@@ -3108,6 +3159,7 @@ int main()
         game::install_monster_pace(c, g_monster_pace);
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
+        game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);
         if (g_sprite_keep_kib) {
             void *keep = memalign(64, g_sprite_keep_kib << 10);

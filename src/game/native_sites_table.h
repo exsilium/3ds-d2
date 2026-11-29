@@ -157,6 +157,14 @@ SITE(monster_pace, 0x006cb648, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
 SITE(monster_pace, 0x0046ff31, "8b 55 08 52 e8 66 fe ff ff", "e9 {=0x6cb648} 90 90 90 90")
 SITE(monster_pace, 0x0047036b, "81 c1 58 02 00 00", "81 c1 64 00 00 00")
 
+// gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
+// server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game
+// in edi; the native makes that call and then, with the option on, looks
+// for gold near the player.
+NATIVE(GoldSweep, 0)
+GROUP(gold_pickup, 1)
+SITE(gold_pickup, 0x0052d96c, "e8 9f f9 ff ff", "e8 {GoldSweep}")
+
 // player_modes.cpp, install_player_modes: 0x470350's call of the walk of
 // the units near the player (0x470070) goes to a native, which makes the
 // call and then asks for one of the player's modes.

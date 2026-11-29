@@ -40,7 +40,10 @@
 #include "game/frame_reads.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
+#include "game/play_options.h"
 #include "game/player_modes.h"
+#include "game/gold_pickup.h"
+#include "game/item_pick.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
 #include "game/d2_units.h"
@@ -91,6 +94,7 @@ int d2rt_meta_may_grow(size_t bytes)
 }
 }
 
+static game::ItemPicker g_item_picker;   // the item pickup helper (item_pick.h)
 static bool shot_now = false;   // M4_SCRIPT "shot": save the next frame
 
 // The 3DS app's bottom screen (game::SecondScreen), driven by the scripted
@@ -263,6 +267,12 @@ int main(int argc, char **argv)
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
+        // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
+        game::install_gold_pickup(c);
+        game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &
+                             (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+        game::set_gold_own_rule(!std::getenv("D2_PLAY_GOLD_OWN") || std::string(std::getenv("D2_PLAY_GOLD_OWN")) != "0");
+        game::set_gold_pickup((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayGoldPickup) != 0);
         // DCC headers kept (D2_SPRITE_HEADERS=0: each read; D2_SPRITE_HEADERS_FILE: kept there between runs).
         game::install_sprite_headers(c, std::getenv("D2_SPRITE_HEADERS_FILE"), 1,
                                      !std::getenv("D2_SPRITE_HEADERS") || std::string(std::getenv("D2_SPRITE_HEADERS")) != "0");
@@ -315,6 +325,10 @@ int main(int argc, char **argv)
         for (const std::string &l : game::monster_pace_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::player_modes_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : game::gold_pickup_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : game::item_pick_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::sprite_headers_lines())
             rt::logf("%s", l.c_str() + 5);
@@ -548,6 +562,7 @@ int main(int argc, char **argv)
         std::memcpy(last_pal, f.palette, sizeof last_pal);
         const uint64_t now = rt::now_ms();
         second_screen.set_frame((int)f.width, (int)f.height);
+        g_item_picker.set_frame((int)f.width, (int)f.height);
         second_screen.stage(bottom_view, now);
         game::set_automap_capture(second_screen.wants_automap(), second_screen.map_ms(), second_screen.map_scale());
         if (shot_now) {
@@ -612,6 +627,33 @@ int main(int argc, char **argv)
         controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
         controls.update(pad, now);
         second_screen.request(controls.take_bottom_request());
+        {   // the item pickup helper (item_pick.h; D2_PLAY=items,itemlist): a script's "pickitem <n>" too
+            game::ItemPicker &picker = g_item_picker;
+            static const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
+            picker.set_options((play & game::kPlayItemButtons) != 0, (play & game::kPlayItemList) != 0);
+            controls.set_item_buttons((play & game::kPlayItemButtons) != 0);
+            const int row = autoplay.take_pick_item(), tapped = second_screen.take_item_tap();
+            if (row >= 0 || tapped >= 0)
+                picker.pick_row(row >= 0 ? row : tapped);
+            picker.step(controls, gs, now);
+            std::vector<game::BottomView::ItemRow> rows;
+            if (play & game::kPlayItemList) {
+                const std::vector<game::GroundItem> items = picker.rows();
+                for (size_t i = 0; i < items.size(); i++) {
+                    if (items[i].gold && (play & game::kPlayGoldPickup))
+                        continue;
+                    game::BottomView::ItemRow r;
+                    r.name = items[i].name;
+                    r.quality = items[i].quality;
+                    r.grey = items[i].grey;
+                    r.chosen = (int)i == picker.chosen();
+                    r.steps = (int)(items[i].distance + 0.5f);
+                    r.row = (int)i;
+                    rows.push_back(r);
+                }
+            }
+            second_screen.set_item_rows(rows);
+        }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker
     // thread, as on the console. Not deterministic; off by default.

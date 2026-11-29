@@ -54,6 +54,7 @@ void Controls::set_frame(int width, int height)
 }
 
 void Controls::warp_cursor(int x, int y) { move_cursor(x, y); }
+void Controls::click_now(uint64_t now_ms) { tap_hold_until_ms_ = now_ms + kTapHoldMs; }
 
 void Controls::set_context(bool in_game, bool panel_open, uint64_t ui, bool holding)
 {
@@ -210,8 +211,15 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
 
     // ---- bound buttons: the layer chosen at press time is the one released ----
     bool a_left = false, b_right = false;
+    // The item pickup helper (issue #174): Y held in the game world.
+    item_alt_ = item_buttons_ && (held & kY) && in_game_ && !panel_open_ && !r_layer && !zr_layer && !select_layer;
     for (size_t i = 0; i < sizeof kBindings / sizeof kBindings[0]; i++) {
         const Binding &b = kBindings[i];
+        if ((pressed & b.button) && item_alt_ && (b.button == kLeft || b.button == kRight || b.button == kB)) {
+            bound_[i] = 0;   // the helper's: previous, next, pick
+            item_request_ = b.button == kLeft ? ItemRequest::kPrev : b.button == kRight ? ItemRequest::kNext : ItemRequest::kPick;
+            continue;
+        }
         if ((pressed & b.button) && select_layer && (b.button & (kUp | kDown | kLeft | kRight))) {
             bound_[i] = 0;   // taken by the Select layer above
         } else if ((pressed & b.button) && b.button == kY && !r_layer && !zr_layer && in_game_ && !item_step_ &&
@@ -233,6 +241,9 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             bound_[i] = 0;
         }
     }
+
+    if (item_alt_)   // the helper's Y: Alt down, but not while an item is chosen
+        key(VK_MENU, !item_alt_hidden_);
 
     // ---- keys held by the bottom screen's buttons ----
     for (uint8_t old : pad_keys_) {

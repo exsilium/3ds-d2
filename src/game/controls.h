@@ -78,6 +78,19 @@ public:
     void set_context(bool in_game, bool panel_open, uint64_t ui = 0, bool holding = false);
     // Puts the cursor at x,y (scripted tests; a touchpad has no absolute position).
     void warp_cursor(int x, int y);
+    // The left button down from the next poll, as a tap's is (the item
+    // pickup helper's click, item_pick.h).
+    void click_now(uint64_t now_ms);
+    // The item pickup helper's buttons (issue #174), when set: in the game
+    // world with Y (show items) held, D-pad left and right and B are its
+    // requests, not belt potions 4 and 2 and the right skill.
+    void set_item_buttons(bool on) { item_buttons_ = on; }
+    bool item_alt_held() const { return item_alt_; }
+    // While the helper has an item chosen or a click under way, Alt is let
+    // go though Y is held (item_pick.h says why).
+    void set_item_alt_hidden(bool hidden) { item_alt_hidden_ = hidden; }
+    enum class ItemRequest : uint8_t { kNone, kPrev, kNext, kPick };
+    ItemRequest take_item_request() { ItemRequest r = item_request_; item_request_ = ItemRequest::kNone; return r; }
     int cursor_x() const { return cx_; }
     int cursor_y() const { return cy_; }
     // One-shot requests for the platform layer, cleared when read.
@@ -130,6 +143,8 @@ private:
     bool item_left_ = false;      // the left button as the last step left it
     bool zoom_toggle_ = false, keyboard_ = false, screenshot_ = false;
     Bottom bottom_ = Bottom::kNone;
+    bool item_buttons_ = false, item_alt_ = false, item_alt_hidden_ = false;
+    ItemRequest item_request_ = ItemRequest::kNone;
     uint8_t keys_[256] = {};      // which virtual keys this layer holds down
     uint8_t pad_keys_[4] = {};    // Pad::keys at the previous poll
 };

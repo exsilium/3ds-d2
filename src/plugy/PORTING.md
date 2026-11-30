@@ -18,10 +18,23 @@ PlugY's stubs are called from the patched site and often change their return add
 
 Every native asks whether its feature is on (`src/game/play_options.h`) and, when it is not, does what the game's bytes did.
 
+Four more forms came with the features:
+
+4. **A stub that reads a byte of the port's**, for an option PlugY turns on by writing other bytes: the site is compiled either way, so the stub goes the game's way or PlugY's by a byte the server's frame writes (`0x6cbfe0` on).
+5. **A native in the place of an instruction that stores a call's result**, where PlugY takes the call itself and the call is a long one: the three tables are changed after the game's compiler returns, by a native that does the game's store and calls nothing. A native that calls a long routine of the game's is cut short by Box86 where the routine waits; compiled, it runs to its end.
+6. **A function's own bytes**, where the function does nothing in 1.14d and PlugY replaces it through a table (the Pandemonium portals, the three uber AIs).
+7. **A stub that leaves by the function's own way out**, where PlugY's stub pops its return address and returns past its caller (the stash's click handlers, the charm rule).
+
+The stubs are in `.text`'s zero slack from `0x6cbd40` to `0x6cbfe0`, after the sprite frames' byte map; little of it is left (a few bytes at `0x6cbf7b`, `0x6cbf86`, `0x6cbfc4` and `0x6cbfea`).
+
 ## Single player first
 
 PlugY's sites for a character's files in a multiplayer game (the extra files sent in packets to the host and back: `SendSaveFiles`, `ReceiveSaveFiles`, `LoadMPCustomData`, `SendSaveFilesToSave`, `ManageNextPacketToSend`, `ReceivedSaveFilesToSave`, `SaveMPPlayerCustomData`) are left until the port plays over a network. The single-player paths (`LoadSPCustomData` at 0x53447a, `SaveSPPlayerCustomData` at 0x5324ec) come first.
 
 ## The stash's client and server
 
-As in PlugY: the server's unit holds every page's items; the page shown is in the unit's inventory (page 4), the others in host-kept chains. A page is chosen on the server (the client's request arrives as the game's own button packet, 0x3a, with PlugY's command numbers), which swaps the items and tells the client with PlugY's message; the client then swaps its own copies. The buttons are on the bottom screen's PANEL tab in place of PlugY's in the stash panel.
+As in PlugY: the server's unit holds every page's items; the page shown is in the unit's inventory (page 4), the others in host-kept chains. A page is chosen on the server, which swaps the items and tells the client with PlugY's message (0x9d); the client then swaps its own copies. Where PlugY's client sends its command as the game's button packet (0x3a), the port's client puts it in a queue the server's frame takes (`stash_ask`): single player has both in one process, and the server's 0x3a site is not needed until the port plays over a network.
+
+## PlugY's interface
+
+Its buttons and pages are drawn in the game's panels with its own pictures, as in PlugY (`stash_ui.cpp`, `panel_ui.cpp`, `pages.cpp`; `ui.h` is what they share). The pictures are carried in the program (`.incbin` from the submodule) and written beside the saves in a `PlugY` folder, where Storm opens them from the disk by PlugY's own `isModFile` way. The file shims keep what they found at a path, so a file the port writes itself is told to them (`rt::host_path_changed`).

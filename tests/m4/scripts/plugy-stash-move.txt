@@ -13,10 +13,10 @@
 44000 tapobject last ui25
 47000 shot
 48000 tap 147 240
-50000 touch 225 232
+50000 tap 223 400
 52000 tap 90 97
 54000 shot
-55000 touch 55 232
+55000 tap 191 400
 57000 shot
 58000 press START
 58200 release START

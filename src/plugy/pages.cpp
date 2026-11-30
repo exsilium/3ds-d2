@@ -4,6 +4,7 @@
 
 #include "plugy/guest.h"
 #include "plugy/points.h"
+#include "plugy/strings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,21 +36,6 @@ constexpr TypeName kTypes[] = {
 #define PLUGY_STR(name, text)
 #define PLUGY_TYPE(code, text, item) {code, text, item},
 #define PLUGY_STAT_LINE(name, page, stat)
-#include "plugy/strings.inc"
-#undef PLUGY_STR
-#undef PLUGY_TYPE
-#undef PLUGY_STAT_LINE
-};
-// PlugY's own strings, by name.
-enum Str : int {
-#define PLUGY_STR(name, text) name,
-#define PLUGY_TYPE(code, text, item)
-#define PLUGY_STAT_LINE(name, page, stat)
-#include "plugy/strings.inc"
-#undef PLUGY_STR
-};
-constexpr const char *kStr[] = {
-#define PLUGY_STR(name, text) text,
 #include "plugy/strings.inc"
 #undef PLUGY_STR
 #undef PLUGY_TYPE

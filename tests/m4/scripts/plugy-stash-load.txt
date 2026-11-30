@@ -7,5 +7,5 @@
 43000 seek bank
 44000 tapobject last ui25
 47000 shot
-48000 touch 225 232
+48000 tap 223 400
 50000 shot

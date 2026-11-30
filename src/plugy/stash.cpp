@@ -1211,32 +1211,6 @@ StashView stash_view()
     return v;
 }
 
-StashRow stash_row(const StashView &v, bool open)
-{
-    StashRow r;
-    if (!v.active || !open)
-        return r;
-    r.label = !v.name.empty() ? v.name : (v.shared ? "shared " : "page ") + std::to_string(v.page + 1);
-    r.index = v.main_index ? 2 : v.index ? 1 : 0;
-    if (v.has_shared)
-        r.more = "gold " + std::to_string(v.shared_gold);
-    return r;
-}
-
-void stash_button(const StashView &v, int button)
-{
-    static const uint32_t kCommand[10] = {kSelectFirst, kSelectPrevious, kSelectNext, kSelectLast, 0,
-                                          0,            kInsertPage,     kDeletePage, kPutGold,    kTakeGold};
-    if (button < 0 || button >= 10)
-        return;
-    if (button == 4)
-        stash_ask(v.shared ? kSelectSelf : kSelectShared);
-    else if (button == 5)   // none, an index, a main index, none
-        stash_ask(v.main_index ? kResetIndex : v.index ? kSetMainIndex : kSetIndex);
-    else
-        stash_ask(kCommand[button]);
-}
-
 std::vector<std::string> stash_lines()
 {
     std::vector<std::string> out;

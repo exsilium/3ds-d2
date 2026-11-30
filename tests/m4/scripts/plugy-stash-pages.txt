@@ -1,21 +1,18 @@
 # PlugY's stash (issue #175), the third: the character plugy-stash-move.txt
-# saved (page 1, and the ring on page 2), the stash opened and the upper
-# row's buttons used. Page 1 marked an index (idx*), a page inserted after
-# it (the empty page 2 shown; the ring is now on page 3), that page deleted
-# (page 2 shows the ring again), then the first page.
+# saved (page 1, and the ring on page 2), the stash opened and PlugY's
+# buttons in the panel clicked: the page's name (its index mark stepped,
+# the name's colour with it), the next index (page 10, made on the way),
+# the previous index (page 1 again), then the next page (the ring).
 0 skipvideos
 35000 tap 400 307
 40000 tapuntil ingame 690 555
 43000 seek bank
 44000 tapobject last ui25
-47000 touch 18 216
+47000 tap 150 60
 49000 shot
-50000 touch 55 216
+50000 tap 255 400
 52000 shot
-53000 touch 225 232
+53000 tap 159 400
 55000 shot
-56000 touch 55 232
-58000 touch 91 216
-60000 shot
-61000 touch 18 232
-63000 shot
+56000 tap 223 400
+58000 shot

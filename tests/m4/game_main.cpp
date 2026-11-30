@@ -49,6 +49,7 @@
 #include "plugy/pages.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
+#include "plugy/stash_ui.h"
 #include "plugy/uber_quest.h"
 #include "plugy/world_event.h"
 #include "game/sprite_headers.h"
@@ -277,6 +278,7 @@ int main(int argc, char **argv)
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
         plugy::install_stash(c);   // PlugY's stash (D2_PLAY=stash,shared)
         plugy::install_world_event(c);
+        plugy::install_stash_ui(c);
         plugy::install_commands(c);
         plugy::install_uber_quest(c);
         plugy::install_extras(c);  // and its extra options (D2_PLAY=ilvl,lifemana,statlvl:7,...)
@@ -678,11 +680,7 @@ int main(int argc, char **argv)
             }
             second_screen.set_item_rows(rows);
         }
-        {   // PlugY's stash (issue #175): its pages' buttons under the 1:1 view while the stash is open
-            const plugy::StashView sv = plugy::stash_view();
-            const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
-            second_screen.set_stash_row(row.label, sv.has_shared, row.more, row.index);
-            plugy::stash_button(sv, second_screen.take_stash_button());
+        {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
             second_screen.set_notice(plugy::take_load_notice());
             second_screen.set_tool_row(plugy::panel_row(gs.in_game, gs.ui));
             plugy::panel_button(second_screen.take_tool_button());

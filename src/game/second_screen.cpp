@@ -230,17 +230,6 @@ void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
     dirty_ = true;
 }
 
-void SecondScreen::set_stash_row(const std::string &label, bool can_share, const std::string &more, int index)
-{
-    if (label == stash_label_ && can_share == stash_share_ && more == stash_more_ && index == stash_index_)
-        return;
-    stash_label_ = label;
-    stash_share_ = can_share;
-    stash_more_ = more;
-    stash_index_ = index;
-    dirty_ = true;
-}
-
 void SecondScreen::set_notice(const std::vector<std::string> &lines)
 {
     if (lines.empty() || lines == notice_)
@@ -267,11 +256,6 @@ void SecondScreen::set_tool_row(const std::vector<std::string> &labels)
         tools_.resize(kToolSlots);
     dirty_ = true;
 }
-
-// The stash rows' buttons: x and width of first, previous, next, last, own/shared (the lower row), and of
-// index, insert, delete, put, take (the upper).
-static const int kStashBtn[10][2] = {{2, 34}, {38, 34}, {208, 34}, {244, 34}, {280, 38},
-                                     {2, 34}, {38, 34}, {74, 34},  {244, 34}, {280, 38}};
 
 void SecondScreen::set_play_numbers(const PlayNumbers &numbers)
 {
@@ -486,14 +470,6 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 if (kKeys[key_].latch)
                     alt_latched_ = !alt_latched_;
                 dirty_ = true;
-            } else if (kind == BottomView::kViewport && gs_.in_game && !stash_label_.empty() &&
-                       pad.touch_y >= kMapBtnY - kMapBtnH) {
-                grip_ = Grip::MapButton;
-                key_ = 499;   // the stash rows, between their buttons
-                const int first = pad.touch_y >= kMapBtnY ? 0 : 5;
-                for (int i = first; i < first + 5; i++)
-                    if (pad.touch_x >= kStashBtn[i][0] && pad.touch_x < kStashBtn[i][0] + kStashBtn[i][1])
-                        key_ = 400 + i;
             } else if (kind == BottomView::kViewport && gs_.in_game && !tools_.empty() && pad.touch_y >= kMapBtnY) {
                 grip_ = Grip::MapButton;
                 const int slot = tools_.size() == 1 ? 0 : clampi(pad.touch_x * kToolSlots / kWidth, 0, kToolSlots - 1);
@@ -600,9 +576,6 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             } else if (key_ >= 420) {
                 if (key_ < 420 + kToolSlots)
                     tool_button_ = key_ - 420;
-            } else if (key_ >= 400) {
-                if (key_ < 410 && ((key_ != 404 && key_ < 408) || stash_share_))
-                    stash_button_ = key_ - 400;
             } else if (key_ >= 300) {
                 if (key_ - 300 < (int)item_rows_.size())
                     item_tap_ = item_rows_[key_ - 300].row;
@@ -801,15 +774,11 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.vx = vx_;
         v.vy = vy_;
         v.scroll_h = scroll_h_;
-        v.stash_label = gs_.in_game ? stash_label_ : std::string();
-        v.stash_share = stash_share_;
-        if (gs_.in_game && stash_label_.empty()) {
+        if (gs_.in_game) {
             v.tools = tools_;
             v.page_title = page_title_;
             v.page_lines = page_lines_;
         }
-        v.stash_more = stash_more_;
-        v.stash_index = stash_index_;
         // The frame changes all the time: every other present is enough.
         redraw |= vx_ != last_vx_ || vy_ != last_vy_ || (presents_ & 1) == 0;
         last_vx_ = vx_;
@@ -1082,20 +1051,6 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             cv.fill(kW - 3, kBarH, 3, kAreaH, kBarBg);
             cv.fill(kW - 3, y, 3, h, kGold);
         }
-        if (!v.stash_label.empty()) {
-            // PlugY's stash: its pages' buttons and which page is shown.
-            // Above them the page's index mark, insert and delete, and the shared stash's gold.
-            static const char *const kNames[10] = {"<<", "<", ">", ">>", "swap", "idx", "ins", "del", "put", "take"};
-            static const char *const kIndex[3] = {"idx", "idx*", "IDX*"};
-            const int y1 = SecondScreen::kMapBtnY, y0 = y1 - SecondScreen::kMapBtnH;
-            cv.fill(0, y0, kW, 2 * SecondScreen::kMapBtnH, kBarBg);
-            for (int i = 0; i < 10; i++)
-                if ((i != 4 && i < 8) || v.stash_share)
-                    draw_map_button(cv, kStashBtn[i][0], kStashBtn[i][1], i == 5 ? kIndex[clampi(v.stash_index, 0, 2)] : kNames[i],
-                                    i < 5 ? y1 : y0);
-            cv.centred(74, y1 + 4, 132, v.stash_label.substr(0, 16).c_str(), kGold);
-            cv.centred(110, y0 + 4, 132, v.stash_more.substr(0, 16).c_str(), kBarText);
-        }
         if (!v.page_lines.empty()) {
             // A page of text over the view (PlugY's pages).
             cv.fill(0, kBarH, kW, kAreaH, kBg);
@@ -1104,7 +1059,7 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 cv.text(0, kBarH + 12 + (int)i * 8, v.page_lines[i].substr(0, 40).c_str(),
                         v.page_lines[i].compare(0, 2, "  ") == 0 ? kHint : rgb(230, 220, 200));
         }
-        if (v.stash_label.empty() && !v.tools.empty()) {
+        if (!v.tools.empty()) {
             // The open panel's own buttons (PlugY's points).
             cv.fill(0, SecondScreen::kMapBtnY, kW, SecondScreen::kMapBtnH, kBarBg);
             const int slot = kW / SecondScreen::kToolSlots;

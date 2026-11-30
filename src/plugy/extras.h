@@ -37,6 +37,9 @@ struct Extras {
 void set_extras(const Extras &e);
 // The GAMEPLAY page's ticks and numbers (src/game/play_options.h) as an Extras.
 Extras extras_of(uint32_t play_bits, const uint8_t *numbers);
+// One of PlugY's pictures of its stash buttons ("StashBtns", "SharedGoldBtns") written beside the saves
+// as PlugY\<name>.dc6, if it is not there: carried in the program, as the stash panel is.
+bool plugy_picture(const char *name);
 // /dl, /dm, /dlm, /dml: life and mana over the globes switched, until the GAMEPLAY page's next change.
 void toggle_life_mana();
 // From the server frame's native, with its game.

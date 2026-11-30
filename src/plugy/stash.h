@@ -41,8 +41,8 @@ enum : uint32_t {
     kSetIndex, kSetMainIndex, kResetIndex, kInsertPage, kDeletePage,
     kSwapPage = 0x32, kTogglePage,                     // arg: the page (from 0) of this list, or of the other one
 };
-// A command asked for (the bottom screen's buttons): carried out at the
-// server's next frame for the client's player.
+// A command asked for (the stash's buttons, stash_ui.h; a command typed,
+// commands.h): carried out at the server's next frame for the client's player.
 void stash_ask(uint32_t command, uint32_t arg = 0, const std::string &text = std::string());
 // From the server frame's native (src/game/gold_pickup.cpp), with its game.
 void stash_frame(d2rt::Cpu &c, uint32_t game);
@@ -63,14 +63,6 @@ struct StashView {
     uint32_t shared_gold = 0;
 };
 StashView stash_view();
-// The view as the bottom screen's two rows say it (second_screen.h's set_stash_row; open: the stash is
-// open), and one of their buttons tapped (-1: none) as the command it asks for.
-struct StashRow {
-    std::string label, more;
-    int index = 0;
-};
-StashRow stash_row(const StashView &v, bool open);
-void stash_button(const StashView &v, int button);
 // The heartbeat's line.
 std::vector<std::string> stash_lines();
 

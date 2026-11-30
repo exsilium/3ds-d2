@@ -81,12 +81,9 @@ struct BottomView {
         int row = 0;           // the helper's own row, for a tap (the list may leave some out)
     };
     std::vector<ItemRow> items;
-    // kViewport: PlugY's stash row (empty: none), and whether it has a shared stash to go to.
+    // kViewport: the open panel's row of buttons, a page of text in the view's place, a notice.
     std::vector<std::string> tools, page_lines, notice;
     std::string page_title;
-    std::string stash_label, stash_more;
-    bool stash_share = false;
-    int stash_index = 0;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -204,22 +201,10 @@ public:
     int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
     static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
     static constexpr int kNearBtnX = 2, kNearBtnW = 104;
-    // PlugY's stash (issue #175): with the stash open, a row of buttons
-    // under the 1:1 view: the first, previous, next and last page, and the
-    // character's own or the shared stash; between them which page it is.
-    // label empty: no row. Above it a second row: the page's index mark
-    // (index: 0 none, 1 an index, 2 a main index), a page inserted after
-    // this one, this page deleted if it is empty, and with a shared stash
-    // its gold (more: the text between) put in and taken out. A button
-    // tapped, once: 0 first, 1 previous, 2 next, 3 last, 4 own or shared,
-    // 5 index, 6 insert, 7 delete, 8 put, 9 take; -1 none.
-    void set_stash_row(const std::string &label, bool can_share, const std::string &more = std::string(), int index = 0);
-    int take_stash_button() { const int r = stash_button_; stash_button_ = -1; return r; }
     // A row of buttons under the 1:1 view for the panel that is open (PlugY's
     // points, src/plugy/points.h): up to kToolSlots labels, each a slot wide
     // (an empty label: no button there; one label alone: the row's width).
-    // No labels: no row; the stash's rows come before it. A button tapped,
-    // once: its slot; -1 none.
+    // No labels: no row. A button tapped, once: its slot; -1 none.
     static constexpr int kToolSlots = 6;
     void set_tool_row(const std::vector<std::string> &labels);
     // A notice over whatever the screen shows (a character PlugY's natives
@@ -293,10 +278,6 @@ private:
     std::vector<std::string> tools_, page_lines_, notice_;
     std::string page_title_;
     int tool_button_ = -1;
-    std::string stash_label_, stash_more_;
-    bool stash_share_ = false;
-    int stash_index_ = 0;
-    int stash_button_ = -1;
     int item_tap_ = -1;
     PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits

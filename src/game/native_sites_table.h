@@ -317,6 +317,22 @@ GROUP(plugy_commands, 1)
 SITE(plugy_commands, 0x006cbec6, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 c4 08 85 c0 0f 84 {=0x47c54f} 57 e8 {PlugyCommand} 85 c0 0f 85 {=0x47c559} e9 {=0x47c554}")
 SITE(plugy_commands, 0x0047c548, "83 c4 08 85 c0", "e9 {=0x6cbec6}")
 
+// PlugY's stash interface (src/plugy/stash_ui.h, issue #175; Interface_Stash.cpp): its buttons drawn at the
+// game's call of 0x454600 in the stash's drawing, the page's name printed where the game prints the gold
+// limit (its call of 0x502320), and the stash's handlers of the left button down (0x4925b7) and up
+// (0x489b62) asked first: a click on one of PlugY's buttons leaves the handler by its own way out.
+NATIVE(PlugyStashButtons, 0)
+NATIVE(PlugyStashPageName, 3)
+NATIVE(PlugyStashDown, 1)
+NATIVE(PlugyStashUp, 1)
+GROUP(plugy_stash_ui, 1)
+SITE(plugy_stash_ui, 0x0048f307, "e8 f4 52 fc ff", "e8 {PlugyStashButtons}")
+SITE(plugy_stash_ui, 0x0048f2e4, "e8 37 30 07 00", "e8 {PlugyStashPageName}")
+SITE(plugy_stash_ui, 0x006cbf40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "53 e8 {PlugyStashDown} 85 c0 74 05 e9 {=0x4925ef} e8 {=0x489980} e9 {=0x4925bc}")
+SITE(plugy_stash_ui, 0x004925b7, "e8 c4 73 ff ff", "e9 {=0x6cbf40}")
+SITE(plugy_stash_ui, 0x006cbf59, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "53 e8 {PlugyStashUp} 85 c0 74 05 e9 {=0x489b59} e8 {=0x489980} e9 {=0x489b67}")
+SITE(plugy_stash_ui, 0x00489b62, "e8 19 fe ff ff", "e9 {=0x6cbf59}")
+
 NATIVE(GoldSweep, 0)
 GROUP(gold_pickup, 1)
 SITE(gold_pickup, 0x0052d96c, "e8 9f f9 ff ff", "e8 {GoldSweep}")

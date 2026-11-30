@@ -113,15 +113,28 @@ uint32_t experience_native(Cpu &c)
 
 // PlugY's stash panel (TradeStash.dc6 of its installer), carried in the program and written beside the
 // saves as PlugY\TradeStash.dc6, where the game's own file layer finds it.
-extern "C" const uint8_t plugy_trade_stash[], plugy_trade_stash_end[];
+extern "C" const uint8_t plugy_trade_stash[], plugy_trade_stash_end[], plugy_stash_btns[], plugy_stash_btns_end[],
+    plugy_gold_btns[], plugy_gold_btns_end[];
 __asm__(".section .rodata\n"
         ".global plugy_trade_stash\n"
         ".global plugy_trade_stash_end\n"
+        ".global plugy_stash_btns\n"
+        ".global plugy_stash_btns_end\n"
+        ".global plugy_gold_btns\n"
+        ".global plugy_gold_btns_end\n"
         "plugy_trade_stash:\n"
         ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/TradeStash.dc6\"\n"
         "plugy_trade_stash_end:\n"
+        "plugy_stash_btns:\n"
+        ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/StashBtns.dc6\"\n"
+        "plugy_stash_btns_end:\n"
+        "plugy_gold_btns:\n"
+        ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/SharedGoldBtns.dc6\"\n"
+        "plugy_gold_btns_end:\n"
         ".text\n");
-bool panel_file()
+bool write_file(const char *guest, const uint8_t *begin, const uint8_t *end);
+bool panel_file() { return write_file(kPanelFile, plugy_trade_stash, plugy_trade_stash_end); }
+bool write_file(const char *kPanelFile, const uint8_t *plugy_trade_stash, const uint8_t *plugy_trade_stash_end)
 {
     std::string host;
     if (rt::host_path(kPanelFile, false, host))
@@ -250,6 +263,13 @@ void set_extras(const Extras &e)
     g_want = e;
     g_changed = true;
     g_lock.clear(std::memory_order_release);
+}
+
+bool plugy_picture(const char *name)
+{
+    const bool gold = std::strcmp(name, "SharedGoldBtns") == 0;
+    return write_file((std::string("PlugY\\") + name + ".dc6").c_str(), gold ? plugy_gold_btns : plugy_stash_btns,
+                      gold ? plugy_gold_btns_end : plugy_stash_btns_end);
 }
 
 void toggle_life_mana()

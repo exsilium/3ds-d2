@@ -106,7 +106,7 @@ $(AOTDIR)/j/%.o: $(AOT)/%.c $(ROOT)/src/game/aot_rt.h
 $(HOST): $(SRCS) png.h $(wildcard $(ROOT)/src/runtime/rt_*.h) $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/plugy/*.h) \
                $(wildcard $(ROOT)/src/game/bink/*.h) $(LIB) $(AOTOBJ)
 	@mkdir -p $(BIN_OUT)
-	$(CXX) -std=gnu++17 -O2 -g $(ARCH) $(CPUDEF) $(PROFDEF) -Wall -Wextra -Wno-unused-parameter $(INC) \
+	$(CXX) -std=gnu++17 -O2 -g $(ARCH) $(CPUDEF) $(PROFDEF) -Wall -Wextra -Wno-unused-parameter $(INC) -Wa,-I$(ROOT) \
 	  -static -Wl,-Map=$@.map -o $@ $(SRCS) $(AOTOBJ) $(LIB) -lpthread -lm
 
 clean:

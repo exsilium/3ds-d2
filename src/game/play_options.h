@@ -59,6 +59,8 @@ enum PlayOption : uint32_t {
     // pages of the character's page (src/plugy/pages.h).
     kPlayPlugyCommands = 1u << 18,
     kPlayPlugyPages = 1u << 19,
+    kPlayPlugyBigStash = 1u << 20,
+    kPlayPlugyShiftLimit = 1u << 21,
 };
 
 struct PlayOptionInfo {
@@ -75,7 +77,9 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters"},
+    {kPlayPlugyBigStash, "bigstash", "PlugY: big stash, 10 by 10", "at the next start; then leave it on"},
     {kPlayPlugyStatPoints, "statpts", "PlugY: stat points back", "buttons under the character page"},
+    {kPlayPlugyShiftLimit, "shiftlimit", "PlugY: L gives five stat points", "L on a stat's button: 5, not all"},
     {kPlayPlugySkillPoints, "skillpts", "PlugY: skill points back", "a button under the skill tree"},
     {kPlayPlugyItemLevel, "ilvl", "PlugY: item level shown", "in an item's description"},
     {kPlayPlugyLifeMana, "lifemana", "PlugY: life and mana shown", "their numbers always over the globes"},
@@ -103,7 +107,8 @@ inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayI
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
                                      kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
-                                     kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages;
+                                     kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages | kPlayPlugyBigStash |
+                                     kPlayPlugyShiftLimit;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.

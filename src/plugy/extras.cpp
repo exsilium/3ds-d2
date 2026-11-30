@@ -7,8 +7,12 @@
 #include "plugy/guest.h"
 
 #include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <string>
+
+#include <sys/stat.h>
 
 namespace plugy {
 namespace {
@@ -21,7 +25,11 @@ constexpr uint32_t kRuneSize = 0x120, kRuneServer = 0x81, kExperienceSize = 0x20
 constexpr uint32_t kPlayersVa = 0x00883d70;         // /players' number (D2SetNbPlayers, 0x535780, writes it if 8 or less)
 // The stubs' bytes (native_sites_table.h, plugy_extras): 0 off.
 constexpr uint32_t kFlags = 0x006cbfe0;
-enum : uint32_t { kFlagRegenMap, kFlagCowPortal, kFlagNihlathak, kFlagLifeMana, kFlagNoBattleNet, kFlagCount };
+enum : uint32_t { kFlagRegenMap, kFlagCowPortal, kFlagNihlathak, kFlagLifeMana, kFlagNoBattleNet, kFlagShiftLimit, kFlagCount };
+constexpr uint32_t kFlagBigStash = kFlags + 8;      // written once, as Inventory.txt is compiled
+constexpr uint32_t kInventorySize = 0xf0, kGridX = 0x10, kGridY = 0x11, kGridLeft = 0x14, kGridRight = 0x18, kGridTop = 0x1c,
+                   kGridBottom = 0x20;
+constexpr char kPanelFile[] = "PlugY\\TradeStash.dc6";
 
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 Extras g_want;            // under g_lock
@@ -103,6 +111,79 @@ uint32_t experience_native(Cpu &c)
     return table;
 }
 
+// PlugY's stash panel (TradeStash.dc6 of its installer), carried in the program and written beside the
+// saves as PlugY\TradeStash.dc6, where the game's own file layer finds it.
+extern "C" const uint8_t plugy_trade_stash[], plugy_trade_stash_end[];
+__asm__(".section .rodata\n"
+        ".global plugy_trade_stash\n"
+        ".global plugy_trade_stash_end\n"
+        "plugy_trade_stash:\n"
+        ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/TradeStash.dc6\"\n"
+        "plugy_trade_stash_end:\n"
+        ".text\n");
+bool panel_file()
+{
+    std::string host;
+    if (rt::host_path(kPanelFile, false, host))
+        return true;
+    // The folder first: the runtime makes one only where the game's own data has it.
+    std::string probe;
+    if (!rt::host_path("plugy.tmp", true, probe))
+        return false;
+    ::mkdir((probe.substr(0, probe.size() - std::strlen("plugy.tmp")) + "PlugY").c_str(), 0777);
+    if (!rt::host_path(kPanelFile, true, host))
+        return false;
+    FILE *f = std::fopen(host.c_str(), "wb");
+    if (!f)
+        return false;
+    const size_t n = (size_t)(plugy_trade_stash_end - plugy_trade_stash);
+    const bool ok = std::fwrite(plugy_trade_stash, 1, n, f) == n;
+    std::fclose(f);
+    return ok;
+}
+
+// modifStashGrid: Inventory.txt's two stash rows (640x480's and 800x600's) ten squares by ten.
+uint32_t inventory_native(Cpu &c)
+{
+    Saved keep(c);
+    const uint32_t table = compile(c);
+    const bool want = table && wanted().big_stash;
+    const bool on = want && panel_file();
+    if (want && !on)
+        rt::logf("plugy: the big stash is left off: its panel (%s) could not be written beside the saves", kPanelFile);
+    wr8(c, kFlagBigStash, on);
+    if (on) {
+        static const struct {
+            uint32_t row, dx, dy;
+        } kRows[] = {{12, 0, 0}, {28, 80, 60}};
+        for (const auto &r : kRows) {
+            const uint32_t inv = table + r.row * kInventorySize;
+            wr8(c, inv + kGridX, 10);
+            wr8(c, inv + kGridY, 10);
+            c.write_u32(inv + kGridLeft, 16 + r.dx);
+            c.write_u32(inv + kGridRight, 302 + r.dx);
+            c.write_u32(inv + kGridTop, 82 + r.dy);
+            c.write_u32(inv + kGridBottom, 371 + r.dy);
+        }
+        rt::logf("plugy: the stash is ten squares by ten");
+    }
+    return table;
+}
+
+// isModFile_114: a file of PlugY's own folder is opened from the disk, not the archives.
+uint32_t mod_file_native(Cpu &c)
+{
+    const uint32_t name = c.arg(0);
+    Saved keep(c);
+    char got[64] = {};
+    if (name)
+        c.read(name, got, sizeof got - 1);
+    for (char *p = got; *p; p++)
+        *p = (char)std::tolower((unsigned char)*p);
+    std::string host;
+    return std::strstr(got, "plugy\\") != nullptr && rt::host_path(got, false, host);
+}
+
 // updateHarrogath: the game's read of a file (0x517079: ecx, the name in edx, the size's place, file,
 // line; ret 0xc); townWest.ds1's last objects changed if they are the ones PlugY knows.
 uint32_t town_file_native(Cpu &c)
@@ -145,7 +226,9 @@ bool install_extras(Cpu &c)
     const uint32_t runes = rt::native_entry("PlugyRunesTxt", 5, runes_native);
     const uint32_t experience = rt::native_entry("PlugyExperienceTxt", 5, experience_native);
     const uint32_t town = rt::native_entry("PlugyTownFile", 3, town_file_native);
-    if (!runes || !experience || !town)
+    const uint32_t inventory = rt::native_entry("PlugyInventoryTxt", 5, inventory_native);
+    const uint32_t mod_file = rt::native_entry("PlugyModFile", 1, mod_file_native);
+    if (!runes || !experience || !town || !inventory || !mod_file)
         return false;
     const uint32_t item_level = rt::native_entry("PlugyItemLevel", 2, item_level_native);
     const uint32_t stat = rt::native_entry("PlugyLevelStats", 4, [](Cpu &c) { return per_level(c, g_now.stats_per_level, 5); });
@@ -156,7 +239,9 @@ bool install_extras(Cpu &c)
                                                     {"PlugyLevelSkills", skill},
                                                     {"PlugyRunesTxt", runes},
                                                     {"PlugyExperienceTxt", experience},
-                                                    {"PlugyTownFile", town}});
+                                                    {"PlugyTownFile", town},
+                                                    {"PlugyInventoryTxt", inventory},
+                                                    {"PlugyModFile", mod_file}});
 }
 
 void set_extras(const Extras &e)
@@ -183,6 +268,8 @@ Extras extras_of(uint32_t play, const uint8_t *numbers)
     e.life_mana = (play & game::kPlayPlugyLifeMana) != 0;
     e.cow_portal = (play & game::kPlayPlugyCowPortal) != 0;
     e.nihlathak_portal = (play & game::kPlayPlugyNihlathak) != 0;
+    e.shift_limit = (play & game::kPlayPlugyShiftLimit) != 0;
+    e.big_stash = (play & game::kPlayPlugyBigStash) != 0;
     e.no_battle_net = (play & game::kPlayPlugyNoBattleNet) != 0;
     e.ladder_runewords = (play & game::kPlayPlugyLadderRunes) != 0;
     e.full_experience = (play & game::kPlayPlugyFullExperience) != 0;
@@ -204,7 +291,7 @@ void extras_frame(Cpu &c, uint32_t game)
     }
     g_lock.clear(std::memory_order_release);
     if (changed) {
-        const uint8_t flags[kFlagCount] = {g_now.regen_map, g_now.cow_portal, g_now.nihlathak_portal, g_now.life_mana, g_now.no_battle_net};
+        const uint8_t flags[kFlagCount] = {g_now.regen_map, g_now.cow_portal, g_now.nihlathak_portal, g_now.life_mana, g_now.no_battle_net, g_now.shift_limit};
         c.write(kFlags, flags, sizeof flags);
     }
     // SendPlayersCommand: the number given once to each game (PlugY's message of it is not sent).

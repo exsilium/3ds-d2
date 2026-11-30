@@ -221,6 +221,8 @@ NATIVE(PlugyLevelSkills, 4)
 NATIVE(PlugyRunesTxt, 5)
 NATIVE(PlugyExperienceTxt, 5)
 NATIVE(PlugyTownFile, 3)
+NATIVE(PlugyInventoryTxt, 5)
+NATIVE(PlugyModFile, 1)
 GROUP(plugy_extras, 1)
 // A new map at each single-player game: the seed kept from the save (cmp [ebp+0xc],0; je) is not taken.
 SITE(plugy_extras, 0x006cbd10, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 7d 0c 00 0f 84 {=0x56a21a} 80 3d e0 bf 6c 00 00 0f 85 {=0x56a21a} e9 {=0x56a211}")
@@ -253,6 +255,20 @@ SITE(plugy_extras, 0x00665971, "e8 03 17 eb ff", "e8 {PlugyTownFile}")
 // (0x435330) leaves before its frame is made.
 SITE(plugy_extras, 0x006cbdf0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e4 bf 6c 00 00 74 02 5d c3 81 ec 00 04 00 00 e9 {=0x435341}")
 SITE(plugy_extras, 0x0043533b, "81 ec 00 04 00 00", "e9 {=0x6cbdf0} 90")
+// The stash ten squares by ten (BigStash.cpp): Inventory.txt's two stash rows as it is compiled; the stash
+// panel's picture asked for as PlugY\TradeStash (the two texts are data in .text's last bytes) when the
+// byte at 0x6cbfe8 says so; and a file of PlugY's folder opened from the disk (Storm's own "direct" way).
+SITE(plugy_extras, 0x0065c0f7, "e8 f4 61 fb ff", "e8 {PlugyInventoryTxt}")
+SITE(plugy_extras, 0x006cbf80, "00 00 00 00 00 00", "50 6c 75 67 59 00")
+SITE(plugy_extras, 0x006cbf90, "00 00 00 00 00 00 00 00 00 00 00 00 00 00", "25 73 5c 54 72 61 64 65 53 74 61 73 68 00")
+SITE(plugy_extras, 0x006cbe40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e8 bf 6c 00 00 74 0f c7 44 24 04 80 bf 6c 00 c7 04 24 90 bf 6c 00 68 04 01 00 00 e9 {=0x489eba}")
+SITE(plugy_extras, 0x00489eb5, "68 04 01 00 00", "e9 {=0x6cbe40}")
+SITE(plugy_extras, 0x006cbe70, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "52 53 e8 {PlugyModFile} 5a 85 c0 74 05 ba 01 00 00 00 8d 85 f8 fe ff ff e9 {=0x41936f}")
+SITE(plugy_extras, 0x00419369, "8d 85 f8 fe ff ff", "e9 {=0x6cbe70} 90")
+// Shift on a stat's button gives five points at most (PlugY's limit): edi, the points to give, before the
+// game's call of GetKeyState.
+SITE(plugy_extras, 0x006cbea0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e5 bf 6c 00 00 74 0a 83 ff 05 7c 05 bf 05 00 00 00 ff 15 5c c4 6c 00 e9 {=0x4a79f2}")
+SITE(plugy_extras, 0x004a79ec, "ff 15 5c c4 6c 00", "e9 {=0x6cbea0} 90")
 
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game

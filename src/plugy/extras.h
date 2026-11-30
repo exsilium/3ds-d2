@@ -22,10 +22,12 @@ struct Extras {
     bool life_mana = false;         // life and mana written over their globes always (AlwaysDisplayLifeMana)
     bool cow_portal = false;        // the cow level's portal though the Cow King was killed
     bool nihlathak_portal = false;  // Nihlathak's portal stays open
+    bool shift_limit = false;       // Shift on a stat's button gives five points, not all (ActiveShiftClickLimit)
     bool no_battle_net = false;     // the main menu's Battle.net button does nothing (ActiveDisableBattleNet)
     // Read as the game reads its tables and its maps' files: a change is the next start's.
     bool ladder_runewords = false;  // the ladder's rune words made anywhere (LadderRunewords)
     bool full_experience = false;   // no less experience from level 70 on (RemoveExperienceDiminushingReturn)
+    bool big_stash = false;         // the stash ten squares by ten, with PlugY's panel (BigStash.cpp)
     bool cain_at_waypoint = false;  // Deckard Cain beside Harrogath's waypoint (MoveCainNearHarrogathWaypoint)
     uint32_t stats_per_level = 5;   // 5: the game's own (the class's row of CharStats)
     uint32_t skills_per_level = 1;  // 1: the game's own

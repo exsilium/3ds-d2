@@ -1685,7 +1685,15 @@ void present(const rt::Frame &f)
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+#ifdef D2RT_CPU_AOT
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+#else
+            // The x86 build (Box86) cuts a native's long call of the game short, and a page's items are read
+            // by one: the pages are the compiled build's alone.
+            if (play & (game::kPlayPlugyStash | game::kPlayPlugyShared))
+                logline("PlugY's stash pages: not in the x86 build (the game's own stash is used)");
+            plugy::set_stash(false, false);
+#endif
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
             plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
             plugy::set_pages((play & game::kPlayPlugyPages) != 0);

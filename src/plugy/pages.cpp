@@ -5,6 +5,7 @@
 #include "plugy/guest.h"
 #include "plugy/points.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -19,6 +20,7 @@ constexpr uint32_t kGetNbRunes = 0x00639cb0;       // (): the place of the rune 
 constexpr uint32_t kGetRunesBin = 0x00639d60;      // (id from 1): its row, ret 4
 constexpr uint32_t kGetItemTypesBin = 0x00555c90;  // (ecx type): its row
 constexpr uint32_t kItemsBin = 0x006335f0;         // (class): ret 4
+constexpr uint32_t kGetCharStatsBin = 0x004833e0;  // (ecx class): its row of CharStats
 constexpr uint32_t kGetGemsBin = 0x006372c0;       // (gem): ret 4
 constexpr uint32_t kRuneSize = 0x120, kRuneComplete = 0x80, kRuneServer = 0x81, kRuneNameId = 0x82, kRuneTypes = 0x86, kRuneRunes = 0x98;
 constexpr uint32_t kItemGemOffset = 0xf0, kGemLetter = 0x20;
@@ -218,6 +220,22 @@ PagesView build(Cpu &c, uint32_t ch, int page)
     if (page == 1 || page == 2) {
         std::snprintf(text, sizeof text, "PlugY: stats, page %d", page);
         v.title = text;
+        if (page == 1) {   // printDisplayBaseStatsValue: each stat without its items, and the class's own
+            static const struct {
+                const char *name;
+                uint32_t stat, base_at;
+            } kBase[] = {{"Strength", kStatStrength, 0x30}, {"Dexterity", kStatDexterity, 0x31}, {"Vitality", kStatVitality, 0x33},
+                         {"Energy", kStatEnergy, 0x32}};
+            const uint32_t bin = fast_call(c, kGetCharStatsBin, c.read_u32(ch + kUnitClass), 0, {});
+            std::string line;
+            for (const auto &b : kBase) {
+                std::snprintf(text, sizeof text, "%.3s %d (%d)", b.name, (int)std_call(c, kGetPlayerBaseStat, {ch, b.stat, 0}),
+                              bin ? rd8(c, bin + b.base_at) : 1);
+                line += (line.empty() ? "" : " ") + std::string(text);
+            }
+            v.lines.push_back("Base (min): " + line);
+            v.lines.back().resize(std::min<size_t>(v.lines.back().size(), 40));
+        }
         for (const StatLine &l : kStatLines)
             if (l.page == page)
                 v.lines.push_back(stat_text(c, ch, l).substr(0, 40));
@@ -278,7 +296,6 @@ PagesView build(Cpu &c, uint32_t ch, int page)
 // ---- NewInterface_CubeListing.cpp ---------------------------------------------------------------
 constexpr uint32_t kGetCubeMain = 0x0066a1b0;      // (row): ret 4
 constexpr uint32_t kGetNbCubeMain = 0x0066a200;    // (): the rows
-constexpr uint32_t kGetCharStatsBin = 0x004833e0;  // (ecx class)
 constexpr uint32_t kFogGetSavePath = 0x00407050;   // (ecx buffer, edx size)
 constexpr uint32_t kTablesUniques = 0xc24, kUniqueSize = 0x14c, kUniqueNameId = 0x22, kTablesSets = 0xc18, kSetSize = 0x1b8,
                    kSetNameId = 0x24, kItemNameStr = 0xf4, kCharStatsName = 0x20;

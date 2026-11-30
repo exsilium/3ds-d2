@@ -188,8 +188,9 @@ $(OUT)/m3.3dsx: $(OUT)/m3.elf $(OUT)/m3.smdh
 
 $(OUT)/game/%.o: $(ROOT)/src/game/%.cpp $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
+# -Wa,-I: extras.cpp takes PlugY's stash panel (third_party/PlugY, a file of its installer) in with .incbin.
 $(OUT)/plugy/%.o: $(ROOT)/src/plugy/%.cpp $(wildcard $(ROOT)/src/plugy/*.h) $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
-	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
+	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -Wa,-I$(ROOT) -c $< -o $@
 # The Bink decoder: hot integer code, built for speed like the blitters.
 $(OUT)/game/bink/%.o: $(ROOT)/src/game/bink/%.cpp $(wildcard $(ROOT)/src/game/bink/*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@

@@ -241,6 +241,14 @@ void SecondScreen::set_stash_row(const std::string &label, bool can_share, const
     dirty_ = true;
 }
 
+void SecondScreen::set_notice(const std::vector<std::string> &lines)
+{
+    if (lines.empty() || lines == notice_)
+        return;
+    notice_ = lines;
+    dirty_ = true;
+}
+
 void SecondScreen::set_text_page(const std::string &title, const std::vector<std::string> &lines)
 {
     if (title == page_title_ && lines == page_lines_)
@@ -449,6 +457,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
     const BottomView::Kind kind = shown_kind();
     const bool down = pad.touching && !prev_touch_, up = !pad.touching && prev_touch_;
     prev_touch_ = pad.touching;
+    if (down && !notice_.empty() && !pad.touchpad) {   // a notice: the touch that reads it takes it away
+        notice_.clear();
+        dirty_ = true;
+    }
 
     if (kind == BottomView::kKeyboard || kind == BottomView::kVideo || pad.touchpad) {
         // The keyboard has the touch screen (the platform gives it the
@@ -742,6 +754,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     v.tab = tab;
     v.panel_tab = panel_sides_ != 0;
     v.note.clear();
+    v.notice = notice_;
     v.lines.clear();
     v.osk_keys.clear();
     v.items.clear();
@@ -1216,6 +1229,15 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         break;
     default:
         break;
+    }
+    if (!v.notice.empty() && v.kind != BottomView::kKeyboard && v.kind != BottomView::kVideo) {
+        // A notice: a framed box in the middle, over the view.
+        const int h = (int)v.notice.size() * 10 + 22, y = kBarH + (kAreaH - h) / 2;
+        cv.fill(4, y, kW - 8, h, kGold);
+        cv.fill(5, y + 1, kW - 10, h - 2, kBg);
+        for (size_t i = 0; i < v.notice.size(); i++)
+            cv.text(8, y + 6 + (int)i * 10, v.notice[i].substr(0, 38).c_str(), i == 0 ? kGold : rgb(230, 220, 200));
+        cv.centred(0, y + h - 12, kW, "(touch to close)", kHint);
     }
 }
 

@@ -77,7 +77,7 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters"},
-    {kPlayPlugyBigStash, "bigstash", "PlugY: big stash, 10 by 10", "at the next start; then leave it on"},
+    {kPlayPlugyBigStash, "bigstash", "PlugY: big stash, 10 by 10", "read at the next start"},
     {kPlayPlugyStatPoints, "statpts", "PlugY: stat points back", "buttons under the character page"},
     {kPlayPlugyShiftLimit, "shiftlimit", "PlugY: L gives five stat points", "L on a stat's button: 5, not all"},
     {kPlayPlugySkillPoints, "skillpts", "PlugY: skill points back", "a button under the skill tree"},

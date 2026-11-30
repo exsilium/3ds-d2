@@ -2379,6 +2379,7 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
         g_ss.set_stash_row(row.label, sv.has_shared, row.more, row.index);
         plugy::stash_button(sv, g_ss.take_stash_button());
+        g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
         g_ss.set_tool_row(plugy::panel_row(gs.in_game, gs.ui));   // its points' buttons and its pages', the character's or the skills' page open
         plugy::panel_button(g_ss.take_tool_button());
         const plugy::PagesView pv = plugy::pages_view();

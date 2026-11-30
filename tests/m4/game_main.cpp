@@ -683,6 +683,7 @@ int main(int argc, char **argv)
             const plugy::StashRow row = plugy::stash_row(sv, gs.in_game && (gs.ui >> 0x19 & 1));
             second_screen.set_stash_row(row.label, sv.has_shared, row.more, row.index);
             plugy::stash_button(sv, second_screen.take_stash_button());
+            second_screen.set_notice(plugy::take_load_notice());
             second_screen.set_tool_row(plugy::panel_row(gs.in_game, gs.ui));
             plugy::panel_button(second_screen.take_tool_button());
             const plugy::PagesView pv = plugy::pages_view();

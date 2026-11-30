@@ -33,6 +33,8 @@ constexpr uint32_t kFogGetSavePath = 0x00407050;       // (ecx buffer, edx size)
 constexpr uint32_t kFogMemAlloc = 0x0040b380;          // (ecx size, edx file, line, 0): ret 8
 constexpr uint32_t kFogMemDeAlloc = 0x0040b3c0;        // (ecx block, edx file, line, 0): ret 8
 constexpr uint32_t kFreeMem = 0x0040b480;              // (ecx pool, edx block, file, line, 0): ret 0xc
+constexpr uint32_t kDestroyItem = 0x00555600;          // (ecx game, edx item): an item the loader could not place
+constexpr uint32_t kLoadRefused = 9;                   // the load's result PlugY gives for a file it cannot use
 constexpr uint32_t kSaveSPChar = 0x00532240;           // (ecx game, edx char, a, b): ret 8
 constexpr uint32_t kItemQuality = 0x00627e70;          // (item): ret 4
 constexpr uint32_t kItemUniqueId = 0x00629da0;         // (item): its row of UniqueItems, ret 4
@@ -858,10 +860,42 @@ void save_custom_data(Cpu &c, uint32_t ch)
 // ---- the natives -----------------------------------------------------------------------------
 
 // 0x53447a's stub: LoadSPCustomData(char), the game's own load having given 0.
+// 0x5336c5, the loader's call of 0x555600 (ecx the game, edx the item) for an item it could not place:
+// the item is destroyed as the game has it, and counted.
+std::atomic<uint32_t> g_unplaced{0};
+std::vector<std::string> g_notice;   // under g_view_lock
+uint32_t unplaced_native(Cpu &c)
+{
+    const uint32_t game = c.reg(d2rt::R_ECX), item = c.reg(d2rt::R_EDX);
+    Saved keep(c);
+    g_unplaced.fetch_add(1, std::memory_order_relaxed);
+    rt::logf("plugy: the game's loader has no place for an item (class %u): it is not kept", item ? (unsigned)c.read_u32(item + kUnitClass) : 0u);
+    return fast_call(c, kDestroyItem, game, item, {});
+}
+
 uint32_t load_native(Cpu &c)
 {
     Saved keep(c);
-    return load_custom_data(c, c.arg(0));
+    const uint32_t ch = c.arg(0);
+    uint32_t ret = load_custom_data(c, ch);
+    const uint32_t lost = g_unplaced.exchange(0, std::memory_order_relaxed);
+    if (!ret && lost) {
+        // Nothing is written by a load that fails: the save still holds every item.
+        const std::string name = ch ? player_name(c, ch) : std::string("The character");
+        rt::logf("plugy: %s is not loaded: %u of its items had no place (the big stash's squares with the big stash off?)", name.c_str(),
+                 (unsigned)lost);
+        std::vector<std::string> notice = {name + " was not loaded.",
+                                           std::to_string(lost) + (lost == 1 ? " item has" : " items have") + " no place in the stash:",
+                                           "the game would destroy " + std::string(lost == 1 ? "it." : "them."),
+                                           "Turn on \"PlugY: big stash\" (INFO,",
+                                           "options, gameplay), restart, and move",
+                                           "the items out of its extra squares."};
+        while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
+        g_notice = notice;
+        g_view_lock.clear(std::memory_order_release);
+        ret = kLoadRefused;
+    }
+    return ret;
 }
 
 // 0x5324ec, the call of 0x532240 (D2SaveSPChar): caller_SaveSPPlayerCustomData_114.
@@ -1104,8 +1138,9 @@ bool install_stash(Cpu &c)
     const uint32_t in_stash = rt::native_entry("PlugyInStash", 1, in_stash_native);
     const uint32_t set_first = rt::native_entry("PlugySetFirstItem", 1, set_first_native);
     const uint32_t set_next = rt::native_entry("PlugySetNextItem", 1, set_next_native);
+    const uint32_t unplaced = rt::native_entry("PlugyItemUnplaced", 0, unplaced_native);
     return load && save && free_data && next_server && next_client && update_item && on_loading && client_update && carry1 &&
-           in_stash && set_first && set_next &&
+           in_stash && set_first && set_next && unplaced &&
            game::apply_sites(c, "plugy_stash",
                              {{"PlugyLoadSP", load},
                               {"PlugySaveSP", save},
@@ -1118,7 +1153,8 @@ bool install_stash(Cpu &c)
                               {"PlugyCarry1", carry1},
                               {"PlugyInStash", in_stash},
                               {"PlugySetFirstItem", set_first},
-                              {"PlugySetNextItem", set_next}});
+                              {"PlugySetNextItem", set_next},
+                              {"PlugyItemUnplaced", unplaced}});
 }
 
 void set_stash(bool pages, bool shared)
@@ -1127,6 +1163,15 @@ void set_stash(bool pages, bool shared)
     if (pages != was_pages || (pages && shared) != was_shared)
         rt::logf("plugy stash: %s%s (from the next character entered)", pages ? "pages on" : "off",
                  pages && shared ? ", the shared stash on" : "");
+}
+
+std::vector<std::string> take_load_notice()
+{
+    std::vector<std::string> out;
+    while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
+    out.swap(g_notice);
+    g_view_lock.clear(std::memory_order_release);
+    return out;
 }
 
 void stash_ask(uint32_t command, uint32_t arg, const std::string &text)

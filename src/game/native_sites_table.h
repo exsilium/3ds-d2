@@ -175,6 +175,7 @@ NATIVE(PlugyCarry1, 4)
 NATIVE(PlugyInStash, 1)
 NATIVE(PlugySetFirstItem, 1)
 NATIVE(PlugySetNextItem, 1)
+NATIVE(PlugyItemUnplaced, 0)
 GROUP(plugy_stash, 1)
 SITE(plugy_stash, 0x006cbd40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "8b f8 85 ff 0f 85 {=0x534493} ff 74 24 18 e8 {PlugyLoadSP} 8b f8 85 ff 0f 85 {=0x534493} e9 {=0x534480}")
 SITE(plugy_stash, 0x0053447a, "8b f8 85 ff 75 13", "e9 {=0x6cbd40} 90")
@@ -211,6 +212,10 @@ SITE(plugy_stash, 0x0055cadd, "8b 7d fc 85 ff", "e9 {=0x6cbde6}")
 // (Interface_Stash.cpp; the client's calls of 0x63b2c0 and 0x63dfa0 in its walk of the inventory).
 SITE(plugy_stash, 0x00486773, "e8 48 4b 1b 00", "e8 {PlugySetFirstItem}")
 SITE(plugy_stash, 0x00486806, "e8 95 77 1b 00", "e8 {PlugySetNextItem}")
+// Beyond PlugY: the loader's call of 0x555600 for an item it could not place (an item in the big stash's
+// squares, the big stash off) is counted, and the single-player load's native then makes the load fail:
+// the game destroys such an item and says nothing.
+SITE(plugy_stash, 0x005336c5, "e8 36 1f 02 00", "e8 {PlugyItemUnplaced}")
 
 // PlugY's extra options and its points a level (src/plugy/extras.h, issue #175). An option PlugY turns on
 // by other bytes is a stub that reads a byte of the port's (0x6cbfe0 on, in .text's last bytes: 0 off, the

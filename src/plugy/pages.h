@@ -1,11 +1,15 @@
 // PlugY's new pages of the character's page (issue #175; NewInterfaces.cpp,
 // NewInterface_StatsPageTwo.cpp, NewInterface_Runewords.cpp,
 // NewInterface_CubeListing.cpp): the stats the game's page leaves out, the
-// class's and the mercenaries' breakpoints, and the rune words. PlugY draws
-// them over the game's page; here they are pages of text on the bottom
-// screen, opened by a button of the character's page's row there and by
-// /page <n>. /listcube writes the cube's recipes to cube.txt in the save
-// folder. Derived from PlugY v14.03 (GPL-3.0).
+// class's and the mercenaries' breakpoints, and the rune words, drawn over
+// the character's page on PlugY's own ground (EmptyPage.dc6) with its
+// three buttons under them: close, previous page, next page. PlugY's "next
+// page" button on the game's page (panel_ui.h) and /page <n> open them.
+// The rune words are on the same ground at both resolutions (PlugY shows
+// them at 800x600 alone, on black). Its other page, a redrawn main page
+// reached by /page alone, is not carried over. /listcube writes the cube's
+// recipes to cube.txt in the save folder. Derived from PlugY v14.03
+// (GPL-3.0).
 #ifndef D2_PLUGY_PAGES_H
 #define D2_PLUGY_PAGES_H
 
@@ -25,20 +29,13 @@ bool pages_on();
 void pages_go(int page);
 // /listcube
 void pages_list_cube(d2rt::Cpu &c);
-// From the server frame's native: the page shown is read from the game again a few times a second.
-void pages_frame(d2rt::Cpu &c);
-
-// The page shown, for the bottom screen (second_screen.h's set_text_page): no lines, none.
-struct PagesView {
-    std::string title;
-    std::vector<std::string> lines;
-};
-PagesView pages_view();
-// The bottom screen's row while a page is shown (ui: GameState::ui; the pages go with the character's
-// page): < and > round the pages, close. And one of its buttons tapped (-1: none). The pages are opened
-// by PlugY's "next page" button on the character's page (panel_ui.h) and by /page.
-std::vector<std::string> panel_row(bool in_game, uint64_t ui);
-void panel_button(int button);
+// The page shown: 0, the game's own.
+int pages_shown();
+// From the character's page's natives (panel_ui.cpp): the page drawn over the game's at its drawing's end;
+// a click of the left button down and up while a page is shown (true: the click was the page's).
+void pages_draw(d2rt::Cpu &c);
+bool pages_down(d2rt::Cpu &c, uint32_t msg);
+bool pages_up(d2rt::Cpu &c, uint32_t msg);
 
 }  // namespace plugy
 

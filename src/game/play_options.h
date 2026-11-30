@@ -61,6 +61,11 @@ enum PlayOption : uint32_t {
     kPlayPlugyPages = 1u << 19,
     kPlayPlugyBigStash = 1u << 20,
     kPlayPlugyShiftLimit = 1u << 21,
+    // PlugY.ini's AutoRenameStashPage, OpenSharedStashOnLoading and
+    // ActiveSkillsUnassignmentOneForOne.
+    kPlayPlugyAutoNames = 1u << 22,
+    kPlayPlugyOpenShared = 1u << 23,
+    kPlayPlugySkillOneForOne = 1u << 24,
 };
 
 struct PlayOptionInfo {
@@ -77,10 +82,13 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters"},
+    {kPlayPlugyOpenShared, "openshared", "PlugY: stash opens on shared", "the shared pages first, in a game"},
+    {kPlayPlugyAutoNames, "autonames", "PlugY: pages named by content", "one unique, set or kind: its name"},
     {kPlayPlugyBigStash, "bigstash", "PlugY: big stash, 10 by 10", "read at the next start"},
     {kPlayPlugyStatPoints, "statpts", "PlugY: stat points back", "buttons under the character page"},
     {kPlayPlugyShiftLimit, "shiftlimit", "PlugY: L gives five stat points", "L on a stat's button: 5, not all"},
     {kPlayPlugySkillPoints, "skillpts", "PlugY: skill points back", "a button under the skill tree"},
+    {kPlayPlugySkillOneForOne, "skill1for1", "PlugY: a point back a skill level", "not each level's own cost"},
     {kPlayPlugyItemLevel, "ilvl", "PlugY: item level shown", "in an item's description"},
     {kPlayPlugyLifeMana, "lifemana", "PlugY: life and mana shown", "their numbers always over the globes"},
     {kPlayPlugyRegenMap, "regenmap", "PlugY: a new map each game", "single player's maps are not kept"},
@@ -108,7 +116,7 @@ inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayI
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
                                      kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
                                      kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages | kPlayPlugyBigStash |
-                                     kPlayPlugyShiftLimit;
+                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.
@@ -119,11 +127,13 @@ struct PlayNumberInfo {
     uint8_t values[8];
     int count;
 };
-enum PlayNumber : int { kPlayStatsPerLevel, kPlaySkillsPerLevel, kPlayPlayers, kPlayNumberCount };
+enum PlayNumber : int { kPlayStatsPerLevel, kPlaySkillsPerLevel, kPlayPlayers, kPlayOwnPages, kPlaySharedPages, kPlayNumberCount };
 inline constexpr PlayNumberInfo kPlayNumbers[kPlayNumberCount] = {
     {"statlvl", "PlugY: stat points a level", "5 is the game's own", {5, 6, 7, 8, 10, 12, 15, 20}, 8},
     {"skilllvl", "PlugY: skill points a level", "1 is the game's own", {1, 2, 3, 4, 5}, 5},
     {"players", "PlugY: /players at a game's start", "monsters as for so many players", {1, 2, 3, 4, 5, 6, 7, 8}, 8},
+    {"ownpages", "PlugY: most pages of one's own", "0: no limit", {0, 1, 2, 5, 10, 20, 50, 100}, 8},
+    {"sharedpages", "PlugY: most shared pages", "0: no limit", {0, 1, 2, 5, 10, 20, 50, 100}, 8},
 };
 constexpr bool play_numbers_fit(int i = 0)
 {
@@ -133,7 +143,12 @@ constexpr bool play_numbers_fit(int i = 0)
 static_assert(play_numbers_fit(), "a GAMEPLAY number's label or note is longer than the 36 characters the page shows");
 // Each row's value.
 struct PlayNumbers {
-    uint8_t v[kPlayNumberCount] = {kPlayNumbers[0].values[0], kPlayNumbers[1].values[0], kPlayNumbers[2].values[0]};
+    uint8_t v[kPlayNumberCount];
+    constexpr PlayNumbers() : v{}
+    {
+        for (int i = 0; i < kPlayNumberCount; i++)
+            v[i] = kPlayNumbers[i].values[0];
+    }
     bool operator==(const PlayNumbers &o) const { return std::memcmp(v, o.v, sizeof v) == 0; }
     bool operator!=(const PlayNumbers &o) const { return !(*this == o); }
 };

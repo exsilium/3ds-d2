@@ -238,25 +238,6 @@ void SecondScreen::set_notice(const std::vector<std::string> &lines)
     dirty_ = true;
 }
 
-void SecondScreen::set_text_page(const std::string &title, const std::vector<std::string> &lines)
-{
-    if (title == page_title_ && lines == page_lines_)
-        return;
-    page_title_ = title;
-    page_lines_ = lines;
-    dirty_ = true;
-}
-
-void SecondScreen::set_tool_row(const std::vector<std::string> &labels)
-{
-    if (labels == tools_)
-        return;
-    tools_ = labels;
-    if ((int)tools_.size() > kToolSlots)
-        tools_.resize(kToolSlots);
-    dirty_ = true;
-}
-
 void SecondScreen::set_play_numbers(const PlayNumbers &numbers)
 {
     if (numbers != play_numbers_)
@@ -470,10 +451,6 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 if (kKeys[key_].latch)
                     alt_latched_ = !alt_latched_;
                 dirty_ = true;
-            } else if (kind == BottomView::kViewport && gs_.in_game && !tools_.empty() && pad.touch_y >= kMapBtnY) {
-                grip_ = Grip::MapButton;
-                const int slot = tools_.size() == 1 ? 0 : clampi(pad.touch_x * kToolSlots / kWidth, 0, kToolSlots - 1);
-                key_ = slot < (int)tools_.size() && !tools_[slot].empty() ? 420 + slot : 499;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
             } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
@@ -573,9 +550,6 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 options_ = true;
                 gameplay_ = false;
                 dirty_ = true;
-            } else if (key_ >= 420) {
-                if (key_ < 420 + kToolSlots)
-                    tool_button_ = key_ - 420;
             } else if (key_ >= 300) {
                 if (key_ - 300 < (int)item_rows_.size())
                     item_tap_ = item_rows_[key_ - 300].row;
@@ -774,11 +748,6 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.vx = vx_;
         v.vy = vy_;
         v.scroll_h = scroll_h_;
-        if (gs_.in_game) {
-            v.tools = tools_;
-            v.page_title = page_title_;
-            v.page_lines = page_lines_;
-        }
         // The frame changes all the time: every other present is enough.
         redraw |= vx_ != last_vx_ || vy_ != last_vy_ || (presents_ & 1) == 0;
         last_vx_ = vx_;
@@ -1050,23 +1019,6 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             const int h = kAreaH * kAreaH / v.scroll_h, y = kBarH + vy * kAreaH / v.scroll_h;
             cv.fill(kW - 3, kBarH, 3, kAreaH, kBarBg);
             cv.fill(kW - 3, y, 3, h, kGold);
-        }
-        if (!v.page_lines.empty()) {
-            // A page of text over the view (PlugY's pages).
-            cv.fill(0, kBarH, kW, kAreaH, kBg);
-            cv.text(0, kBarH + 2, v.page_title.substr(0, 40).c_str(), kGold);
-            for (size_t i = 0; i < v.page_lines.size() && (int)i < (kAreaH - SecondScreen::kMapBtnH - 12) / 8; i++)
-                cv.text(0, kBarH + 12 + (int)i * 8, v.page_lines[i].substr(0, 40).c_str(),
-                        v.page_lines[i].compare(0, 2, "  ") == 0 ? kHint : rgb(230, 220, 200));
-        }
-        if (!v.tools.empty()) {
-            // The open panel's own buttons (PlugY's points).
-            cv.fill(0, SecondScreen::kMapBtnY, kW, SecondScreen::kMapBtnH, kBarBg);
-            const int slot = kW / SecondScreen::kToolSlots;
-            for (int i = 0; i < (int)v.tools.size(); i++)
-                if (!v.tools[i].empty())
-                    draw_map_button(cv, v.tools.size() == 1 ? 2 : i * slot + 1, v.tools.size() == 1 ? kW - 4 : slot - 2,
-                                    v.tools[i].substr(0, v.tools.size() == 1 ? 36 : 8).c_str());
         }
         break;
     }

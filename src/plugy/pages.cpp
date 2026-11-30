@@ -5,6 +5,7 @@
 #include "plugy/guest.h"
 #include "plugy/points.h"
 #include "plugy/strings.h"
+#include "plugy/ui.h"
 
 #include <algorithm>
 #include <atomic>
@@ -25,8 +26,9 @@ constexpr uint32_t kGetCharStatsBin = 0x004833e0;  // (ecx class): its row of Ch
 constexpr uint32_t kGetGemsBin = 0x006372c0;       // (gem): ret 4
 constexpr uint32_t kRuneSize = 0x120, kRuneComplete = 0x80, kRuneServer = 0x81, kRuneNameId = 0x82, kRuneTypes = 0x86, kRuneRunes = 0x98;
 constexpr uint32_t kItemGemOffset = 0xf0, kGemLetter = 0x20;
-constexpr int kRunesPerPage = 11, kFirstRunesPage = 5;
-constexpr int kEveryFrames = 8;
+constexpr uint32_t kFillArea = 0x004f6300;         // (x1, y1, x2, y2, colour, translucency): ret 0x18
+constexpr uint32_t kTogglePage = 0x00455f20;       // (ecx page, edx 1; 0): 2 the character's page
+constexpr int kRunesPerPage = 13, kFirstRunesPage = 5;
 
 // strings.inc (scripts/docker.sh plugy-strings).
 struct TypeName {
@@ -35,7 +37,7 @@ struct TypeName {
 constexpr TypeName kTypes[] = {
 #define PLUGY_STR(name, text)
 #define PLUGY_TYPE(code, text, item) {code, text, item},
-#define PLUGY_STAT_LINE(name, page, stat)
+#define PLUGY_STAT_LINE(name, page, stat, x, y, colour, font)
 #include "plugy/strings.inc"
 #undef PLUGY_STR
 #undef PLUGY_TYPE
@@ -44,12 +46,12 @@ constexpr TypeName kTypes[] = {
 struct StatLine {
     const char *name;
     int page;
-    uint32_t stat;
+    uint32_t stat, x, y, colour, font;   // x from the page's left, y from the screen's bottom
 };
 constexpr StatLine kStatLines[] = {
 #define PLUGY_STR(name, text)
 #define PLUGY_TYPE(code, text, item)
-#define PLUGY_STAT_LINE(name, page, stat) {name, page, stat},
+#define PLUGY_STAT_LINE(name, page, stat, x, y, colour, font) {name, page, stat, x, y, colour, font},
 #include "plugy/strings.inc"
 #undef PLUGY_STR
 #undef PLUGY_TYPE
@@ -109,9 +111,11 @@ constexpr const char *kClassNames[7] = {"Amazon", "Sorceress", "Necromancer", "P
 std::atomic<bool> g_on{false};
 std::atomic<int> g_page{0};          // 0: none shown
 std::atomic<int> g_rune_pages{1};
-std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
-PagesView g_view;                    // under g_lock
-int g_frames = 0, g_built = -1;      // the server's thread's
+// The client's thread's alone.
+uint32_t g_page_picture = 0, g_buttons_back = 0;
+bool g_tried = false;
+enum Held : int { kNoButton, kClose, kPrevious, kNext };
+int g_held = kNoButton;
 
 // A wide string of the game's as the bottom screen writes it: no colour codes, ASCII.
 std::string narrow(Cpu &c, uint32_t wide, size_t max = 200)
@@ -129,32 +133,6 @@ std::string narrow(Cpu &c, uint32_t wide, size_t max = 200)
         out += w == '\n' ? ' ' : w >= 0x20 && w < 0x7f ? (char)w : '?';
     }
     return out;
-}
-
-// printStat: the game's own text for a stat's value ("12% Better Chance of Getting Magic Items").
-std::string stat_text(Cpu &c, uint32_t ch, const StatLine &l)
-{
-    const int32_t value = (int32_t)std_call(c, kGetPlayerStat, {ch, l.stat, 0});
-    char text[96];
-    static const struct {
-        uint32_t stat;
-        const char *name;
-    } kResist[] = {{39, "Fire Resist"}, {41, "Lightning Resist"}, {43, "Cold Resist"}, {45, "Poison Resist"}};
-    for (const auto &r : kResist)
-        if (r.stat == l.stat) {
-            std::snprintf(text, sizeof text, "%s %+d%%", r.name, (int)value);
-            return text;
-        }
-    Below mem(c, 0x400);
-    c.write_u32(mem.va, 0);
-    c.set_reg(d2rt::R_ESI, mem.va);
-    std_call(c, kPrintStat, {ch, 0, l.stat, 0, (uint32_t)value});
-    std::string s = narrow(c, mem.va);
-    if (s.empty()) {   // the game writes nothing for a value of none: the table's name and the value
-        std::snprintf(text, sizeof text, "%s: %d", l.name, (int)value);
-        s = text;
-    }
-    return s;
 }
 
 std::string type_name(Cpu &c, uint32_t type)
@@ -179,105 +157,124 @@ std::string type_name(Cpu &c, uint32_t type)
     return code;
 }
 
-void add_wrapped(std::vector<std::string> &lines, const std::string &text, const char *indent = "  ")
+// ---- the pages drawn (NewInterface_StatsPageTwo.cpp, NewInterface_Runewords.cpp) ----------------
+using namespace ui;
+
+int last_page() { return kFirstRunesPage + g_rune_pages.load(std::memory_order_relaxed) - 1; }
+
+// The three buttons under a page.
+Rect page_rect(Cpu &c, int button)
 {
-    constexpr size_t kWide = 40;
-    std::string rest = text;
-    bool first = true;
-    while (!rest.empty()) {
-        const size_t room = kWide - (first ? 0 : std::strlen(indent));
-        size_t cut = rest.size() <= room ? rest.size() : rest.rfind(' ', room);
-        if (cut == std::string::npos || cut == 0)
-            cut = room;
-        lines.push_back((first ? "" : indent) + rest.substr(0, cut));
-        rest.erase(0, cut);
-        while (!rest.empty() && rest.front() == ' ')
-            rest.erase(rest.begin());
-        first = false;
+    const bool wide_mode = big(c);
+    switch (button) {
+    case kClose: return {rx(c, 0x110), ry(c, 0x40), 32, 32};
+    case kPrevious: return {rx(c, wide_mode ? 0x19 : 0x77), ry(c, 0x40), 32, 32};
+    default: return {rx(c, wide_mode ? 0x43 : 0xa1), ry(c, 0x40), 32, 32};
     }
 }
 
-// printNewStatsPageTwo, printRunewordsPage: the page as lines.
-PagesView build(Cpu &c, uint32_t ch, int page)
+void print(Cpu &c, uint32_t wide_at, uint32_t x, uint32_t y, uint32_t colour) { fast_call(c, kPrintString, wide_at, x, {y, colour, 0}); }
+void print(Cpu &c, const std::string &text, uint32_t x, uint32_t y, uint32_t colour)
 {
-    PagesView v;
-    char text[96];
-    if (page == 1 || page == 2) {
-        std::snprintf(text, sizeof text, "PlugY: stats, page %d", page);
-        v.title = text;
-        if (page == 1) {   // printDisplayBaseStatsValue: each stat without its items, and the class's own
-            static const struct {
-                const char *name;
-                uint32_t stat, base_at;
-            } kBase[] = {{"Strength", kStatStrength, 0x30}, {"Dexterity", kStatDexterity, 0x31}, {"Vitality", kStatVitality, 0x33},
-                         {"Energy", kStatEnergy, 0x32}};
-            const uint32_t bin = fast_call(c, kGetCharStatsBin, c.read_u32(ch + kUnitClass), 0, {});
-            std::string line[2];
-            for (int i = 0; i < 4; i++) {
-                const auto &b = kBase[i];
-                std::snprintf(text, sizeof text, "%s %d (%d)", b.name, (int)std_call(c, kGetPlayerBaseStat, {ch, b.stat, 0}),
-                              bin ? rd8(c, bin + b.base_at) : 1);
-                line[i / 2] += (line[i / 2].empty() ? "" : ", ") + std::string(text);
-            }
-            v.lines.push_back("Base (the class's own):");
-            v.lines.push_back(("  " + line[0]).substr(0, 40));
-            v.lines.push_back(("  " + line[1]).substr(0, 40));
+    Below mem(c, 0x800);
+    print(c, wide(c, mem.va, text), x, y, colour);
+}
+
+// printStat
+void stat_line(Cpu &c, uint32_t ch, const StatLine &l)
+{
+    if (l.font)
+        fast_call(c, kSetFont, l.font, 0, {});
+    const uint32_t x = rx(c, l.x), y = ry(c, l.y);
+    const int32_t value = (int32_t)std_call(c, kGetPlayerStat, {ch, l.stat, 0});
+    static const struct {
+        uint32_t stat;
+        const char *name;
+    } kResist[] = {{39, "Fire Resist"}, {41, "Lightning Resist"}, {43, "Cold Resist"}, {45, "Poison Resist"}};
+    for (const auto &r : kResist)
+        if (r.stat == l.stat) {
+            char text[64];
+            std::snprintf(text, sizeof text, "%s %+d%%", r.name, (int)value);
+            print(c, text, x, y, l.colour);
+            return;
         }
-        for (const StatLine &l : kStatLines)
-            if (l.page == page)
-                v.lines.push_back(stat_text(c, ch, l).substr(0, 40));
-    } else if (page == 3 || page == 4) {
-        const int cls = page == 3 ? (int)(c.read_u32(ch + kUnitClass) & 0xff) : -1;
-        v.title = std::string("PlugY: breakpoints, ") + (cls < 0 ? "mercenaries" : cls < 7 ? kClassNames[cls] : "?");
-        for (const Breakpoints &b : kBreakpoints)
-            if (b.cls == cls) {
-                std::snprintf(text, sizeof text, "%s: %d", b.what, b.frames);
-                add_wrapped(v.lines, text);
-                add_wrapped(v.lines, std::string("  ") + b.points, "  ");
-            }
-    } else if (page >= kFirstRunesPage) {
-        const uint32_t count_at = std_call(c, kGetNbRunes, {});
-        const int count = count_at ? (int)c.read_u32(count_at) : 0;
-        const uint32_t first = count > 1 ? std_call(c, kGetRunesBin, {1}) - kRuneSize : 0;
-        int complete = 0;
-        const int shown = page - kFirstRunesPage;
-        for (int i = 0; first && i < count && i < 4096; i++) {
-            const uint32_t r = first + (uint32_t)i * kRuneSize;
-            if (!rd8(c, r + kRuneComplete) || rd8(c, r + kRuneServer))
-                continue;
-            complete++;
-            if (complete <= shown * kRunesPerPage || complete > (shown + 1) * kRunesPerPage)
-                continue;
-            uint16_t name_id = 0;
-            c.read(r + kRuneNameId, &name_id, 2);
-            std::string runes, types;
-            for (int k = 0; k < 6; k++) {
-                const int32_t rune = (int32_t)c.read_u32(r + kRuneRunes + 4 * k);
-                if (rune <= 0)
-                    break;
-                const uint32_t item = std_call(c, kItemsBin, {(uint32_t)rune});
-                const uint32_t gem = item ? std_call(c, kGetGemsBin, {c.read_u32(item + kItemGemOffset)}) : 0;
-                char letter[7] = {};
-                if (gem)
-                    c.read(gem + kGemLetter, letter, 6);
-                runes += (k ? " " : "") + std::string(letter);
-            }
-            for (int k = 0; k < 6; k++) {
-                uint16_t type = 0;
-                c.read(r + kRuneTypes + 2 * k, &type, 2);
-                if (!type)
-                    break;
-                types += (k ? "/" : "") + type_name(c, type);
-            }
-            v.lines.push_back((narrow(c, fast_call(c, kStringFromIndex, name_id, 0, {})) + ": " + runes).substr(0, 40));
-            v.lines.push_back(("  " + types).substr(0, 40));
-        }
-        const int pages = complete ? (complete - 1) / kRunesPerPage + 1 : 1;
-        g_rune_pages.store(pages, std::memory_order_relaxed);
-        std::snprintf(text, sizeof text, "PlugY: rune words, %d of %d", shown + 1, pages);
-        v.title = text;
+    // The game's own text for the stat's value; nothing for a value of none, as in PlugY.
+    Below mem(c, 0x400);
+    c.write_u32(mem.va, 0);
+    c.set_reg(d2rt::R_ESI, mem.va);
+    std_call(c, kPrintStat, {ch, 0, l.stat, 0, (uint32_t)value});
+    print(c, mem.va, x, y, l.colour);
+}
+
+// printCharacterBreakpoints, printMercBreakpoints
+void breakpoints(Cpu &c, int cls, const StatLine &l)
+{
+    uint32_t y = ry(c, l.y);
+    const uint32_t x = rx(c, l.x);
+    fast_call(c, kSetFont, 1, 0, {});
+    print(c, std::string(kStr[STR_BREAKPOINTS]) + " : " + (cls < 0 ? kStr[STR_MERCENARIES] : cls < 7 ? kClassNames[cls] : "?"), x, y, l.colour);
+    y += 33;
+    fast_call(c, kSetFont, 6, 0, {});
+    char kind = 0;
+    for (const Breakpoints &b : kBreakpoints) {
+        if (b.cls != cls)
+            continue;
+        if (kind && kind != b.what[0])
+            y += 13;   // between the block's, the casting's and the hit recovery's
+        kind = b.what[0];
+        char text[160];
+        std::snprintf(text, sizeof text, "%s : %s\\n%s: %d", kStr[STR_BREAKPOINT], b.points, b.what, b.frames);
+        print(c, text, x, y, l.colour);
+        y += 29;
     }
-    return v;
+}
+
+// printRuneword's lines, on the page's ground: a name and its runes, the item types under them.
+void rune_words(Cpu &c, int shown)
+{
+    const uint32_t count_at = std_call(c, kGetNbRunes, {});
+    const int count = count_at ? (int)c.read_u32(count_at) : 0;
+    const uint32_t first = count > 1 ? std_call(c, kGetRunesBin, {1}) - kRuneSize : 0;
+    int complete = 0, row = 0;
+    fast_call(c, kSetFont, 6, 0, {});
+    for (int i = 0; first && i < count && i < 4096; i++) {
+        const uint32_t r = first + (uint32_t)i * kRuneSize;
+        if (!rd8(c, r + kRuneComplete) || rd8(c, r + kRuneServer))
+            continue;
+        complete++;
+        if (complete <= shown * kRunesPerPage || complete > (shown + 1) * kRunesPerPage)
+            continue;
+        uint16_t name_id = 0;
+        c.read(r + kRuneNameId, &name_id, 2);
+        std::string runes, types;
+        for (int k = 0; k < 6; k++) {
+            const int32_t rune = (int32_t)c.read_u32(r + kRuneRunes + 4 * k);
+            if (rune <= 0)
+                break;
+            const uint32_t item = std_call(c, kItemsBin, {(uint32_t)rune});
+            const uint32_t gem = item ? std_call(c, kGetGemsBin, {c.read_u32(item + kItemGemOffset)}) : 0;
+            char letter[7] = {};
+            if (gem)
+                c.read(gem + kGemLetter, letter, 6);
+            runes += (k ? " " : "") + std::string(letter);
+        }
+        for (int k = 0; k < 6; k++) {
+            uint16_t type = 0;
+            c.read(r + kRuneTypes + 2 * k, &type, 2);
+            if (!type)
+                break;
+            types += (k ? "/" : "") + type_name(c, type);
+        }
+        const uint32_t y = ry(c, 445) + 26 * (uint32_t)row++;
+        print(c, fast_call(c, kStringFromIndex, name_id, 0, {}), rx(c, 25), y, kGold);
+        {
+            Below mem(c, 0x200);
+            const uint32_t w = fast_call(c, kGetPixelLen, wide(c, mem.va, runes), 0, {});
+            print(c, mem.va, rx(c, 294) - (w < 270 ? w : 270), y, kWhite);
+        }
+        print(c, types.substr(0, 48), rx(c, 35), y + 11, kDarkGreen);
+    }
+    g_rune_pages.store(complete ? (complete - 1) / kRunesPerPage + 1 : 1, std::memory_order_relaxed);
 }
 
 // ---- NewInterface_CubeListing.cpp ---------------------------------------------------------------
@@ -462,15 +459,6 @@ bool cube_line(Cpu &c, uint32_t row, std::string &out)
     return true;
 }
 
-int last_page() { return kFirstRunesPage + g_rune_pages.load(std::memory_order_relaxed) - 1; }
-
-void publish(const PagesView &v)
-{
-    while (g_lock.test_and_set(std::memory_order_acquire)) {}
-    g_view = v;
-    g_lock.clear(std::memory_order_release);
-}
-
 }  // namespace
 
 void set_pages(bool on)
@@ -490,27 +478,6 @@ void pages_go(int page)
     g_page.store(page, std::memory_order_relaxed);
 }
 
-void pages_frame(Cpu &c)
-{
-    const int page = g_page.load(std::memory_order_relaxed);
-    if (!page) {
-        if (g_built) {
-            publish(PagesView());
-            g_built = 0;
-        }
-        return;
-    }
-    if (page == g_built && ++g_frames % kEveryFrames)
-        return;
-    const uint32_t ch = c.read_u32(kClientPlayerVa);
-    if (!ch)
-        return;
-    Saved keep(c);
-    publish(build(c, ch, page));
-    g_built = page;
-}
-
-// listAllCubeFormula: cube.txt in the save folder, a recipe a line.
 void pages_list_cube(Cpu &c)
 {
     Saved keep(c);
@@ -545,34 +512,94 @@ void pages_list_cube(Cpu &c)
     rt::logf("plugy: %d cube recipes written to cube.txt in the save folder", line);
 }
 
-PagesView pages_view()
-{
-    while (g_lock.test_and_set(std::memory_order_acquire)) {}
-    const PagesView v = g_view;
-    g_lock.clear(std::memory_order_release);
-    return v;
-}
+int pages_shown() { return g_page.load(std::memory_order_relaxed); }
 
-std::vector<std::string> panel_row(bool in_game, uint64_t ui)
+// printNewStatsPageTwo, printRunewordsPage: over the character's page, at its drawing's end.
+void pages_draw(Cpu &c)
 {
-    if (!(in_game && (ui >> 2 & 1)) || !pages_on())
-        g_page.store(0, std::memory_order_relaxed);   // closeStatsPage: the pages go with the character's page
-    if (g_page.load(std::memory_order_relaxed))
-        return {"<", ">", "", "", "", "close"};
-    return {};
-}
-
-void panel_button(int button)
-{
-    const int page = g_page.load(std::memory_order_relaxed);
-    if (button < 0 || !page)
+    const int page = pages_shown();
+    const uint32_t ch = page ? rt::guest_call(c, kGetClientPlayer, {}) : 0;
+    if (!ch)
         return;
-    if (button == 0)
-        pages_go(page > 1 ? page - 1 : last_page());
-    else if (button == 1)
-        pages_go(page < last_page() ? page + 1 : 1);
-    else if (button == 5)
-        pages_go(0);
+    if (!g_tried) {
+        g_tried = true;
+        g_page_picture = load_picture(c, "EmptyPage");
+        g_buttons_back = load_picture(c, "StatsBackground");
+    }
+    std_call(c, kFillArea, {rx(c, 0), ry(c, 480), rx(c, 0) + 320, ry(c, 480) + 432, 0, 5});
+    draw(c, g_page_picture, 0, {rx(c, 0), ry(c, 224), 256, 256});
+    draw(c, g_page_picture, 1, {rx(c, 256), ry(c, 224), 64, 256});
+    draw(c, g_page_picture, 2, {rx(c, 0), ry(c, 48), 256, 176});
+    draw(c, g_page_picture, 3, {rx(c, 256), ry(c, 48), 64, 176});
+    fast_call(c, kSetFont, 1, 0, {});
+    if (page >= kFirstRunesPage) {
+        rune_words(c, page - kFirstRunesPage);
+    } else {
+        for (const StatLine &l : kStatLines) {
+            if (l.page != page)
+                continue;
+            if (l.stat == 10000)
+                breakpoints(c, (int)(c.read_u32(ch + kUnitClass) & 0xff), l);
+            else if (l.stat == 10001)
+                breakpoints(c, -1, l);
+            else
+                stat_line(c, ch, l);
+        }
+    }
+    const Rect previous = page_rect(c, kPrevious), next = page_rect(c, kNext), close = page_rect(c, kClose);
+    draw(c, g_buttons_back, big(c) ? 1 : 0, {previous.x - 7, previous.y + 8, 88, 46});
+    const uint32_t buttons = rt::guest_call(c, kLoadBuySelBtn, {});
+    draw(c, buttons, 10 + (g_held == kClose), close);
+    draw(c, buttons, 12 + (g_held == kPrevious), previous);
+    draw(c, buttons, 14 + (g_held == kNext), next);
+    if (mouse_on(c, close)) {
+        Below mem(c, 0x100);
+        fast_call(c, kSetFont, 1, 0, {});
+        fast_call(c, kPrintPopup, fast_call(c, kStringFromIndex, 0x1030, 0, {}), close.x + 16, {close.y - 32, kWhite, 1});
+    } else if (mouse_on(c, previous)) {
+        popup(c, kStr[STR_PREVIOUS_PAGE], previous);
+    } else if (mouse_on(c, next)) {
+        char text[64];
+        std::snprintf(text, sizeof text, "%s (%d/%d)", kStr[STR_NEXT_PAGE], page, last_page());
+        popup(c, text, next);
+    }
+}
+
+// mouseNewStatsPageTwoLeftDown: a page shown takes every click on the character's page.
+bool pages_down(Cpu &c, uint32_t msg)
+{
+    if (!pages_shown())
+        return false;
+    const Click at = click_of(c, msg);
+    g_held = kNoButton;
+    for (int b : {kClose, kPrevious, kNext})
+        if (on(page_rect(c, b), at.x, at.y))
+            g_held = b;
+    take_click(c, msg, g_held != kNoButton);
+    return true;
+}
+
+// mouseNewStatsPageTwoLeftUp
+bool pages_up(Cpu &c, uint32_t msg)
+{
+    const int page = pages_shown();
+    if (!page)
+        return false;
+    const Click at = click_of(c, msg);
+    const int held = g_held;
+    g_held = kNoButton;
+    if (held != kNoButton && on(page_rect(c, held), at.x, at.y)) {
+        if (held == kClose) {
+            pages_go(0);
+            fast_call(c, kTogglePage, 2, 1, {0});   // the character's page closed, as PlugY's close does
+        } else if (held == kPrevious) {
+            pages_go(page - 1);   // from the first, the game's own page
+        } else {
+            pages_go(page < last_page() ? page + 1 : 0);
+        }
+    }
+    take_click(c, msg, false);
+    return true;
 }
 
 }  // namespace plugy

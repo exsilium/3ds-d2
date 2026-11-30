@@ -18,7 +18,9 @@
 namespace plugy {
 
 // The GAMEPLAY rows: stat points and skill points may be taken back.
-void set_points(bool stats, bool skills);
+// one_for_one: a skill point back for each level of a skill, whatever a level cost (PlugY.ini's
+// ActiveSkillsUnassignmentOneForOne).
+void set_points(bool stats, bool skills, bool one_for_one = false);
 bool stat_points_on();
 bool skill_points_on();
 

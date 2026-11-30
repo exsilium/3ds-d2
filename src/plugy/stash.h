@@ -30,6 +30,10 @@ bool install_stash(d2rt::Cpu &c);
 // a game: a character entered with them off plays with the game's own stash
 // until it is entered again.
 void set_stash(bool pages, bool shared);
+// PlugY.ini's MaxPersonnalPages and MaxSharedPages (0: no limit), OpenSharedStashOnLoading and
+// AutoRenameStashPage.
+void set_stash_limits(uint32_t own_pages, uint32_t shared_pages, bool open_shared, bool auto_names);
+bool stash_auto_names();
 
 // PlugY's commands from the client (updatingConst.h's US_...), the ones
 // the stash's controls send.

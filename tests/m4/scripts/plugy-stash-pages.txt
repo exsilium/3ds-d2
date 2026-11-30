@@ -2,7 +2,9 @@
 # saved (page 1, and the ring on page 2), the stash opened and PlugY's
 # buttons in the panel clicked: the page's name (its index mark stepped,
 # the name's colour with it), the next index (page 10, made on the way),
-# the previous index (page 1 again), then the next page (the ring).
+# the previous index (page 1 again), then the next page (the ring); and a
+# command typed into the chat (R+Start, /ip, R+Start): an empty page
+# inserted after page 2 and shown, D2_PLAY=commands.
 0 skipvideos
 35000 tap 400 307
 40000 tapuntil ingame 690 555
@@ -16,3 +18,13 @@
 55000 shot
 56000 tap 223 400
 58000 shot
+59000 press R
+59100 press START
+59300 release START
+59400 release R
+60500 text /ip
+61500 press R
+61600 press START
+61800 release START
+61900 release R
+64000 shot

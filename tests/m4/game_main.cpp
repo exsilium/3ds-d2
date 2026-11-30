@@ -288,7 +288,10 @@ int main(int argc, char **argv)
             const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
             plugy::set_extras(plugy::extras_of(play, game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v));
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
-            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
+                              (play & game::kPlayPlugySkillOneForOne) != 0);
+            plugy::set_stash_limits(game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v[game::kPlayOwnPages], game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
+                                    (play & game::kPlayPlugyAutoNames) != 0);
             plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
             plugy::set_pages((play & game::kPlayPlugyPages) != 0);
             plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
@@ -684,10 +687,6 @@ int main(int argc, char **argv)
         }
         {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
             second_screen.set_notice(plugy::take_load_notice());
-            second_screen.set_tool_row(plugy::panel_row(gs.in_game, gs.ui));
-            plugy::panel_button(second_screen.take_tool_button());
-            const plugy::PagesView pv = plugy::pages_view();
-            second_screen.set_text_page(pv.title, pv.lines);
         }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker

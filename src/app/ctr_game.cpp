@@ -1687,16 +1687,15 @@ void present(const rt::Frame &f)
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
-#ifdef D2RT_CPU_AOT
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
-#else
-            // The x86 build (Box86) cuts a native's long call of the game short, and a page's items are read
-            // by one: the pages are the compiled build's alone.
-            if (play & (game::kPlayPlugyStash | game::kPlayPlugyShared))
-                logline("PlugY's stash pages: not in the x86 build (the game's own stash is used)");
-            plugy::set_stash(false, false);
+#ifndef D2RT_CPU_AOT
+            if (game::play_names(play, numbers).find_first_of(':') != std::string::npos || (play & ~(game::kPlayGoldPickup | game::kPlayItemButtons | game::kPlayItemList)))
+                logline("PlugY's rows do nothing in the x86 build: they are the AOT build's");
 #endif
-            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0);
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
+                              (play & game::kPlayPlugySkillOneForOne) != 0);
+            plugy::set_stash_limits(numbers.v[game::kPlayOwnPages], numbers.v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
+                                    (play & game::kPlayPlugyAutoNames) != 0);
             plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
             plugy::set_pages((play & game::kPlayPlugyPages) != 0);
             plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
@@ -2378,13 +2377,16 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     }
     {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
         g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
-        g_ss.set_tool_row(plugy::panel_row(gs.in_game, gs.ui));   // its points' buttons and its pages', the character's or the skills' page open
-        plugy::panel_button(g_ss.take_tool_button());
-        const plugy::PagesView pv = plugy::pages_view();
-        g_ss.set_text_page(pv.title, pv.lines);
     }
-    if (g_controls.take_keyboard_request())   // R+Select
+    if (g_controls.take_keyboard_request()) {   // R+Select
+        // In the game world with no chat line open (the game's panel 5), the chat line first: one
+        // shortcut writes a line of chat or a command (issue #175). OK sends it.
+        if (gs.in_game && !(gs.ui >> 5 & 1) && !g_osk.is_open()) {
+            rt::input_key(0x0D, true);
+            rt::input_key(0x0D, false);
+        }
         g_osk.open();
+    }
     if (g_controls.take_screenshot_request())   // L+R+Select
         g_shot_request = true;
 }
@@ -3201,13 +3203,19 @@ int main()
         game::install_monster_pace(c, g_monster_pace);
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
-        plugy::install_extras(c);       // and its extra options
+#ifdef D2RT_CPU_AOT
+        // PlugY's features (src/plugy, issue #175) are the compiled build's alone. Many of its natives
+        // call a long routine of the game's from inside one of the game's calls, and Box86 cuts such a
+        // call short where it waits (a page's items read with five missing, a table compiled empty): in
+        // the x86 build none of its sites is applied, and the game is as it was without them.
+        plugy::install_extras(c);
         plugy::install_world_event(c);
         plugy::install_stash_ui(c);
         plugy::install_panel_ui(c);
         plugy::install_commands(c);
         plugy::install_uber_quest(c);
         plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
+#endif
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);
         if (g_sprite_keep_kib) {

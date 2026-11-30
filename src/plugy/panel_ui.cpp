@@ -57,6 +57,13 @@ Rect skill_button(Cpu &c) { return {rx(c, 0x243), ry(c, 0x1b1), 32, 32}; }
 uint32_t stats_draw_native(Cpu &c)
 {
     Saved keep(c);
+    if (pages_shown()) {   // one of PlugY's pages is the character's page now
+        if (pages_on())
+            pages_draw(c);
+        else
+            pages_go(0);
+        return 0;
+    }
     if (stat_points_on() && key_held(c, kVkAlt)) {
         if (!g_stat_tried) {
             g_stat_tried = true;
@@ -87,6 +94,8 @@ uint32_t stats_down_native(Cpu &c)
     const uint32_t msg = c.read_u32(c.reg(d2rt::R_ESP) + 0x18);
     Saved keep(c);
     if (msg) {
+        if (pages_down(c, msg))
+            return 0;
         const Click at = click_of(c, msg);
         if (pages_on() && on(page_button(c), at.x, at.y)) {
             g_page_down = true;
@@ -117,6 +126,8 @@ uint32_t stats_up_native(Cpu &c)
     g_stat_down = -1;
     g_page_down = false;
     if (msg) {
+        if (pages_up(c, msg))
+            return 0;
         const Click at = click_of(c, msg);
         if (pages_on() && on(page_button(c), at.x, at.y)) {
             if (page_was)

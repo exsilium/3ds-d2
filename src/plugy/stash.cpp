@@ -260,10 +260,13 @@ uint32_t load_stash(Cpu &c, uint32_t ch, Stash *s, uint32_t data, uint32_t size,
                  (unsigned)ret, (unsigned)c.read_u32(read.va), (unsigned)(size - at), (unsigned)at);
     uint32_t used = c.read_u32(read.va);
     if (!ret && !used) {
-        // The reader gave no count (seen on the lane: the page's items read,
-        // 0, and the count's word untouched; not yet understood). The page
-        // ends where the next begins: "ST", its flags, a name of at most 20
-        // characters and the items' "JM"; or at the file's end.
+        // The reader gave no count. Seen only where Box86 cut the reader's
+        // call short (the Linux lane's first runs; the x86 build has no pages
+        // for that reason); compiled, the reader writes its count. Kept as a
+        // guard, and said in the log: the page ends where the next begins
+        // ("ST", its flags, a name of at most 20 characters and the items'
+        // "JM"), or at the file's end.
+        rt::logf("plugy stash: page %u: the game's reader gave no count of bytes; the page's end found from the file", (unsigned)s->id + 1);
         used = size - at;
         for (uint32_t o = at + 4; o + 9 <= size; o++) {
             if (u16(o) != kStashTag)
@@ -439,10 +442,19 @@ void select_stash(Cpu &c, uint32_t ch, Player &p, Stash *to, bool force = false)
 }
 
 // selectNextStash, selectPreviousStash, and the others UpdateServer.cpp names.
+// maxSelfPages, maxSharedPages: true, the page is the last a list may have.
+std::atomic<uint32_t> g_max_own{0}, g_max_shared{0};
+std::atomic<bool> g_open_shared{false}, g_auto_names{false};
+bool at_limit(const Stash *s)
+{
+    const uint32_t max = ((s->flags & kShared) ? g_max_shared : g_max_own).load(std::memory_order_relaxed);
+    return max && s->id + 1 >= max;
+}
+
 void select_next(Cpu &c, uint32_t ch, Player &p)
 {
     Stash *s = p.current;
-    if (!s)
+    if (!s || at_limit(s))
         return;
     s = s->next ? s->next : add_stash(p, (p.flags & kShowShared) != 0, true, s);
     select_stash(c, ch, p, s);
@@ -464,7 +476,7 @@ void select_index(Cpu &c, uint32_t ch, Player &p, bool forward, uint32_t flag, u
     if (!s) {
         s = p.current;
         if (forward) {
-            while ((s->id + 1) % every != 0)
+            while ((s->id + 1) % every != 0 && !at_limit(s))
                 s = s->next ? s->next : add_stash(p, (p.flags & kShowShared) != 0, true, s);
         } else {
             while (s->previous && (s->id + 1) % every != 0)
@@ -700,6 +712,17 @@ bool write_file(Cpu &c, const std::string &temp, const std::string &name, Buffer
 }
 
 // A file's bytes in the game's memory, for the game's reader of items.
+// readSharedSaveFile's and writeSharedSaveFile's name: a hardcore character's shared stash is a file of
+// its own (PlugY's SeparateHardcoreStash, its default), by the game's mark of a hardcore client.
+std::string shared_file(Cpu &c, uint32_t ch, const char *ext)
+{
+    const uint32_t client = fast_call(c, kGetClient, ch, 0, {0});
+    uint16_t flags = 0;
+    if (client)
+        c.read(client + kClientFlags, &flags, 2);
+    return std::string((flags & 4) ? "_LOD_HC_" : "_LOD_") + "SharedStashSave" + ext;
+}
+
 struct Loaded {
     Cpu &c;
     uint32_t va = 0, size = 0;
@@ -781,7 +804,7 @@ uint32_t load_custom_data(Cpu &c, uint32_t ch)
     // readSharedSaveFile, loadSharedSaveFile
     if (g_shared_on.load(std::memory_order_relaxed)) {
         std::vector<uint8_t> bytes;
-        if (!read_file(c, "_LOD_SharedStashSave.sss", bytes)) {
+        if (!read_file(c, shared_file(c, ch, ".sss"), bytes)) {
             bytes.assign(14, 0);
             std::memcpy(bytes.data(), &kFileShared, 4);
             std::memcpy(bytes.data() + 4, &kVersion02, 2);
@@ -851,7 +874,7 @@ void save_custom_data(Cpu &c, uint32_t ch)
             b.u16(kVersion01);
         }
         save_stash_list(c, ch, *p, p->shared, b);
-        if (!write_file(c, "_LOD_SharedStashSave.ss~", "_LOD_SharedStashSave.sss", b))
+        if (!write_file(c, shared_file(c, ch, ".ss~"), shared_file(c, ch, ".sss"), b))
             rt::logf("plugy stash: the shared stash could not be written");
     }
     g_w.saves++;
@@ -1067,8 +1090,10 @@ uint32_t on_loading_native(Cpu &c)
         return 0;
     const uint32_t game = c.read_u32(ch + kUnitGame);
     if (game && c.read_u32(game + kGameIsLod)) {
-        p->flags &= ~kShowShared;
-        select_stash(c, ch, *p, p->self, true);
+        // updateClientPlayerOnLoading: the shared pages first if asked for (OpenSharedStashOnLoading).
+        const bool shared = g_open_shared.load(std::memory_order_relaxed) && (p->flags & kSharedOpened) && p->shared;
+        p->flags = shared ? p->flags | kShowShared : p->flags & ~kShowShared;
+        select_stash(c, ch, *p, shared ? p->shared : p->self, true);
     }
     send_update(c, ch, kUcSharedGold, p->shared_gold, 0, 0, nullptr);
     return 0;
@@ -1173,6 +1198,15 @@ std::vector<std::string> take_load_notice()
     g_view_lock.clear(std::memory_order_release);
     return out;
 }
+
+void set_stash_limits(uint32_t own_pages, uint32_t shared_pages, bool open_shared, bool auto_names)
+{
+    g_max_own.store(own_pages, std::memory_order_relaxed);
+    g_max_shared.store(shared_pages, std::memory_order_relaxed);
+    g_open_shared.store(open_shared, std::memory_order_relaxed);
+    g_auto_names.store(auto_names, std::memory_order_relaxed);
+}
+bool stash_auto_names() { return g_auto_names.load(std::memory_order_relaxed); }
 
 void stash_ask(uint32_t command, uint32_t arg, const std::string &text)
 {

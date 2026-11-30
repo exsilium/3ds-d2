@@ -21,7 +21,7 @@ constexpr uint32_t kSkillBin = 0x00, kSkillNext = 0x04, kSkillState = 0x34;
 constexpr uint32_t kBinSkillId = 0x00, kBinCharClass = 0x0c, kBinSkPoints = 0x170;
 constexpr uint32_t kSkillsFirst = 0x04;
 
-std::atomic<bool> g_stats{false}, g_skills{false};
+std::atomic<bool> g_stats{false}, g_skills{false}, g_one_for_one{false};
 void add_stat(Cpu &c, uint32_t ch, uint32_t stat, int32_t n) { std_call(c, kAddPlayerStat, {ch, stat, (uint32_t)n, 0}); }
 
 // UnassignStr, UnassignDex, UnassignVit, UnassignEne: nb points at most, down to the class's own.
@@ -65,7 +65,7 @@ void unassign_skills(Cpu &c, uint32_t ch)
         const uint32_t keep = !std_call(c, kGetPlayerStat, {ch, kStatSingleSkill, id});
         uint32_t level = std_call(c, kGetSkillLevel, {ch, s, 0});
         const int32_t skpoints = (int32_t)c.read_u32(bin + kBinSkPoints);
-        if (skpoints == -1) {
+        if (skpoints == -1 || g_one_for_one.load(std::memory_order_relaxed)) {   // unassignSkillsPointsOneForOne
             std_call(c, kSetSkillBaseLevel, {ch, id, 0, keep, 0, 0});
             points += level;
         } else {
@@ -81,8 +81,9 @@ void unassign_skills(Cpu &c, uint32_t ch)
 
 }  // namespace
 
-void set_points(bool stats, bool skills)
+void set_points(bool stats, bool skills, bool one_for_one)
 {
+    g_one_for_one.store(one_for_one, std::memory_order_relaxed);
     g_stats.store(stats, std::memory_order_relaxed);
     g_skills.store(skills, std::memory_order_relaxed);
 }

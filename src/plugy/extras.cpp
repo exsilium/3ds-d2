@@ -19,7 +19,7 @@ namespace {
 
 constexpr uint32_t kGetItemLevel = 0x006281e0;      // (item): ret 4
 constexpr uint32_t kSetColorPopup = 0x004521c0;     // (ecx wide text, edx colour): the text, coloured in place
-constexpr uint32_t kCompileTxt = 0x006122f0;        // (a, file name, fields, &count, record size): the table, ret 0x14
+constexpr uint32_t kRunesTable = 0x0096ca9c, kRunesCount = 0x0096ca98, kExperienceTable = 0x0096c8a8, kInventoryTable = 0x0096d4f4;
 constexpr uint32_t kReadFile = 0x00517079;          // (ecx, edx file name, &size, file, line): the bytes, ret 0xc
 constexpr uint32_t kRuneSize = 0x120, kRuneServer = 0x81, kExperienceSize = 0x20, kExperienceRatio = 0x1c;
 constexpr uint32_t kPlayersVa = 0x00883d70;         // /players' number (D2SetNbPlayers, 0x535780, writes it if 8 or less)
@@ -35,6 +35,7 @@ std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 Extras g_want;            // under g_lock
 bool g_changed = true;
 Extras g_now;             // the server frame's
+bool g_installed = false;   // install_extras applied its sites
 uint32_t g_game = 0;      // the game the players' number was last given to
 
 // displayItemlevel: "Item Level: n" and a new line, white, at the popup's end.
@@ -85,17 +86,17 @@ Extras wanted()
     return e;
 }
 
-// The game's call of its table compiler (0x6122f0: five on the stack, ret 0x14) and the table it gives.
-uint32_t compile(Cpu &c) { return std_call(c, kCompileTxt, {c.arg(0), c.arg(1), c.arg(2), c.arg(3), c.arg(4)}); }
+// The three tables are changed where the game has just compiled them: the native is called in the place
+// of the game's store of the table (eax), does that store, and makes no call of the game (a call of the
+// compiler from a native is one Box86 cuts short: the Linux lane's rune words were none).
 
 // compileRunesTxt: no rune word is the ladder's alone.
 uint32_t runes_native(Cpu &c)
 {
-    const uint32_t count_at = c.arg(3);
-    Saved keep(c);
-    const uint32_t table = compile(c);
-    if (table && count_at && wanted().ladder_runewords)
-        for (uint32_t i = 0, n = c.read_u32(count_at); i < n && i < 0x1000; i++)
+    const uint32_t table = c.reg(d2rt::R_EAX);
+    c.write_u32(kRunesTable, table);   // the game's instruction the site took
+    if (table && wanted().ladder_runewords)
+        for (uint32_t i = 0, n = c.read_u32(kRunesCount); i < n && i < 0x1000; i++)
             wr8(c, table + i * kRuneSize + kRuneServer, 0);
     return table;
 }
@@ -103,8 +104,8 @@ uint32_t runes_native(Cpu &c)
 // modifExperienceBin: the ratio of experience kept is whole (1024) from level 70 on.
 uint32_t experience_native(Cpu &c)
 {
-    Saved keep(c);
-    const uint32_t table = compile(c);
+    const uint32_t table = c.reg(d2rt::R_EAX);
+    c.write_u32(kExperienceTable, table);   // the game's instruction the site took
     if (table && wanted().full_experience)
         for (uint32_t i = 71; i < 101; i++)
             c.write_u32(table + i * kExperienceSize + kExperienceRatio, 1024);
@@ -114,7 +115,8 @@ uint32_t experience_native(Cpu &c)
 // PlugY's stash panel (TradeStash.dc6 of its installer), carried in the program and written beside the
 // saves as PlugY\TradeStash.dc6, where the game's own file layer finds it.
 extern "C" const uint8_t plugy_trade_stash[], plugy_trade_stash_end[], plugy_stash_btns[], plugy_stash_btns_end[],
-    plugy_gold_btns[], plugy_gold_btns_end[], plugy_stat_btns[], plugy_stat_btns_end[], plugy_skill_btns[], plugy_skill_btns_end[];
+    plugy_gold_btns[], plugy_gold_btns_end[], plugy_stat_btns[], plugy_stat_btns_end[], plugy_skill_btns[], plugy_skill_btns_end[],
+    plugy_empty_page[], plugy_empty_page_end[], plugy_stats_back[], plugy_stats_back_end[];
 __asm__(".section .rodata\n"
         ".global plugy_trade_stash\n"
         ".global plugy_trade_stash_end\n"
@@ -141,6 +143,16 @@ __asm__(".section .rodata\n"
         "plugy_skill_btns:\n"
         ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/UnassignSkillsBtns.dc6\"\n"
         "plugy_skill_btns_end:\n"
+        ".global plugy_empty_page\n"
+        ".global plugy_empty_page_end\n"
+        ".global plugy_stats_back\n"
+        ".global plugy_stats_back_end\n"
+        "plugy_empty_page:\n"
+        ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/EmptyPage.dc6\"\n"
+        "plugy_empty_page_end:\n"
+        "plugy_stats_back:\n"
+        ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/StatsBackground.dc6\"\n"
+        "plugy_stats_back_end:\n"
         ".text\n");
 bool write_file(const char *guest, const uint8_t *begin, const uint8_t *end);
 bool panel_file() { return write_file(kPanelFile, plugy_trade_stash, plugy_trade_stash_end); }
@@ -171,8 +183,8 @@ bool write_file(const char *kPanelFile, const uint8_t *plugy_trade_stash, const 
 // modifStashGrid: Inventory.txt's two stash rows (640x480's and 800x600's) ten squares by ten.
 uint32_t inventory_native(Cpu &c)
 {
-    Saved keep(c);
-    const uint32_t table = compile(c);
+    const uint32_t table = c.reg(d2rt::R_EAX);
+    c.write_u32(kInventoryTable, table);   // the game's instruction the site took
     const bool want = table && wanted().big_stash;
     const bool on = want && panel_file();
     if (want && !on)
@@ -257,18 +269,18 @@ uint32_t town_file_native(Cpu &c)
 
 bool install_extras(Cpu &c)
 {
-    const uint32_t runes = rt::native_entry("PlugyRunesTxt", 5, runes_native);
-    const uint32_t experience = rt::native_entry("PlugyExperienceTxt", 5, experience_native);
+    const uint32_t runes = rt::native_entry("PlugyRunesTxt", 0, runes_native);
+    const uint32_t experience = rt::native_entry("PlugyExperienceTxt", 0, experience_native);
     const uint32_t town = rt::native_entry("PlugyTownFile", 3, town_file_native);
-    const uint32_t inventory = rt::native_entry("PlugyInventoryTxt", 5, inventory_native);
+    const uint32_t inventory = rt::native_entry("PlugyInventoryTxt", 0, inventory_native);
     const uint32_t mod_file = rt::native_entry("PlugyModFile", 1, mod_file_native);
     if (!runes || !experience || !town || !inventory || !mod_file)
         return false;
     const uint32_t item_level = rt::native_entry("PlugyItemLevel", 2, item_level_native);
     const uint32_t stat = rt::native_entry("PlugyLevelStats", 4, [](Cpu &c) { return per_level(c, g_now.stats_per_level, 5); });
     const uint32_t skill = rt::native_entry("PlugyLevelSkills", 4, [](Cpu &c) { return per_level(c, g_now.skills_per_level, 1); });
-    return item_level && stat && skill &&
-           game::apply_sites(c, "plugy_extras", {{"PlugyItemLevel", item_level},
+    g_installed = item_level && stat && skill &&
+                  game::apply_sites(c, "plugy_extras", {{"PlugyItemLevel", item_level},
                                                     {"PlugyLevelStats", stat},
                                                     {"PlugyLevelSkills", skill},
                                                     {"PlugyRunesTxt", runes},
@@ -276,6 +288,7 @@ bool install_extras(Cpu &c)
                                                     {"PlugyTownFile", town},
                                                     {"PlugyInventoryTxt", inventory},
                                                     {"PlugyModFile", mod_file}});
+    return g_installed;
 }
 
 void set_extras(const Extras &e)
@@ -294,7 +307,9 @@ bool plugy_picture(const char *name)
     } kPictures[] = {{"StashBtns", plugy_stash_btns, plugy_stash_btns_end},
                      {"SharedGoldBtns", plugy_gold_btns, plugy_gold_btns_end},
                      {"UnassignStatsBtns", plugy_stat_btns, plugy_stat_btns_end},
-                     {"UnassignSkillsBtns", plugy_skill_btns, plugy_skill_btns_end}};
+                     {"UnassignSkillsBtns", plugy_skill_btns, plugy_skill_btns_end},
+                     {"EmptyPage", plugy_empty_page, plugy_empty_page_end},
+                     {"StatsBackground", plugy_stats_back, plugy_stats_back_end}};
     for (const auto &p : kPictures)
         if (!std::strcmp(name, p.name))
             return write_file((std::string("PlugY\\") + name + ".dc6").c_str(), p.begin, p.end);
@@ -340,6 +355,8 @@ void extras_frame(Cpu &c, uint32_t game)
         changed = true;
     }
     g_lock.clear(std::memory_order_release);
+    if (!g_installed)   // the x86 build: no site reads the bytes, and nothing of PlugY's is done
+        return;
     if (changed) {
         const uint8_t flags[kFlagCount] = {g_now.regen_map, g_now.cow_portal, g_now.nihlathak_portal, g_now.life_mana, g_now.no_battle_net, g_now.shift_limit, g_now.skill_button};
         c.write(kFlags, flags, sizeof flags);

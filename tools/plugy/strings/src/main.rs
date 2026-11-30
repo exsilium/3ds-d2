@@ -12,9 +12,12 @@
 //! UTF-16 with a mark; the English line is ENG=. The port's bottom screen
 //! writes ASCII, so a character outside it is written `?`. And the lines of
 //! PlugY's stats pages, from statsinterface.txt's enabled rows, by page and
-//! from the top (y) down:
+//! from the top (the greatest y) down:
 //!
-//!   PLUGY_STAT_LINE("name", page, stat)
+//!   PLUGY_STAT_LINE("name", page, stat, x, y, colour, font)
+//!
+//! x from the page's left and y from the screen's bottom, as PlugY places
+//! them; an empty colour is 0 (white).
 
 use std::fs;
 use std::process::ExitCode;
@@ -97,9 +100,9 @@ fn main() -> ExitCode {
         eprintln!("plugy-strings: {}: not the columns expected", args[2]);
         return ExitCode::from(1);
     };
-    println!("//   PLUGY_STAT_LINE(\"its name in the table\", page, stat)   the stats pages' lines, top to bottom");
-    let mut lines: Vec<(u32, i64, String, u32)> = Vec::new();   // page, -y, name, stat
-    let y = col("y");
+    println!("//   PLUGY_STAT_LINE(\"its name in the table\", page, stat, x, y, colour, font)   the stats pages' lines");
+    let mut lines: Vec<(u32, i64, String, u32, u32, u32, u32)> = Vec::new();   // page, y, name, stat, x, colour, font
+    let (y, x, colour, font) = (col("y"), col("x"), col("color"), col("font"));
     for r in rows {
         let f: Vec<&str> = r.split('\t').collect();
         let get = |i: usize| f.get(i).copied().unwrap_or("");
@@ -108,11 +111,12 @@ fn main() -> ExitCode {
         }
         let (Ok(pg), Ok(st)) = (get(page).parse::<u32>(), get(stat).parse::<u32>()) else { continue };
         let yy = y.and_then(|i| get(i).parse::<i64>().ok()).unwrap_or(0);
-        lines.push((pg, yy, get(desc).to_string(), st));
+        let num = |c: Option<usize>| c.and_then(|i| get(i).parse::<u32>().ok()).unwrap_or(0);
+        lines.push((pg, yy, get(desc).to_string(), st, num(x), num(colour), num(font)));
     }
-    lines.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    for (pg, _, name, st) in &lines {
-        println!("PLUGY_STAT_LINE(\"{}\", {}, {})", quoted(name), pg, st);
+    lines.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    for (pg, yy, name, st, xx, co, fo) in &lines {
+        println!("PLUGY_STAT_LINE(\"{}\", {}, {}, {}, {}, {}, {})", quoted(name), pg, st, xx, yy, co, fo);
     }
     eprintln!("plugy-strings: {} strings, {} item types, {} stat lines", strs, types, lines.len());
     ExitCode::SUCCESS

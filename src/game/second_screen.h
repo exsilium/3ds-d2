@@ -81,9 +81,8 @@ struct BottomView {
         int row = 0;           // the helper's own row, for a tap (the list may leave some out)
     };
     std::vector<ItemRow> items;
-    // kViewport: the open panel's row of buttons, a page of text in the view's place, a notice.
-    std::vector<std::string> tools, page_lines, notice;
-    std::string page_title;
+    // A notice over the view (SecondScreen::set_notice).
+    std::vector<std::string> notice;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -201,20 +200,10 @@ public:
     int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
     static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
     static constexpr int kNearBtnX = 2, kNearBtnW = 104;
-    // A row of buttons under the 1:1 view for the panel that is open (PlugY's
-    // points, src/plugy/points.h): up to kToolSlots labels, each a slot wide
-    // (an empty label: no button there; one label alone: the row's width).
-    // No labels: no row. A button tapped, once: its slot; -1 none.
-    static constexpr int kToolSlots = 6;
-    void set_tool_row(const std::vector<std::string> &labels);
     // A notice over whatever the screen shows (a character PlugY's natives
     // refused to load, src/plugy/stash.h): lines of 38 characters, until
     // the screen is next touched. No lines: none.
     void set_notice(const std::vector<std::string> &lines);
-    // A page of text in the 1:1 view's place (PlugY's pages, src/plugy/pages.h):
-    // its title and its lines, 40 characters each. No lines: the view.
-    void set_text_page(const std::string &title, const std::vector<std::string> &lines);
-    int take_tool_button() { const int r = tool_button_; tool_button_ = -1; return r; }
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
@@ -275,9 +264,7 @@ private:
     int play_page_ = 0;
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
-    std::vector<std::string> tools_, page_lines_, notice_;
-    std::string page_title_;
-    int tool_button_ = -1;
+    std::vector<std::string> notice_;
     int item_tap_ = -1;
     PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits

@@ -223,10 +223,10 @@ SITE(plugy_stash, 0x005336c5, "e8 36 1f 02 00", "e8 {PlugyItemUnplaced}")
 NATIVE(PlugyItemLevel, 2)
 NATIVE(PlugyLevelStats, 4)
 NATIVE(PlugyLevelSkills, 4)
-NATIVE(PlugyRunesTxt, 5)
-NATIVE(PlugyExperienceTxt, 5)
+NATIVE(PlugyRunesTxt, 0)
+NATIVE(PlugyExperienceTxt, 0)
 NATIVE(PlugyTownFile, 3)
-NATIVE(PlugyInventoryTxt, 5)
+NATIVE(PlugyInventoryTxt, 0)
 NATIVE(PlugyModFile, 1)
 GROUP(plugy_extras, 1)
 // A new map at each single-player game: the seed kept from the save (cmp [ebp+0xc],0; je) is not taken.
@@ -251,10 +251,12 @@ SITE(plugy_extras, 0x0048d774, "68 00 01 00 00", "e9 {=0x6cbe95}")
 // Stat and skill points a level: the game's two calls of 0x6272b0 at a level gained.
 SITE(plugy_extras, 0x005709c5, "e8 e6 68 0b 00", "e8 {PlugyLevelStats}")
 SITE(plugy_extras, 0x005709d0, "e8 db 68 0b 00", "e8 {PlugyLevelSkills}")
-// Tables changed as the game compiles them (Runes.txt: no rune word the ladder's alone; Experience.txt:
-// no less experience from level 70 on), and Harrogath's map file as it is read (Cain beside the waypoint).
-SITE(plugy_extras, 0x00639c3f, "e8 ac 86 fd ff", "e8 {PlugyRunesTxt}")
-SITE(plugy_extras, 0x00613e41, "e8 aa e4 ff ff", "e8 {PlugyExperienceTxt}")
+// Tables changed where the game has just compiled them (Runes.txt: no rune word the ladder's alone;
+// Experience.txt: no less experience from level 70 on): the native is in the place of the game's store of
+// the table and does it (PlugY takes the compiler's call; a native that calls the compiler is cut short by
+// Box86). And Harrogath's map file as it is read (Cain beside the waypoint).
+SITE(plugy_extras, 0x00639c44, "39 3d 98 ca 96 00 a3 9c ca 96 00", "e8 {PlugyRunesTxt} 39 3d 98 ca 96 00")
+SITE(plugy_extras, 0x00613e46, "a3 a8 c8 96 00", "e8 {PlugyExperienceTxt}")
 SITE(plugy_extras, 0x00665971, "e8 03 17 eb ff", "e8 {PlugyTownFile}")
 // Battle.net's button on the main menu does nothing (PlugY's ActiveDisableBattleNet): its handler
 // (0x435330) leaves before its frame is made.
@@ -263,7 +265,7 @@ SITE(plugy_extras, 0x0043533b, "81 ec 00 04 00 00", "e9 {=0x6cbeb0} 90")
 // The stash ten squares by ten (BigStash.cpp): Inventory.txt's two stash rows as it is compiled; the stash
 // panel's picture asked for as PlugY\TradeStash (the two texts are data in .text's last bytes) when the
 // byte at 0x6cbfe8 says so; and a file of PlugY's folder opened from the disk (Storm's own "direct" way).
-SITE(plugy_extras, 0x0065c0f7, "e8 f4 61 fb ff", "e8 {PlugyInventoryTxt}")
+SITE(plugy_extras, 0x0065c0fc, "83 3d f0 d4 96 00 20 a3 f4 d4 96 00", "e8 {PlugyInventoryTxt} 83 3d f0 d4 96 00 20")
 SITE(plugy_extras, 0x006cbf80, "00 00 00 00 00 00", "50 6c 75 67 59 00")
 SITE(plugy_extras, 0x006cbf90, "00 00 00 00 00 00 00 00 00 00 00 00 00 00", "25 73 5c 54 72 61 64 65 53 74 61 73 68 00")
 SITE(plugy_extras, 0x006cbee4, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e8 bf 6c 00 00 74 0f c7 44 24 04 80 bf 6c 00 c7 04 24 90 bf 6c 00 68 04 01 00 00 e9 {=0x489eba}")

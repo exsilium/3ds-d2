@@ -9,7 +9,7 @@ namespace plugy {
 enum Str : int {
 #define PLUGY_STR(name, text) name,
 #define PLUGY_TYPE(code, text, item)
-#define PLUGY_STAT_LINE(name, page, stat)
+#define PLUGY_STAT_LINE(name, page, stat, x, y, colour, font)
 #include "plugy/strings.inc"
 #undef PLUGY_STR
 };

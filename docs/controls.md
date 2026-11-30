@@ -125,7 +125,7 @@ The rows named **PlugY: ...** are the features of PlugY, The Survival Kit (v14.0
 | **cow portal always**, **Nihlathak's portal stays** | The cow level can be opened though the Cow King was killed; Nihlathak's portal is not closed after the quest. |
 | **ladder rune words**, **full experience past 70**, **Cain by Harrogath's waypoint** | Read when the game starts. |
 | **more character pages** | With the character's page open, **pages** shows pages of text on the bottom screen: the stats the game's page leaves out, the class's and the mercenaries' breakpoints, the rune words. **<** and **>** go round them, **close** leaves. |
-| **chat commands** | PlugY's commands typed into the chat (R+Start, then the keyboard): `/save`, `/renamechar <name>`, `/renamepage <name>`, `/setindex`, `/setmainindex`, `/resetindex`, `/insertpage`, `/deletepage`, `/swappage <n>`, `/togglepage <n>`, `/page <n>`, `/dlm`, `/listcube` (the cube's recipes, to `cube.txt` in the save folder). |
+| **chat commands** | PlugY's commands typed into the chat (R+Start opens the chat line, R+Select the keyboard, OK sends): `/save`, `/renamechar <name>`, `/renamepage <name>`, `/setindex`, `/setmainindex`, `/resetindex`, `/insertpage`, `/deletepage`, `/swappage <n>`, `/togglepage <n>`, `/page <n>`, `/dlm`, `/listcube` (the cube's recipes, to `cube.txt` in the save folder). |
 | **World Event** | Stones of Jordan count as sold (your own, and others' as time passes); in a Hell game, once enough are sold, Diablo's clone walks. |
 | **Uber Quest** | In a Hell game the keys' and the organs' cube recipes open the red portals in Harrogath. |
 | **Battle.net button off** | The main menu's Battle.net button does nothing. |
@@ -195,6 +195,7 @@ When the game focuses a text field, such as the hero name box, a keyboard takes 
 
 - **Typing:** tap the keys, or click them with the mouse in Azahar. Characters go to the game as `WM_CHAR`.
 - **Keys:** `<-` deletes, `Shift` capitalises the next letter, `OK` sends Enter and closes, `Close` just closes.
+- **The chat and its commands** (`/players 8`, PlugY's `/save`): **R + Start** (Enter) opens the game's chat line, **R + Select** the keyboard; type the line (`/` is beside Space) and tap **OK**, which sends it.
 - **Buttons while it is open:** B deletes, Y is shift, Start is OK, Select closes. The button that closed the keyboard is held back from the game until it is released.
 - **Field detection:** D2Win's focused-control pointer at `0x7D55C8`; type 1 at the control is an edit box. The field's text is never read: on Battle.net it can be a password.
 

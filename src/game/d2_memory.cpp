@@ -169,9 +169,11 @@ constexpr uint8_t kCountFramesOrig[] = {0x8b, 0x4e, 0x18, 0x6a, 0x00, 0x51};
 constexpr uint32_t kCountFile = 0x0060002d;
 constexpr uint8_t kCountFileOrig[] = {0x50, 0xe8, 0xfd, 0xf5, 0xff, 0xff};
 // The four stubs and the byte map, in .text's zero slack after the native
-// checks' (d2_native.cpp), up to PlugY's stubs at 0x6cbc00 (0x6cc000 is .rdata).
+// checks' (d2_native.cpp), up to PlugY's stubs at 0x6cbd40 (0x6cc000 is
+// .rdata). The map is a byte a 64 KiB granule of the heap and the reserve:
+// 0x480 of them, 72 MiB (the AOT CIA's layout has 0x46f).
 constexpr uint32_t kFreeStub = 0x006cb820, kFramesBase = 0x006cb8b8, kFramesLen = 0x006cb8bc, kFramesMap = 0x006cb8c0,
-                   kFramesSlackEnd = 0x006cbc00;   // the last 1 KiB of the slack is PlugY's stubs' (src/plugy, issue #175)
+                   kFramesSlackEnd = 0x006cbd40;   // the rest of the slack is PlugY's stubs' (src/plugy, issue #175)
 
 uint32_t g_fatal_caller = 0;
 SpriteGovernor g_governor;

@@ -50,7 +50,7 @@ Every row is off until its GAMEPLAY row is ticked (INFO, options, gameplay; `pla
 
 `guest.h` is what the files share for calling the game. `d2_funcs.inc` (`scripts/docker.sh plugy-funcs`) and `strings.inc` (`scripts/docker.sh plugy-strings`) are made from PlugY's source by `tools/plugy/` (Rust).
 
-**How an option that is other bytes is switched.** PlugY turns many options on by writing other bytes over the game's. The AOT build compiles the game's code with the sites in it, so such an option is a jump to a stub in `.text`'s last 1 KiB (`0x6cbc00` on) that reads a byte of the port's (`0x6cbfe0` on) and goes the game's way or PlugY's. The server's frame writes the bytes from the GAMEPLAY rows.
+**How an option that is other bytes is switched.** PlugY turns many options on by writing other bytes over the game's. The AOT build compiles the game's code with the sites in it, so such an option is a jump to a stub in `.text`'s last bytes (`0x6cbd40` on, after the sprite frames' map) that reads a byte of the port's (`0x6cbfe0` on) and goes the game's way or PlugY's. The server's frame writes the bytes from the GAMEPLAY rows.
 
 **Where PlugY's code leaves a function early.** PlugY's stubs return past their caller. Compiled code cannot follow that, so such a site is a jump to a stub that leaves by the function's own way out.
 

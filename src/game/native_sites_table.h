@@ -162,7 +162,7 @@ SITE(monster_pace, 0x0047036b, "81 c1 58 02 00 00", "81 c1 64 00 00 00")
 // 0x53447a (after the game's own load of a character: PlugY's LoadSPCustomData when that gave 0) and 0x539a20
 // (the player entering: the page shown told to the client) jump to stubs and back; 0x45ec97, the client's
 // "no such function" branch for packet 0x9d, goes to a stub that asks the native; the others are calls whose
-// target is a native that makes the game's call itself. The stubs are in .text's slack from 0x6cbc00.
+// target is a native that makes the game's call itself. The stubs are in .text's slack from 0x6cbd40, one after the other (the sprite frames' map has what is before).
 NATIVE(PlugyLoadSP, 1)
 NATIVE(PlugySaveSP, 2)
 NATIVE(PlugyFreePlayerData, 3)
@@ -176,12 +176,12 @@ NATIVE(PlugyInStash, 1)
 NATIVE(PlugySetFirstItem, 1)
 NATIVE(PlugySetNextItem, 1)
 GROUP(plugy_stash, 1)
-SITE(plugy_stash, 0x006cbc00, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "8b f8 85 ff 0f 85 {=0x534493} ff 74 24 18 e8 {PlugyLoadSP} 8b f8 85 ff 0f 85 {=0x534493} e9 {=0x534480}")
-SITE(plugy_stash, 0x0053447a, "8b f8 85 ff 75 13", "e9 {=0x6cbc00} 90")
-SITE(plugy_stash, 0x006cbc30, "00 00 00 00 00 00 00 00 00 00", "54 e8 {PlugyClientUpdate} 8b e5 5d c3")
-SITE(plugy_stash, 0x0045ec97, "0f 87 ce 00 00 00", "0f 87 {=0x6cbc30}")
-SITE(plugy_stash, 0x006cbc40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "ff 74 24 10 e8 {PlugyOnLoading} 5f 5e 33 c0 5b e9 {=0x539a25}")
-SITE(plugy_stash, 0x00539a20, "5f 5e 33 c0 5b", "e9 {=0x6cbc40}")
+SITE(plugy_stash, 0x006cbd40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "8b f8 85 ff 0f 85 {=0x534493} ff 74 24 18 e8 {PlugyLoadSP} 8b f8 85 ff 0f 85 {=0x534493} e9 {=0x534480}")
+SITE(plugy_stash, 0x0053447a, "8b f8 85 ff 75 13", "e9 {=0x6cbd40} 90")
+SITE(plugy_stash, 0x006cbd62, "00 00 00 00 00 00 00 00 00 00", "54 e8 {PlugyClientUpdate} 8b e5 5d c3")
+SITE(plugy_stash, 0x0045ec97, "0f 87 ce 00 00 00", "0f 87 {=0x6cbd62}")
+SITE(plugy_stash, 0x006cbd6c, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "ff 74 24 10 e8 {PlugyOnLoading} 5f 5e 33 c0 5b e9 {=0x539a25}")
+SITE(plugy_stash, 0x00539a20, "5f 5e 33 c0 5b", "e9 {=0x6cbd6c}")
 SITE(plugy_stash, 0x005324eb, "e8 50 fd ff ff", "e8 {PlugySaveSP}")
 SITE(plugy_stash, 0x006220dc, "e8 9f 93 de ff", "e8 {PlugyFreePlayerData}")
 SITE(plugy_stash, 0x00555b33, "e8 68 84 0e 00", "e8 {PlugyNextItemServer}")
@@ -199,14 +199,14 @@ SITE(plugy_stash, 0x0063adb4, "74 0e", "74 07")
 //   0x54b178, the call of 0x628250 (an item's page, at a swap; edi the character, the item's id at [ebp-0xc]).
 //   0x563a88, the call of 0x63b950 (room in the inventory, at a pick up; ebx the character, esi the item).
 //   0x55cadd, in the game's check of the inventory (mov edi,[ebp-4]; test edi,edi): an item in the stash passed over.
-SITE(plugy_stash, 0x006cbc60, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "57 6a 00 50 56 e8 {PlugyCarry1} 85 c0 74 0a 83 c4 08 33 c0 e9 {=0x54acbe} e8 {=0x628280} e9 {=0x54ac83}")
-SITE(plugy_stash, 0x006cbc90, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "50 ff 75 f4 6a 00 57 e8 {PlugyCarry1} 85 c0 74 08 83 c4 04 e9 {=0x54b1ce} e8 {=0x628250} e9 {=0x54b17d}")
-SITE(plugy_stash, 0x006cbcc0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "6a 00 6a 00 56 53 e8 {PlugyCarry1} 85 c0 74 0a 83 c4 1c 33 c0 e9 {=0x563a8d} e8 {=0x63b950} e9 {=0x563a8d}")
-SITE(plugy_stash, 0x006cbcf0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "56 e8 {PlugyInStash} 85 c0 0f 85 {=0x55cc5f} 8b 7d fc 85 ff e9 {=0x55cae2}")
-SITE(plugy_stash, 0x0054ac7e, "e8 fd d5 0d 00", "e9 {=0x6cbc60}")
-SITE(plugy_stash, 0x0054b178, "e8 d3 d0 0d 00", "e9 {=0x6cbc90}")
-SITE(plugy_stash, 0x00563a88, "e8 c3 7e 0d 00", "e9 {=0x6cbcc0}")
-SITE(plugy_stash, 0x0055cadd, "8b 7d fc 85 ff", "e9 {=0x6cbcf0}")
+SITE(plugy_stash, 0x006cbd7f, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "57 6a 00 50 56 e8 {PlugyCarry1} 85 c0 74 0a 83 c4 08 33 c0 e9 {=0x54acbe} e8 {=0x628280} e9 {=0x54ac83}")
+SITE(plugy_stash, 0x006cbda1, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "50 ff 75 f4 6a 00 57 e8 {PlugyCarry1} 85 c0 74 08 83 c4 04 e9 {=0x54b1ce} e8 {=0x628250} e9 {=0x54b17d}")
+SITE(plugy_stash, 0x006cbdc3, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "6a 00 6a 00 56 53 e8 {PlugyCarry1} 85 c0 74 0a 83 c4 1c 33 c0 e9 {=0x563a8d} e8 {=0x63b950} e9 {=0x563a8d}")
+SITE(plugy_stash, 0x006cbde6, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "56 e8 {PlugyInStash} 85 c0 0f 85 {=0x55cc5f} 8b 7d fc 85 ff e9 {=0x55cae2}")
+SITE(plugy_stash, 0x0054ac7e, "e8 fd d5 0d 00", "e9 {=0x6cbd7f}")
+SITE(plugy_stash, 0x0054b178, "e8 d3 d0 0d 00", "e9 {=0x6cbda1}")
+SITE(plugy_stash, 0x00563a88, "e8 c3 7e 0d 00", "e9 {=0x6cbdc3}")
+SITE(plugy_stash, 0x0055cadd, "8b 7d fc 85 ff", "e9 {=0x6cbde6}")
 // A set's items the character has, for their names in green: counted through the pages not shown too
 // (Interface_Stash.cpp; the client's calls of 0x63b2c0 and 0x63dfa0 in its walk of the inventory).
 SITE(plugy_stash, 0x00486773, "e8 48 4b 1b 00", "e8 {PlugySetFirstItem}")
@@ -225,24 +225,24 @@ NATIVE(PlugyInventoryTxt, 5)
 NATIVE(PlugyModFile, 1)
 GROUP(plugy_extras, 1)
 // A new map at each single-player game: the seed kept from the save (cmp [ebp+0xc],0; je) is not taken.
-SITE(plugy_extras, 0x006cbd10, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 7d 0c 00 0f 84 {=0x56a21a} 80 3d e0 bf 6c 00 00 0f 85 {=0x56a21a} e9 {=0x56a211}")
-SITE(plugy_extras, 0x0056a20b, "83 7d 0c 00 74 09", "e9 {=0x6cbd10} 90")
+SITE(plugy_extras, 0x006cbdfe, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 7d 0c 00 0f 84 {=0x56a21a} 80 3d e0 bf 6c 00 00 0f 85 {=0x56a21a} e9 {=0x56a211}")
+SITE(plugy_extras, 0x0056a20b, "83 7d 0c 00 74 09", "e9 {=0x6cbdfe} 90")
 // The cow level's portal though the Cow King was killed: the quest's flag read as 0 (PlugY: test to xor).
-SITE(plugy_extras, 0x006cbd30, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e1 bf 6c 00 00 74 02 33 c0 85 c0 0f 85 {=0x59424b} e9 {=0x594181}")
-SITE(plugy_extras, 0x00594179, "85 c0 0f 85 ca 00 00 00", "e9 {=0x6cbd30} 90 90 90")
+SITE(plugy_extras, 0x006cbe1a, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e1 bf 6c 00 00 74 02 33 c0 85 c0 0f 85 {=0x59424b} e9 {=0x594181}")
+SITE(plugy_extras, 0x00594179, "85 c0 0f 85 ca 00 00 00", "e9 {=0x6cbe1a} 90 90 90")
 // Nihlathak's portal stays open: the branch that closes it not taken (PlugY: six nops).
-SITE(plugy_extras, 0x006cbd50, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e2 bf 6c 00 00 75 08 85 c0 0f 85 {=0x58baa2} e9 {=0x58b9dd}")
-SITE(plugy_extras, 0x0058b9d5, "85 c0 0f 85 c5 00 00 00", "e9 {=0x6cbd50} 90 90 90")
+SITE(plugy_extras, 0x006cbe32, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e2 bf 6c 00 00 75 08 85 c0 0f 85 {=0x58baa2} e9 {=0x58b9dd}")
+SITE(plugy_extras, 0x0058b9d5, "85 c0 0f 85 c5 00 00 00", "e9 {=0x6cbe32} 90 90 90")
 // Life and mana written over their globes always, not under the cursor alone.
-SITE(plugy_extras, 0x006cbd70, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "0f 85 {=0x4981ac} 80 3d e3 bf 6c 00 00 0f 85 {=0x4981ac} 8d 46 e2 e9 {=0x498188}")
-SITE(plugy_extras, 0x00498183, "75 27 8d 46 e2", "e9 {=0x6cbd70}")
-SITE(plugy_extras, 0x006cbd90, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e3 bf 6c 00 00 0f 85 {=0x498285} 8d 79 91 3b f7 e9 {=0x498262}")
-SITE(plugy_extras, 0x0049825d, "8d 79 91 3b f7", "e9 {=0x6cbd90}")
+SITE(plugy_extras, 0x006cbe48, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "0f 85 {=0x4981ac} 80 3d e3 bf 6c 00 00 0f 85 {=0x4981ac} 8d 46 e2 e9 {=0x498188}")
+SITE(plugy_extras, 0x00498183, "75 27 8d 46 e2", "e9 {=0x6cbe48}")
+SITE(plugy_extras, 0x006cbe63, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e3 bf 6c 00 00 0f 85 {=0x498285} 8d 79 91 3b f7 e9 {=0x498262}")
+SITE(plugy_extras, 0x0049825d, "8d 79 91 3b f7", "e9 {=0x6cbe63}")
 // An item's level in its popup, and in a set item's: the text added before the game's push of 0x100.
-SITE(plugy_extras, 0x006cbdb0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "51 50 51 8d 85 cc db ff ff 50 e8 {PlugyItemLevel} 58 59 68 00 01 00 00 e9 {=0x48e988}")
-SITE(plugy_extras, 0x0048e983, "68 00 01 00 00", "e9 {=0x6cbdb0}")
-SITE(plugy_extras, 0x006cbdd0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "51 52 51 8d 85 c8 de ff ff 50 e8 {PlugyItemLevel} 5a 59 68 00 01 00 00 e9 {=0x48d779}")
-SITE(plugy_extras, 0x0048d774, "68 00 01 00 00", "e9 {=0x6cbdd0}")
+SITE(plugy_extras, 0x006cbe7a, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "51 50 51 8d 85 cc db ff ff 50 e8 {PlugyItemLevel} 58 59 68 00 01 00 00 e9 {=0x48e988}")
+SITE(plugy_extras, 0x0048e983, "68 00 01 00 00", "e9 {=0x6cbe7a}")
+SITE(plugy_extras, 0x006cbe95, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "51 52 51 8d 85 c8 de ff ff 50 e8 {PlugyItemLevel} 5a 59 68 00 01 00 00 e9 {=0x48d779}")
+SITE(plugy_extras, 0x0048d774, "68 00 01 00 00", "e9 {=0x6cbe95}")
 // Stat and skill points a level: the game's two calls of 0x6272b0 at a level gained.
 SITE(plugy_extras, 0x005709c5, "e8 e6 68 0b 00", "e8 {PlugyLevelStats}")
 SITE(plugy_extras, 0x005709d0, "e8 db 68 0b 00", "e8 {PlugyLevelSkills}")
@@ -253,22 +253,22 @@ SITE(plugy_extras, 0x00613e41, "e8 aa e4 ff ff", "e8 {PlugyExperienceTxt}")
 SITE(plugy_extras, 0x00665971, "e8 03 17 eb ff", "e8 {PlugyTownFile}")
 // Battle.net's button on the main menu does nothing (PlugY's ActiveDisableBattleNet): its handler
 // (0x435330) leaves before its frame is made.
-SITE(plugy_extras, 0x006cbdf0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e4 bf 6c 00 00 74 02 5d c3 81 ec 00 04 00 00 e9 {=0x435341}")
-SITE(plugy_extras, 0x0043533b, "81 ec 00 04 00 00", "e9 {=0x6cbdf0} 90")
+SITE(plugy_extras, 0x006cbeb0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e4 bf 6c 00 00 74 02 5d c3 81 ec 00 04 00 00 e9 {=0x435341}")
+SITE(plugy_extras, 0x0043533b, "81 ec 00 04 00 00", "e9 {=0x6cbeb0} 90")
 // The stash ten squares by ten (BigStash.cpp): Inventory.txt's two stash rows as it is compiled; the stash
 // panel's picture asked for as PlugY\TradeStash (the two texts are data in .text's last bytes) when the
 // byte at 0x6cbfe8 says so; and a file of PlugY's folder opened from the disk (Storm's own "direct" way).
 SITE(plugy_extras, 0x0065c0f7, "e8 f4 61 fb ff", "e8 {PlugyInventoryTxt}")
 SITE(plugy_extras, 0x006cbf80, "00 00 00 00 00 00", "50 6c 75 67 59 00")
 SITE(plugy_extras, 0x006cbf90, "00 00 00 00 00 00 00 00 00 00 00 00 00 00", "25 73 5c 54 72 61 64 65 53 74 61 73 68 00")
-SITE(plugy_extras, 0x006cbe40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e8 bf 6c 00 00 74 0f c7 44 24 04 80 bf 6c 00 c7 04 24 90 bf 6c 00 68 04 01 00 00 e9 {=0x489eba}")
-SITE(plugy_extras, 0x00489eb5, "68 04 01 00 00", "e9 {=0x6cbe40}")
-SITE(plugy_extras, 0x006cbe70, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "52 53 e8 {PlugyModFile} 5a 85 c0 74 05 ba 01 00 00 00 8d 85 f8 fe ff ff e9 {=0x41936f}")
-SITE(plugy_extras, 0x00419369, "8d 85 f8 fe ff ff", "e9 {=0x6cbe70} 90")
+SITE(plugy_extras, 0x006cbee4, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e8 bf 6c 00 00 74 0f c7 44 24 04 80 bf 6c 00 c7 04 24 90 bf 6c 00 68 04 01 00 00 e9 {=0x489eba}")
+SITE(plugy_extras, 0x00489eb5, "68 04 01 00 00", "e9 {=0x6cbee4}")
+SITE(plugy_extras, 0x006cbf06, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "52 53 e8 {PlugyModFile} 5a 85 c0 74 05 ba 01 00 00 00 8d 85 f8 fe ff ff e9 {=0x41936f}")
+SITE(plugy_extras, 0x00419369, "8d 85 f8 fe ff ff", "e9 {=0x6cbf06} 90")
 // Shift on a stat's button gives five points at most (PlugY's limit): edi, the points to give, before the
 // game's call of GetKeyState.
-SITE(plugy_extras, 0x006cbea0, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e5 bf 6c 00 00 74 0a 83 ff 05 7c 05 bf 05 00 00 00 ff 15 5c c4 6c 00 e9 {=0x4a79f2}")
-SITE(plugy_extras, 0x004a79ec, "ff 15 5c c4 6c 00", "e9 {=0x6cbea0} 90")
+SITE(plugy_extras, 0x006cbf22, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e5 bf 6c 00 00 74 0a 83 ff 05 7c 05 bf 05 00 00 00 ff 15 5c c4 6c 00 e9 {=0x4a79f2}")
+SITE(plugy_extras, 0x004a79ec, "ff 15 5c c4 6c 00", "e9 {=0x6cbf22} 90")
 
 // gold_pickup.cpp, install_gold_pickup (issue #173, a gameplay option): the
 // server's frame calls the expiry sweep 0x52d310 at 0x52d96c, with the game
@@ -309,8 +309,8 @@ SITE(plugy_uber_quest, 0x0052d1db, "e8 60 59 01 00", "e8 {PlugySpawnUber}")
 // the game goes on as if the line were done with (0x47c554).
 NATIVE(PlugyCommand, 1)
 GROUP(plugy_commands, 1)
-SITE(plugy_commands, 0x006cbe10, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 c4 08 85 c0 0f 84 {=0x47c54f} 57 e8 {PlugyCommand} 85 c0 0f 85 {=0x47c559} e9 {=0x47c554}")
-SITE(plugy_commands, 0x0047c548, "83 c4 08 85 c0", "e9 {=0x6cbe10}")
+SITE(plugy_commands, 0x006cbec6, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 c4 08 85 c0 0f 84 {=0x47c54f} 57 e8 {PlugyCommand} 85 c0 0f 85 {=0x47c559} e9 {=0x47c554}")
+SITE(plugy_commands, 0x0047c548, "83 c4 08 85 c0", "e9 {=0x6cbec6}")
 
 NATIVE(GoldSweep, 0)
 GROUP(gold_pickup, 1)

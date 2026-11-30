@@ -13,7 +13,8 @@ Issue #175. PlugY, The Survival Kit (Yohann Nicolas; v14.03 from https://github.
 | The C++ function the stub calls | The native's body, on guest memory (the game's structures are at guest addresses, not the host's) |
 | A call of a game function (`D2Funcs.h`: an address and a calling convention a version) | `rt::guest_call` with the registers its convention takes |
 | `PlugY.ini`'s `Active...=` read once at load | A row of the GAMEPLAY pages (`src/game/play_options.h`), read by the native at each call (three are read as the game reads its tables): off, the native does what the game's bytes did |
-| PlugY's buttons drawn in the stash and stats panels, its new pages | The bottom screen: rows of buttons under the 1:1 view, pages of text |
+| PlugY's buttons drawn in the stash, character and skills panels | The same, with its pictures (`stash_ui.cpp`, `panel_ui.cpp`) |
+| PlugY's new pages drawn over the character's page | Pages of text on the bottom screen |
 | `<name>.d2x`, `_LOD_SharedStashSave.sss` | The same files, in PlugY's formats: a save goes between this port and a PC with PlugY |
 
 `SITES.md` is the work list: every site PlugY's source reaches for 1.14d, checked against the game's bytes. It is made by `scripts/docker.sh plugy-sites <game-dir>` (`tools/plugy/sites`, Rust). PlugY's tools are written in Rust, as the recompiler is (the owner, 2026-11-29).
@@ -24,13 +25,13 @@ Every row is off until its GAMEPLAY row is ticked (INFO, options, gameplay; `pla
 
 | PlugY's feature | Here | `play=` | Its controls |
 |---|---|---|---|
-| More stash pages (`InfinityStash.cpp`, `PlayerCustomData.cpp`, `LoadPlayerData.cpp`, `SavePlayerData.cpp`, `ExtendedSaveFile.cpp`) | `stash.cpp` | `stash` | With the stash open, two rows under the bottom screen's 1:1 view: `<<` `<` the page `>` `>>`, and `idx` `ins` `del` |
-| The shared stash and its gold (`SharedSaveFile.cpp`) | `stash.cpp` | `shared` | `swap` on the lower row; `put`, `take` and the gold on the upper |
+| More stash pages (`InfinityStash.cpp`, `PlayerCustomData.cpp`, `LoadPlayerData.cpp`, `SavePlayerData.cpp`, `ExtendedSaveFile.cpp`) | `stash.cpp` | `stash` | PlugY's own buttons in the stash panel (`stash_ui.cpp`): previous and next page, previous and next index; the page's name where the game prints the gold limit (a click steps its index mark) |
+| The shared stash and its gold (`SharedSaveFile.cpp`) | `stash.cpp` | `shared` | The chest button (own or shared); put and take beside the gold |
 | One unique charm carried, the stash not counted; a set's items counted through the pages | `stash.cpp` | with `stash` | |
 | The stash ten squares by ten (`BigStash.cpp`, `PlugYFiles.cpp`'s file test) | `extras.cpp` | `bigstash` | Read at the start. With items in the new squares and the row off, the character is not loaded (below) |
-| Stat points taken back (`StatsPoints.cpp`) | `points.cpp` | `statpts` | With the character's page open: `-Str` `-Dex` `-Vit` `-Ene`, and `x1` or `x5` |
+| Stat points taken back (`StatsPoints.cpp`) | `points.cpp` | `statpts` | On the character's page with Y (Alt) held, the four stat buttons are PlugY's (`panel_ui.cpp`): a click takes a point back, five with L (Shift) too |
 | Shift gives five stat points (`StatsPoints.cpp`'s limit) | `extras.cpp` | `shiftlimit` | L held on a stat's button |
-| All skill points taken back (`SkillsPoints.cpp`) | `points.cpp` | `skillpts` | With the skills' page open: one button, tapped twice |
+| All skill points taken back (`SkillsPoints.cpp`) | `points.cpp` | `skillpts` | PlugY's button on the skills' page, in the place of "Skill Choices Remaining"; clicked twice |
 | Stat and skill points a level (`StatPerLevelUp.cpp`, `SkillPerLevelUp.cpp`) | `extras.cpp` | `statlvl:<n>`, `skilllvl:<n>` | A row with a number |
 | `/players` at a game's start | `extras.cpp` | `players:<n>` | A row with a number |
 | The item's level in its description | `extras.cpp` | `ilvl` | |
@@ -42,7 +43,7 @@ Every row is off until its GAMEPLAY row is ticked (INFO, options, gameplay; `pla
 | No less experience past level 70 | `extras.cpp` | `fullexp` | Read at the start |
 | Cain beside Harrogath's waypoint | `extras.cpp` | `cain` | Read at the start |
 | Battle.net's button off | `extras.cpp` | `nobnet` | |
-| More pages of the character's page (`NewInterface_*.cpp`): stats, base stats, breakpoints, rune words | `pages.cpp` | `pages` | `pages` on the character's page's row; then `<` `>` `close`. Text on the bottom screen |
+| More pages of the character's page (`NewInterface_*.cpp`): stats, base stats, breakpoints, rune words | `pages.cpp` | `pages` | PlugY's "next page" button on the character's page; then `<` `>` `close` on the bottom screen, where the pages are text |
 | The cube's recipes listed | `pages.cpp` | with `commands` | `/listcube` writes `cube.txt` in the save folder |
 | The World Event (`WorldEvent.cpp`) | `world_event.cpp` | `worldevent` | |
 | The Uber Quest (`UberQuest.cpp`) | `uber_quest.cpp` | `uber` | |
@@ -62,7 +63,9 @@ Every row is off until its GAMEPLAY row is ticked (INFO, options, gameplay; `pla
 - **The x86 build has no stash pages.** Box86 cuts a native's long call of the game short, and a page's items are read by one. The x86 build plays with the game's own stash and says so in its log.
 - **A character's own stash is never dropped.** PlugY drops the `.d2s`'s stash when the `.d2x` has pages. Here it is kept as a last page ("from the save") unless a page read holds the same items, so a character played with the pages off in between loses nothing.
 - **A load that would lose an item is refused.** The game's loader destroys an item it has no place for and says nothing: with PlugY, a character with items in the big stash's new squares, loaded with the big stash off, loses them at its next save. Here the loader's call that destroys such an item is counted (`0x5336c5`), and the single-player load then fails: the game goes back to its menu, the save is as it was, and the bottom screen says why and what to do (turn the big stash on, restart, move the items out of its extra squares). This holds whatever the rows say, in both builds.
-- **PlugY's buttons and pages are the bottom screen's**, not drawn over the game's panels; its pictures for them (`StashBtns.dc6` and the others) are not used. Its stash panel (`TradeStash.dc6`) is, for the big stash: it is carried in the program and written beside the saves as `PlugY\TradeStash.dc6`.
+- **PlugY's buttons are drawn in the game's panels with PlugY's pictures** (`StashBtns.dc6`, `SharedGoldBtns.dc6`, `UnassignStatsBtns.dc6`, `UnassignSkillsBtns.dc6`, and `TradeStash.dc6` for the big stash). The pictures are carried in the program and written beside the saves in a `PlugY` folder at their first use. They are clicked with the cursor or touched on the bottom screen's 1:1 view of the panel. Alt is Y and Shift is L.
+- **PlugY's new pages are text on the bottom screen**, not drawn over the character's page.
+- **The skills' button wants a second click** within three seconds (its popup says so).
 - **Text is English.** PlugY's own strings (`LocalizedStrings.ini`) are taken in English; the game's own strings are the game's.
 - **`/renamechar` makes no backup copy first**, and `/players`' message at a game's start is not sent.
 - **PlugY.ini's numbers are fixed at its defaults** where no row gives them (the World Event's, the Uber Quest's, ten pages an index).

@@ -1901,7 +1901,7 @@ void load_settings()
         g_ss.take_settings_changed();
         return;
     }
-    char line[64], value[32];
+    char line[512], value[32];   // play= names every gameplay row that is on (PlugY's are many)
     while (std::fgets(line, sizeof line, f)) {
         game::BottomTab tab;
         if (std::sscanf(line, "bottom=%31s", value) == 1 && game::bottom_tab_from_name(value, tab))

@@ -333,6 +333,31 @@ SITE(plugy_stash_ui, 0x004925b7, "e8 c4 73 ff ff", "e9 {=0x6cbf40}")
 SITE(plugy_stash_ui, 0x006cbf59, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "53 e8 {PlugyStashUp} 85 c0 74 05 e9 {=0x489b59} e8 {=0x489980} e9 {=0x489b67}")
 SITE(plugy_stash_ui, 0x00489b62, "e8 19 fe ff ff", "e9 {=0x6cbf59}")
 
+// PlugY's buttons on the character's and the skills' pages (src/plugy/panel_ui.h, issue #175;
+// StatsPoints.cpp, Interface_Stats.cpp, Interface_Skills.cpp). Each page's drawing ends through a stub
+// that asks a native first; the character's page's handlers of the left button ask a native where they
+// ask for the client's player (0 from it: the click was PlugY's); the skills' page's handler of a click
+// on no skill (mov [esi+0x18],0) and its call of 0x420290 at the button's release are natives; and the
+// skills' page's "Skill Choices Remaining" label is not drawn while the byte at 0x6cbfe6 says so (PlugY's
+// button has its place).
+NATIVE(PlugyStatsDraw, 0)
+NATIVE(PlugyStatsDown, 0)
+NATIVE(PlugyStatsUp, 0)
+NATIVE(PlugySkillsDraw, 0)
+NATIVE(PlugySkillsDown, 1)
+NATIVE(PlugySkillsUp, 1)
+GROUP(plugy_panel_ui, 1)
+SITE(plugy_panel_ui, 0x006cbfb5, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "e8 {PlugyStatsDraw} 5f 5e 5b 8b e5 e9 {=0x4a894e}")
+SITE(plugy_panel_ui, 0x004a8949, "5f 5e 5b 8b e5", "e9 {=0x6cbfb5}")
+SITE(plugy_panel_ui, 0x004a77d3, "e8 f8 c5 fb ff", "e8 {PlugyStatsDown}")
+SITE(plugy_panel_ui, 0x004a7962, "e8 69 c4 fb ff", "e8 {PlugyStatsUp}")
+SITE(plugy_panel_ui, 0x006cbf72, "00 00 00 00 00 00 00 00 00", "e8 {PlugySkillsDraw} 5f 5e 5b c3")
+SITE(plugy_panel_ui, 0x004ab7a5, "5f 5e 5b c3 cc", "e9 {=0x6cbf72}")
+SITE(plugy_panel_ui, 0x006cbf9e, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d e6 bf 6c 00 00 0f 85 {=0x4aad7c} b9 83 10 00 00 e9 {=0x4aace5}")
+SITE(plugy_panel_ui, 0x004aace0, "b9 83 10 00 00", "e9 {=0x6cbf9e}")
+SITE(plugy_panel_ui, 0x004abc1a, "c7 46 18 00 00 00 00", "56 e8 {PlugySkillsDown} 90")
+SITE(plugy_panel_ui, 0x004abc95, "e8 f6 45 f7 ff", "e8 {PlugySkillsUp}")
+
 NATIVE(GoldSweep, 0)
 GROUP(gold_pickup, 1)
 SITE(gold_pickup, 0x0052d96c, "e8 9f f9 ff ff", "e8 {GoldSweep}")

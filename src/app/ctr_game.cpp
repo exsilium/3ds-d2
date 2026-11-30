@@ -47,6 +47,7 @@
 #include "plugy/extras.h"
 #include "plugy/commands.h"
 #include "plugy/pages.h"
+#include "plugy/panel_ui.h"
 #include "plugy/points.h"
 #include "plugy/stash.h"
 #include "plugy/stash_ui.h"
@@ -3203,6 +3204,7 @@ int main()
         plugy::install_extras(c);       // and its extra options
         plugy::install_world_event(c);
         plugy::install_stash_ui(c);
+        plugy::install_panel_ui(c);
         plugy::install_commands(c);
         plugy::install_uber_quest(c);
         plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says

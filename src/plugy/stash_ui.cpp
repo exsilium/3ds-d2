@@ -7,6 +7,7 @@
 #include "plugy/guest.h"
 #include "plugy/stash.h"
 #include "plugy/strings.h"
+#include "plugy/ui.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -16,26 +17,12 @@
 namespace plugy {
 namespace {
 
-constexpr uint32_t kLoadImage = 0x004788b0;        // (ecx file name without .dc6, edx 0): the picture
-constexpr uint32_t kPrintImage = 0x004f6480;       // (draw info, x, y, -1, 5, 0): ret 0x18
-constexpr uint32_t kPrintString = 0x00502320;      // (ecx wide text, edx x; y, colour, 0): ret 0xc
-constexpr uint32_t kPrintPopup = 0x00502280;       // (ecx wide text, edx x; y, colour, centred): ret 0xc
-constexpr uint32_t kGetPixelLen = 0x00501820;      // (ecx wide text)
-constexpr uint32_t kSetFont = 0x00502ef0;          // (ecx font): the font before
-constexpr uint32_t kLoadBuySelBtn = 0x00454600;    // (): the game's call the buttons are drawn at
-constexpr uint32_t kPlaySound = 0x004b9a00;        // (ecx sound, edx 0; 0, 0, 0): ret 0xc
-constexpr uint32_t kFreeWinMessage = 0x00420290;   // (message): ret 4
+using namespace ui;
+
 constexpr uint32_t kTogglePage = 0x00455f20;       // (ecx page, edx 0; 0): 5 the chat
-constexpr uint32_t kGetKeyStateAt = 0x006cc45c;    // the import's slot: (key), ret 4
-constexpr uint32_t kResolutionVa = 0x007c8cb8;     // 0: 640x480
-constexpr uint32_t kResolutionY = 0x00711470, kNegWindowStartY = 0x007a285c, kWindowStartX = 0x007a2858, kMouseY = 0x007a6aac,
-                   kMouseX = 0x007a6ab0;
 constexpr uint32_t kInputCommand = 0x007bb638, kInputCommandLen = 0x007bb5e8;
 constexpr uint32_t kStashDown = 0x007bce3c;        // the game's marks of a stash button held, as PlugY's stubs set them
 constexpr uint32_t kStashMarks[] = {0x007bce3c, 0x007bce34, 0x007bce38, 0x007bce9c};
-constexpr uint32_t kMsgX = 0x0c, kMsgY = 0x0e, kMsgManaged = 0x18, kMsgUnmanaged = 0x1c;
-constexpr uint32_t kDrawSize = 0x48, kDrawImage = 0x34, kDrawFrame = 0x00;   // 1.14d's (PlugY's shifting.ptImage, ptFrame)
-enum : uint32_t { kWhite = 0, kRed = 1, kGold = 4, kOrange = 8, kYellow = 9, kDarkGreen = 12 };
 // Interface_Stash.cpp's buttons: a picture's first frame (the next is the button held).
 enum Button : int { kPrevious, kNext, kToggle, kPreviousIndex, kNextIndex, kBtnPut, kBtnTake, kName, kNone };
 
@@ -44,16 +31,10 @@ uint32_t g_buttons = 0, g_gold_buttons = 0;   // the pictures, loaded at the fir
 bool g_tried = false;
 int g_down = kNone;
 
-uint32_t rx(Cpu &c, uint32_t v) { return c.read_u32(kWindowStartX) + v; }
-uint32_t ry(Cpu &c, uint32_t v) { return c.read_u32(kResolutionY) + c.read_u32(kNegWindowStartY) - v; }
-
-struct Rect {
-    uint32_t x, y, w, h;   // y: the bottom line, as the game draws a picture
-};
 // getXPreviousBtn and the others, PlugY's defaults.
 Rect rect_of(Cpu &c, int button)
 {
-    const bool big = c.read_u32(kResolutionVa) != 0;
+    const bool big = ui::big(c);
     switch (button) {
     case kPrevious: return {rx(c, big ? 0x80 : 0xaf), ry(c, 0x40), 32, 32};
     case kNext: return {rx(c, big ? 0xa0 : 0xcf), ry(c, 0x40), 32, 32};
@@ -66,9 +47,6 @@ Rect rect_of(Cpu &c, int button)
     }
 }
 Rect gold_field(Cpu &c) { return {rx(c, 0x61), ry(c, 0x1b6), 152, 18}; }
-// isOnRect
-bool on(const Rect &r, uint32_t x, uint32_t y) { return x >= r.x && x < r.x + r.w && y > r.y - r.h && y <= r.y; }
-
 int button_at(Cpu &c, const StashView &v, uint32_t x, uint32_t y)
 {
     for (int b = kPrevious; b < kNone; b++) {
@@ -80,62 +58,16 @@ int button_at(Cpu &c, const StashView &v, uint32_t x, uint32_t y)
     return kNone;
 }
 
-// A text of the port's as the game's wide string, in memory lent under the stack ("\\n": a new line).
-uint32_t wide(Cpu &c, uint32_t at, const std::string &text)
-{
-    uint32_t n = 0;
-    for (size_t i = 0; i < text.size() && n < 0x3f0; i++) {
-        uint16_t w = (uint8_t)text[i];
-        if (text[i] == '\\' && i + 1 < text.size() && text[i + 1] == 'n') {
-            w = '\n';
-            i++;
-        }
-        c.write(at + 2 * n++, &w, 2);
-    }
-    const uint16_t zero = 0;
-    c.write(at + 2 * n, &zero, 2);
-    return at;
-}
-
-void popup(Cpu &c, const std::string &text, const Rect &r)
-{
-    Below mem(c, 0x800);
-    fast_call(c, kPrintPopup, wide(c, mem.va, text), r.x + r.w / 2, {r.y - r.h, kWhite, 1});
-}
-
 void load_pictures(Cpu &c)
 {
     if (g_tried)
         return;
     g_tried = true;
-    Below mem(c, 64);
-    if (plugy_picture("StashBtns")) {
-        static const char kName[] = "PlugY\\StashBtns";
-        c.write(mem.va, kName, sizeof kName);
-        g_buttons = fast_call(c, kLoadImage, mem.va, 0, {});
-    }
-    if (plugy_picture("SharedGoldBtns")) {
-        static const char kGoldName[] = "PlugY\\SharedGoldBtns";
-        c.write(mem.va, kGoldName, sizeof kGoldName);
-        g_gold_buttons = fast_call(c, kLoadImage, mem.va, 0, {});
-    }
-    if (!g_buttons || !g_gold_buttons)
-        rt::logf("plugy stash: its buttons' pictures could not be loaded (%08x, %08x)", (unsigned)g_buttons, (unsigned)g_gold_buttons);
+    g_buttons = load_picture(c, "StashBtns");
+    g_gold_buttons = load_picture(c, "SharedGoldBtns");
 }
 
-void draw(Cpu &c, uint32_t picture, uint32_t frame, const Rect &r)
-{
-    if (!picture)
-        return;
-    Below mem(c, kDrawSize);
-    uint8_t zero[kDrawSize] = {};
-    c.write(mem.va, zero, sizeof zero);
-    c.write_u32(mem.va + kDrawImage, picture);
-    c.write_u32(mem.va + kDrawFrame, frame);
-    std_call(c, kPrintImage, {mem.va, r.x, r.y, 0xffffffffu, 5, 0});
-}
-
-bool shift(Cpu &c) { return (int16_t)std_call(c, c.read_u32(kGetKeyStateAt), {0x10}) < 0; }
+bool shift(Cpu &c) { return key_held(c, kVkShift); }
 
 // getCurrentStashName, with printPageNumber's page for '#'.
 std::string page_name(const StashView &v)
@@ -168,7 +100,6 @@ uint32_t buttons_native(Cpu &c)
                                     STR_STASH_NEXT_INDEX,    STR_PUT_GOLD,        STR_TAKE_GOLD};
         const int over = button_at(c, v, c.read_u32(kMouseX), c.read_u32(kMouseY));
         if (over < kName) {
-            fast_call(c, kSetFont, 1, 0, {});
             popup(c, kStr[over == kToggle && v.shared ? STR_TOGGLE_TO_PERSONAL : kHelp[over]], rect_of(c, over));
         }
     }
@@ -225,17 +156,12 @@ uint32_t down_native(Cpu &c)
     const StashView v = stash_view();
     if (!v.active || !msg)
         return 0;
-    uint16_t x = 0, y = 0;
-    c.read(msg + kMsgX, &x, 2);
-    c.read(msg + kMsgY, &y, 2);
-    const int b = button_at(c, v, x, y);
+    const Click at = click_of(c, msg);
+    const int b = button_at(c, v, at.x, at.y);
     if (b == kNone)
         return 0;
     g_down = b;
-    fast_call(c, kPlaySound, 4, 0, {0, 0, 0});
-    c.write_u32(msg + kMsgManaged, 1);   // freeMessage
-    c.write_u32(msg + kMsgUnmanaged, 0);
-    std_call(c, kFreeWinMessage, {msg});
+    take_click(c, msg, true);
     c.write_u32(kStashDown, 1);          // as PlugY's stub leaves the game's handler
     return 1;
 }
@@ -250,10 +176,8 @@ uint32_t up_native(Cpu &c)
     const StashView v = stash_view();
     if (!v.active || !msg)
         return 0;
-    uint16_t x = 0, y = 0;
-    c.read(msg + kMsgX, &x, 2);
-    c.read(msg + kMsgY, &y, 2);
-    const int b = button_at(c, v, x, y);
+    const Click at = click_of(c, msg);
+    const int b = button_at(c, v, at.x, at.y);
     if (b == kNone)
         return 0;
     if (b == was) {

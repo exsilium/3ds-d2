@@ -34,8 +34,9 @@ struct PagesView {
     std::vector<std::string> lines;
 };
 PagesView pages_view();
-// The bottom screen's row for the panels open (ui: GameState::ui), the points' buttons (points.h) and
-// these pages' together, and one of its buttons tapped (-1: none).
+// The bottom screen's row while a page is shown (ui: GameState::ui; the pages go with the character's
+// page): < and > round the pages, close. And one of its buttons tapped (-1: none). The pages are opened
+// by PlugY's "next page" button on the character's page (panel_ui.h) and by /page.
 std::vector<std::string> panel_row(bool in_game, uint64_t ui);
 void panel_button(int button);
 

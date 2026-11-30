@@ -22,6 +22,7 @@ struct Extras {
     bool life_mana = false;         // life and mana written over their globes always (AlwaysDisplayLifeMana)
     bool cow_portal = false;        // the cow level's portal though the Cow King was killed
     bool nihlathak_portal = false;  // Nihlathak's portal stays open
+    bool skill_button = false;      // the skills' page's "remaining" label gives its place to PlugY's button (panel_ui.h)
     bool shift_limit = false;       // Shift on a stat's button gives five points, not all (ActiveShiftClickLimit)
     bool no_battle_net = false;     // the main menu's Battle.net button does nothing (ActiveDisableBattleNet)
     // Read as the game reads its tables and its maps' files: a change is the next start's.
@@ -37,7 +38,7 @@ struct Extras {
 void set_extras(const Extras &e);
 // The GAMEPLAY page's ticks and numbers (src/game/play_options.h) as an Extras.
 Extras extras_of(uint32_t play_bits, const uint8_t *numbers);
-// One of PlugY's pictures of its stash buttons ("StashBtns", "SharedGoldBtns") written beside the saves
+// One of PlugY's pictures of its buttons ("StashBtns", "SharedGoldBtns", "UnassignStatsBtns", "UnassignSkillsBtns") written beside the saves
 // as PlugY\<name>.dc6, if it is not there: carried in the program, as the stash panel is.
 bool plugy_picture(const char *name);
 // /dl, /dm, /dlm, /dml: life and mana over the globes switched, until the GAMEPLAY page's next change.

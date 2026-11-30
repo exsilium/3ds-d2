@@ -109,7 +109,6 @@ constexpr const char *kClassNames[7] = {"Amazon", "Sorceress", "Necromancer", "P
 std::atomic<bool> g_on{false};
 std::atomic<int> g_page{0};          // 0: none shown
 std::atomic<int> g_rune_pages{1};
-std::atomic<bool> g_panel_open{false};
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 PagesView g_view;                    // under g_lock
 int g_frames = 0, g_built = -1;      // the server's thread's
@@ -213,14 +212,16 @@ PagesView build(Cpu &c, uint32_t ch, int page)
             } kBase[] = {{"Strength", kStatStrength, 0x30}, {"Dexterity", kStatDexterity, 0x31}, {"Vitality", kStatVitality, 0x33},
                          {"Energy", kStatEnergy, 0x32}};
             const uint32_t bin = fast_call(c, kGetCharStatsBin, c.read_u32(ch + kUnitClass), 0, {});
-            std::string line;
-            for (const auto &b : kBase) {
-                std::snprintf(text, sizeof text, "%.3s %d (%d)", b.name, (int)std_call(c, kGetPlayerBaseStat, {ch, b.stat, 0}),
+            std::string line[2];
+            for (int i = 0; i < 4; i++) {
+                const auto &b = kBase[i];
+                std::snprintf(text, sizeof text, "%s %d (%d)", b.name, (int)std_call(c, kGetPlayerBaseStat, {ch, b.stat, 0}),
                               bin ? rd8(c, bin + b.base_at) : 1);
-                line += (line.empty() ? "" : " ") + std::string(text);
+                line[i / 2] += (line[i / 2].empty() ? "" : ", ") + std::string(text);
             }
-            v.lines.push_back("Base (min): " + line);
-            v.lines.back().resize(std::min<size_t>(v.lines.back().size(), 40));
+            v.lines.push_back("Base (the class's own):");
+            v.lines.push_back(("  " + line[0]).substr(0, 40));
+            v.lines.push_back(("  " + line[1]).substr(0, 40));
         }
         for (const StatLine &l : kStatLines)
             if (l.page == page)
@@ -554,37 +555,24 @@ PagesView pages_view()
 
 std::vector<std::string> panel_row(bool in_game, uint64_t ui)
 {
-    const bool character = in_game && (ui >> 2 & 1);
-    if (!character || !pages_on())
+    if (!(in_game && (ui >> 2 & 1)) || !pages_on())
         g_page.store(0, std::memory_order_relaxed);   // closeStatsPage: the pages go with the character's page
-    g_panel_open.store(character, std::memory_order_relaxed);
     if (g_page.load(std::memory_order_relaxed))
         return {"<", ">", "", "", "", "close"};
-    std::vector<std::string> row = points_row(in_game, ui);
-    if (character && pages_on()) {
-        row.resize(6);
-        row[5] = "pages";
-    }
-    return row;
+    return {};
 }
 
 void panel_button(int button)
 {
-    if (button < 0)
-        return;
     const int page = g_page.load(std::memory_order_relaxed);
-    if (page) {
-        if (button == 0)
-            pages_go(page > 1 ? page - 1 : last_page());
-        else if (button == 1)
-            pages_go(page < last_page() ? page + 1 : 1);
-        else if (button == 5)
-            pages_go(0);
-    } else if (button == 5 && g_panel_open.load(std::memory_order_relaxed) && pages_on()) {
-        pages_go(1);
-    } else {
-        points_button(button);
-    }
+    if (button < 0 || !page)
+        return;
+    if (button == 0)
+        pages_go(page > 1 ? page - 1 : last_page());
+    else if (button == 1)
+        pages_go(page < last_page() ? page + 1 : 1);
+    else if (button == 5)
+        pages_go(0);
 }
 
 }  // namespace plugy

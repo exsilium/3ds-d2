@@ -3,7 +3,6 @@
 #include "plugy/points.h"
 
 #include "plugy/guest.h"
-#include "plugy/stash.h"
 
 #include <atomic>
 
@@ -23,11 +22,6 @@ constexpr uint32_t kBinSkillId = 0x00, kBinCharClass = 0x0c, kBinSkPoints = 0x17
 constexpr uint32_t kSkillsFirst = 0x04;
 
 std::atomic<bool> g_stats{false}, g_skills{false};
-// The row's state: the frame thread's alone.
-int g_row = 0;          // 0 none, 1 the character's page, 2 the skills'
-bool g_many = false;    // a tap takes kShiftPoints
-bool g_sure = false;    // the skills' button was tapped once
-
 void add_stat(Cpu &c, uint32_t ch, uint32_t stat, int32_t n) { std_call(c, kAddPlayerStat, {ch, stat, (uint32_t)n, 0}); }
 
 // UnassignStr, UnassignDex, UnassignVit, UnassignEne: nb points at most, down to the class's own.
@@ -94,35 +88,6 @@ void set_points(bool stats, bool skills)
 }
 bool stat_points_on() { return g_stats.load(std::memory_order_relaxed); }
 bool skill_points_on() { return g_skills.load(std::memory_order_relaxed); }
-
-std::vector<std::string> points_row(bool in_game, uint64_t ui)
-{
-    const int row = !in_game ? 0 : (ui >> 2 & 1) && stat_points_on() ? 1 : (ui >> 4 & 1) && skill_points_on() ? 2 : 0;
-    if (row != g_row)
-        g_sure = false;
-    g_row = row;
-    if (row == 1)
-        return {"-Str", "-Dex", "-Vit", "-Ene", g_many ? "x5" : "x1"};
-    if (row == 2)
-        return {g_sure ? "tap again: all skill points back" : "take back all skill points"};
-    return {};
-}
-
-void points_button(int button)
-{
-    static const uint32_t kOne[4] = {kUnassignStrPoint, kUnassignDexPoint, kUnassignVitPoint, kUnassignEnePoint};
-    if (button < 0)
-        return;
-    if (g_row == 1 && button < 4) {
-        stash_ask(kOne[button] + (g_many ? 4 : 0));
-    } else if (g_row == 1 && button == 4) {
-        g_many = !g_many;
-    } else if (g_row == 2 && button == 0) {
-        if (g_sure)
-            stash_ask(kUnassignSkills);
-        g_sure = !g_sure;
-    }
-}
 
 bool points_command(Cpu &c, uint32_t ch, uint32_t command)
 {

@@ -25,7 +25,7 @@ constexpr uint32_t kRuneSize = 0x120, kRuneServer = 0x81, kExperienceSize = 0x20
 constexpr uint32_t kPlayersVa = 0x00883d70;         // /players' number (D2SetNbPlayers, 0x535780, writes it if 8 or less)
 // The stubs' bytes (native_sites_table.h, plugy_extras): 0 off.
 constexpr uint32_t kFlags = 0x006cbfe0;
-enum : uint32_t { kFlagRegenMap, kFlagCowPortal, kFlagNihlathak, kFlagLifeMana, kFlagNoBattleNet, kFlagShiftLimit, kFlagCount };
+enum : uint32_t { kFlagRegenMap, kFlagCowPortal, kFlagNihlathak, kFlagLifeMana, kFlagNoBattleNet, kFlagShiftLimit, kFlagSkillButton, kFlagCount };
 constexpr uint32_t kFlagBigStash = kFlags + 8;      // written once, as Inventory.txt is compiled
 constexpr uint32_t kInventorySize = 0xf0, kGridX = 0x10, kGridY = 0x11, kGridLeft = 0x14, kGridRight = 0x18, kGridTop = 0x1c,
                    kGridBottom = 0x20;
@@ -114,7 +114,7 @@ uint32_t experience_native(Cpu &c)
 // PlugY's stash panel (TradeStash.dc6 of its installer), carried in the program and written beside the
 // saves as PlugY\TradeStash.dc6, where the game's own file layer finds it.
 extern "C" const uint8_t plugy_trade_stash[], plugy_trade_stash_end[], plugy_stash_btns[], plugy_stash_btns_end[],
-    plugy_gold_btns[], plugy_gold_btns_end[];
+    plugy_gold_btns[], plugy_gold_btns_end[], plugy_stat_btns[], plugy_stat_btns_end[], plugy_skill_btns[], plugy_skill_btns_end[];
 __asm__(".section .rodata\n"
         ".global plugy_trade_stash\n"
         ".global plugy_trade_stash_end\n"
@@ -131,6 +131,16 @@ __asm__(".section .rodata\n"
         "plugy_gold_btns:\n"
         ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/SharedGoldBtns.dc6\"\n"
         "plugy_gold_btns_end:\n"
+        ".global plugy_stat_btns\n"
+        ".global plugy_stat_btns_end\n"
+        ".global plugy_skill_btns\n"
+        ".global plugy_skill_btns_end\n"
+        "plugy_stat_btns:\n"
+        ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/UnassignStatsBtns.dc6\"\n"
+        "plugy_stat_btns_end:\n"
+        "plugy_skill_btns:\n"
+        ".incbin \"third_party/PlugY/PlugYInstaller/PlugY/UnassignSkillsBtns.dc6\"\n"
+        "plugy_skill_btns_end:\n"
         ".text\n");
 bool write_file(const char *guest, const uint8_t *begin, const uint8_t *end);
 bool panel_file() { return write_file(kPanelFile, plugy_trade_stash, plugy_trade_stash_end); }
@@ -267,9 +277,17 @@ void set_extras(const Extras &e)
 
 bool plugy_picture(const char *name)
 {
-    const bool gold = std::strcmp(name, "SharedGoldBtns") == 0;
-    return write_file((std::string("PlugY\\") + name + ".dc6").c_str(), gold ? plugy_gold_btns : plugy_stash_btns,
-                      gold ? plugy_gold_btns_end : plugy_stash_btns_end);
+    static const struct {
+        const char *name;
+        const uint8_t *begin, *end;
+    } kPictures[] = {{"StashBtns", plugy_stash_btns, plugy_stash_btns_end},
+                     {"SharedGoldBtns", plugy_gold_btns, plugy_gold_btns_end},
+                     {"UnassignStatsBtns", plugy_stat_btns, plugy_stat_btns_end},
+                     {"UnassignSkillsBtns", plugy_skill_btns, plugy_skill_btns_end}};
+    for (const auto &p : kPictures)
+        if (!std::strcmp(name, p.name))
+            return write_file((std::string("PlugY\\") + name + ".dc6").c_str(), p.begin, p.end);
+    return false;
 }
 
 void toggle_life_mana()
@@ -288,6 +306,7 @@ Extras extras_of(uint32_t play, const uint8_t *numbers)
     e.life_mana = (play & game::kPlayPlugyLifeMana) != 0;
     e.cow_portal = (play & game::kPlayPlugyCowPortal) != 0;
     e.nihlathak_portal = (play & game::kPlayPlugyNihlathak) != 0;
+    e.skill_button = (play & game::kPlayPlugySkillPoints) != 0;
     e.shift_limit = (play & game::kPlayPlugyShiftLimit) != 0;
     e.big_stash = (play & game::kPlayPlugyBigStash) != 0;
     e.no_battle_net = (play & game::kPlayPlugyNoBattleNet) != 0;
@@ -311,7 +330,7 @@ void extras_frame(Cpu &c, uint32_t game)
     }
     g_lock.clear(std::memory_order_release);
     if (changed) {
-        const uint8_t flags[kFlagCount] = {g_now.regen_map, g_now.cow_portal, g_now.nihlathak_portal, g_now.life_mana, g_now.no_battle_net, g_now.shift_limit};
+        const uint8_t flags[kFlagCount] = {g_now.regen_map, g_now.cow_portal, g_now.nihlathak_portal, g_now.life_mana, g_now.no_battle_net, g_now.shift_limit, g_now.skill_button};
         c.write(kFlags, flags, sizeof flags);
     }
     // SendPlayersCommand: the number given once to each game (PlugY's message of it is not sent).

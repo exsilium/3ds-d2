@@ -93,10 +93,11 @@ On the Linux lane, `M4_BOTTOM=map|help|keys|zoom|info` picks the starting tab. T
 
 Changes to how the game plays, for those who want more than the game as it was made. They are apart from the engine's options and **all off unless you switch them on**; with all of them off the game is the vanilla one.
 
-- **Where:** INFO → **options** → **gameplay** (the left-hand button, lit while any gameplay option is on). Tap a row to switch it, at once; **back to OPTIONS** returns.
-- **Saved** in `settings.txt` as `play=` (the names of those on, or `-`).
+- **Where:** INFO → **options** → **gameplay** (the left-hand button, lit while any gameplay option is on). Tap a row to switch it, at once; **back to OPTIONS** returns. The rows are on several pages, seven to a page: **more (1/4)** in the bottom row goes on to the next.
+- **Rows with a number** (PlugY's points a level and `/players`): a tap steps to the next value, round to the first, which is the game's own.
+- **Saved** in `settings.txt` as `play=` (the names of those on, a number as `name:value`, or `-`).
 - **In the log:** `gameplay options: ...` at the start and at each change, so a problem report shows whether the session was the vanilla game.
-- **Saves** are not changed by them: a character played with them loads in the vanilla game.
+- **Saves** are not changed by the first three: a character played with them loads in the vanilla game. PlugY's stash keeps its pages in files of its own beside the save (below).
 
 | Row | What it does |
 | --- | --- |
@@ -104,7 +105,32 @@ Changes to how the game plays, for those who want more than the game as it was m
 | **item list on the map** | The five nearest items as rows on the right of the MAP tab, nearest first, each name in its quality's colour with the distance in steps; a long name takes two lines. Tap a row to pick that item up. **pick nearest** in the bottom row picks the first. The list shows only while items are near; it covers part of the map, which is why it is a row of its own. With both rows on, the row of the item chosen with the D-pad is framed. Gold is left out while **gold pickup** is on. |
 | **gold pickup** | Gold on the ground within three tiles of the character is picked up without walking onto it, five times a second. It goes through the game's own pickup: the limit on carried gold, what is left over and the sound are the game's. A pile behind a wall is left, as the game would make you walk round. Gold you drop yourself from the inventory is left where it falls until you have walked out of its reach and come back. |
 
-How they work, and what was checked: `src/game/item_pick.h`, `src/game/gold_pickup.h`. The item helper works at 640×480 in play (the port's default) with no panel open.
+### PlugY's rows
+
+The rows named **PlugY: ...** are the features of PlugY, The Survival Kit (v14.03), written for this port (`src/plugy/README.md` has the whole list, what differs from PlugY and what has been run). They are the AOT build's; the x86 build has all but the stash pages. Single player.
+
+| Row | What it does, and its controls |
+| --- | --- |
+| **stash pages** | More pages of a character's own stash, kept in `<name>.d2x` beside its save in PlugY's format (a save goes between this port and a PC with PlugY). Read when a character enters a game. With the stash open, two rows of buttons under the bottom screen's 1:1 view: **<<** first page, **<** previous, the page's number or name, **>** next (a new page past the last), **>>** the last page with an item; above them **idx** (the page marked an index, a main index, or neither), **ins** (an empty page after this one), **del** (this page, if it is empty). With the row off a character plays with the game's own stash; its pages are kept. |
+| **shared stash** | One more list of pages that all your characters share (`_LOD_SharedStashSave.sss`), with gold of its own. **swap** goes between the character's pages and the shared ones; **put** and **take** move the character's gold in and out. Needs **stash pages**. |
+| **big stash, 10 by 10** | The stash is ten squares by ten. Read when the game starts. Once items are in the new squares leave it on: the game cannot place them in the smaller stash. |
+| **stat points back** | With the character's page open, a row under the 1:1 view: **-Str -Dex -Vit -Ene** take a point back from a stat (down to the class's own), **x1 / x5** how many a tap takes. |
+| **L gives five stat points** | L held on one of the game's own stat buttons spends five points, not all. |
+| **skill points back** | With the skill tree open: one button takes back every skill point; tap it twice. |
+| **stat points a level**, **skill points a level** | Numbers: how many points a level gained gives. |
+| **/players at a game's start** | A number: monsters as for so many players, set when a game starts. |
+| **item level shown** | An item's level in its description. |
+| **life and mana shown** | Their numbers over the globes always. |
+| **a new map each game** | Single player's maps are not kept from game to game. |
+| **cow portal always**, **Nihlathak's portal stays** | The cow level can be opened though the Cow King was killed; Nihlathak's portal is not closed after the quest. |
+| **ladder rune words**, **full experience past 70**, **Cain by Harrogath's waypoint** | Read when the game starts. |
+| **more character pages** | With the character's page open, **pages** shows pages of text on the bottom screen: the stats the game's page leaves out, the class's and the mercenaries' breakpoints, the rune words. **<** and **>** go round them, **close** leaves. |
+| **chat commands** | PlugY's commands typed into the chat (R+Start, then the keyboard): `/save`, `/renamechar <name>`, `/renamepage <name>`, `/setindex`, `/setmainindex`, `/resetindex`, `/insertpage`, `/deletepage`, `/swappage <n>`, `/togglepage <n>`, `/page <n>`, `/dlm`, `/listcube` (the cube's recipes, to `cube.txt` in the save folder). |
+| **World Event** | Stones of Jordan count as sold (your own, and others' as time passes); in a Hell game, once enough are sold, Diablo's clone walks. |
+| **Uber Quest** | In a Hell game the keys' and the organs' cube recipes open the red portals in Harrogath. |
+| **Battle.net button off** | The main menu's Battle.net button does nothing. |
+
+How they work, and what was checked: `src/game/item_pick.h`, `src/game/gold_pickup.h`, `src/plugy/README.md`. The item helper works at 640×480 in play (the port's default) with no panel open.
 
 ## Screenshots
 

@@ -12,23 +12,65 @@ Issue #175. PlugY, The Survival Kit (Yohann Nicolas; v14.03 from https://github.
 | A naked assembly stub (`FCT_ASM`, 243 of them) | The native's own first lines: the registers and the stack read as the stub reads them |
 | The C++ function the stub calls | The native's body, on guest memory (the game's structures are at guest addresses, not the host's) |
 | A call of a game function (`D2Funcs.h`: an address and a calling convention a version) | `rt::guest_call` with the registers its convention takes |
-| `PlugY.ini`'s `Active...=` read once at load | A row of the GAMEPLAY pages (`src/game/play_options.h`), read by the native at each call: off, the native does what the game's bytes did |
-| PlugY's buttons drawn in the stash and stats panels | The bottom screen's PANEL tab |
+| `PlugY.ini`'s `Active...=` read once at load | A row of the GAMEPLAY pages (`src/game/play_options.h`), read by the native at each call (three are read as the game reads its tables): off, the native does what the game's bytes did |
+| PlugY's buttons drawn in the stash and stats panels, its new pages | The bottom screen: rows of buttons under the 1:1 view, pages of text |
 | `<name>.d2x`, `_LOD_SharedStashSave.sss` | The same files, in PlugY's formats: a save goes between this port and a PC with PlugY |
 
 `SITES.md` is the work list: every site PlugY's source reaches for 1.14d, checked against the game's bytes. It is made by `scripts/docker.sh plugy-sites <game-dir>` (`tools/plugy/sites`, Rust). PlugY's tools are written in Rust, as the recompiler is (the owner, 2026-11-29).
 
-## Order of work
+## What is here
 
-All of it lands on one branch (the owner's decision). The order:
+Every row is off until its GAMEPLAY row is ticked (INFO, options, gameplay; `play=` in `settings.txt`, the names below). Off, a native does what the game's bytes did.
 
-1. **The ground:** the structures and the game's functions PlugY uses, as this port reads them; a player's custom data (`PlayerCustomData.cpp`); load and save with the two extra files.
-2. **The stash:** pages, the shared stash, shared gold; its controls on the PANEL tab.
-3. **Points:** stat and skill points unassigned, points a level.
-4. **The extras:** the ladder's runewords, the item level in the popup, life and mana shown, the cow portal, Nihlathak's portal, `/players`, maps regenerated, and the rest of `ExtraOptions.cpp`.
-5. **The stats pages** (`NewInterface_*.cpp`).
-6. **The World Event and the Uber Quest.**
-7. **Commands**, and what is left.
+| PlugY's feature | Here | `play=` | Its controls |
+|---|---|---|---|
+| More stash pages (`InfinityStash.cpp`, `PlayerCustomData.cpp`, `LoadPlayerData.cpp`, `SavePlayerData.cpp`, `ExtendedSaveFile.cpp`) | `stash.cpp` | `stash` | With the stash open, two rows under the bottom screen's 1:1 view: `<<` `<` the page `>` `>>`, and `idx` `ins` `del` |
+| The shared stash and its gold (`SharedSaveFile.cpp`) | `stash.cpp` | `shared` | `swap` on the lower row; `put`, `take` and the gold on the upper |
+| One unique charm carried, the stash not counted; a set's items counted through the pages | `stash.cpp` | with `stash` | |
+| The stash ten squares by ten (`BigStash.cpp`, `PlugYFiles.cpp`'s file test) | `extras.cpp` | `bigstash` | Read at the start. Leave it on once items are in the new squares |
+| Stat points taken back (`StatsPoints.cpp`) | `points.cpp` | `statpts` | With the character's page open: `-Str` `-Dex` `-Vit` `-Ene`, and `x1` or `x5` |
+| Shift gives five stat points (`StatsPoints.cpp`'s limit) | `extras.cpp` | `shiftlimit` | L held on a stat's button |
+| All skill points taken back (`SkillsPoints.cpp`) | `points.cpp` | `skillpts` | With the skills' page open: one button, tapped twice |
+| Stat and skill points a level (`StatPerLevelUp.cpp`, `SkillPerLevelUp.cpp`) | `extras.cpp` | `statlvl:<n>`, `skilllvl:<n>` | A row with a number |
+| `/players` at a game's start | `extras.cpp` | `players:<n>` | A row with a number |
+| The item's level in its description | `extras.cpp` | `ilvl` | |
+| Life and mana over the globes always | `extras.cpp` | `lifemana` | Also `/dlm` |
+| A new map each single-player game | `extras.cpp` | `regenmap` | |
+| The cow portal though the Cow King was killed | `extras.cpp` | `cowportal` | |
+| Nihlathak's portal stays | `extras.cpp` | `nihlathak` | |
+| The ladder's rune words | `extras.cpp` | `ladder` | Read at the start |
+| No less experience past level 70 | `extras.cpp` | `fullexp` | Read at the start |
+| Cain beside Harrogath's waypoint | `extras.cpp` | `cain` | Read at the start |
+| Battle.net's button off | `extras.cpp` | `nobnet` | |
+| More pages of the character's page (`NewInterface_*.cpp`): stats, base stats, breakpoints, rune words | `pages.cpp` | `pages` | `pages` on the character's page's row; then `<` `>` `close`. Text on the bottom screen |
+| The cube's recipes listed | `pages.cpp` | with `commands` | `/listcube` writes `cube.txt` in the save folder |
+| The World Event (`WorldEvent.cpp`) | `world_event.cpp` | `worldevent` | |
+| The Uber Quest (`UberQuest.cpp`) | `uber_quest.cpp` | `uber` | |
+| Commands in the chat (`Commands.cpp`) | `commands.cpp` | `commands` | `/save`, `/renamechar`, `/renamepage` `/rp`, `/setindex`, `/setmainindex`, `/resetindex`, `/insertpage` `/ip`, `/deletepage` `/dp`, `/swappage` `/sp`, `/togglepage` `/tp`, `/page`, `/dl` `/dm` `/dlm` `/dml`, `/listcube` |
+
+`guest.h` is what the files share for calling the game. `d2_funcs.inc` (`scripts/docker.sh plugy-funcs`) and `strings.inc` (`scripts/docker.sh plugy-strings`) are made from PlugY's source by `tools/plugy/` (Rust).
+
+**How an option that is other bytes is switched.** PlugY turns many options on by writing other bytes over the game's. The AOT build compiles the game's code with the sites in it, so such an option is a jump to a stub in `.text`'s last 1 KiB (`0x6cbc00` on) that reads a byte of the port's (`0x6cbfe0` on) and goes the game's way or PlugY's. The server's frame writes the bytes from the GAMEPLAY rows.
+
+**Where PlugY's code leaves a function early.** PlugY's stubs return past their caller. Compiled code cannot follow that, so such a site is a jump to a stub that leaves by the function's own way out.
+
+**Functions that are empty in 1.14d.** The two functions that open the Pandemonium portals and the three uber AIs do nothing in this Game.exe (PlugY replaces them through tables). The natives are written in their own bytes.
+
+## What differs from PlugY
+
+- **Single player only.** The pages of a multiplayer game go between client and server as files in pieces (`LoadPlayerData.cpp`'s and `SavePlayerData.cpp`'s packet sites); they wait for the port's network play. The World Event's count is told to the client's player alone.
+- **The x86 build has no stash pages.** Box86 cuts a native's long call of the game short, and a page's items are read by one. The x86 build plays with the game's own stash and says so in its log.
+- **A character's own stash is never dropped.** PlugY drops the `.d2s`'s stash when the `.d2x` has pages. Here it is kept as a last page ("from the save") unless a page read holds the same items, so a character played with the pages off in between loses nothing.
+- **PlugY's buttons and pages are the bottom screen's**, not drawn over the game's panels; its pictures for them (`StashBtns.dc6` and the others) are not used. Its stash panel (`TradeStash.dc6`) is, for the big stash: it is carried in the program and written beside the saves as `PlugY\TradeStash.dc6`.
+- **Text is English.** PlugY's own strings (`LocalizedStrings.ini`) are taken in English; the game's own strings are the game's.
+- **`/renamechar` makes no backup copy first**, and `/players`' message at a game's start is not sent.
+- **PlugY.ini's numbers are fixed at its defaults** where no row gives them (the World Event's, the Uber Quest's, ten pages an index).
+
+## What has run, and what has not
+
+The lane without Box86 (`AOT_CPU=aot`, the console's layout) runs six scripts by name, `tests/m4/scripts/plugy-*.txt`, on the `BeforeCh1End` save: an item moved to page 2 and saved, the character loaded again, pages inserted and deleted, stat points taken back, the item level and life and mana shown, the pages of text. With every row on, 0 compiled functions differ from the image.
+
+Not exercised by any run: the charm rule, the set count, a page swapped or named, shared gold, the skills' button, points a level, `/players`' effect, the new map, the two portals, the three options read at the start (rune words, experience, Cain), a Stone of Jordan sold and the World Event in Hell, all of the Uber Quest, a command typed, `/listcube`, the shift-click limit, Battle.net's button. None has run on a console yet.
 
 ## What of PlugY is left out
 

@@ -461,6 +461,9 @@ void va_free(uint32_t va);
 // read: the first root holding it (case-insensitive). write: under write_root,
 // creating missing parent directories and copying a data_root file up first.
 bool host_path(const std::string &guest, bool write, std::string &host);
+// A host file or folder that code outside the shims made or changed (PlugY's own files, src/plugy): the
+// shims keep what they found at each path, "absent" too, and look again only at a path they are told of.
+void host_path_changed(const std::string &host);
 bool read_guest_file(const std::string &guest, std::vector<uint8_t> &bytes);
 std::string guest_full_path(const std::string &guest);   // "C:\\..." form
 

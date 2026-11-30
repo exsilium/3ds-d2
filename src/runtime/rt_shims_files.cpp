@@ -1834,6 +1834,8 @@ bool host_path(const std::string &guest, bool write, std::string &host)
     return write ? resolve_write(rel, true, host) : resolve_read(rel, host);
 }
 
+void host_path_changed(const std::string &host) { touched(host); }
+
 bool read_guest_file(const std::string &guest, std::vector<uint8_t> &bytes)
 {
     std::string host;

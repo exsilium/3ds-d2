@@ -153,7 +153,9 @@ bool write_file(const char *kPanelFile, const uint8_t *plugy_trade_stash, const 
     std::string probe;
     if (!rt::host_path("plugy.tmp", true, probe))
         return false;
-    ::mkdir((probe.substr(0, probe.size() - std::strlen("plugy.tmp")) + "PlugY").c_str(), 0777);
+    const std::string folder = probe.substr(0, probe.size() - std::strlen("plugy.tmp")) + "PlugY";
+    ::mkdir(folder.c_str(), 0777);
+    rt::host_path_changed(folder);   // the shims keep "absent" for a path they looked at
     if (!rt::host_path(kPanelFile, true, host))
         return false;
     FILE *f = std::fopen(host.c_str(), "wb");
@@ -162,6 +164,7 @@ bool write_file(const char *kPanelFile, const uint8_t *plugy_trade_stash, const 
     const size_t n = (size_t)(plugy_trade_stash_end - plugy_trade_stash);
     const bool ok = std::fwrite(plugy_trade_stash, 1, n, f) == n;
     std::fclose(f);
+    rt::host_path_changed(host);
     return ok;
 }
 
@@ -203,8 +206,16 @@ uint32_t mod_file_native(Cpu &c)
         c.read(name, got, sizeof got - 1);
     for (char *p = got; *p; p++)
         *p = (char)std::tolower((unsigned char)*p);
+    if (std::strstr(got, "plugy\\") == nullptr)
+        return 0;
     std::string host;
-    return std::strstr(got, "plugy\\") != nullptr && rt::host_path(got, false, host);
+    const bool found = rt::host_path(got, false, host);
+    static int said = 0;
+    if (said < 8) {   // each of PlugY's files, at the first games' opens
+        said++;
+        rt::logf("plugy: %s %s", got, found ? "is opened from beside the saves" : "is not beside the saves");
+    }
+    return found;
 }
 
 // updateHarrogath: the game's read of a file (0x517079: ecx, the name in edx, the size's place, file,

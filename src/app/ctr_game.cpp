@@ -331,6 +331,10 @@ bool offer_one(const Host &host, const std::string &dir);
 bool offer_pending(const Host &host);
 }  // namespace report
 
+namespace tls {
+int console_sockets_acquire();   // ctr_tls.cpp
+}
+
 namespace {
 
 const char kRoot[] = "sdmc:/3ds/3ds-d2";
@@ -1894,6 +1898,8 @@ uint32_t g_stall_ms = 150;
 // -1: the backend's default. A measurement's, from settings.txt.
 int g_dyn_callret = -1, g_dyn_nopend = -1, g_dyn_budgettail = -1, g_dyn_forward = -1;
 
+bool g_net_trace = false;
+
 void load_settings()
 {
     FILE *f = std::fopen(kSettings, "r");
@@ -1953,6 +1959,8 @@ void load_settings()
             g_ss.set_play_options(game::play_bits(line + 5));
             g_ss.set_play_numbers(game::play_numbers(line + 5));
         }
+        else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
+            g_net_trace = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -3318,6 +3326,17 @@ int main()
     start_input_sampler();
 #ifdef AOT_SAMPLE_ON
     start_aot_sampler();
+#endif
+#ifdef D2RT_CPU_AOT
+    // The game's sockets are the console's (issue #178; the AOT build's alone). The socket service and its
+    // 1 MiB buffer are taken at the first socket the game asks for, which is the TCP/IP menu's: a game
+    // played alone pays nothing.
+    rt::net_enable(true, g_net_trace, [] {
+        const int r = tls::console_sockets_acquire();
+        if (r)
+            logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
+        return r == 0;
+    });
 #endif
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     stop_input_sampler();

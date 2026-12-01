@@ -30,6 +30,7 @@
 #include <functional>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <fcntl.h>
 #include <map>
 #include <netinet/in.h>
@@ -72,9 +73,20 @@ std::atomic<bool> g_net_on{false}, g_net_trace{false};
 std::function<bool()> g_net_up;   // the embedder's: the network brought up at the first socket (the console's socInit)
 bool g_net_is_up = false;
 struct Sock {
-    int fd = -1;
+    int fd = -1;             // the host's; -1 for an end of a connection inside this process
     bool nonblock = false;   // as the guest set it (FIONBIO); the host's fd never blocks
     uint32_t rcv_ms = 0;     // SO_RCVTIMEO, 0 none
+    uint16_t port = 0;       // bound to (host order), and listening
+    bool listening = false;
+    // A hosted game's own client connects to its own server. That connection is made here, of two ends
+    // and their bytes in memory, not through the network: the console's sockets gave the server's end an
+    // end of file at once (Azahar), a console's Wi-Fi may not turn its own address round, and the host
+    // would pay the network for every packet of its own.
+    bool inside = false;
+    uint32_t peer = 0;            // the other end's handle
+    bool peer_gone = false;       // the other end was closed
+    std::deque<uint8_t> rx;       // what the other end sent and this one has not taken
+    std::deque<uint32_t> waiting; // a listener's: the server's ends not accepted yet
 };
 std::map<uint32_t, Sock> g_socks;   // guest SOCKET -> the host's; under the guest lock, as every shim runs
 uint32_t g_next_sock = 0x100;
@@ -182,30 +194,40 @@ uint32_t own_address()
     uint32_t ip = 0;
 #ifdef __3DS__
     ip = (uint32_t)gethostid();
-#else
-    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd >= 0) {
-        sockaddr_in to{};
-        to.sin_family = AF_INET;
-        to.sin_port = htons(9);
-        to.sin_addr.s_addr = htonl(0x0a000001);   // 10.0.0.1: no packet is sent
-        sockaddr_in me{};
-        socklen_t n = sizeof me;
-        if (::connect(fd, (sockaddr *)&to, sizeof to) == 0 && ::getsockname(fd, (sockaddr *)&me, &n) == 0)
-            ip = me.sin_addr.s_addr;
-        ::close(fd);
-    }
+    if (ip == 0xFFFFFFFFu)   // none given (Azahar gives this): asked of a socket, below
+        ip = 0;
 #endif
+    if (!ip) {
+        const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd >= 0) {
+            sockaddr_in to{};
+            to.sin_family = AF_INET;
+            to.sin_port = htons(9);
+            to.sin_addr.s_addr = htonl(0x0a000001);   // 10.0.0.1: no packet is sent
+            sockaddr_in me{};
+            socklen_t n = sizeof me;
+            if (::connect(fd, (sockaddr *)&to, sizeof to) == 0 && ::getsockname(fd, (sockaddr *)&me, &n) == 0)
+                ip = me.sin_addr.s_addr;
+            ::close(fd);
+        }
+    }
     return ip ? ip : 0x0100007Fu;
 }
 
-uint32_t net_socket(Cpu &c)
+// The network brought up, once: at the first socket, or when the game asks this machine's name (its
+// TCP/IP menu, to show the host's address; the lookup at the game's start asks no name and brings nothing up).
+bool ensure_up()
 {
     if (!g_net_is_up) {
         g_net_is_up = !g_net_up || g_net_up();
         logf("net: %s", g_net_is_up ? "the network is up" : "the network could not be brought up");
     }
-    if (!g_net_is_up || c.arg(0) != 2 /*AF_INET*/ || c.arg(1) != 1 /*SOCK_STREAM*/)
+    return g_net_is_up;
+}
+
+uint32_t net_socket(Cpu &c)
+{
+    if (!ensure_up() || c.arg(0) != 2 /*AF_INET*/ || c.arg(1) != 1 /*SOCK_STREAM*/)
         return fail(c, WSAENETDOWN);
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
@@ -220,7 +242,19 @@ uint32_t net_close(Cpu &c)
     Sock *k = sock_of(c, c.arg(0));
     if (!k)
         return kSocketError;
-    ::close(k->fd);
+    if (k->inside) {
+        const auto other = g_socks.find(k->peer);
+        if (other != g_socks.end() && other->second.peer == c.arg(0))
+            other->second.peer_gone = true;
+    } else {
+        ::close(k->fd);
+    }
+    for (uint32_t w : k->waiting)   // a listener closed with ends not accepted: their clients see the end
+        if (const auto e = g_socks.find(w); e != g_socks.end()) {
+            if (const auto cl = g_socks.find(e->second.peer); cl != g_socks.end())
+                cl->second.peer_gone = true;
+            g_socks.erase(e);
+        }
     trace("closesocket %x", (unsigned)c.arg(0));
     g_socks.erase(c.arg(0));
     return 0;
@@ -238,6 +272,8 @@ uint32_t net_bind(Cpu &c)
     ::setsockopt(k->fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);   // a game hosted again after one ended
     const int r = ::bind(k->fd, (sockaddr *)&a, sizeof a);
     trace("bind %x port %u -> %d", (unsigned)c.arg(0), (unsigned)ntohs(a.sin_port), r);
+    if (r == 0)
+        k->port = ntohs(a.sin_port);
     return r == 0 ? 0 : fail(c, wsa_of(errno));
 }
 
@@ -248,6 +284,7 @@ uint32_t net_listen(Cpu &c)
         return kSocketError;
     const int r = ::listen(k->fd, (int)c.arg(1) > 8 ? 8 : (int)c.arg(1));
     trace("listen %x -> %d", (unsigned)c.arg(0), r);
+    k->listening = r == 0;
     return r == 0 ? 0 : fail(c, wsa_of(errno));
 }
 
@@ -260,6 +297,15 @@ uint32_t net_accept(Cpu &c)
             return kSocketError;
         sockaddr_in a{};
         socklen_t n = sizeof a;
+        if (!k->waiting.empty()) {   // this process's own client
+            const uint32_t ns = k->waiting.front();
+            k->waiting.pop_front();
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(0x7f000001);
+            write_addr(c, addr, len, a);
+            trace("accept %x -> %x (inside)", (unsigned)s, (unsigned)ns);
+            return ns;
+        }
         const int fd = ::accept(k->fd, (sockaddr *)&a, &n);
         if (fd >= 0) {
             const uint32_t ns = new_sock(fd);
@@ -286,6 +332,23 @@ uint32_t net_connect(Cpu &c)
         return fail(c, WSAEFAULT);
     const uint32_t ip = ntohl(a.sin_addr.s_addr);
     trace("connect %x to %u.%u.%u.%u:%u", (unsigned)s, ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255, (unsigned)ntohs(a.sin_port));
+    // To a port this process listens on, at this machine's address: the two ends are made here.
+    if (ip >> 24 == 127 || a.sin_addr.s_addr == own_address())
+        for (auto &l : g_socks)
+            if (l.second.listening && l.second.port == ntohs(a.sin_port)) {
+                const uint32_t end = g_next_sock;
+                g_next_sock += 4;
+                Sock &server = g_socks[end];   // (k stays good: a map's elements do not move)
+                server.inside = true;
+                server.peer = s;
+                ::close(k->fd);
+                k->fd = -1;
+                k->inside = true;
+                k->peer = end;
+                l.second.waiting.push_back(end);
+                trace("connect %x -> inside this process (%x)", (unsigned)s, (unsigned)end);
+                return 0;
+            }
     if (::connect(k->fd, (sockaddr *)&a, sizeof a) == 0)
         return 0;
     if (errno != EINPROGRESS && errno != EWOULDBLOCK)
@@ -317,10 +380,38 @@ uint32_t net_recv(Cpu &c)
         Sock *k = sock_of(c, s);
         if (!k)
             return kSocketError;
-        const ssize_t n = ::recv(k->fd, tmp, want, (c.arg(3) & 2) ? MSG_PEEK : 0);
+        if (k->inside) {
+            if (!k->rx.empty()) {
+                uint32_t n = 0;
+                for (; n < want && n < k->rx.size(); n++)
+                    tmp[n] = k->rx[n];
+                if (!(c.arg(3) & 2))
+                    k->rx.erase(k->rx.begin(), k->rx.begin() + n);
+                c.write(buf, tmp, n);
+                return n;
+            }
+            if (k->peer_gone)
+                return 0;
+            if (k->nonblock)
+                return fail(c, WSAEWOULDBLOCK);
+            if (k->rcv_ms && waited >= k->rcv_ms)
+                return fail(c, WSAETIMEDOUT);
+            sleep_guest(kPollMs);
+            continue;
+        }
+        // Asked of poll first: a recv of nothing gives 0 on the console's sockets (seen in Azahar), which
+        // is how a closed connection reads, so a 0 is believed only when poll said there was something.
+        errno = EWOULDBLOCK;
+        const ssize_t n = readable(k->fd, POLLIN) ? ::recv(k->fd, tmp, want, (c.arg(3) & 2) ? MSG_PEEK : 0) : -1;
         if (n >= 0) {
             if (n)
                 c.write(buf, tmp, (uint32_t)n);
+            else {
+                pollfd p{k->fd, POLLIN | POLLOUT, 0};
+                const int pr = ::poll(&p, 1, 0);
+                trace("recv %x: the other side closed (poll %d revents %x, asked %u, flags %x)", (unsigned)s, pr, (unsigned)p.revents,
+                      (unsigned)want, (unsigned)c.arg(3));
+            }
             return (uint32_t)n;
         }
         if (errno != EWOULDBLOCK && errno != EAGAIN) {
@@ -329,8 +420,10 @@ uint32_t net_recv(Cpu &c)
         }
         if (k->nonblock)
             return fail(c, WSAEWOULDBLOCK);
-        if (k->rcv_ms && waited >= k->rcv_ms)
+        if (k->rcv_ms && waited >= k->rcv_ms) {
+            trace("recv %x: timed out after %u ms", (unsigned)s, (unsigned)k->rcv_ms);
             return fail(c, WSAETIMEDOUT);
+        }
         sleep_guest(kPollMs);
     }
 }
@@ -346,6 +439,14 @@ uint32_t net_send(Cpu &c)
         uint8_t tmp[2048];
         const uint32_t part = len - done < sizeof tmp ? len - done : (uint32_t)sizeof tmp;
         c.read(buf + done, tmp, part);
+        if (k->inside) {
+            const auto other = g_socks.find(k->peer);
+            if (k->peer_gone || other == g_socks.end())
+                return fail(c, WSAECONNRESET);
+            other->second.rx.insert(other->second.rx.end(), tmp, tmp + part);
+            done += part;
+            continue;
+        }
 #ifdef MSG_NOSIGNAL
         const ssize_t n = ::send(k->fd, tmp, part, MSG_NOSIGNAL);
 #else
@@ -395,8 +496,18 @@ uint32_t net_select(Cpu &c)
         for (int w = 0; w < 3; w++)
             for (uint32_t i = 0; i < in[w].count; i++) {
                 const auto it = g_socks.find(in[w].socks[i]);
-                if (it == g_socks.end())
+                if (it == g_socks.end()) {
+                    trace("select: %x is no socket", (unsigned)in[w].socks[i]);
                     return fail(c, WSAENOTSOCK);
+                }
+                const Sock &k = it->second;
+                if (k.inside || !k.waiting.empty()) {   // an end inside this process, or a listener with one waiting
+                    const bool is_ready = w == 0 ? !k.rx.empty() || k.peer_gone || !k.waiting.empty() : w == 1 ? k.inside : false;
+                    if (is_ready)
+                        ready[w][n[w]++] = in[w].socks[i];
+                    if (k.inside || is_ready)
+                        continue;
+                }
                 pollfd p{it->second.fd, kWhat[w], 0};
                 if (::poll(&p, 1, 0) > 0 && (p.revents & (kWhat[w] | (w == 2 ? 0 : POLLHUP) | (w == 0 ? 0 : POLLERR)))) {
                     // A failed connect is an "exception" to Winsock, a refused or closed one readable.
@@ -409,6 +520,8 @@ uint32_t net_select(Cpu &c)
             }
         total = n[0] + n[1] + n[2];
         if (total || waited >= limit_ms) {
+            if (n[2])
+                trace("select: %u in error (the first %x)", (unsigned)n[2], (unsigned)ready[2][0]);
             for (int w = 0; w < 3; w++)
                 if (in[w].va) {
                     c.write_u32(in[w].va, n[w]);
@@ -441,10 +554,22 @@ uint32_t net_ioctl(Cpu &c)
         trace("ioctlsocket %x FIONBIO %d", (unsigned)c.arg(0), k->nonblock);
         return 0;
     }
+    if (cmd == 0x4004667Fu && k->inside) {
+        c.write_u32(argp, (uint32_t)k->rx.size());
+        return 0;
+    }
     if (cmd == 0x4004667Fu) {   // FIONREAD
+#ifdef FIONREAD
         int n = 0;
         if (::ioctl(k->fd, FIONREAD, &n) != 0)
             return fail(c, wsa_of(errno));
+#else   // libctru's ioctl has none: what a look without taking shows, up to the buffer here
+        uint8_t look[2048];
+        ssize_t n = readable(k->fd, POLLIN) ? ::recv(k->fd, look, sizeof look, MSG_PEEK) : 0;
+        if (n < 0)
+            n = 0;
+#endif
+        trace("ioctlsocket %x FIONREAD -> %d", (unsigned)c.arg(0), (int)n);
         c.write_u32(argp, (uint32_t)n);
         return 0;
     }
@@ -458,11 +583,19 @@ uint32_t net_setsockopt(Cpu &c)
         return kSocketError;
     const uint32_t level = c.arg(1), name = c.arg(2), val = c.arg(3), len = c.arg(4);
     const int v = val && len >= 4 ? (int)c.read_u32(val) : val && len ? (int)(c.read_u32(val) & 0xff) : 0;
+    (void)level;
     trace("setsockopt %x level %x name %x = %d", (unsigned)c.arg(0), (unsigned)level, (unsigned)name, v);
+    if (k->inside) {
+        if (level == 0xffff && name == 0x1006)
+            k->rcv_ms = (uint32_t)v;
+        return 0;
+    }
     if (level == 0xffff) {   // SOL_SOCKET, Winsock's numbers
         switch (name) {
         case 0x0004: ::setsockopt(k->fd, SOL_SOCKET, SO_REUSEADDR, &v, sizeof v); break;
+#ifdef SO_KEEPALIVE
         case 0x0008: ::setsockopt(k->fd, SOL_SOCKET, SO_KEEPALIVE, &v, sizeof v); break;
+#endif
         case 0x1001: ::setsockopt(k->fd, SOL_SOCKET, SO_SNDBUF, &v, sizeof v); break;
         case 0x1002: ::setsockopt(k->fd, SOL_SOCKET, SO_RCVBUF, &v, sizeof v); break;
         case 0x1006: k->rcv_ms = (uint32_t)v; break;   // SO_RCVTIMEO: milliseconds, kept by the blocking recv here
@@ -481,8 +614,16 @@ uint32_t net_name(Cpu &c, bool peer)
         return kSocketError;
     sockaddr_in a{};
     socklen_t n = sizeof a;
-    if ((peer ? ::getpeername(k->fd, (sockaddr *)&a, &n) : ::getsockname(k->fd, (sockaddr *)&a, &n)) != 0)
+    if (k->inside) {
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = own_address();
+        write_addr(c, c.arg(1), c.arg(2), a);
+        return 0;
+    }
+    if ((peer ? ::getpeername(k->fd, (sockaddr *)&a, &n) : ::getsockname(k->fd, (sockaddr *)&a, &n)) != 0) {
+        trace("%s %x: errno %d", peer ? "getpeername" : "getsockname", (unsigned)c.arg(0), errno);
         return fail(c, wsa_of(errno));
+    }
     write_addr(c, c.arg(1), c.arg(2), a);
     return 0;
 }
@@ -491,7 +632,7 @@ uint32_t loopback_hostent(Cpu &c)
 {
     if (g_hostent) {
         if (g_net_on.load(std::memory_order_relaxed))
-            c.write_u32(g_hostent + 16, own_address());   // the address may come with the network
+            c.write_u32(g_hostent + 16, g_net_is_up ? own_address() : 0x0100007Fu);   // the address may come with the network
         return g_hostent;
     }
     // hostent {h_name, h_aliases, h_addrtype:16, h_length:16, h_addr_list}, then
@@ -503,7 +644,7 @@ uint32_t loopback_hostent(Cpu &c)
     c.write_u32(base + 4, aliases);
     c.write_u32(base + 8, 2 | (4u << 16));   // AF_INET, 4-byte addresses
     c.write_u32(base + 12, list);
-    c.write_u32(addr, g_net_on.load(std::memory_order_relaxed) ? own_address() : 0x0100007Fu);   // network order
+    c.write_u32(addr, g_net_on.load(std::memory_order_relaxed) && g_net_is_up ? own_address() : 0x0100007Fu);   // network order
     c.write_u32(list, addr);
     c.write_u32(list + 4, 0);
     c.write_u32(aliases, 0);
@@ -552,6 +693,8 @@ void install_net(Bridge &br)
         {57, "gethostname", 2, [](Cpu &c) -> uint32_t {
              if (c.arg(1) < 10)
                  return fail(c, 10014 /*WSAEFAULT*/);
+             if (g_net_on.load(std::memory_order_relaxed))
+                 ensure_up();
              c.write(c.arg(0), "localhost", 10);
              return 0;
          }},

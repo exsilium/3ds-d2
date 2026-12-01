@@ -3,10 +3,10 @@
 # in the camp while net-join.txt's player joins, and a screenshot is taken
 # late enough for the other to be in the camp too.
 0 skipvideos
-21000 tap 400 420
-25000 tap 400 332
-29000 tap 400 190
-34000 tapuntil ingame 690 555
-36000 shot
-110000 shot
-160000 shot
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+50000 shot
+124000 shot
+174000 shot

@@ -2,22 +2,22 @@
 # Multiplayer, TCP/IP Game, Join Game, the host's address typed (the same
 # machine's in the lane), a new character made.
 0 skipvideos
-21000 tap 400 420
-25000 tap 400 332
-29000 tap 400 247
-34000 text 127.0.0.1
-37000 press R
-37100 press START
-37300 release START
-37400 release R
-45000 shot
-46000 tap 115 500
-51000 tap 400 290
-56000 text Joiner
-58000 press R
-58100 press START
-58300 release START
-58400 release R
-59000 wait ingame
-61000 shot
-70000 shot
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 247
+48000 text 127.0.0.1
+51000 press R
+51100 press START
+51300 release START
+51400 release R
+59000 shot
+60000 tap 115 500
+65000 tap 400 290
+70000 text Joiner
+72000 press R
+72100 press START
+72300 release START
+72400 release R
+73000 wait ingame
+75000 shot
+84000 shot

@@ -186,32 +186,65 @@ const TlsHost kHost = {host_calloc, host_free, host_vsnprintf, host_time, host_g
 
 // ---- The request ---------------------------------------------------------------------------
 
-// The console's sockets, from construction to destruction.
+// The console's sockets (soc:U), shared by the problem reports and the game's network play (issue
+// #178): brought up at the first holder, down when the last lets go. The service wants a buffer of the
+// app's (kSocBuffer), which only those who use the network pay for.
+constexpr u32 kSocBuffer = 0x100000;
+LightLock g_soc_lock;
+bool g_soc_lock_ready = false;
+u32 *g_soc_buf = nullptr;
+int g_soc_holders = 0;
+
+// 0: up. 1: no memory for the buffer. 2: the service did not start.
+int sockets_acquire()
+{
+    if (!g_soc_lock_ready) {   // the first call is the frame thread's or the report's, before any second
+        LightLock_Init(&g_soc_lock);
+        g_soc_lock_ready = true;
+    }
+    LightLock_Lock(&g_soc_lock);
+    int result = 0;
+    if (!g_soc_holders) {
+        g_soc_buf = static_cast<u32 *>(memalign(0x1000, kSocBuffer));
+        if (!g_soc_buf) {
+            result = 1;
+        } else if (R_FAILED(socInit(g_soc_buf, kSocBuffer))) {
+            std::free(g_soc_buf);
+            g_soc_buf = nullptr;
+            result = 2;
+        }
+    }
+    if (!result)
+        g_soc_holders++;
+    LightLock_Unlock(&g_soc_lock);
+    return result;
+}
+
+void sockets_release()
+{
+    LightLock_Lock(&g_soc_lock);
+    if (g_soc_holders > 0 && --g_soc_holders == 0) {
+        socExit();
+        std::free(g_soc_buf);
+        g_soc_buf = nullptr;
+    }
+    LightLock_Unlock(&g_soc_lock);
+}
+
+// The sockets held from construction to destruction.
 class Sockets {
 public:
-    Sockets()
-    {
-        buf_ = static_cast<u32 *>(memalign(0x1000, kSize));
-        no_memory_ = !buf_;
-        if (buf_ && R_FAILED(socInit(buf_, kSize))) {
-            std::free(buf_);
-            buf_ = nullptr;
-        }
-    }
+    Sockets() : state_(sockets_acquire()) {}
     ~Sockets()
     {
-        if (buf_) {
-            socExit();
-            std::free(buf_);
-        }
+        if (!state_)
+            sockets_release();
     }
-    bool ok() const { return buf_ != nullptr; }
-    bool no_memory() const { return no_memory_; }
+    bool ok() const { return state_ == 0; }
+    bool no_memory() const { return state_ == 1; }
 
 private:
-    static constexpr u32 kSize = 0x100000;
-    u32 *buf_ = nullptr;
-    bool no_memory_ = false;
+    int state_;
 };
 
 int connect_to(const std::string &host, const std::string &port, std::string &err)
@@ -236,6 +269,9 @@ int connect_to(const std::string &host, const std::string &port, std::string &er
 }
 
 }  // namespace
+
+// For the game's network play (ctr_game.cpp): 0 up, 1 no memory, 2 the service did not start. Held to the app's end.
+int console_sockets_acquire() { return sockets_acquire(); }
 
 // POSTs `body` to `url` with `headers` (each "Name: value\r\n"). True if an
 // answer came: its status in `status`, its body's start in `answer`.

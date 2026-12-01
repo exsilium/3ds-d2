@@ -95,6 +95,7 @@ Changes to how the game plays, for those who want more than the game as it was m
 
 - **Where:** INFO → **options** → **gameplay** (the left-hand button, lit while any gameplay option is on). Tap a row to switch it, at once; **back to OPTIONS** returns. The rows are on several pages, seven to a page: **more (1/5)** in the bottom row goes on to the next.
 - **Rows with a number** (PlugY's points a level and `/players`): a tap steps to the next value, round to the first, which is the game's own.
+- **A greyed row** needs another row on to do anything; its note says which ("needs: stash pages").
 - **Saved** in `settings.txt` as `play=` (the names of those on, a number as `name:value`, or `-`).
 - **In the log:** `gameplay options: ...` at the start and at each change, so a problem report shows whether the session was the vanilla game.
 - **Saves** are not changed by the first three: a character played with them loads in the vanilla game. PlugY's stash keeps its pages in files of its own beside the save (below).

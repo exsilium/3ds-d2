@@ -73,6 +73,7 @@ struct PlayOptionInfo {
     const char *name;    // in settings.txt
     const char *label;   // on the page
     const char *note;    // under it: what it does
+    uint32_t needs = 0;  // a row that must be on for this one to do anything (the page says so)
 };
 
 // In the GAMEPLAY page's order.
@@ -81,14 +82,14 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayItemButtons, "items", "item pickup with Y", "Y held: D-pad chooses, B picks up"},
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
-    {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters"},
-    {kPlayPlugyOpenShared, "openshared", "PlugY: stash opens on shared", "the shared pages first, in a game"},
-    {kPlayPlugyAutoNames, "autonames", "PlugY: pages named by content", "one unique, set or kind: its name"},
+    {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters", kPlayPlugyStash},
+    {kPlayPlugyOpenShared, "openshared", "PlugY: stash opens on shared", "the shared pages first, in a game", kPlayPlugyShared},
+    {kPlayPlugyAutoNames, "autonames", "PlugY: pages named by content", "one unique, set or kind: its name", kPlayPlugyStash},
     {kPlayPlugyBigStash, "bigstash", "PlugY: big stash, 10 by 10", "read at the next start"},
     {kPlayPlugyStatPoints, "statpts", "PlugY: stat points back", "buttons under the character page"},
     {kPlayPlugyShiftLimit, "shiftlimit", "PlugY: L gives five stat points", "L on a stat's button: 5, not all"},
     {kPlayPlugySkillPoints, "skillpts", "PlugY: skill points back", "a button under the skill tree"},
-    {kPlayPlugySkillOneForOne, "skill1for1", "PlugY: a point back a skill level", "not each level's own cost"},
+    {kPlayPlugySkillOneForOne, "skill1for1", "PlugY: a point back a skill level", "not each level's own cost", kPlayPlugySkillPoints},
     {kPlayPlugyItemLevel, "ilvl", "PlugY: item level shown", "in an item's description"},
     {kPlayPlugyLifeMana, "lifemana", "PlugY: life and mana shown", "their numbers always over the globes"},
     {kPlayPlugyRegenMap, "regenmap", "PlugY: a new map each game", "single player's maps are not kept"},
@@ -126,15 +127,25 @@ struct PlayNumberInfo {
     const char *note;
     uint8_t values[8];
     int count;
+    uint32_t needs = 0;  // as PlayOptionInfo's
 };
+// The label of the row with this bit, for "needs: ..." (the label without its "PlugY: ").
+constexpr const char *play_label(uint32_t bit);
 enum PlayNumber : int { kPlayStatsPerLevel, kPlaySkillsPerLevel, kPlayPlayers, kPlayOwnPages, kPlaySharedPages, kPlayNumberCount };
 inline constexpr PlayNumberInfo kPlayNumbers[kPlayNumberCount] = {
     {"statlvl", "PlugY: stat points a level", "5 is the game's own", {5, 6, 7, 8, 10, 12, 15, 20}, 8},
     {"skilllvl", "PlugY: skill points a level", "1 is the game's own", {1, 2, 3, 4, 5}, 5},
     {"players", "PlugY: /players at a game's start", "monsters as for so many players", {1, 2, 3, 4, 5, 6, 7, 8}, 8},
-    {"ownpages", "PlugY: most pages of one's own", "0: no limit", {0, 1, 2, 5, 10, 20, 50, 100}, 8},
-    {"sharedpages", "PlugY: most shared pages", "0: no limit", {0, 1, 2, 5, 10, 20, 50, 100}, 8},
+    {"ownpages", "PlugY: most pages of one's own", "0: no limit", {0, 1, 2, 5, 10, 20, 50, 100}, 8, kPlayPlugyStash},
+    {"sharedpages", "PlugY: most shared pages", "0: no limit", {0, 1, 2, 5, 10, 20, 50, 100}, 8, kPlayPlugyShared},
 };
+constexpr const char *play_label(uint32_t bit)
+{
+    for (const PlayOptionInfo &o : kPlayOptions)
+        if (o.bit == bit)
+            return o.label[0] == 'P' && o.label[5] == ':' ? o.label + 7 : o.label;
+    return "";
+}
 constexpr bool play_numbers_fit(int i = 0)
 {
     return i == kPlayNumberCount ||

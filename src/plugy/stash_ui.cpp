@@ -162,8 +162,19 @@ std::string name_by_content(Cpu &c)
 std::string page_name(Cpu &c, const StashView &v)
 {
     std::string raw = v.name;
-    if (raw.empty() && stash_auto_names())
-        raw = name_by_content(c);
+    if (raw.empty() && stash_auto_names()) {
+        // The walk of the page's items is a game call an item: made again when the page changes, and
+        // twice a second for what is put in or taken out, not at every frame's drawing.
+        static std::string kept;
+        static uint32_t kept_page = ~0u, draws = 0;
+        const uint32_t key = v.page * 2 + (v.shared ? 1 : 0);
+        if (key != kept_page || ++draws >= 12) {
+            kept = name_by_content(c);
+            kept_page = key;
+            draws = 0;
+        }
+        raw = kept;
+    }
     if (raw.empty())
         raw = kStr[v.shared ? STR_SHARED_PAGE_NUMBER : STR_PERSONAL_PAGE_NUMBER];
     std::string out;

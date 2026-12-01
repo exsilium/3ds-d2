@@ -1059,17 +1059,24 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                     const uint8_t value = v.play_numbers.v[i - kPlayOptionCount];
                     char text[8];
                     std::snprintf(text, sizeof text, "%d", value);
-                    cv.centred(2, y + 3, 28, text, value != n.values[0] ? kGold : rgb(230, 220, 200));
-                    cv.text(32, y + 3, n.label, rgb(230, 220, 200));
-                    cv.text(32, y + 15, n.note, kHint);
+                    // Its row must be on (play_options.h's needs): greyed, and the note says which.
+                    const bool idle = n.needs && !(v.play & n.needs);
+                    char needs[48];
+                    std::snprintf(needs, sizeof needs, "needs: %s", play_label(n.needs));
+                    cv.centred(2, y + 3, 28, text, idle ? kHint : value != n.values[0] ? kGold : rgb(230, 220, 200));
+                    cv.text(32, y + 3, n.label, idle ? kHint : rgb(230, 220, 200));
+                    cv.text(32, y + 15, idle ? needs : n.note, kHint);
                     continue;
                 }
                 const PlayOptionInfo &o = kPlayOptions[i];
-                const uint16_t ink = rgb(230, 220, 200);
+                const bool idle = o.needs && !(v.play & o.needs);
+                const uint16_t ink = idle ? kHint : rgb(230, 220, 200);
+                char needs[48];
+                std::snprintf(needs, sizeof needs, "needs: %s", play_label(o.needs));
                 cv.fill(8, y, 14, 14, ink);
-                cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? kGold : kBg);
+                cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? (idle ? kHint : kGold) : kBg);
                 cv.text(32, y + 3, o.label, ink);
-                cv.text(32, y + 15, o.note, kHint);
+                cv.text(32, y + 15, idle ? needs : o.note, kHint);
             }
         } else if (v.options) {
             // The port's options: a box, its name, and under it what it

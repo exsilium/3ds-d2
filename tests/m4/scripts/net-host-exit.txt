@@ -1,0 +1,15 @@
+# A hosted TCP/IP game left with Save and Exit Game (issue #178): the game
+# stops its server and the server's threads there ("Server thread close #1"
+# in the log is the server's network thread ending by itself), then the menu
+# again. A New 3DS XL stopped with a data abort in that thread at this exit:
+# its select never left the core, and the game waits two seconds for it.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+50000 shot
+70000 press START
+70200 release START
+72000 tap 320 200
+80000 shot

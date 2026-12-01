@@ -16,6 +16,7 @@
 //
 // DSOUND lives here too for now: DirectSoundCreate reports "no driver" and
 // the game runs silent until an ndsp-backed sink exists.
+#include "runtime/rt_cpu_aot.h"
 #include "runtime/rt_host.h"
 #include "runtime/rt_layout.h"
 
@@ -67,6 +68,7 @@ constexpr uint32_t WSAEWOULDBLOCK = 10035, WSAETIMEDOUT = 10060, WSAECONNREFUSED
                    WSAECONNABORTED = 10053, WSAEHOSTUNREACH = 10065, WSAENETUNREACH = 10051, WSAEMFILE = 10024,
                    WSAEFAULT = 10014;
 constexpr uint32_t kPollMs = 2;          // a blocked call's sleep between tries
+constexpr uint32_t kSelectMs = 4;        // and a waiting select's: the game's server steps every 40 ms
 constexpr uint32_t kConnectMs = 10000;   // a blocking connect gives up after this long
 
 std::atomic<bool> g_net_on{false}, g_net_trace{false};
@@ -102,6 +104,69 @@ void trace(const char *fmt, ...)
     std::vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
     logf("net: %s", line);
+}
+
+// What the game asks of the sockets, said every ten seconds while it asks anything: a thread of the game's
+// that asks again and again without waiting (a select with no time, a recv on a socket it set not to
+// block) is seen here.
+struct NetStats {
+    uint32_t select = 0, select_now = 0, select_pass = 0, select_ms = 0, select_host_ms = 0, select_asked_ms = 0, recv = 0, recv_none = 0, send = 0, accept_none = 0, host_calls = 0;
+    uint64_t since_us = 0;
+} g_stats;
+void stats_beat()
+{
+    const uint64_t now = now_us();
+    if (!g_stats.since_us)
+        g_stats.since_us = now;
+    if (now - g_stats.since_us < 10000000)
+        return;
+    logf("net: select's %u passes took %u ms on the game's clock, %u ms on the host's, of %u ms asked", (unsigned)g_stats.select_pass,
+         (unsigned)g_stats.select_ms, (unsigned)g_stats.select_host_ms, (unsigned)g_stats.select_asked_ms);
+    logf("net: in %u ms: select %u (%u with no time to wait), recv %u (%u with nothing there), send %u, accept with none %u; the host's "
+         "sockets asked %u times",
+         (unsigned)((now - g_stats.since_us) / 1000), (unsigned)g_stats.select, (unsigned)g_stats.select_now, (unsigned)g_stats.recv,
+         (unsigned)g_stats.recv_none, (unsigned)g_stats.send, (unsigned)g_stats.accept_none, (unsigned)g_stats.host_calls);
+    g_stats = NetStats();
+    g_stats.since_us = now;
+}
+// A call that found nothing and was not to wait gives the other guest threads their turn before it
+// returns: the game's threads ask in loops, and under one guest thread at a time a loop that never waits
+// keeps the frame's thread from running (the console: a hosted game at 4 to 18 frames a second, the
+// frame's thread ready and not run for half of every ten seconds).
+// How long a waiting call has waited: the game's clock since it began, and no less than the sleeps it has
+// asked for. A sleep ends when the thread next runs, so behind a busy frame's thread the clock is the
+// one that is right (counted in sleeps alone, a select asked for 100 ms outlasted the two seconds the
+// game gives its server's thread to end at Save and Exit: the console's data abort); where the clock
+// stands still between a thread's sleeps the count is.
+uint32_t waited_ms(uint64_t from_ms, uint32_t slept_ms)
+{
+    const uint64_t by_clock = now_ms() - from_ms;
+    return by_clock > slept_ms ? (uint32_t)(by_clock > 0x7fffffff ? 0x7fffffff : by_clock) : slept_ms;
+}
+
+// The calling thread off the core for `ms`, inside the call. A sleep asked of the scheduler from a shim
+// only marks the thread: it leaves the core when the shim returns. So under the compiled code's CPU,
+// whose threads have host stacks of their own, the thread is switched away from here and the call goes
+// on when the scheduler runs it again. (Without that the loops below never waited: a select asked for
+// 100 ms made its 25 tries at once, 7,200 calls a second into the host's sockets, and the server's
+// thread had the core for seven seconds of every ten.) Under Box86 (the lane's two-process test) a shim
+// can't be left midway: the tries are made at once there and the one sleep is taken at the return.
+void wait_guest(Cpu &c, uint32_t ms)
+{
+    // On the virtual clock (the lanes) a sleeper wakes only when no thread can run, and the frame's
+    // thread, waiting for the server in a loop of its own, always can: a turn given up is the wait there.
+    sleep_guest(real_clock() ? ms : 0);
+    if (!d2rt::cpu_is_aot(c))
+        return;
+    // The scheduler takes a run that ended inside a call for a slice that ran out (the Bridge names a
+    // yield only at a call's return), which leaves the thread as the sleep marked it; the sleep's own
+    // yield request is served at this call's return, one more turn given up.
+    d2rt::cpu_aot_yield_inside(c);
+}
+
+void nothing_there(Cpu &c)
+{
+    wait_guest(c, 1);
 }
 
 uint32_t wsa_of(int e)
@@ -306,6 +371,7 @@ uint32_t net_accept(Cpu &c)
             trace("accept %x -> %x (inside)", (unsigned)s, (unsigned)ns);
             return ns;
         }
+        g_stats.host_calls++;
         const int fd = ::accept(k->fd, (sockaddr *)&a, &n);
         if (fd >= 0) {
             const uint32_t ns = new_sock(fd);
@@ -315,9 +381,12 @@ uint32_t net_accept(Cpu &c)
         }
         if (errno != EWOULDBLOCK && errno != EAGAIN)
             return fail(c, wsa_of(errno));
-        if (k->nonblock)
+        if (k->nonblock) {
+            g_stats.accept_none++;
+            nothing_there(c);
             return fail(c, WSAEWOULDBLOCK);
-        sleep_guest(kPollMs);
+        }
+        wait_guest(c, kPollMs);
     }
 }
 
@@ -355,8 +424,9 @@ uint32_t net_connect(Cpu &c)
         return fail(c, wsa_of(errno));
     if (k->nonblock)
         return fail(c, WSAEWOULDBLOCK);
-    for (uint32_t waited = 0; waited < kConnectMs; waited += kPollMs) {
-        sleep_guest(kPollMs);
+    const uint64_t connect_from = now_ms();
+    for (uint32_t waited = 0, slept = 0; waited < kConnectMs; slept += kPollMs, waited = waited_ms(connect_from, slept)) {
+        wait_guest(c, kPollMs);
         k = sock_of(c, s);
         if (!k)
             return kSocketError;
@@ -376,7 +446,10 @@ uint32_t net_recv(Cpu &c)
     const uint32_t s = c.arg(0), buf = c.arg(1), len = c.arg(2);
     uint8_t tmp[2048];
     const uint32_t want = len < sizeof tmp ? len : (uint32_t)sizeof tmp;
-    for (uint32_t waited = 0;; waited += kPollMs) {
+    g_stats.recv++;
+    stats_beat();
+    const uint64_t recv_from = now_ms();
+    for (uint32_t waited = 0, slept = 0;; slept += kPollMs, waited = waited_ms(recv_from, slept)) {
         Sock *k = sock_of(c, s);
         if (!k)
             return kSocketError;
@@ -392,16 +465,20 @@ uint32_t net_recv(Cpu &c)
             }
             if (k->peer_gone)
                 return 0;
-            if (k->nonblock)
+            if (k->nonblock) {
+                g_stats.recv_none++;
+                nothing_there(c);
                 return fail(c, WSAEWOULDBLOCK);
+            }
             if (k->rcv_ms && waited >= k->rcv_ms)
                 return fail(c, WSAETIMEDOUT);
-            sleep_guest(kPollMs);
+            wait_guest(c, kPollMs);
             continue;
         }
         // Asked of poll first: a recv of nothing gives 0 on the console's sockets (seen in Azahar), which
         // is how a closed connection reads, so a 0 is believed only when poll said there was something.
         errno = EWOULDBLOCK;
+        g_stats.host_calls++;
         const ssize_t n = readable(k->fd, POLLIN) ? ::recv(k->fd, tmp, want, (c.arg(3) & 2) ? MSG_PEEK : 0) : -1;
         if (n >= 0) {
             if (n)
@@ -418,13 +495,16 @@ uint32_t net_recv(Cpu &c)
             trace("recv %x: errno %d", (unsigned)s, errno);
             return fail(c, wsa_of(errno));
         }
-        if (k->nonblock)
+        if (k->nonblock) {
+            g_stats.recv_none++;
+            nothing_there(c);
             return fail(c, WSAEWOULDBLOCK);
+        }
         if (k->rcv_ms && waited >= k->rcv_ms) {
             trace("recv %x: timed out after %u ms", (unsigned)s, (unsigned)k->rcv_ms);
             return fail(c, WSAETIMEDOUT);
         }
-        sleep_guest(kPollMs);
+        wait_guest(c, kPollMs);
     }
 }
 
@@ -432,6 +512,7 @@ uint32_t net_send(Cpu &c)
 {
     const uint32_t s = c.arg(0), buf = c.arg(1), len = c.arg(2);
     uint32_t done = 0;
+    g_stats.send++;
     while (done < len) {
         Sock *k = sock_of(c, s);
         if (!k)
@@ -462,7 +543,7 @@ uint32_t net_send(Cpu &c)
         }
         if (k->nonblock)
             return done ? done : fail(c, WSAEWOULDBLOCK);
-        sleep_guest(kPollMs);
+        wait_guest(c, kPollMs);
     }
     return done;
 }
@@ -488,11 +569,23 @@ GuestSet read_set(Cpu &c, uint32_t va)
 uint32_t net_select(Cpu &c)
 {
     const GuestSet in[3] = {read_set(c, c.arg(1)), read_set(c, c.arg(2)), read_set(c, c.arg(3))};
-    static const short kWhat[3] = {POLLIN, POLLOUT, POLLPRI};
     const uint32_t tv = c.arg(4);
     const uint64_t limit_ms = tv ? (uint64_t)c.read_u32(tv) * 1000 + c.read_u32(tv + 4) / 1000 : ~0ull;
-    for (uint64_t waited = 0;; waited += kPollMs) {
+    g_stats.select++;
+    if (!limit_ms)
+        g_stats.select_now++;
+    stats_beat();
+    // The host is asked once a pass, about every socket of the three sets together: asked socket by
+    // socket, a hosted game's server thread made 7,200 calls a second and held the core for seven
+    // seconds of every ten.
+    const uint64_t from_ms = now_ms(), from_us = now_us();
+    g_stats.select_asked_ms += limit_ms > 100000 ? 100000 : (uint32_t)limit_ms;
+    for (uint64_t waited = 0, slept = 0;; slept += kSelectMs, waited = waited_ms(from_ms, (uint32_t)slept)) {
+        g_stats.select_pass++;
         uint32_t ready[3][64], n[3] = {0, 0, 0}, total = 0;
+        pollfd fds[64];
+        uint32_t whose[64];
+        nfds_t count = 0;
         for (int w = 0; w < 3; w++)
             for (uint32_t i = 0; i < in[w].count; i++) {
                 const auto it = g_socks.find(in[w].socks[i]);
@@ -503,22 +596,43 @@ uint32_t net_select(Cpu &c)
                 const Sock &k = it->second;
                 if (k.inside || !k.waiting.empty()) {   // an end inside this process, or a listener with one waiting
                     const bool is_ready = w == 0 ? !k.rx.empty() || k.peer_gone || !k.waiting.empty() : w == 1 ? k.inside : false;
-                    if (is_ready)
+                    if (is_ready && n[w] < 64)
                         ready[w][n[w]++] = in[w].socks[i];
-                    if (k.inside || is_ready)
-                        continue;
+                    continue;
                 }
-                pollfd p{it->second.fd, kWhat[w], 0};
-                if (::poll(&p, 1, 0) > 0 && (p.revents & (kWhat[w] | (w == 2 ? 0 : POLLHUP) | (w == 0 ? 0 : POLLERR)))) {
-                    // A failed connect is an "exception" to Winsock, a refused or closed one readable.
-                    if (w == 1 && (p.revents & (POLLERR | POLLHUP)))
+                nfds_t at = 0;
+                while (at < count && whose[at] != in[w].socks[i])
+                    at++;
+                if (at == count) {
+                    if (count == 64)
                         continue;
-                    ready[w][n[w]++] = in[w].socks[i];
-                } else if (w == 2 && ::poll(&(p = pollfd{it->second.fd, POLLOUT, 0}), 1, 0) > 0 && (p.revents & POLLERR)) {
-                    ready[w][n[w]++] = in[w].socks[i];
+                    fds[count] = pollfd{k.fd, 0, 0};
+                    whose[count++] = in[w].socks[i];
                 }
+                fds[at].events |= w == 0 ? POLLIN : POLLOUT;   // a failed connect shows as an error on the write side
+            }
+        if (count) {
+            g_stats.host_calls++;
+            if (::poll(fds, count, 0) < 0)
+                count = 0;
+        }
+        for (int w = 0; w < 3; w++)
+            for (uint32_t i = 0; i < in[w].count; i++) {
+                nfds_t at = 0;
+                while (at < count && whose[at] != in[w].socks[i])
+                    at++;
+                if (at == count || n[w] == 64)
+                    continue;
+                const short r = fds[at].revents;
+                // A failed connect is an "exception" to Winsock, a refused or closed one readable.
+                const bool is_ready = w == 0 ? (r & (POLLIN | POLLHUP)) != 0 :
+                                      w == 1 ? (r & POLLOUT) && !(r & (POLLERR | POLLHUP)) : (r & POLLERR) != 0;
+                if (is_ready)
+                    ready[w][n[w]++] = in[w].socks[i];
             }
         total = n[0] + n[1] + n[2];
+        if (!total && !limit_ms)
+            nothing_there(c);
         if (total || waited >= limit_ms) {
             if (n[2])
                 trace("select: %u in error (the first %x)", (unsigned)n[2], (unsigned)ready[2][0]);
@@ -528,9 +642,11 @@ uint32_t net_select(Cpu &c)
                     for (uint32_t i = 0; i < n[w]; i++)
                         c.write_u32(in[w].va + 4 + 4 * i, ready[w][i]);
                 }
+            g_stats.select_ms += (uint32_t)(now_ms() - from_ms);
+            g_stats.select_host_ms += (uint32_t)((now_us() - from_us) / 1000);
             return total;
         }
-        sleep_guest(kPollMs);
+        wait_guest(c, kSelectMs);
     }
 }
 

@@ -259,6 +259,11 @@ public:
         aot_ctx_switch(&f->sp, sched_sp_);
         cur_ = f;   // run() set it again; kept explicit
     }
+    void yield_inside()
+    {
+        hit_ = true;
+        yield();
+    }
     // Each live thread's host stack: the most of it used so far.
     void lines(std::vector<std::string> &out)
     {
@@ -345,6 +350,10 @@ void cpu_aot_set_dispatch(CpuAotDispatch fn) { g_dispatch = fn; }
 bool cpu_aot_trap(Cpu &c, uint32_t va) { return static_cast<CpuAot &>(c).trap(va); }
 bool cpu_aot_is_trap(Cpu &c, uint32_t va) { return static_cast<CpuAot &>(c).is_trap(va); }
 void cpu_aot_yield(Cpu &c) { static_cast<CpuAot &>(c).yield(); }
+void cpu_aot_yield_inside(Cpu &c)
+{
+    static_cast<CpuAot &>(c).yield_inside();
+}
 void cpu_aot_set_stack_alloc(void *(*alloc)(size_t), void (*release)(void *)) { g_stack_alloc = alloc, g_stack_free = release; }
 void *cpu_aot_fpu(Cpu &c) { return static_cast<CpuAot &>(c).fpu(); }
 bool cpu_aot_take_code_changed(Cpu &c) { return static_cast<CpuAot &>(c).take_code_changed(); }
@@ -388,6 +397,7 @@ void cpu_aot_set_dispatch(CpuAotDispatch) {}
 bool cpu_aot_trap(Cpu &, uint32_t) { return false; }
 bool cpu_aot_is_trap(Cpu &, uint32_t) { return false; }
 void cpu_aot_yield(Cpu &) {}
+void cpu_aot_yield_inside(Cpu &) {}
 void cpu_aot_set_stack_alloc(void *(*)(size_t), void (*)(void *)) {}
 void *cpu_aot_fpu(Cpu &) { return nullptr; }
 bool cpu_aot_take_code_changed(Cpu &) { return false; }

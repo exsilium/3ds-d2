@@ -421,6 +421,9 @@ bool exit_requested();
 // Blocks the calling guest thread for `ms` (0: yields) from inside a shim,
 // running the other guest threads meanwhile, exactly as Sleep does.
 void sleep_guest(uint32_t ms);
+// Whether the guest's clock is the host's (the console, a lane run without M4_VIRTUAL_CLOCK). On the
+// virtual clock a sleeping thread wakes only when no thread can run.
+bool real_clock();
 // The guest's clock: the scheduler's (virtual or real), so GetTickCount, QPC,
 // Sleep and timed waits always agree.
 uint64_t now_ms();

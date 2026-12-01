@@ -895,9 +895,16 @@ void sample_frame_thread()
 // The scheduler's slice sink (its thread).
 void stall_capture(uint32_t tid);
 
+// Each guest thread's running time, by its id: which one has the core while the frame's thread waits to run.
+uint64_t g_thread_run_us[16], g_thread_run_from;
+
 void on_slice(uint32_t tid, bool start)
 {
     const uint64_t us = charge_frame_thread();
+    if (start)
+        g_thread_run_from = us;
+    else if (tid < 16 && g_thread_run_from)
+        g_thread_run_us[tid] += us - g_thread_run_from;
     if (!start)
         stall_capture(tid);
     if (start)
@@ -950,6 +957,15 @@ void log_frame_thread()
         g_frame_mark[i] = g_frame_us[i];
     }
     logf("%s ms", line);
+    {
+        char runs[160];
+        size_t at = 0;
+        for (uint32_t i = 0; i < 16 && at < sizeof runs; i++)
+            if (g_thread_run_us[i] >= 1000)
+                at += std::snprintf(runs + at, sizeof runs - at, " %u: %llu", (unsigned)i, (unsigned long long)(g_thread_run_us[i] / 1000));
+        logf("prof threads' running time, ms:%s", runs);
+        std::memset(g_thread_run_us, 0, sizeof g_thread_run_us);
+    }
     // The sites it waited longest from (200 ms or more).
     std::vector<std::pair<uint64_t, uint32_t>> top;
     for (const auto &w : g_frame_wait_at)
@@ -1432,6 +1448,8 @@ uint64_t last_prof_report_us() { return g_prof_report_us; }
 void log_pool_pieces(const char *why) { pool_pieces(why); }
 
 void count_lock_site(uint32_t ret) { g_lock_sites.count(ret); }
+
+bool real_clock() { return g_opt.real_clock; }
 
 uint64_t now_ms()
 {

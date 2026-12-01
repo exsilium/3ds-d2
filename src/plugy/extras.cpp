@@ -156,10 +156,10 @@ __asm__(".section .rodata\n"
         ".text\n");
 bool write_file(const char *guest, const uint8_t *begin, const uint8_t *end);
 bool panel_file() { return write_file(kPanelFile, plugy_trade_stash, plugy_trade_stash_end); }
-bool write_file(const char *kPanelFile, const uint8_t *plugy_trade_stash, const uint8_t *plugy_trade_stash_end)
+bool write_file(const char *guest, const uint8_t *begin, const uint8_t *end)
 {
     std::string host;
-    if (rt::host_path(kPanelFile, false, host))
+    if (rt::host_path(guest, false, host))
         return true;
     // The folder first: the runtime makes one only where the game's own data has it.
     std::string probe;
@@ -168,13 +168,13 @@ bool write_file(const char *kPanelFile, const uint8_t *plugy_trade_stash, const 
     const std::string folder = probe.substr(0, probe.size() - std::strlen("plugy.tmp")) + "PlugY";
     ::mkdir(folder.c_str(), 0777);
     rt::host_path_changed(folder);   // the shims keep "absent" for a path they looked at
-    if (!rt::host_path(kPanelFile, true, host))
+    if (!rt::host_path(guest, true, host))
         return false;
     FILE *f = std::fopen(host.c_str(), "wb");
     if (!f)
         return false;
-    const size_t n = (size_t)(plugy_trade_stash_end - plugy_trade_stash);
-    const bool ok = std::fwrite(plugy_trade_stash, 1, n, f) == n;
+    const size_t n = (size_t)(end - begin);
+    const bool ok = std::fwrite(begin, 1, n, f) == n;
     std::fclose(f);
     rt::host_path_changed(host);
     return ok;

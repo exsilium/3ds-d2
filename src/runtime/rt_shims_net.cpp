@@ -1,8 +1,18 @@
-// WS2_32 / WSOCK32 for an offline console: Winsock starts, the host has a name
-// and a loopback address, and every socket call fails with "network down".
-// The game probes its TCP/IP support at startup and carries on without it
-// (single player and the local menus need no network). Imported by ordinal,
-// so each function is registered under its ordinal and its name.
+// WS2_32 / WSOCK32. Off (the default): Winsock starts, the host has a name
+// and a loopback address, and every socket call fails with "network down";
+// the game probes its TCP/IP support at startup and carries on without it
+// (single player and the local menus need no network). On (rt::net_enable,
+// issue #178): the game's sockets are the host's, over POSIX calls that
+// both the Linux lane and libctru's soc:U have. The game uses TCP alone.
+//
+// A host socket is never blocking. A call the guest means to block (accept,
+// recv, send, connect, select) asks without waiting and sleeps the guest
+// thread a few milliseconds between tries (sleep_guest): the other guest
+// threads run meanwhile, on either scheduler, and the game's 25 frames a
+// second do not notice the 2 ms.
+//
+// Imported by ordinal, so each function is registered under its ordinal and
+// its name.
 //
 // DSOUND lives here too for now: DirectSoundCreate reports "no driver" and
 // the game runs silent until an ndsp-backed sink exists.
@@ -13,9 +23,22 @@
 #include "runtime/cpu.h"
 #include "runtime/guest_scratch.h"
 
+#include <arpa/inet.h>
+#include <atomic>
+#include <cerrno>
+#include <cstdarg>
+#include <functional>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
+#include <map>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
 #include <string>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 using namespace d2rt;
 
@@ -37,10 +60,440 @@ uint32_t fail(Cpu &c, uint32_t err)
     return kSocketError;
 }
 
+// ---- the host's sockets (rt::net_enable) ------------------------------------------------------
+constexpr uint32_t WSAEWOULDBLOCK = 10035, WSAETIMEDOUT = 10060, WSAECONNREFUSED = 10061, WSAECONNRESET = 10054,
+                   WSAEADDRINUSE = 10048, WSAEINPROGRESS = 10036, WSAEISCONN = 10056, WSAENOTCONN = 10057,
+                   WSAECONNABORTED = 10053, WSAEHOSTUNREACH = 10065, WSAENETUNREACH = 10051, WSAEMFILE = 10024,
+                   WSAEFAULT = 10014;
+constexpr uint32_t kPollMs = 2;          // a blocked call's sleep between tries
+constexpr uint32_t kConnectMs = 10000;   // a blocking connect gives up after this long
+
+std::atomic<bool> g_net_on{false}, g_net_trace{false};
+std::function<bool()> g_net_up;   // the embedder's: the network brought up at the first socket (the console's socInit)
+bool g_net_is_up = false;
+struct Sock {
+    int fd = -1;
+    bool nonblock = false;   // as the guest set it (FIONBIO); the host's fd never blocks
+    uint32_t rcv_ms = 0;     // SO_RCVTIMEO, 0 none
+};
+std::map<uint32_t, Sock> g_socks;   // guest SOCKET -> the host's; under the guest lock, as every shim runs
+uint32_t g_next_sock = 0x100;
+
+void trace(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void trace(const char *fmt, ...)
+{
+    if (!g_net_trace.load(std::memory_order_relaxed))
+        return;
+    char line[200];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    logf("net: %s", line);
+}
+
+uint32_t wsa_of(int e)
+{
+    switch (e) {
+    case EWOULDBLOCK: return WSAEWOULDBLOCK;
+#if EAGAIN != EWOULDBLOCK
+    case EAGAIN: return WSAEWOULDBLOCK;
+#endif
+    case EINPROGRESS: return WSAEWOULDBLOCK;   // a non-blocking connect under way, as Winsock says it
+    case EALREADY: return WSAEINPROGRESS;
+    case ECONNREFUSED: return WSAECONNREFUSED;
+    case ECONNRESET: return WSAECONNRESET;
+    case EPIPE: return WSAECONNRESET;
+    case ECONNABORTED: return WSAECONNABORTED;
+    case EADDRINUSE: return WSAEADDRINUSE;
+    case EISCONN: return WSAEISCONN;
+    case ENOTCONN: return WSAENOTCONN;
+    case ETIMEDOUT: return WSAETIMEDOUT;
+    case EHOSTUNREACH: return WSAEHOSTUNREACH;
+    case ENETUNREACH: return WSAENETUNREACH;
+    case EMFILE: return WSAEMFILE;
+    case EBADF: return WSAENOTSOCK;
+    case EFAULT: return WSAEFAULT;
+    case EINVAL: return WSAEINVAL;
+    default: return WSAENETDOWN;
+    }
+}
+
+Sock *sock_of(Cpu &c, uint32_t s)
+{
+    const auto it = g_socks.find(s);
+    if (it == g_socks.end()) {
+        set_last_error(c, WSAENOTSOCK);
+        return nullptr;
+    }
+    return &it->second;
+}
+
+bool set_nonblocking(int fd)
+{
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    return flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+uint32_t new_sock(int fd)
+{
+    set_nonblocking(fd);
+    const uint32_t s = g_next_sock;
+    g_next_sock += 4;   // Winsock's handles are multiples of four
+    g_socks[s].fd = fd;
+    return s;
+}
+
+// Winsock's sockaddr_in in guest memory: family (16 bits, little-endian), port and address in network order.
+bool read_addr(Cpu &c, uint32_t va, uint32_t len, sockaddr_in &out)
+{
+    uint8_t b[8] = {};
+    if (!va || len < 8 || !c.read(va, b, 8))
+        return false;
+    std::memset(&out, 0, sizeof out);
+    out.sin_family = AF_INET;
+    std::memcpy(&out.sin_port, b + 2, 2);
+    std::memcpy(&out.sin_addr.s_addr, b + 4, 4);
+    return (b[0] | b[1] << 8) == 2;
+}
+void write_addr(Cpu &c, uint32_t va, uint32_t len_va, const sockaddr_in &in)
+{
+    uint8_t b[16] = {2, 0};
+    std::memcpy(b + 2, &in.sin_port, 2);
+    std::memcpy(b + 4, &in.sin_addr.s_addr, 4);
+    uint32_t room = len_va ? c.read_u32(len_va) : 16;
+    if (room > 16)
+        room = 16;
+    if (va)
+        c.write(va, b, room);
+    if (len_va)
+        c.write_u32(len_va, 16);
+}
+
+bool readable(int fd, short what)
+{
+    pollfd p{fd, what, 0};
+    return ::poll(&p, 1, 0) > 0 && (p.revents & (what | POLLERR | POLLHUP));
+}
+
+// This machine's address on its network, in network order (0: none found): what the game shows a host to
+// give the others. A UDP socket "connected" to an address outside sends nothing and names the interface.
+uint32_t own_address()
+{
+    uint32_t ip = 0;
+#ifdef __3DS__
+    ip = (uint32_t)gethostid();
+#else
+    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd >= 0) {
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(9);
+        to.sin_addr.s_addr = htonl(0x0a000001);   // 10.0.0.1: no packet is sent
+        sockaddr_in me{};
+        socklen_t n = sizeof me;
+        if (::connect(fd, (sockaddr *)&to, sizeof to) == 0 && ::getsockname(fd, (sockaddr *)&me, &n) == 0)
+            ip = me.sin_addr.s_addr;
+        ::close(fd);
+    }
+#endif
+    return ip ? ip : 0x0100007Fu;
+}
+
+uint32_t net_socket(Cpu &c)
+{
+    if (!g_net_is_up) {
+        g_net_is_up = !g_net_up || g_net_up();
+        logf("net: %s", g_net_is_up ? "the network is up" : "the network could not be brought up");
+    }
+    if (!g_net_is_up || c.arg(0) != 2 /*AF_INET*/ || c.arg(1) != 1 /*SOCK_STREAM*/)
+        return fail(c, WSAENETDOWN);
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return fail(c, wsa_of(errno));
+    const uint32_t s = new_sock(fd);
+    trace("socket -> %x", (unsigned)s);
+    return s;
+}
+
+uint32_t net_close(Cpu &c)
+{
+    Sock *k = sock_of(c, c.arg(0));
+    if (!k)
+        return kSocketError;
+    ::close(k->fd);
+    trace("closesocket %x", (unsigned)c.arg(0));
+    g_socks.erase(c.arg(0));
+    return 0;
+}
+
+uint32_t net_bind(Cpu &c)
+{
+    Sock *k = sock_of(c, c.arg(0));
+    sockaddr_in a;
+    if (!k)
+        return kSocketError;
+    if (!read_addr(c, c.arg(1), c.arg(2), a))
+        return fail(c, WSAEFAULT);
+    const int one = 1;
+    ::setsockopt(k->fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);   // a game hosted again after one ended
+    const int r = ::bind(k->fd, (sockaddr *)&a, sizeof a);
+    trace("bind %x port %u -> %d", (unsigned)c.arg(0), (unsigned)ntohs(a.sin_port), r);
+    return r == 0 ? 0 : fail(c, wsa_of(errno));
+}
+
+uint32_t net_listen(Cpu &c)
+{
+    Sock *k = sock_of(c, c.arg(0));
+    if (!k)
+        return kSocketError;
+    const int r = ::listen(k->fd, (int)c.arg(1) > 8 ? 8 : (int)c.arg(1));
+    trace("listen %x -> %d", (unsigned)c.arg(0), r);
+    return r == 0 ? 0 : fail(c, wsa_of(errno));
+}
+
+uint32_t net_accept(Cpu &c)
+{
+    const uint32_t s = c.arg(0), addr = c.arg(1), len = c.arg(2);
+    for (;;) {
+        Sock *k = sock_of(c, s);   // looked up at each try: another thread may close it while this one sleeps
+        if (!k)
+            return kSocketError;
+        sockaddr_in a{};
+        socklen_t n = sizeof a;
+        const int fd = ::accept(k->fd, (sockaddr *)&a, &n);
+        if (fd >= 0) {
+            const uint32_t ns = new_sock(fd);
+            write_addr(c, addr, len, a);
+            trace("accept %x -> %x", (unsigned)s, (unsigned)ns);
+            return ns;
+        }
+        if (errno != EWOULDBLOCK && errno != EAGAIN)
+            return fail(c, wsa_of(errno));
+        if (k->nonblock)
+            return fail(c, WSAEWOULDBLOCK);
+        sleep_guest(kPollMs);
+    }
+}
+
+uint32_t net_connect(Cpu &c)
+{
+    const uint32_t s = c.arg(0);
+    Sock *k = sock_of(c, s);
+    sockaddr_in a;
+    if (!k)
+        return kSocketError;
+    if (!read_addr(c, c.arg(1), c.arg(2), a))
+        return fail(c, WSAEFAULT);
+    const uint32_t ip = ntohl(a.sin_addr.s_addr);
+    trace("connect %x to %u.%u.%u.%u:%u", (unsigned)s, ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255, (unsigned)ntohs(a.sin_port));
+    if (::connect(k->fd, (sockaddr *)&a, sizeof a) == 0)
+        return 0;
+    if (errno != EINPROGRESS && errno != EWOULDBLOCK)
+        return fail(c, wsa_of(errno));
+    if (k->nonblock)
+        return fail(c, WSAEWOULDBLOCK);
+    for (uint32_t waited = 0; waited < kConnectMs; waited += kPollMs) {
+        sleep_guest(kPollMs);
+        k = sock_of(c, s);
+        if (!k)
+            return kSocketError;
+        if (!readable(k->fd, POLLOUT))
+            continue;
+        int err = 0;
+        socklen_t n = sizeof err;
+        ::getsockopt(k->fd, SOL_SOCKET, SO_ERROR, &err, &n);
+        trace("connect %x -> %d", (unsigned)s, err);
+        return err ? fail(c, wsa_of(err)) : 0;
+    }
+    return fail(c, WSAETIMEDOUT);
+}
+
+uint32_t net_recv(Cpu &c)
+{
+    const uint32_t s = c.arg(0), buf = c.arg(1), len = c.arg(2);
+    uint8_t tmp[2048];
+    const uint32_t want = len < sizeof tmp ? len : (uint32_t)sizeof tmp;
+    for (uint32_t waited = 0;; waited += kPollMs) {
+        Sock *k = sock_of(c, s);
+        if (!k)
+            return kSocketError;
+        const ssize_t n = ::recv(k->fd, tmp, want, (c.arg(3) & 2) ? MSG_PEEK : 0);
+        if (n >= 0) {
+            if (n)
+                c.write(buf, tmp, (uint32_t)n);
+            return (uint32_t)n;
+        }
+        if (errno != EWOULDBLOCK && errno != EAGAIN) {
+            trace("recv %x: errno %d", (unsigned)s, errno);
+            return fail(c, wsa_of(errno));
+        }
+        if (k->nonblock)
+            return fail(c, WSAEWOULDBLOCK);
+        if (k->rcv_ms && waited >= k->rcv_ms)
+            return fail(c, WSAETIMEDOUT);
+        sleep_guest(kPollMs);
+    }
+}
+
+uint32_t net_send(Cpu &c)
+{
+    const uint32_t s = c.arg(0), buf = c.arg(1), len = c.arg(2);
+    uint32_t done = 0;
+    while (done < len) {
+        Sock *k = sock_of(c, s);
+        if (!k)
+            return kSocketError;
+        uint8_t tmp[2048];
+        const uint32_t part = len - done < sizeof tmp ? len - done : (uint32_t)sizeof tmp;
+        c.read(buf + done, tmp, part);
+#ifdef MSG_NOSIGNAL
+        const ssize_t n = ::send(k->fd, tmp, part, MSG_NOSIGNAL);
+#else
+        const ssize_t n = ::send(k->fd, tmp, part, 0);
+#endif
+        if (n > 0) {
+            done += (uint32_t)n;
+            continue;
+        }
+        if (errno != EWOULDBLOCK && errno != EAGAIN) {
+            trace("send %x: errno %d", (unsigned)s, errno);
+            return fail(c, wsa_of(errno));
+        }
+        if (k->nonblock)
+            return done ? done : fail(c, WSAEWOULDBLOCK);
+        sleep_guest(kPollMs);
+    }
+    return done;
+}
+
+// Winsock's fd_set in guest memory: a count, then that many sockets (64 at most).
+struct GuestSet {
+    uint32_t va = 0, count = 0, socks[64] = {};
+};
+GuestSet read_set(Cpu &c, uint32_t va)
+{
+    GuestSet g;
+    g.va = va;
+    if (va) {
+        g.count = c.read_u32(va);
+        if (g.count > 64)
+            g.count = 64;
+        for (uint32_t i = 0; i < g.count; i++)
+            g.socks[i] = c.read_u32(va + 4 + 4 * i);
+    }
+    return g;
+}
+
+uint32_t net_select(Cpu &c)
+{
+    const GuestSet in[3] = {read_set(c, c.arg(1)), read_set(c, c.arg(2)), read_set(c, c.arg(3))};
+    static const short kWhat[3] = {POLLIN, POLLOUT, POLLPRI};
+    const uint32_t tv = c.arg(4);
+    const uint64_t limit_ms = tv ? (uint64_t)c.read_u32(tv) * 1000 + c.read_u32(tv + 4) / 1000 : ~0ull;
+    for (uint64_t waited = 0;; waited += kPollMs) {
+        uint32_t ready[3][64], n[3] = {0, 0, 0}, total = 0;
+        for (int w = 0; w < 3; w++)
+            for (uint32_t i = 0; i < in[w].count; i++) {
+                const auto it = g_socks.find(in[w].socks[i]);
+                if (it == g_socks.end())
+                    return fail(c, WSAENOTSOCK);
+                pollfd p{it->second.fd, kWhat[w], 0};
+                if (::poll(&p, 1, 0) > 0 && (p.revents & (kWhat[w] | (w == 2 ? 0 : POLLHUP) | (w == 0 ? 0 : POLLERR)))) {
+                    // A failed connect is an "exception" to Winsock, a refused or closed one readable.
+                    if (w == 1 && (p.revents & (POLLERR | POLLHUP)))
+                        continue;
+                    ready[w][n[w]++] = in[w].socks[i];
+                } else if (w == 2 && ::poll(&(p = pollfd{it->second.fd, POLLOUT, 0}), 1, 0) > 0 && (p.revents & POLLERR)) {
+                    ready[w][n[w]++] = in[w].socks[i];
+                }
+            }
+        total = n[0] + n[1] + n[2];
+        if (total || waited >= limit_ms) {
+            for (int w = 0; w < 3; w++)
+                if (in[w].va) {
+                    c.write_u32(in[w].va, n[w]);
+                    for (uint32_t i = 0; i < n[w]; i++)
+                        c.write_u32(in[w].va + 4 + 4 * i, ready[w][i]);
+                }
+            return total;
+        }
+        sleep_guest(kPollMs);
+    }
+}
+
+uint32_t net_fd_isset(Cpu &c)
+{
+    const GuestSet g = read_set(c, c.arg(1));
+    for (uint32_t i = 0; i < g.count; i++)
+        if (g.socks[i] == c.arg(0))
+            return 1;
+    return 0;
+}
+
+uint32_t net_ioctl(Cpu &c)
+{
+    Sock *k = sock_of(c, c.arg(0));
+    if (!k)
+        return kSocketError;
+    const uint32_t cmd = c.arg(1), argp = c.arg(2);
+    if (cmd == 0x8004667Eu) {   // FIONBIO
+        k->nonblock = c.read_u32(argp) != 0;
+        trace("ioctlsocket %x FIONBIO %d", (unsigned)c.arg(0), k->nonblock);
+        return 0;
+    }
+    if (cmd == 0x4004667Fu) {   // FIONREAD
+        int n = 0;
+        if (::ioctl(k->fd, FIONREAD, &n) != 0)
+            return fail(c, wsa_of(errno));
+        c.write_u32(argp, (uint32_t)n);
+        return 0;
+    }
+    return fail(c, WSAEINVAL);
+}
+
+uint32_t net_setsockopt(Cpu &c)
+{
+    Sock *k = sock_of(c, c.arg(0));
+    if (!k)
+        return kSocketError;
+    const uint32_t level = c.arg(1), name = c.arg(2), val = c.arg(3), len = c.arg(4);
+    const int v = val && len >= 4 ? (int)c.read_u32(val) : val && len ? (int)(c.read_u32(val) & 0xff) : 0;
+    trace("setsockopt %x level %x name %x = %d", (unsigned)c.arg(0), (unsigned)level, (unsigned)name, v);
+    if (level == 0xffff) {   // SOL_SOCKET, Winsock's numbers
+        switch (name) {
+        case 0x0004: ::setsockopt(k->fd, SOL_SOCKET, SO_REUSEADDR, &v, sizeof v); break;
+        case 0x0008: ::setsockopt(k->fd, SOL_SOCKET, SO_KEEPALIVE, &v, sizeof v); break;
+        case 0x1001: ::setsockopt(k->fd, SOL_SOCKET, SO_SNDBUF, &v, sizeof v); break;
+        case 0x1002: ::setsockopt(k->fd, SOL_SOCKET, SO_RCVBUF, &v, sizeof v); break;
+        case 0x1006: k->rcv_ms = (uint32_t)v; break;   // SO_RCVTIMEO: milliseconds, kept by the blocking recv here
+        default: break;                                // linger, send timeout and the rest: taken, nothing done
+        }
+    } else if (level == 6 && name == 1) {   // IPPROTO_TCP, TCP_NODELAY
+        ::setsockopt(k->fd, IPPROTO_TCP, TCP_NODELAY, &v, sizeof v);
+    }
+    return 0;
+}
+
+uint32_t net_name(Cpu &c, bool peer)
+{
+    Sock *k = sock_of(c, c.arg(0));
+    if (!k)
+        return kSocketError;
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if ((peer ? ::getpeername(k->fd, (sockaddr *)&a, &n) : ::getsockname(k->fd, (sockaddr *)&a, &n)) != 0)
+        return fail(c, wsa_of(errno));
+    write_addr(c, c.arg(1), c.arg(2), a);
+    return 0;
+}
+
 uint32_t loopback_hostent(Cpu &c)
 {
-    if (g_hostent)
+    if (g_hostent) {
+        if (g_net_on.load(std::memory_order_relaxed))
+            c.write_u32(g_hostent + 16, own_address());   // the address may come with the network
         return g_hostent;
+    }
     // hostent {h_name, h_aliases, h_addrtype:16, h_length:16, h_addr_list}, then
     // the lists and the address.
     const uint32_t base = wx86_scratch_alloc(48);
@@ -50,7 +503,7 @@ uint32_t loopback_hostent(Cpu &c)
     c.write_u32(base + 4, aliases);
     c.write_u32(base + 8, 2 | (4u << 16));   // AF_INET, 4-byte addresses
     c.write_u32(base + 12, list);
-    c.write_u32(addr, 0x0100007Fu);          // 127.0.0.1 in network order
+    c.write_u32(addr, g_net_on.load(std::memory_order_relaxed) ? own_address() : 0x0100007Fu);   // network order
     c.write_u32(list, addr);
     c.write_u32(list + 4, 0);
     c.write_u32(aliases, 0);
@@ -59,6 +512,16 @@ uint32_t loopback_hostent(Cpu &c)
 }
 
 }  // namespace
+
+void net_enable(bool on, bool trace_calls, std::function<bool()> bring_up)
+{
+    g_net_on.store(on, std::memory_order_relaxed);
+    g_net_trace.store(trace_calls, std::memory_order_relaxed);
+    if (bring_up)
+        g_net_up = std::move(bring_up);
+    logf("net: the game's sockets are %s", on ? "the host's" : "off");
+}
+bool net_enabled() { return g_net_on.load(std::memory_order_relaxed); }
 
 void install_net(Bridge &br)
 {
@@ -92,7 +555,17 @@ void install_net(Bridge &br)
              c.write(c.arg(0), "localhost", 10);
              return 0;
          }},
-        {52, "gethostbyname", 1, [](Cpu &c) { return loopback_hostent(c); }},
+        {52, "gethostbyname", 1, [](Cpu &c) {
+             // This machine's name gives its address; a dotted address gives itself. No name is looked up
+             // (the game's TCP/IP games are joined by address).
+             const uint32_t h = loopback_hostent(c);
+             unsigned a, b, d, e;
+             const std::string s = read_cstr(c, c.arg(0), 64);
+             if (g_net_on.load(std::memory_order_relaxed) && std::sscanf(s.c_str(), "%u.%u.%u.%u", &a, &b, &d, &e) == 4 && a < 256 &&
+                 b < 256 && d < 256 && e < 256)
+                 c.write_u32(h + 16, a | (b << 8) | (d << 16) | (e << 24));
+             return h;
+         }},
         {51, "gethostbyaddr", 3, [](Cpu &c) { return loopback_hostent(c); }},
         {8, "htonl", 1, [](Cpu &c) { return bswap32(c.arg(0)); }},
         {14, "ntohl", 1, [](Cpu &c) { return bswap32(c.arg(0)); }},
@@ -114,24 +587,24 @@ void install_net(Bridge &br)
              c.write(g_ntoa_buf, s, (uint32_t)std::strlen(s) + 1);
              return g_ntoa_buf;
          }},
-        {23, "socket", 3, [](Cpu &c) { return fail(c, WSAENETDOWN); }},
-        {3, "closesocket", 1, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {1, "accept", 3, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {2, "bind", 3, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {4, "connect", 3, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {5, "getpeername", 3, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {6, "getsockname", 3, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
+        {23, "socket", 3, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_socket(c) : fail(c, WSAENETDOWN); }},
+        {3, "closesocket", 1, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_close(c) : fail(c, WSAENOTSOCK); }},
+        {1, "accept", 3, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_accept(c) : fail(c, WSAENOTSOCK); }},
+        {2, "bind", 3, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_bind(c) : fail(c, WSAENOTSOCK); }},
+        {4, "connect", 3, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_connect(c) : fail(c, WSAENOTSOCK); }},
+        {5, "getpeername", 3, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_name(c, true) : fail(c, WSAENOTSOCK); }},
+        {6, "getsockname", 3, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_name(c, false) : fail(c, WSAENOTSOCK); }},
         {7, "getsockopt", 5, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {10, "ioctlsocket", 3, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {13, "listen", 2, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {16, "recv", 4, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
+        {10, "ioctlsocket", 3, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_ioctl(c) : fail(c, WSAENOTSOCK); }},
+        {13, "listen", 2, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_listen(c) : fail(c, WSAENOTSOCK); }},
+        {16, "recv", 4, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_recv(c) : fail(c, WSAENOTSOCK); }},
         {17, "recvfrom", 6, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {18, "select", 5, [](Cpu &c) { return fail(c, WSAEINVAL); }},
-        {19, "send", 4, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
+        {18, "select", 5, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_select(c) : fail(c, WSAEINVAL); }},
+        {19, "send", 4, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_send(c) : fail(c, WSAENOTSOCK); }},
         {20, "sendto", 6, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {21, "setsockopt", 5, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
+        {21, "setsockopt", 5, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_setsockopt(c) : fail(c, WSAENOTSOCK); }},
         {22, "shutdown", 2, [](Cpu &c) { return fail(c, WSAENOTSOCK); }},
-        {151, "__WSAFDIsSet", 2, [](Cpu &) { return 0u; }},
+        {151, "__WSAFDIsSet", 2, [](Cpu &c) { return g_net_on.load(std::memory_order_relaxed) ? net_fd_isset(c) : 0u; }},
     };
     for (const char *dll : {"WS2_32.dll", "WSOCK32.dll"})
         for (const Fn &f : fns) {

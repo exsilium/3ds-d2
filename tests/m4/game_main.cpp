@@ -740,6 +740,9 @@ int main(int argc, char **argv)
         }
     });
 #endif
+    // The game's sockets as the host's (issue #178): D2_NET=1, and D2_NET_TRACE=1 for each call in the log.
+    if (std::getenv("D2_NET"))
+        rt::net_enable(true, std::getenv("D2_NET_TRACE") != nullptr);
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     game::stop_floor_worker();
     if (g_floor_thread.joinable())

@@ -24,6 +24,7 @@
 #                                             default packaging/cia/report.dsn (scripts/sentry-setup.sh), empty: none
 #   scripts/docker.sh game-3dsx          the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh)
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
+#   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
 #   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
 #   scripts/docker.sh plugy-strings            PlugY's own strings in English: src/plugy/strings.inc (issue #175)
@@ -243,12 +244,46 @@ test)
         [ -n "${M4_OUT:-}" ] && make_args+=(OUT="/work/$M4_OUT")   # e.g. build/m4-b: a lane of its own
         [ -n "${4:-}" ] && make_args+=(CMD="$4")
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro")
-        for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_NET D2_NET_TRACE D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
         m4err="$ROOT/${M4_OUT:-build/m4}/err.txt"
         rm -f "$m4err"
         lane_progress "m4|$m4err|${3:-20000}|" & progress_pid=$!
         st=0; run_in "$HOSTTEST_IMAGE" make "${make_args[@]}" || st=$?
         lane_progress_stop "$progress_pid"
+        exit "$st" ;;
+    net)  # <game-dir> <save-dir> [guest-ms] (issue #178): two games in one container, on its network. The
+          # first hosts a TCP/IP game with the save's character (tests/m4/scripts/net-host.txt); once it is in
+          # the game the second joins it at 127.0.0.1 (net-join.txt). Their folders and logs are build/m4-net/host
+          # and build/m4-net/join; NET_JOIN=<script file> and NET_HOST=<script file> give other scripts.
+        [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] || die "test net <game-dir with Game.exe> <save-dir> [guest-ms]"
+        [ -n "${3:-}" ] && [ -f "$3/registry.txt" ] || die "test net: ${3:-(none)} is not a save folder (no registry.txt)"
+        ms="${4:-170000}"
+        ensure_image hosttest "$HOSTTEST_IMAGE"
+        rm -rf "$ROOT/build/m4-net/host" "$ROOT/build/m4-net/join"
+        mkdir -p "$ROOT/build/m4-net/host/write" "$ROOT/build/m4-net/join/write"
+        cp -R "$3/." "$ROOT/build/m4-net/host/write/"
+        RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro" -e D2_NET=1 -e "D2_NET_TRACE=${D2_NET_TRACE:-1}" -e M4_VIRTUAL_CLOCK=1
+                   -e WX86_FAKETSC=1 -e "NET_MS=$ms" -e "NET_HOST=${NET_HOST:-tests/m4/scripts/net-host.txt}"
+                   -e "NET_JOIN=${NET_JOIN:-tests/m4/scripts/net-join.txt}")
+        for v in D2_PLAY M4_FAST M4_BOTTOM; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        run_in "$HOSTTEST_IMAGE" make -s -C tests/m4 host OUT=/work/build/m4-net > "$ROOT/build/m4-net/make.txt" 2>&1 \
+            || { tail -30 "$ROOT/build/m4-net/make.txt"; die "test net: the build failed"; }
+        st=0
+        RUN_NETWORK=bridge run_in "$HOSTTEST_IMAGE" sh -c '
+            run() { M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=/work/build/m4-net MS=$NET_MS > /work/build/m4-net/$1.txt 2>&1; }
+            run host "$NET_HOST" & host=$!
+            n=0
+            until grep -aq "autoplay: ingame reached" /work/build/m4-net/host/err.txt 2>/dev/null; do
+                n=$((n + 1)); [ $n -gt 600 ] && { echo "test net: the host did not reach the game"; kill $host; exit 1; }
+                kill -0 $host 2>/dev/null || { echo "test net: the host ended before it reached the game"; exit 1; }
+                sleep 1
+            done
+            run join "$NET_JOIN"
+            wait $host' || st=$?
+        for side in host join; do
+            echo "== $side"
+            grep -a "net:\|autoplay: \|fatal exit(\|STOP\|RESULT" "$ROOT/build/m4-net/$side/err.txt" 2>/dev/null | tail -14 | cut -c1-170
+        done
         exit "$st" ;;
     aot)  # <game-dir> [<save-dir>] (issue #114): the recompiler on its Game.exe, then the lane's scripts with
           # D2_AOT=5 in one lane of their own (build/m4-aot), each from a fresh write folder (Act II's a copy

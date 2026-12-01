@@ -524,6 +524,12 @@ bool install_lock_fast_path(d2rt::Cpu &cpu, d2rt::Bridge &br);
 void install_advapi32(d2rt::Bridge &br);
 void install_misc(d2rt::Bridge &br);
 void install_net(d2rt::Bridge &br);
+// The game's sockets (rt_shims_net.cpp, issue #178). Off, every socket call fails with "network down", as
+// before. On, they are the host's TCP sockets. trace_calls: each call in the log ("net: ..."). bring_up:
+// called once, at the first socket the game asks for, to bring the network up (the console's socInit);
+// false from it leaves the calls failing.
+void net_enable(bool on, bool trace_calls = false, std::function<bool()> bring_up = nullptr);
+bool net_enabled();
 void install_files(d2rt::Bridge &br);
 void install_user32(d2rt::Bridge &br);
 

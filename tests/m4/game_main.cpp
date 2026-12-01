@@ -44,6 +44,15 @@
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
+#include "plugy/extras.h"
+#include "plugy/commands.h"
+#include "plugy/pages.h"
+#include "plugy/panel_ui.h"
+#include "plugy/points.h"
+#include "plugy/stash.h"
+#include "plugy/stash_ui.h"
+#include "plugy/uber_quest.h"
+#include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
 #include "game/d2_units.h"
@@ -268,6 +277,26 @@ int main(int argc, char **argv)
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
+        plugy::install_stash(c);   // PlugY's stash (D2_PLAY=stash,shared)
+        plugy::install_world_event(c);
+        plugy::install_stash_ui(c);
+        plugy::install_panel_ui(c);
+        plugy::install_commands(c);
+        plugy::install_uber_quest(c);
+        plugy::install_extras(c);  // and its extra options (D2_PLAY=ilvl,lifemana,statlvl:7,...)
+        {
+            const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
+            plugy::set_extras(plugy::extras_of(play, game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v));
+            plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
+                              (play & game::kPlayPlugySkillOneForOne) != 0);
+            plugy::set_stash_limits(game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v[game::kPlayOwnPages], game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
+                                    (play & game::kPlayPlugyAutoNames) != 0);
+            plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
+            plugy::set_pages((play & game::kPlayPlugyPages) != 0);
+            plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
+            plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
+        }
         game::install_gold_pickup(c);
         game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &
                              (game::kPlayItemButtons | game::kPlayItemList)) != 0);
@@ -329,6 +358,8 @@ int main(int argc, char **argv)
         for (const std::string &l : game::gold_pickup_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::item_pick_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : plugy::stash_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::sprite_headers_lines())
             rt::logf("%s", l.c_str() + 5);
@@ -653,6 +684,9 @@ int main(int argc, char **argv)
                 }
             }
             second_screen.set_item_rows(rows);
+        }
+        {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
+            second_screen.set_notice(plugy::take_load_notice());
         }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker

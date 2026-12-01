@@ -24,6 +24,9 @@
 #                                             default packaging/cia/report.dsn (scripts/sentry-setup.sh), empty: none
 #   scripts/docker.sh game-3dsx          the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh)
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
+#   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
+#   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
+#   scripts/docker.sh plugy-strings            PlugY's own strings in English: src/plugy/strings.inc (issue #175)
 #   scripts/docker.sh repro              two clean release builds must match byte-for-byte
 #   scripts/docker.sh shell [hosttest]   interactive shell in a build image
 set -euo pipefail
@@ -262,7 +265,9 @@ test)
         runs=("town-walk 70000" "fight 120000")
         [ -n "${3:-}" ] && runs+=("act2-east 150000")
         if [ -n "${AOT_RUNS:-}" ]; then
-            all=("${runs[@]}" "menu-exit 45000"); runs=()   # menu-exit: by name alone (its end is an exit)
+            # By name alone: menu-exit (its end is an exit), and PlugY's stash (issue #175: with the save, and
+            # AOT_CPU=aot and AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1 M4_BOTTOM=map"; the second enters the game from the first's write folder).
+            all=("${runs[@]}" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000"); runs=()
             for r in "${all[@]}"; do [[ " $AOT_RUNS " == *" ${r% *} "* ]] && runs+=("$r"); done
         fi
         # AOT_OUT=<dir under build/>: this run's folders and logs there (build/m4-aot); AOT_BIN=<dir>: the
@@ -290,7 +295,10 @@ test)
         aot_run_one() { # <script> <ms>
             local name="$1" ms="$2" dir="$out/$1"
             rm -rf "${ROOT:?}/$dir" && mkdir -p "$ROOT/$dir/write"
-            [ "$name" = act2-east ] && cp -R "$save/." "$ROOT/$dir/write/"
+            case "$name" in
+            act2-east|plugy-stash-move|plugy-points|plugy-extras|plugy-pages) cp -R "$save/." "$ROOT/$dir/write/" ;;
+            plugy-stash-load|plugy-stash-pages) cp -R "$ROOT/$out/plugy-stash-move/write/." "$ROOT/$dir/write/" ;;   # what the first saved
+            esac
             local RUN_EXTRA=(-v "$game_mount:/game:ro" -e "D2_AOT=${AOT_MODE:-5}" -e "D2_AOT_FNS=${D2_AOT_FNS:-}" -e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1
                        -e "M4_SCRIPT=$(cat "$ROOT/tests/m4/scripts/$name.txt")")
             for v in ${AOT_ENV:-}; do RUN_EXTRA+=(-e "$v"); done   # AOT_ENV="M4_ASYNCIO=1 D2_DCC=2": the console's ways
@@ -552,6 +560,32 @@ sdcard-folder)   # [--full] <game-dir>: dist/sdcard/3ds/3ds-d2/game/ to copy onc
     ls -la "$dest"; du -sh "$ROOT/dist/sdcard"
     echo "copy dist/sdcard/3ds onto the SD card root (it merges into the existing 3ds folder),"
     echo "then install the CIA from: scripts/docker.sh package-cia"
+    ;;
+plugy-sites)   # <game-dir> (issue #175): PlugY's patch sites on Game.exe 1.14d, read from third_party/PlugY's
+               # source and checked against the game's bytes (tools/plugy/sites, Rust): src/plugy/SITES.md
+    [ -n "${1:-}" ] && [ -f "$1/Game.exe" ] || die "plugy-sites <game-dir with Game.exe>"
+    [ -d "$ROOT/third_party/PlugY/PlugY" ] || die "plugy-sites: no third_party/PlugY (git submodule update --init third_party/PlugY)"
+    RUN_EXTRA=(-v "$(host_path "$(cd "$1" && pwd)/Game.exe"):/aot/Game.exe:ro")
+    aot_recompiler_build tools/plugy/sites build/plugy-rs/target
+    run_in "$HOSTTEST_IMAGE" sh -c 'build/plugy-rs/target/release/plugy-sites third_party/PlugY/PlugY /aot/Game.exe --md > build/plugy-rs/SITES.md'
+    cp "$ROOT/build/plugy-rs/SITES.md" "$ROOT/src/plugy/SITES.md"
+    echo "src/plugy/SITES.md: $(grep -c '^| Install_\|^|  |' "$ROOT/src/plugy/SITES.md" || true) rows"
+    ;;
+plugy-funcs)   # (issue #175): the game's functions and variables PlugY names, at their 1.14d addresses, from
+               # third_party/PlugY's D2Funcs.h (tools/plugy/funcs, Rust): src/plugy/d2_funcs.inc
+    [ -f "$ROOT/third_party/PlugY/Commons/D2Funcs.h" ] || die "plugy-funcs: no third_party/PlugY (git submodule update --init third_party/PlugY)"
+    aot_recompiler_build tools/plugy/funcs build/plugy-rs/target
+    run_in "$HOSTTEST_IMAGE" sh -c 'build/plugy-rs/target/release/plugy-funcs third_party/PlugY/Commons/D2Funcs.h > build/plugy-rs/d2_funcs.inc'
+    cp "$ROOT/build/plugy-rs/d2_funcs.inc" "$ROOT/src/plugy/d2_funcs.inc"
+    echo "src/plugy/d2_funcs.inc: $(grep -c '^PLUGY_' "$ROOT/src/plugy/d2_funcs.inc") lines"
+    ;;
+plugy-strings)   # (issue #175): PlugY's own strings in English, from third_party/PlugY's LocalizedStrings.ini
+                 # (tools/plugy/strings, Rust): src/plugy/strings.inc
+    [ -f "$ROOT/third_party/PlugY/PlugYInstaller/PlugY/LocalizedStrings.ini" ] || die "plugy-strings: no third_party/PlugY (git submodule update --init third_party/PlugY)"
+    aot_recompiler_build tools/plugy/strings build/plugy-rs/target
+    run_in "$HOSTTEST_IMAGE" sh -c 'build/plugy-rs/target/release/plugy-strings third_party/PlugY/PlugYInstaller/PlugY/LocalizedStrings.ini third_party/PlugY/PlugYInstaller/PlugY/statsinterface.txt > build/plugy-rs/strings.inc'
+    cp "$ROOT/build/plugy-rs/strings.inc" "$ROOT/src/plugy/strings.inc"
+    echo "src/plugy/strings.inc: $(grep -c '^PLUGY_' "$ROOT/src/plugy/strings.inc") lines"
     ;;
 repro)
     ensure_image toolchain "$TOOLCHAIN_IMAGE"

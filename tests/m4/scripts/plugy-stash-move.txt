@@ -1,0 +1,26 @@
+# PlugY's stash (issue #175), the first of two: a character with a full
+# stash (dist/save/BeforeCh1End, the Rogue Encampment) to the stash chest,
+# an item of page 1 picked up, the next page chosen with the bottom
+# screen's row, the item put down there, back to page 1, then Save and Exit
+# Game. Its write folder then holds <name>.d2x with two pages;
+# plugy-stash-load.txt enters the game again from it.
+#   AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 AOT_ENV="D2_PLAY=stash M4_FAST=1" \
+#     AOT_RUNS="plugy-stash-move plugy-stash-load" scripts/docker.sh test aot <game-dir> dist/save/BeforeCh1End/save
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+43000 seek bank
+44000 tapobject last ui25
+47000 shot
+48000 tap 147 240
+50000 tap 223 400
+52000 tap 90 97
+54000 shot
+55000 tap 191 400
+57000 shot
+58000 press START
+58200 release START
+60000 press START
+60200 release START
+62000 tap 320 200
+67000 shot

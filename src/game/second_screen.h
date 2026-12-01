@@ -81,6 +81,8 @@ struct BottomView {
         int row = 0;           // the helper's own row, for a tap (the list may leave some out)
     };
     std::vector<ItemRow> items;
+    // A notice over the view (SecondScreen::set_notice).
+    std::vector<std::string> notice;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -97,6 +99,8 @@ struct BottomView {
     uint32_t port = 0;                // its ticks
     bool gameplay = false;            // kInfo: the GAMEPLAY page, reached from OPTIONS (play_options.h)
     uint32_t play = 0;                // its ticks
+    PlayNumbers play_numbers;
+    int play_page = 0;                // which of its pages (SecondScreen::kPlayPageRows rows each)
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -167,7 +171,13 @@ public:
     // The GAMEPLAY page (issue #173): OPTIONS' left-hand button opens it,
     // its rows are OPTIONS' in form, and its right-hand button goes back to
     // OPTIONS.
-    static_assert(kOptRowY + kPlayOptionCount * kOptRowH <= kMapBtnY,
+    // Its rows are shown kPlayPageRows at a time (issue #175: PlugY's rows
+    // are more than a screen); the left-hand button goes on to the next of
+    // its pages, round to the first.
+    static constexpr int kPlayPageRows = 7;
+    static constexpr int kPlayRowCount = kPlayOptionCount + kPlayNumberCount,
+                         kPlayPages = (kPlayRowCount + kPlayPageRows - 1) / kPlayPageRows;
+    static_assert(kOptRowY + kPlayPageRows * kOptRowH <= kMapBtnY,
                   "the GAMEPLAY page's rows run into the buttons under them");
     bool profiling() const { return profiling_; }
     uint32_t profile_choice() const { return profile_; }
@@ -180,6 +190,9 @@ public:
     uint32_t port_options() const { return port_; }
     void set_port_options(uint32_t bits);
     uint32_t play_options() const { return play_; }
+    // And its rows with a number, after the ticks.
+    const PlayNumbers &play_numbers() const { return play_numbers_; }
+    void set_play_numbers(const PlayNumbers &numbers);
     // The item pickup helper's list (play_options.h's kPlayItemList): the
     // rows to show on MAP, none for no list; a tap on a row, or on "pick
     // nearest" (row 0), once (-1: none).
@@ -187,6 +200,10 @@ public:
     int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
     static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
     static constexpr int kNearBtnX = 2, kNearBtnW = 104;
+    // A notice over whatever the screen shows (a character PlugY's natives
+    // refused to load, src/plugy/stash.h): lines of 38 characters, until
+    // the screen is next touched. No lines: none.
+    void set_notice(const std::vector<std::string> &lines);
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
@@ -244,9 +261,12 @@ private:
     TraceWrites trace_writes_ = TraceWrites::Buffered;
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
+    int play_page_ = 0;
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
+    std::vector<std::string> notice_;
     int item_tap_ = -1;
+    PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits
     const Osk *osk_ = nullptr;
 

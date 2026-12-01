@@ -44,6 +44,15 @@
 #include "game/player_modes.h"
 #include "game/gold_pickup.h"
 #include "game/item_pick.h"
+#include "plugy/extras.h"
+#include "plugy/commands.h"
+#include "plugy/pages.h"
+#include "plugy/panel_ui.h"
+#include "plugy/points.h"
+#include "plugy/stash.h"
+#include "plugy/stash_ui.h"
+#include "plugy/uber_quest.h"
+#include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
@@ -1667,12 +1676,30 @@ void present(const rt::Frame &f)
     }
     {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
         static uint32_t said = ~0u;
+        static game::PlayNumbers said_numbers;
         const uint32_t play = g_ss.play_options();
-        if (play != said) {
+        const game::PlayNumbers numbers = g_ss.play_numbers();
+        if (play != said || numbers != said_numbers) {
             said = play;
-            logline(("gameplay options: " + (play ? game::play_names(play) : std::string("none (the vanilla game)"))).c_str());
+            said_numbers = numbers;
+            const std::string names = game::play_names(play, numbers);
+            logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
+            plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+            plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+#ifndef D2RT_CPU_AOT
+            if (game::play_names(play, numbers).find_first_of(':') != std::string::npos || (play & ~(game::kPlayGoldPickup | game::kPlayItemButtons | game::kPlayItemList)))
+                logline("PlugY's rows do nothing in the x86 build: they are the AOT build's");
+#endif
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
+                              (play & game::kPlayPlugySkillOneForOne) != 0);
+            plugy::set_stash_limits(numbers.v[game::kPlayOwnPages], numbers.v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
+                                    (play & game::kPlayPlugyAutoNames) != 0);
+            plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
+            plugy::set_pages((play & game::kPlayPlugyPages) != 0);
+            plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
+            plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
@@ -1875,7 +1902,7 @@ void load_settings()
         g_ss.take_settings_changed();
         return;
     }
-    char line[64], value[32];
+    char line[512], value[32];   // play= names every gameplay row that is on (PlugY's are many)
     while (std::fgets(line, sizeof line, f)) {
         game::BottomTab tab;
         if (std::sscanf(line, "bottom=%31s", value) == 1 && game::bottom_tab_from_name(value, tab))
@@ -1922,7 +1949,10 @@ void load_settings()
         else if (std::strncmp(line, "port=", 5) == 0)   // the OPTIONS page's ticks (port_options.h)
             g_ss.set_port_options(game::port_bits(line + 5));
         else if (std::strncmp(line, "play=", 5) == 0)   // the GAMEPLAY page's (play_options.h)
+        {
             g_ss.set_play_options(game::play_bits(line + 5));
+            g_ss.set_play_numbers(game::play_numbers(line + 5));
+        }
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -1961,7 +1991,7 @@ void save_settings()
                      game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
                      g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
                      game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
-                     game::play_names(g_ss.play_options()).c_str());
+                     game::play_names(g_ss.play_options(), g_ss.play_numbers()).c_str());
         std::fclose(f);
     }
 }
@@ -2345,8 +2375,18 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         }
         g_ss.set_item_rows(rows);
     }
-    if (g_controls.take_keyboard_request())   // R+Select
+    {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
+        g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
+    }
+    if (g_controls.take_keyboard_request()) {   // R+Select
+        // In the game world with no chat line open (the game's panel 5), the chat line first: one
+        // shortcut writes a line of chat or a command (issue #175). OK sends it.
+        if (gs.in_game && !(gs.ui >> 5 & 1) && !g_osk.is_open()) {
+            rt::input_key(0x0D, true);
+            rt::input_key(0x0D, false);
+        }
         g_osk.open();
+    }
     if (g_controls.take_screenshot_request())   // L+R+Select
         g_shot_request = true;
 }
@@ -2779,6 +2819,8 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
         logline_held(l.c_str());
     for (const std::string &l : game::item_pick_lines())
         logline_held(l.c_str());
+    for (const std::string &l : plugy::stash_lines())
+        logline_held(l.c_str());
     for (const std::string &l : game::sprite_headers_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::sound_defer_lines())
@@ -3000,6 +3042,8 @@ int main()
     g_bench_path = game_dir + "/d2data.mpq";
 
     load_settings();
+    // PlugY's options that change a table as the game reads it are asked for before the game starts.
+    plugy::set_extras(plugy::extras_of(g_ss.play_options(), g_ss.play_numbers().v));
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {
@@ -3159,6 +3203,19 @@ int main()
         game::install_monster_pace(c, g_monster_pace);
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
+#ifdef D2RT_CPU_AOT
+        // PlugY's features (src/plugy, issue #175) are the compiled build's alone. Many of its natives
+        // call a long routine of the game's from inside one of the game's calls, and Box86 cuts such a
+        // call short where it waits (a page's items read with five missing, a table compiled empty): in
+        // the x86 build none of its sites is applied, and the game is as it was without them.
+        plugy::install_extras(c);
+        plugy::install_world_event(c);
+        plugy::install_stash_ui(c);
+        plugy::install_panel_ui(c);
+        plugy::install_commands(c);
+        plugy::install_uber_quest(c);
+        plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
+#endif
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);
         if (g_sprite_keep_kib) {

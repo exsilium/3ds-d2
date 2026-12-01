@@ -103,6 +103,8 @@ M3OBJ := $(CPUOBJ) $(addprefix $(OUT)/rt/,$(RTFULL:.cpp=.o)) $(addprefix $(OUT)/
 GAMELDFLAGS := -Wl,--wrap=_sbrk_r -Wl,--wrap=abort
 GAMESRC := $(notdir $(wildcard $(ROOT)/src/game/*.cpp))
 BINKSRC := $(notdir $(wildcard $(ROOT)/src/game/bink/*.cpp))
+# PlugY's features as natives (src/plugy, GPL-3.0, issue #175).
+PLUGYSRC := $(notdir $(wildcard $(ROOT)/src/plugy/*.cpp))
 # With CPU=aot, of the backend's own objects only its memory services (the
 # guest's arena is mmap'd through them) and the 80-bit conversions aot_rt.h
 # uses; and no cpu_box86.cpp.
@@ -114,7 +116,7 @@ GAMECPUOBJ := $(CPUOBJ)
 GAMERT := $(RTFULL)
 endif
 GAMEOBJ := $(GAMECPUOBJ) $(addprefix $(OUT)/rt/,$(GAMERT:.cpp=.o)) $(addprefix $(OUT)/m3/,$(M3SRC:.cpp=.o)) \
-           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(OUT)/game/ctr_game.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/runner/ctr_stubs.o
+           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/runner/ctr_stubs.o
 
 # AOT=<dir> (scripts/docker.sh package-cia with D2_AOT_BUILD=1): the AOT
 # spike's C, generated there from the user's Game.exe (issue #113,
@@ -186,6 +188,9 @@ $(OUT)/m3.3dsx: $(OUT)/m3.elf $(OUT)/m3.smdh
 
 $(OUT)/game/%.o: $(ROOT)/src/game/%.cpp $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
+# -Wa,-I: extras.cpp takes PlugY's stash panel (third_party/PlugY, a file of its installer) in with .incbin.
+$(OUT)/plugy/%.o: $(ROOT)/src/plugy/%.cpp $(wildcard $(ROOT)/src/plugy/*.h) $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
+	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -Wa,-I$(ROOT) -c $< -o $@
 # The Bink decoder: hot integer code, built for speed like the blitters.
 $(OUT)/game/bink/%.o: $(ROOT)/src/game/bink/%.cpp $(wildcard $(ROOT)/src/game/bink/*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@

@@ -7,3 +7,6 @@
 [submodule "third_party/d2spec"]
 	path = third_party/d2spec
 	url = https://github.com/IgorKonovalov/diablo-2-recompilation.git
+[submodule "third_party/PlugY"]
+	path = third_party/PlugY
+	url = https://github.com/ChaosMarc/PlugY

@@ -70,6 +70,7 @@ namespace {
 constexpr uint32_t kFloorAt = 0x006cb644;    // the data dword the stub reads, in .text's slack
 constexpr uint32_t kFloorOwn = 0x01800000;   // the game's own floor
 constexpr uint32_t kSpriteCache = 0x0089db60;
+constexpr uint32_t kRecreatedLimit = 0x00800000;   // what a change of the video mode gives the cache
 
 // exit(code): push 0; push 0; push [esp+0xc]; call doexit (0x681d27);
 // add esp, 0xc; ret. Rewritten in place as
@@ -169,9 +170,11 @@ constexpr uint8_t kCountFramesOrig[] = {0x8b, 0x4e, 0x18, 0x6a, 0x00, 0x51};
 constexpr uint32_t kCountFile = 0x0060002d;
 constexpr uint8_t kCountFileOrig[] = {0x50, 0xe8, 0xfd, 0xf5, 0xff, 0xff};
 // The four stubs and the byte map, in .text's zero slack after the native
-// checks' (d2_native.cpp), up to .rdata.
+// checks' (d2_native.cpp), up to PlugY's stubs at 0x6cbd40 (0x6cc000 is
+// .rdata). The map is a byte a 64 KiB granule of the heap and the reserve:
+// 0x480 of them, 72 MiB (the AOT CIA's layout has 0x46f).
 constexpr uint32_t kFreeStub = 0x006cb820, kFramesBase = 0x006cb8b8, kFramesLen = 0x006cb8bc, kFramesMap = 0x006cb8c0,
-                   kFramesSlackEnd = 0x006cc000;
+                   kFramesSlackEnd = 0x006cbd40;   // the rest of the slack is PlugY's stubs' (src/plugy, issue #175)
 
 uint32_t g_fatal_caller = 0;
 SpriteGovernor g_governor;
@@ -448,9 +451,22 @@ void sprite_decode_totals(uint32_t &decodes, uint64_t &us)
 uint32_t govern_sprite_cache(d2rt::Cpu &c, uint32_t pool_free, bool spare_taken, uint32_t evicted, uint32_t reserve,
                              uint32_t min_limit)
 {
-    const uint32_t cur = c.read_u32(kSpriteCache + 4);
+    uint32_t cur = c.read_u32(kSpriteCache + 4);
     if (!cur)
         return 0;   // no cache yet
+    // A change of the video mode re-creates the cache with 8 MiB (the game's calls of 0x5ffd40 at
+    // 0x4f8f45, 0x4f9092 and 0x4f911e), and the game gives it its size again only when a game is next
+    // entered (0x457300, where the floor is). Until then a scene that needs more decodes its sprites over
+    // and over: on the console, 800x600 chosen in a game, 2 frames a second (issue #175's session
+    // 957a32af). The floor is put back at the beat that sees the game's 8 MiB, not at one of the
+    // governor's own limits.
+    static uint32_t last = 0;
+    const uint32_t floor = c.read_u32(kFloorAt);
+    if (cur != last && cur == kRecreatedLimit && floor > cur) {
+        c.write_u32(kSpriteCache + 4, floor);
+        rt::logf("sprite cache limit %u KiB: the floor, where the game re-created the cache with %u KiB", floor >> 10, cur >> 10);
+        cur = floor;
+    }
     // What the cache evicts goes back to the frames' blocks, which the pool
     // has back only once they empty: their free units count with its free
     // space, as the pool systems' would if they could be told apart.
@@ -458,6 +474,7 @@ uint32_t govern_sprite_cache(d2rt::Cpu &c, uint32_t pool_free, bool spare_taken,
         pool_free += g_frames->stats().held - g_frames->stats().in_use;
     const SpriteGovernor::Beat beat{cur, c.read_u32(kSpriteCache + 8), evicted, pool_free, spare_taken};
     const uint32_t want = g_governor.step(beat, reserve, min_limit);
+    last = want;
     if (want == cur)
         return cur;
     c.write_u32(kSpriteCache + 4, want);
@@ -474,6 +491,19 @@ bool install_fatal_exit(d2rt::Cpu &c)
     const uint32_t trap = rt::native_entry("FatalExit", 0, [](d2rt::Cpu &c) -> uint32_t {
         g_fatal_caller = c.read_u32(c.reg(d2rt::R_ESP));
         rt::logf("game: fatal exit(-1), called from %08x", g_fatal_caller);
+        // Its callers, by the frames' chain (those that keep one), and the registers.
+        char line[160];
+        int n = 0;
+        uint32_t bp = c.reg(d2rt::R_EBP);
+        for (int i = 0; i < 10 && bp && n < (int)sizeof line - 12; i++) {
+            const uint32_t next = c.read_u32(bp), ret = c.read_u32(bp + 4);
+            n += std::snprintf(line + n, sizeof line - n, " %08x", ret);
+            if (next <= bp)
+                break;
+            bp = next;
+        }
+        rt::logf("game: fatal exit's frames:%s; ecx %08x edx %08x ebx %08x esi %08x edi %08x", n ? line : " none",
+                 c.reg(d2rt::R_ECX), c.reg(d2rt::R_EDX), c.reg(d2rt::R_EBX), c.reg(d2rt::R_ESI), c.reg(d2rt::R_EDI));
         rt::request_exit(0xFFFFFFFFu);
         return 0;
     });

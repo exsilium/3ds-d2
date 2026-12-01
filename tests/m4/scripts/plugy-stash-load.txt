@@ -1,0 +1,11 @@
+# PlugY's stash (issue #175), the second of two: the character
+# plugy-stash-move.txt saved, entered again; the stash opened (page 1 as it
+# was left, less the item moved) and the next page shown (that item).
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+43000 seek bank
+44000 tapobject last ui25
+47000 shot
+48000 tap 223 400
+50000 shot

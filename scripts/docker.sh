@@ -256,7 +256,8 @@ test)
           # the game the second joins it at 127.0.0.1 (net-join.txt). Their folders and logs are build/m4-net/host
           # and build/m4-net/join; NET_JOIN=<script file> and NET_HOST=<script file> give other scripts.
           # NET_ADDR=<address>: only the second, joining a game hosted elsewhere at that address (a console's, or
-          # Azahar's on this machine).
+          # Azahar's on this machine). NET_HOST_ONLY=1: only the first, on the real clock and with its port 4000
+          # published on this machine, for a console or Azahar to join (at this machine's address; Azahar: 127.0.0.1).
         [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] || die "test net <game-dir with Game.exe> <save-dir> [guest-ms]"
         [ -n "${3:-}" ] && [ -f "$3/registry.txt" ] || die "test net: ${3:-(none)} is not a save folder (no registry.txt)"
         ms="${4:-170000}"
@@ -264,10 +265,11 @@ test)
         rm -rf "$ROOT/build/m4-net/host" "$ROOT/build/m4-net/join"
         mkdir -p "$ROOT/build/m4-net/host/write" "$ROOT/build/m4-net/join/write"
         cp -R "$3/." "$ROOT/build/m4-net/host/write/"
-        RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro" -e D2_NET=1 -e "D2_NET_TRACE=${D2_NET_TRACE:-1}" -e M4_VIRTUAL_CLOCK=1
-                   -e WX86_FAKETSC=1 -e "NET_MS=$ms" -e "NET_HOST=${NET_HOST:-tests/m4/scripts/net-host.txt}"
+        RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro" -e D2_NET=1 -e "D2_NET_TRACE=${D2_NET_TRACE:-1}"
+                   -e "NET_HOST_ONLY=${NET_HOST_ONLY:-}" -e "NET_MS=$ms" -e "NET_HOST=${NET_HOST:-tests/m4/scripts/net-host.txt}"
                    -e "NET_JOIN=${NET_JOIN:-tests/m4/scripts/net-join.txt}" -e "NET_ADDR=${NET_ADDR:-}")
         for v in D2_PLAY M4_FAST M4_BOTTOM; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        if [ -n "${NET_HOST_ONLY:-}" ]; then RUN_EXTRA+=(-p 4000:4000); else RUN_EXTRA+=(-e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1); fi
         run_in "$HOSTTEST_IMAGE" make -s -C tests/m4 host OUT=/work/build/m4-net > "$ROOT/build/m4-net/make.txt" 2>&1 \
             || { tail -30 "$ROOT/build/m4-net/make.txt"; die "test net: the build failed"; }
         st=0
@@ -281,6 +283,7 @@ test)
                 run join /work/build/m4-net/join.script
                 exit $?
             fi
+            if [ -n "$NET_HOST_ONLY" ]; then run host "$NET_HOST"; exit $?; fi
             run host "$NET_HOST" & host=$!
             n=0
             until grep -aq "autoplay: ingame reached" /work/build/m4-net/host/err.txt 2>/dev/null; do

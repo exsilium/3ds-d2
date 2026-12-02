@@ -94,6 +94,9 @@ struct Sock {
     // rt_net_link's. It is kept as an end inside the process is (inside, rx, peer_gone), links_pump
     // moving what arrives into rx; -1: not one.
     int link = -1;
+    // Listening, connected, or being connected. A socket whose connect failed is not: the game leaves
+    // such a one open at its menu (it never closes it), and it is no network game.
+    bool live = false;
 };
 // Local wireless (issue #178): the carrier's streams, this console's node, and the addresses the game
 // is given for the nodes: 10.255.0.<node>, which no home network hands out.
@@ -232,7 +235,14 @@ bool set_nonblocking(int fd)
 // How many sockets the game has open, for the embedder (rt::net_sockets_open): a network game is on
 // while it has any, and the console is then not to sleep or leave for the HOME menu.
 std::atomic<uint32_t> g_socks_open{0};
-void note_socks() { g_socks_open.store((uint32_t)g_socks.size(), std::memory_order_relaxed); }
+uint32_t live_socks()
+{
+    uint32_t n = 0;
+    for (const auto &kv : g_socks)
+        n += kv.second.live;
+    return n;
+}
+void note_socks() { g_socks_open.store(live_socks(), std::memory_order_relaxed); }
 
 uint32_t new_sock(int fd)
 {
@@ -336,7 +346,7 @@ void links_pump()
                 const uint32_t end = g_next_sock;
                 g_next_sock += 4;
                 Sock &server = g_socks[end];   // (the map's other elements do not move)
-                server.inside = true;
+                server.inside = server.live = true;
                 server.link = id;
                 k.waiting.push_back(end);
                 trace("link: node %u connected to port %u -> %x", (unsigned)g_links->node(id), (unsigned)k.port, (unsigned)end);
@@ -354,6 +364,13 @@ void links_pump()
             trace("link: %x's other end %s", (unsigned)kv.first, st == link::State::Closed ? "closed it" : "is lost");
         }
     }
+}
+
+// No socket of the game's is live any more: a local wireless network joined is left.
+void last_closed()
+{
+    if (!live_socks() && g_links && g_carrier)
+        g_carrier->idle();
 }
 
 uint32_t net_socket(Cpu &c)
@@ -407,8 +424,7 @@ uint32_t net_close(Cpu &c)
     trace("closesocket %x", (unsigned)c.arg(0));
     g_socks.erase(c.arg(0));
     note_socks();
-    if (g_socks.empty() && g_links && g_carrier)
-        g_carrier->idle();
+    last_closed();
     return 0;
 }
 
@@ -441,7 +457,8 @@ uint32_t net_listen(Cpu &c)
     }
     const int r = k->fd < 0 ? 0 : ::listen(k->fd, (int)c.arg(1) > 8 ? 8 : (int)c.arg(1));
     trace("listen %x -> %d", (unsigned)c.arg(0), r);
-    k->listening = r == 0;
+    k->listening = k->live = r == 0;
+    note_socks();
     return r == 0 ? 0 : fail(c, wsa_of(errno));
 }
 
@@ -470,6 +487,8 @@ uint32_t net_accept(Cpu &c)
         const int fd = k->fd < 0 ? -1 : ::accept(k->fd, (sockaddr *)&a, &n);
         if (fd >= 0) {
             const uint32_t ns = new_sock(fd);
+            g_socks[ns].live = true;
+            note_socks();
             write_addr(c, addr, len, a);
             trace("accept %x -> %x", (unsigned)s, (unsigned)ns);
             return ns;
@@ -493,7 +512,26 @@ bool listening_at(uint16_t port)
     return false;
 }
 
+uint32_t net_connect_try(Cpu &c);
+void last_closed();
+
 uint32_t net_connect(Cpu &c)
+{
+    const uint32_t s = c.arg(0);
+    if (Sock *k = sock_of(c, s)) {
+        k->live = true;
+        note_socks();
+    }
+    const uint32_t r = net_connect_try(c);
+    const auto it = g_socks.find(s);
+    if (r != 0 && it != g_socks.end() && !(it->second.nonblock && it->second.fd >= 0))   // (a connect not waited for is still on its way)
+        it->second.live = false;
+    note_socks();
+    last_closed();
+    return r;
+}
+
+uint32_t net_connect_try(Cpu &c)
 {
     const uint32_t s = c.arg(0);
     Sock *k = sock_of(c, s);
@@ -539,7 +577,7 @@ uint32_t net_connect(Cpu &c)
                 const uint32_t end = g_next_sock;
                 g_next_sock += 4;
                 Sock &server = g_socks[end];   // (k stays good: a map's elements do not move)
-                server.inside = true;
+                server.inside = server.live = true;
                 server.peer = s;
                 ::close(k->fd);
                 k->fd = -1;
@@ -934,11 +972,13 @@ bool net_enabled() { return g_net_on.load(std::memory_order_relaxed); }
 namespace {
 void link_sync()
 {
-    if (!g_socks.empty())
+    if (live_socks())
         return;
     const bool want = g_carrier && g_link_wanted.load(std::memory_order_relaxed);
     if (want == (g_links != nullptr))
         return;
+    for (auto &kv : g_socks)   // (dead ones the game left open)
+        kv.second.link = -1;
     delete g_links;
     g_links = want ? new link::Links(*g_carrier) : nullptr;
     logf("net: the game's sockets are %s", want ? "streams over local wireless" : "the host's");

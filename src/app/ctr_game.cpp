@@ -334,6 +334,10 @@ bool offer_pending(const Host &host);
 namespace tls {
 int console_sockets_acquire();   // ctr_tls.cpp
 }
+namespace uds {
+void enable();     // ctr_uds.cpp
+void shutdown();
+}
 
 namespace {
 
@@ -1899,6 +1903,7 @@ uint32_t g_stall_ms = 150;
 int g_dyn_callret = -1, g_dyn_nopend = -1, g_dyn_budgettail = -1, g_dyn_forward = -1;
 
 bool g_net_trace = false;
+bool g_wireless = false;   // TCP/IP games over local wireless, no access point (settings: wireless=1)
 
 void load_settings()
 {
@@ -1961,6 +1966,8 @@ void load_settings()
         }
         else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
             g_net_trace = std::atoi(line + 9) != 0;
+        else if (std::strncmp(line, "wireless=", 9) == 0)   // the game's TCP/IP games between consoles nearby (issue #178)
+            g_wireless = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -3337,8 +3344,11 @@ int main()
             logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
+    if (g_wireless)
+        uds::enable();
 #endif
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
+    uds::shutdown();
     stop_input_sampler();
     join_io_thread();
     join_floor_thread();

@@ -31,6 +31,14 @@ struct Carrier {
     virtual bool send(uint16_t node, const uint8_t *p, size_t n) = 0;
     // One datagram waiting, into buf: its size and where it came from. 0: none.
     virtual size_t recv(uint16_t *node, uint8_t *buf, size_t cap) = 0;
+    // The network the datagrams travel in, for a carrier that has to make or find one (the console's
+    // local wireless; the lane's stand-in needs none). node: this console's place in it, 0 while in none
+    // (the one that hosts is always 1). host: the game began, or stopped, listening for players: the
+    // network made, or given up. join: the game connects to another console: a network nearby found and
+    // entered, false when there is none. Both may take a second.
+    virtual uint16_t node() { return 0; }
+    virtual bool host(bool on) { return true; }
+    virtual bool join() { return true; }
     virtual ~Carrier() {}
 };
 

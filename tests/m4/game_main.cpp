@@ -753,6 +753,8 @@ int main(int argc, char **argv)
         struct UdpCarrier : rt::link::Carrier {
             int fd = -1;
             unsigned lose = 0, seed = 1;
+            uint16_t me = 0;
+            uint16_t node() override { return me; }
             bool send(uint16_t to, const uint8_t *p, size_t n) override
             {
                 seed = seed * 1664525u + 1013904223u;
@@ -777,7 +779,7 @@ int main(int argc, char **argv)
             }
         };
         static UdpCarrier carrier;
-        const uint16_t me = (uint16_t)std::atoi(node);
+        const uint16_t me = carrier.me = (uint16_t)std::atoi(node);
         carrier.fd = ::socket(AF_INET, SOCK_DGRAM, 0);
         carrier.lose = std::getenv("D2_NET_LINK_LOSE") ? (unsigned)std::atoi(std::getenv("D2_NET_LINK_LOSE")) : 0;
         sockaddr_in a{};
@@ -787,7 +789,7 @@ int main(int argc, char **argv)
         if (carrier.fd < 0 || ::bind(carrier.fd, (sockaddr *)&a, sizeof a) != 0)
             std::fprintf(stderr, "D2_NET_LINK: no UDP port %u\n", 47000u + me);
         else
-            rt::net_set_link(&carrier, me);
+            rt::net_set_link(&carrier);
     }
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     game::stop_floor_worker();

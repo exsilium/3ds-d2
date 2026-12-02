@@ -98,7 +98,14 @@ struct Sock {
 // Local wireless (issue #178): the carrier's streams, this console's node, and the addresses the game
 // is given for the nodes: 10.255.0.<node>, which no home network hands out.
 link::Links *g_links = nullptr;
-uint16_t g_link_node = 0;
+link::Carrier *g_carrier = nullptr;
+// This console's node; before it is in a network, the host's (the address the TCP/IP menu shows is then
+// the one the others are to join).
+uint16_t link_node()
+{
+    const uint16_t n = g_carrier ? g_carrier->node() : 0;
+    return n ? n : 1;
+}
 constexpr uint32_t kLinkNet = 0x0AFF0000u;
 std::map<uint32_t, Sock> g_socks;   // guest SOCKET -> the host's; under the guest lock, as every shim runs
 uint32_t g_next_sock = 0x100;
@@ -267,7 +274,7 @@ bool readable(int fd, short what)
 uint32_t own_address()
 {
     if (g_links)   // on a local wireless network: this console's place in it
-        return htonl(kLinkNet | g_link_node);
+        return htonl(kLinkNet | link_node());
     uint32_t ip = 0;
 #ifdef __3DS__
     ip = (uint32_t)gethostid();
@@ -370,8 +377,11 @@ uint32_t net_close(Cpu &c)
     } else {
         ::close(k->fd);
     }
-    if (k->listening && g_links)
+    if (k->listening && g_links) {
         g_links->listen(k->port, false);
+        if (k->fd < 0 && g_carrier)
+            g_carrier->host(false);
+    }
     for (uint32_t w : k->waiting)   // a listener closed with ends not accepted: their clients see the end
         if (const auto e = g_socks.find(w); e != g_socks.end()) {
             if (e->second.link >= 0 && g_links)
@@ -408,6 +418,10 @@ uint32_t net_listen(Cpu &c)
     Sock *k = sock_of(c, c.arg(0));
     if (!k)
         return kSocketError;
+    if (k->fd < 0 && g_carrier && !g_carrier->host(true)) {
+        trace("link: listen %x: the local wireless network could not be made", (unsigned)c.arg(0));
+        return fail(c, 10050 /*WSAENETDOWN*/);
+    }
     const int r = k->fd < 0 ? 0 : ::listen(k->fd, (int)c.arg(1) > 8 ? 8 : (int)c.arg(1));
     trace("listen %x -> %d", (unsigned)c.arg(0), r);
     k->listening = r == 0;
@@ -454,6 +468,14 @@ uint32_t net_accept(Cpu &c)
     }
 }
 
+bool listening_at(uint16_t port)
+{
+    for (const auto &l : g_socks)
+        if (l.second.listening && l.second.port == port)
+            return true;
+    return false;
+}
+
 uint32_t net_connect(Cpu &c)
 {
     const uint32_t s = c.arg(0);
@@ -466,8 +488,13 @@ uint32_t net_connect(Cpu &c)
     const uint32_t ip = ntohl(a.sin_addr.s_addr);
     trace("connect %x to %u.%u.%u.%u:%u", (unsigned)s, ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255, (unsigned)ntohs(a.sin_port));
     // To a console nearby: a stream over the local wireless carrier.
-    if (g_links && (ip & 0xFFFF0000u) == kLinkNet && (uint16_t)ip != g_link_node) {
-        ::close(k->fd);
+    if (g_links && (ip & 0xFFFF0000u) == kLinkNet && !(k->fd < 0 && listening_at(ntohs(a.sin_port)) && (uint16_t)ip == link_node())) {
+        if (!g_carrier->join()) {
+            trace("link: connect %x: no game nearby", (unsigned)s);
+            return fail(c, WSAEHOSTUNREACH);
+        }
+        if (k->fd >= 0)
+            ::close(k->fd);
         k->fd = -1;
         k->inside = true;
         k->link = g_links->connect((uint16_t)ip, ntohs(a.sin_port));
@@ -886,18 +913,15 @@ void net_enable(bool on, bool trace_calls, std::function<bool()> bring_up)
 }
 bool net_enabled() { return g_net_on.load(std::memory_order_relaxed); }
 
-void net_set_link(link::Carrier *carrier, uint16_t own_node)
+void net_set_link(link::Carrier *carrier)
 {
     for (auto &kv : g_socks)   // the old network's streams are gone with it
         if (kv.second.link >= 0)
             kv.second.peer_gone = true, kv.second.link = -1;
     delete g_links;
     g_links = carrier ? new link::Links(*carrier) : nullptr;
-    g_link_node = own_node;
-    if (carrier)
-        logf("net: local wireless, this console is node %u (10.255.0.%u)", (unsigned)own_node, (unsigned)own_node);
-    else
-        logf("net: local wireless off");
+    g_carrier = carrier;
+    logf("net: local wireless %s", carrier ? "on: the game's sockets are streams over it" : "off");
 }
 
 void install_net(Bridge &br)

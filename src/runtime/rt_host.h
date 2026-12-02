@@ -534,11 +534,11 @@ void install_net(d2rt::Bridge &br);
 void net_enable(bool on, bool trace_calls = false, std::function<bool()> bring_up = nullptr);
 bool net_enabled();
 // Local wireless (rt_net_link.h): with a carrier, the game's sockets are streams over it and none is the
-// host's (no access point is needed); the game is given 10.255.0.<node> for each console's address, this
-// one's being own_node. Null: the host's sockets again. Called from the game's thread, or while no guest
-// code runs; the carrier outlives its use.
+// host's (no access point is needed); the game is given 10.255.0.<node> for each console's address
+// (the carrier names this one's node; the one that hosts is 1). Null: the host's sockets again. Called
+// from the game's thread, or while no guest code runs; the carrier outlives its use.
 namespace link { struct Carrier; }
-void net_set_link(link::Carrier *carrier, uint16_t own_node);
+void net_set_link(link::Carrier *carrier);
 void install_files(d2rt::Bridge &br);
 void install_user32(d2rt::Bridge &br);
 

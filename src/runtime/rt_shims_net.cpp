@@ -229,12 +229,18 @@ bool set_nonblocking(int fd)
     const int flags = ::fcntl(fd, F_GETFL, 0);
     return flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
+// How many sockets the game has open, for the embedder (rt::net_sockets_open): a network game is on
+// while it has any, and the console is then not to sleep or leave for the HOME menu.
+std::atomic<uint32_t> g_socks_open{0};
+void note_socks() { g_socks_open.store((uint32_t)g_socks.size(), std::memory_order_relaxed); }
+
 uint32_t new_sock(int fd)
 {
     set_nonblocking(fd);
     const uint32_t s = g_next_sock;
     g_next_sock += 4;   // Winsock's handles are multiples of four
     g_socks[s].fd = fd;
+    note_socks();
     return s;
 }
 
@@ -336,6 +342,7 @@ void links_pump()
                 trace("link: node %u connected to port %u -> %x", (unsigned)g_links->node(id), (unsigned)k.port, (unsigned)end);
             }
         }
+        note_socks();
         if (k.link < 0)
             continue;
         uint8_t tmp[2048];
@@ -399,6 +406,9 @@ uint32_t net_close(Cpu &c)
         }
     trace("closesocket %x", (unsigned)c.arg(0));
     g_socks.erase(c.arg(0));
+    note_socks();
+    if (g_socks.empty() && g_links && g_carrier)
+        g_carrier->idle();
     return 0;
 }
 
@@ -935,6 +945,7 @@ void link_sync()
 }
 }  // namespace
 
+uint32_t net_sockets_open() { return g_socks_open.load(std::memory_order_relaxed); }
 void net_link_wanted(bool on) { g_link_wanted.store(on, std::memory_order_relaxed); }
 
 void net_set_link(link::Carrier *carrier)

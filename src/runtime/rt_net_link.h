@@ -39,6 +39,8 @@ struct Carrier {
     virtual uint16_t node() { return 0; }
     virtual bool host(bool on) { return true; }
     virtual bool join() { return true; }
+    // The game has closed its last socket: a network joined is left (one hosted went with its listener).
+    virtual void idle() {}
     virtual ~Carrier() {}
 };
 

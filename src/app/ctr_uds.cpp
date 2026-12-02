@@ -150,6 +150,8 @@ struct Radio : rt::link::Carrier {
         return joined;
     }
 
+    void idle() override { leave(); }
+
     bool send(uint16_t to, const uint8_t *p, size_t n) override
     {
         if (!in_network)

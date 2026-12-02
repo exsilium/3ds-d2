@@ -2092,10 +2092,30 @@ void log_home_trip()
     logline(line);
 }
 
+// A network game (issue #178): while the game has a socket open the console neither sleeps nor leaves
+// for the HOME menu. Either would stop this console's part of the game for the others (a host's stops
+// everyone's), and local wireless does not outlast them at all. A HOME press then is answered by a
+// notice on the bottom screen; a closed lid leaves the game running.
+bool g_net_hold = false;
+std::atomic<bool> g_home_refused{false};
+void net_hold_service()
+{
+    const bool net = rt::net_sockets_open() != 0;
+    if (net != g_net_hold) {
+        g_net_hold = net;
+        aptSetSleepAllowed(!net);
+        aptSetHomeAllowed(!net);
+        logline(net ? "network game: sleep and the HOME menu are off until it is left" : "network game over: sleep and the HOME menu are back");
+    }
+    if (net && aptCheckHomePressRejected())
+        g_home_refused.store(true, std::memory_order_relaxed);
+}
+
 bool apt_service()
 {
     svcGetThreadId(&g_apt_thread, CUR_THREAD_HANDLE);
     trace_writes_service();
+    net_hold_service();
     // libctru takes the system's signals (the HOME press among them) on its
     // APT thread, priority 0x31 on core 0, below this thread (0x30), which
     // runs the game there and seldom blocks: a press waited seconds for it
@@ -2393,6 +2413,9 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     }
     {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
         g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
+        if (g_home_refused.exchange(false, std::memory_order_relaxed))
+            g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
+                             "Leave the game first (Save and Exit", "Game), then press HOME."});
     }
     if (g_controls.take_keyboard_request()) {   // R+Select
         // In the game world with no chat line open (the game's panel 5), the chat line first: one
@@ -3350,6 +3373,8 @@ int main()
 #endif
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     uds::shutdown();
+    aptSetSleepAllowed(true);   // a network game's hold (net_hold_service), should the game have ended in one
+    aptSetHomeAllowed(true);
     stop_input_sampler();
     join_io_thread();
     join_floor_thread();

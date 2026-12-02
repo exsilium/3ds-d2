@@ -3,6 +3,10 @@
 # in the log is the server's network thread ending by itself), then the menu
 # again. A New 3DS XL stopped with a data abort in that thread at this exit:
 # its select never left the core, and the game waits two seconds for it.
+# Then Join Game with an address nobody answers at: the thread that connects
+# gets the place of the server's thread, which ended by ExitThread, and once
+# went on inside that one's last call ("a shim that doesn't return came
+# back", the console again). The menu says it could not connect.
 0 skipvideos
 35000 tap 400 420
 39000 tap 400 332
@@ -13,3 +17,10 @@
 70200 release START
 72000 tap 320 200
 80000 shot
+82000 tap 400 247
+86000 text 111.111.111.111
+88000 press R
+88100 press START
+88300 release START
+88400 release R
+104000 shot

@@ -312,7 +312,7 @@ test)
         if [ -n "${AOT_RUNS:-}" ]; then
             # By name alone: menu-exit (its end is an exit), and PlugY's stash (issue #175: with the save, and
             # AOT_CPU=aot and AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1 M4_BOTTOM=map"; the second enters the game from the first's write folder).
-            all=("${runs[@]}" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 95000"); runs=()
+            all=("${runs[@]}" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000"); runs=()
             for r in "${all[@]}"; do [[ " $AOT_RUNS " == *" ${r% *} "* ]] && runs+=("$r"); done
         fi
         # AOT_OUT=<dir under build/>: this run's folders and logs there (build/m4-aot); AOT_BIN=<dir>: the

@@ -55,6 +55,7 @@ struct Fiber {
     uint32_t tib = 0;
     uint32_t entry = 0;
     bool done = false;
+    bool ended = false;      // its thread called ExitThread: it isn't run again, and the next thread at its TIB starts afresh
     alignas(8) uint8_t fpu[416 + 128] = {};   // AotFpu (it holds doubles), then xmm0..7 (aot_rt.h's AotXmm)
 };
 
@@ -179,6 +180,13 @@ public:
         if (cur_)
             return g_dispatch(*this, eip, 0), true;
         std::unique_ptr<Fiber> &slot = fibers_[fs_];
+        // A thread that ended by ExitThread never returned from its fiber, which was still here when the
+        // next thread was given the same TIB: that thread then went on inside the old one's last call
+        // (a game hosted, left, then a game joined: "a shim that doesn't return came back").
+        if (slot && slot->ended) {
+            release_stack(*slot);
+            slot.reset();
+        }
         if (!slot) {
             slot.reset(new Fiber);
             Fiber *f = slot.get();
@@ -214,14 +222,7 @@ public:
         if (f->done) {
             rt::logf("cpu_aot: the thread at TIB %08x ended, %u KiB of its %u KiB host stack used", f->tib,
                      (unsigned)(used(*f) >> 10), (unsigned)(kFiberStack >> 10));
-#if defined(__linux__)
-            munmap(f->stack - 4096, kFiberStack + 4096);
-#else
-            if (g_stack_free)
-                g_stack_free(f->stack);
-            else
-                std::free(f->stack);
-#endif
+            release_stack(*f);
             fibers_.erase(fs_);
         }
         return true;
@@ -258,6 +259,22 @@ public:
             cpu_aot_stop("a yield outside a thread's fiber", regs_[R_EIP]);
         aot_ctx_switch(&f->sp, sched_sp_);
         cur_ = f;   // run() set it again; kept explicit
+    }
+    static void release_stack(Fiber &f)
+    {
+#if defined(__linux__)
+        munmap(f.stack - 4096, kFiberStack + 4096);
+#else
+        if (g_stack_free)
+            g_stack_free(f.stack);
+        else
+            std::free(f.stack);
+#endif
+    }
+    void thread_ends()
+    {
+        if (cur_)
+            cur_->ended = true;
     }
     void yield_inside()
     {
@@ -350,6 +367,11 @@ void cpu_aot_set_dispatch(CpuAotDispatch fn) { g_dispatch = fn; }
 bool cpu_aot_trap(Cpu &c, uint32_t va) { return static_cast<CpuAot &>(c).trap(va); }
 bool cpu_aot_is_trap(Cpu &c, uint32_t va) { return static_cast<CpuAot &>(c).is_trap(va); }
 void cpu_aot_yield(Cpu &c) { static_cast<CpuAot &>(c).yield(); }
+void cpu_aot_thread_ends(Cpu &c)
+{
+    if (cpu_is_aot(c))
+        static_cast<CpuAot &>(c).thread_ends();
+}
 void cpu_aot_yield_inside(Cpu &c)
 {
     static_cast<CpuAot &>(c).yield_inside();
@@ -398,6 +420,7 @@ bool cpu_aot_trap(Cpu &, uint32_t) { return false; }
 bool cpu_aot_is_trap(Cpu &, uint32_t) { return false; }
 void cpu_aot_yield(Cpu &) {}
 void cpu_aot_yield_inside(Cpu &) {}
+void cpu_aot_thread_ends(Cpu &) {}
 void cpu_aot_set_stack_alloc(void *(*)(size_t), void (*)(void *)) {}
 void *cpu_aot_fpu(Cpu &) { return nullptr; }
 bool cpu_aot_take_code_changed(Cpu &) { return false; }

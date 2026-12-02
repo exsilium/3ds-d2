@@ -48,8 +48,8 @@ int Links::connect(uint16_t node, uint16_t port)
     const int id = next_local_++;
     Stream &s = streams_[id];
     s.node = node, s.port = port, s.local = (uint16_t)id;
-    s.born_at = s.heard_at = now_;
-    s.resend_at = 0;   // the SYN goes at the next pump
+    s.born_at = 0;     // stamped at the next pump, which also sends the SYN: the time is pump's to know
+    s.resend_at = 0;
     return id;
 }
 
@@ -302,6 +302,8 @@ void Links::pump(uint64_t now_ms)
     for (auto it = streams_.begin(); it != streams_.end();) {
         Stream &s = it->second;
         if (s.state == State::Connecting) {
+            if (!s.born_at)
+                s.born_at = s.heard_at = now_ms ? now_ms : 1;
             if (now_ms - s.born_at > kConnectMs)
                 s.state = State::Refused;
             else if (now_ms >= s.resend_at && emit(s, kSyn, 0, nullptr, 0))

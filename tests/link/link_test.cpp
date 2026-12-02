@@ -124,8 +124,9 @@ bool both_ways(Pair &p, int ca, int cb, uint32_t total, uint32_t limit_ms)
 
 int main()
 {
-    {   // a clean carrier
+    {   // a clean carrier, on a clock that has run for a day before the first connect
         Pair p;
+        p.air.now = 86400000;
         p.b.listen(4000, true);
         const int ca = p.a.connect(2, 4000);
         check(p.a.state(ca) == State::Connecting, "a connect starts as Connecting");

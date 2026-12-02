@@ -19,6 +19,7 @@
 #include "runtime/rt_cpu_aot.h"
 #include "runtime/rt_host.h"
 #include "runtime/rt_layout.h"
+#include "runtime/rt_net_link.h"
 
 #include "runtime/bridge.h"
 #include "runtime/cpu.h"
@@ -89,7 +90,16 @@ struct Sock {
     bool peer_gone = false;       // the other end was closed
     std::deque<uint8_t> rx;       // what the other end sent and this one has not taken
     std::deque<uint32_t> waiting; // a listener's: the server's ends not accepted yet
+    // An end whose other end is a console nearby (rt::net_set_link, local wireless): a stream of
+    // rt_net_link's. It is kept as an end inside the process is (inside, rx, peer_gone), links_pump
+    // moving what arrives into rx; -1: not one.
+    int link = -1;
 };
+// Local wireless (issue #178): the carrier's streams, this console's node, and the addresses the game
+// is given for the nodes: 10.255.0.<node>, which no home network hands out.
+link::Links *g_links = nullptr;
+uint16_t g_link_node = 0;
+constexpr uint32_t kLinkNet = 0x0AFF0000u;
 std::map<uint32_t, Sock> g_socks;   // guest SOCKET -> the host's; under the guest lock, as every shim runs
 uint32_t g_next_sock = 0x100;
 
@@ -256,6 +266,8 @@ bool readable(int fd, short what)
 // give the others. A UDP socket "connected" to an address outside sends nothing and names the interface.
 uint32_t own_address()
 {
+    if (g_links)   // on a local wireless network: this console's place in it
+        return htonl(kLinkNet | g_link_node);
     uint32_t ip = 0;
 #ifdef __3DS__
     ip = (uint32_t)gethostid();
@@ -290,9 +302,50 @@ bool ensure_up()
     return g_net_is_up;
 }
 
+// The streams' datagrams taken and sent, what arrived moved to its socket, new streams queued at their
+// listener: at every socket call and at every pass of one that waits.
+void links_pump()
+{
+    if (!g_links)
+        return;
+    g_links->pump(now_ms());
+    for (auto &kv : g_socks) {
+        Sock &k = kv.second;
+        if (k.listening) {
+            g_links->listen(k.port, true);
+            for (int id; (id = g_links->accept(k.port)) >= 0;) {
+                const uint32_t end = g_next_sock;
+                g_next_sock += 4;
+                Sock &server = g_socks[end];   // (the map's other elements do not move)
+                server.inside = true;
+                server.link = id;
+                k.waiting.push_back(end);
+                trace("link: node %u connected to port %u -> %x", (unsigned)g_links->node(id), (unsigned)k.port, (unsigned)end);
+            }
+        }
+        if (k.link < 0)
+            continue;
+        uint8_t tmp[2048];
+        for (size_t n; (n = g_links->recv(k.link, tmp, sizeof tmp, false)) > 0;)
+            k.rx.insert(k.rx.end(), tmp, tmp + n);
+        const link::State st = g_links->state(k.link);
+        if (st != link::State::Open && st != link::State::Connecting && !k.peer_gone) {
+            k.peer_gone = true;
+            trace("link: %x's other end %s", (unsigned)kv.first, st == link::State::Closed ? "closed it" : "is lost");
+        }
+    }
+}
+
 uint32_t net_socket(Cpu &c)
 {
-    if (!ensure_up() || c.arg(0) != 2 /*AF_INET*/ || c.arg(1) != 1 /*SOCK_STREAM*/)
+    if (c.arg(0) != 2 /*AF_INET*/ || c.arg(1) != 1 /*SOCK_STREAM*/)
+        return fail(c, WSAENETDOWN);
+    if (g_links) {   // on a local wireless network no socket is the host's: there may be no access point
+        const uint32_t s = new_sock(-1);
+        trace("socket -> %x (local wireless)", (unsigned)s);
+        return s;
+    }
+    if (!ensure_up())
         return fail(c, WSAENETDOWN);
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
@@ -307,15 +360,22 @@ uint32_t net_close(Cpu &c)
     Sock *k = sock_of(c, c.arg(0));
     if (!k)
         return kSocketError;
-    if (k->inside) {
+    if (k->link >= 0) {
+        if (g_links)
+            g_links->close(k->link);
+    } else if (k->inside) {
         const auto other = g_socks.find(k->peer);
         if (other != g_socks.end() && other->second.peer == c.arg(0))
             other->second.peer_gone = true;
     } else {
         ::close(k->fd);
     }
+    if (k->listening && g_links)
+        g_links->listen(k->port, false);
     for (uint32_t w : k->waiting)   // a listener closed with ends not accepted: their clients see the end
         if (const auto e = g_socks.find(w); e != g_socks.end()) {
+            if (e->second.link >= 0 && g_links)
+                g_links->close(e->second.link);
             if (const auto cl = g_socks.find(e->second.peer); cl != g_socks.end())
                 cl->second.peer_gone = true;
             g_socks.erase(e);
@@ -334,8 +394,9 @@ uint32_t net_bind(Cpu &c)
     if (!read_addr(c, c.arg(1), c.arg(2), a))
         return fail(c, WSAEFAULT);
     const int one = 1;
-    ::setsockopt(k->fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);   // a game hosted again after one ended
-    const int r = ::bind(k->fd, (sockaddr *)&a, sizeof a);
+    if (k->fd >= 0)
+        ::setsockopt(k->fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);   // a game hosted again after one ended
+    const int r = k->fd < 0 ? 0 : ::bind(k->fd, (sockaddr *)&a, sizeof a);
     trace("bind %x port %u -> %d", (unsigned)c.arg(0), (unsigned)ntohs(a.sin_port), r);
     if (r == 0)
         k->port = ntohs(a.sin_port);
@@ -347,7 +408,7 @@ uint32_t net_listen(Cpu &c)
     Sock *k = sock_of(c, c.arg(0));
     if (!k)
         return kSocketError;
-    const int r = ::listen(k->fd, (int)c.arg(1) > 8 ? 8 : (int)c.arg(1));
+    const int r = k->fd < 0 ? 0 : ::listen(k->fd, (int)c.arg(1) > 8 ? 8 : (int)c.arg(1));
     trace("listen %x -> %d", (unsigned)c.arg(0), r);
     k->listening = r == 0;
     return r == 0 ? 0 : fail(c, wsa_of(errno));
@@ -362,17 +423,20 @@ uint32_t net_accept(Cpu &c)
             return kSocketError;
         sockaddr_in a{};
         socklen_t n = sizeof a;
-        if (!k->waiting.empty()) {   // this process's own client
+        links_pump();
+        if (!k->waiting.empty()) {   // this process's own client, or a console nearby
             const uint32_t ns = k->waiting.front();
             k->waiting.pop_front();
+            const int lk = g_socks[ns].link;
             a.sin_family = AF_INET;
-            a.sin_addr.s_addr = htonl(0x7f000001);
+            a.sin_addr.s_addr = htonl(lk >= 0 && g_links ? kLinkNet | g_links->node(lk) : 0x7f000001);
             write_addr(c, addr, len, a);
             trace("accept %x -> %x (inside)", (unsigned)s, (unsigned)ns);
             return ns;
         }
         g_stats.host_calls++;
-        const int fd = ::accept(k->fd, (sockaddr *)&a, &n);
+        errno = EWOULDBLOCK;
+        const int fd = k->fd < 0 ? -1 : ::accept(k->fd, (sockaddr *)&a, &n);
         if (fd >= 0) {
             const uint32_t ns = new_sock(fd);
             write_addr(c, addr, len, a);
@@ -401,6 +465,29 @@ uint32_t net_connect(Cpu &c)
         return fail(c, WSAEFAULT);
     const uint32_t ip = ntohl(a.sin_addr.s_addr);
     trace("connect %x to %u.%u.%u.%u:%u", (unsigned)s, ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255, (unsigned)ntohs(a.sin_port));
+    // To a console nearby: a stream over the local wireless carrier.
+    if (g_links && (ip & 0xFFFF0000u) == kLinkNet && (uint16_t)ip != g_link_node) {
+        ::close(k->fd);
+        k->fd = -1;
+        k->inside = true;
+        k->link = g_links->connect((uint16_t)ip, ntohs(a.sin_port));
+        for (;;) {
+            links_pump();
+            k = sock_of(c, s);
+            if (!k)
+                return kSocketError;
+            const link::State st = g_links ? g_links->state(k->link) : link::State::Refused;
+            if (st == link::State::Open) {
+                trace("link: connect %x -> node %u", (unsigned)s, (unsigned)(uint16_t)ip);
+                return 0;
+            }
+            if (st != link::State::Connecting) {
+                trace("link: connect %x: node %u did not answer", (unsigned)s, (unsigned)(uint16_t)ip);
+                return fail(c, WSAECONNREFUSED);
+            }
+            wait_guest(c, kSelectMs);
+        }
+    }
     // To a port this process listens on, at this machine's address: the two ends are made here.
     if (ip >> 24 == 127 || a.sin_addr.s_addr == own_address())
         for (auto &l : g_socks)
@@ -418,6 +505,8 @@ uint32_t net_connect(Cpu &c)
                 trace("connect %x -> inside this process (%x)", (unsigned)s, (unsigned)end);
                 return 0;
             }
+    if (k->fd < 0)
+        return fail(c, WSAENETUNREACH);
     if (::connect(k->fd, (sockaddr *)&a, sizeof a) == 0)
         return 0;
     if (errno != EINPROGRESS && errno != EWOULDBLOCK)
@@ -450,6 +539,7 @@ uint32_t net_recv(Cpu &c)
     stats_beat();
     const uint64_t recv_from = now_ms();
     for (uint32_t waited = 0, slept = 0;; slept += kPollMs, waited = waited_ms(recv_from, slept)) {
+        links_pump();
         Sock *k = sock_of(c, s);
         if (!k)
             return kSocketError;
@@ -520,6 +610,19 @@ uint32_t net_send(Cpu &c)
         uint8_t tmp[2048];
         const uint32_t part = len - done < sizeof tmp ? len - done : (uint32_t)sizeof tmp;
         c.read(buf + done, tmp, part);
+        if (k->link >= 0) {
+            links_pump();
+            if (!g_links || k->peer_gone || g_links->state(k->link) != link::State::Open)
+                return fail(c, WSAECONNRESET);
+            const size_t took = g_links->send(k->link, tmp, part);
+            done += (uint32_t)took;
+            if (took)
+                continue;
+            if (k->nonblock)   // the stream holds all it may until the other end acknowledges some
+                return done ? done : fail(c, WSAEWOULDBLOCK);
+            wait_guest(c, kSelectMs);
+            continue;
+        }
         if (k->inside) {
             const auto other = g_socks.find(k->peer);
             if (k->peer_gone || other == g_socks.end())
@@ -582,6 +685,7 @@ uint32_t net_select(Cpu &c)
     g_stats.select_asked_ms += limit_ms > 100000 ? 100000 : (uint32_t)limit_ms;
     for (uint64_t waited = 0, slept = 0;; slept += kSelectMs, waited = waited_ms(from_ms, (uint32_t)slept)) {
         g_stats.select_pass++;
+        links_pump();
         uint32_t ready[3][64], n[3] = {0, 0, 0}, total = 0;
         pollfd fds[64];
         uint32_t whose[64];
@@ -600,6 +704,8 @@ uint32_t net_select(Cpu &c)
                         ready[w][n[w]++] = in[w].socks[i];
                     continue;
                 }
+                if (k.fd < 0)   // a local wireless listener with nobody waiting, or a socket not connected
+                    continue;
                 nfds_t at = 0;
                 while (at < count && whose[at] != in[w].socks[i])
                     at++;
@@ -732,7 +838,7 @@ uint32_t net_name(Cpu &c, bool peer)
     socklen_t n = sizeof a;
     if (k->inside) {
         a.sin_family = AF_INET;
-        a.sin_addr.s_addr = own_address();
+        a.sin_addr.s_addr = peer && k->link >= 0 && g_links ? htonl(kLinkNet | g_links->node(k->link)) : own_address();
         write_addr(c, c.arg(1), c.arg(2), a);
         return 0;
     }
@@ -748,7 +854,7 @@ uint32_t loopback_hostent(Cpu &c)
 {
     if (g_hostent) {
         if (g_net_on.load(std::memory_order_relaxed))
-            c.write_u32(g_hostent + 16, g_net_is_up ? own_address() : 0x0100007Fu);   // the address may come with the network
+            c.write_u32(g_hostent + 16, g_net_is_up || g_links ? own_address() : 0x0100007Fu);   // the address may come with the network
         return g_hostent;
     }
     // hostent {h_name, h_aliases, h_addrtype:16, h_length:16, h_addr_list}, then
@@ -760,7 +866,7 @@ uint32_t loopback_hostent(Cpu &c)
     c.write_u32(base + 4, aliases);
     c.write_u32(base + 8, 2 | (4u << 16));   // AF_INET, 4-byte addresses
     c.write_u32(base + 12, list);
-    c.write_u32(addr, g_net_on.load(std::memory_order_relaxed) && g_net_is_up ? own_address() : 0x0100007Fu);   // network order
+    c.write_u32(addr, g_net_on.load(std::memory_order_relaxed) && (g_net_is_up || g_links) ? own_address() : 0x0100007Fu);   // network order
     c.write_u32(list, addr);
     c.write_u32(list + 4, 0);
     c.write_u32(aliases, 0);
@@ -779,6 +885,20 @@ void net_enable(bool on, bool trace_calls, std::function<bool()> bring_up)
     logf("net: the game's sockets are %s", on ? "the host's" : "off");
 }
 bool net_enabled() { return g_net_on.load(std::memory_order_relaxed); }
+
+void net_set_link(link::Carrier *carrier, uint16_t own_node)
+{
+    for (auto &kv : g_socks)   // the old network's streams are gone with it
+        if (kv.second.link >= 0)
+            kv.second.peer_gone = true, kv.second.link = -1;
+    delete g_links;
+    g_links = carrier ? new link::Links(*carrier) : nullptr;
+    g_link_node = own_node;
+    if (carrier)
+        logf("net: local wireless, this console is node %u (10.255.0.%u)", (unsigned)own_node, (unsigned)own_node);
+    else
+        logf("net: local wireless off");
+}
 
 void install_net(Bridge &br)
 {
@@ -810,7 +930,8 @@ void install_net(Bridge &br)
              if (c.arg(1) < 10)
                  return fail(c, 10014 /*WSAEFAULT*/);
              if (g_net_on.load(std::memory_order_relaxed))
-                 ensure_up();
+                 if (!g_links)
+                     ensure_up();
              c.write(c.arg(0), "localhost", 10);
              return 0;
          }},

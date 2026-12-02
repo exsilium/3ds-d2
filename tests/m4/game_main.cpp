@@ -67,6 +67,10 @@
 #include "game/second_screen.h"
 #include "game/sprite_trace.h"
 #include "game/storm_reads.h"
+#include "runtime/rt_net_link.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include "runtime/rt_host.h"
 #include "ctru_font.h"
 #include "png.h"
@@ -743,6 +747,48 @@ int main(int argc, char **argv)
     // The game's sockets as the host's (issue #178): D2_NET=1, and D2_NET_TRACE=1 for each call in the log.
     if (std::getenv("D2_NET"))
         rt::net_enable(true, std::getenv("D2_NET_TRACE") != nullptr);
+    // Local wireless stood in for (D2_NET_LINK=<node>, a test aid): the streams' datagrams go over UDP on
+    // this machine, node n at port 47000+n; D2_NET_LINK_LOSE=<per thousand> loses some on the way out.
+    if (const char *node = std::getenv("D2_NET_LINK")) {
+        struct UdpCarrier : rt::link::Carrier {
+            int fd = -1;
+            unsigned lose = 0, seed = 1;
+            bool send(uint16_t to, const uint8_t *p, size_t n) override
+            {
+                seed = seed * 1664525u + 1013904223u;
+                if ((seed >> 8) % 1000 < lose)
+                    return true;
+                sockaddr_in a{};
+                a.sin_family = AF_INET;
+                a.sin_port = htons((uint16_t)(47000 + to));
+                a.sin_addr.s_addr = htonl(0x7f000001);
+                ::sendto(fd, p, n, 0, (sockaddr *)&a, sizeof a);
+                return true;
+            }
+            size_t recv(uint16_t *from, uint8_t *buf, size_t cap) override
+            {
+                sockaddr_in a{};
+                socklen_t len = sizeof a;
+                const ssize_t n = ::recvfrom(fd, buf, cap, MSG_DONTWAIT, (sockaddr *)&a, &len);
+                if (n <= 0)
+                    return 0;
+                *from = (uint16_t)(ntohs(a.sin_port) - 47000);
+                return (size_t)n;
+            }
+        };
+        static UdpCarrier carrier;
+        const uint16_t me = (uint16_t)std::atoi(node);
+        carrier.fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        carrier.lose = std::getenv("D2_NET_LINK_LOSE") ? (unsigned)std::atoi(std::getenv("D2_NET_LINK_LOSE")) : 0;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)(47000 + me));
+        a.sin_addr.s_addr = htonl(0x7f000001);
+        if (carrier.fd < 0 || ::bind(carrier.fd, (sockaddr *)&a, sizeof a) != 0)
+            std::fprintf(stderr, "D2_NET_LINK: no UDP port %u\n", 47000u + me);
+        else
+            rt::net_set_link(&carrier, me);
+    }
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     game::stop_floor_worker();
     if (g_floor_thread.joinable())

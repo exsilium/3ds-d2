@@ -222,6 +222,7 @@ test)
     frames) run_in "$HOSTTEST_IMAGE" make -C tests/frames run ;;   # the allocator of the sprite cache's frames
     pad)  run_in "$HOSTTEST_IMAGE" make -C tests/pad run ;;   # presses shorter than a frame kept (issue #118)
     pool) run_in "$HOSTTEST_IMAGE" make -C tests/pool run ;;   # where the pool's VirtualAlloc face fits a block without the spare
+    link) run_in "$HOSTTEST_IMAGE" make -C tests/link run ;;   # streams over datagrams (local wireless play, issue #178) over a bad carrier
     d2d)  # [<game-dir>]: d2d's work tree, prepared and patched (issue #106); with the game directory
           # (mounted read-only), d2d's emulator-made cases against our natives (issue #108)
         if [ -n "${2:-}" ]; then

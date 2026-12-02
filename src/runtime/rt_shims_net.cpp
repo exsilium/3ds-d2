@@ -99,6 +99,7 @@ struct Sock {
 // is given for the nodes: 10.255.0.<node>, which no home network hands out.
 link::Links *g_links = nullptr;
 link::Carrier *g_carrier = nullptr;
+std::atomic<bool> g_link_wanted{true};
 // This console's node; before it is in a network, the host's (the address the TCP/IP menu shows is then
 // the one the others are to join).
 uint16_t link_node()
@@ -271,8 +272,13 @@ bool readable(int fd, short what)
 
 // This machine's address on its network, in network order (0: none found): what the game shows a host to
 // give the others. A UDP socket "connected" to an address outside sends nothing and names the interface.
+// Local wireless on or off as it is wanted (net_link_wanted), taken up while the game has no socket:
+// at the TCP/IP menu's first question, not in the middle of a game.
+void link_sync();
+
 uint32_t own_address()
 {
+    link_sync();
     if (g_links)   // on a local wireless network: this console's place in it
         return htonl(kLinkNet | link_node());
     uint32_t ip = 0;
@@ -347,6 +353,7 @@ uint32_t net_socket(Cpu &c)
 {
     if (c.arg(0) != 2 /*AF_INET*/ || c.arg(1) != 1 /*SOCK_STREAM*/)
         return fail(c, WSAENETDOWN);
+    link_sync();
     if (g_links) {   // on a local wireless network no socket is the host's: there may be no access point
         const uint32_t s = new_sock(-1);
         trace("socket -> %x (local wireless)", (unsigned)s);
@@ -879,6 +886,7 @@ uint32_t net_name(Cpu &c, bool peer)
 
 uint32_t loopback_hostent(Cpu &c)
 {
+    link_sync();
     if (g_hostent) {
         if (g_net_on.load(std::memory_order_relaxed))
             c.write_u32(g_hostent + 16, g_net_is_up || g_links ? own_address() : 0x0100007Fu);   // the address may come with the network
@@ -913,15 +921,30 @@ void net_enable(bool on, bool trace_calls, std::function<bool()> bring_up)
 }
 bool net_enabled() { return g_net_on.load(std::memory_order_relaxed); }
 
+namespace {
+void link_sync()
+{
+    if (!g_socks.empty())
+        return;
+    const bool want = g_carrier && g_link_wanted.load(std::memory_order_relaxed);
+    if (want == (g_links != nullptr))
+        return;
+    delete g_links;
+    g_links = want ? new link::Links(*g_carrier) : nullptr;
+    logf("net: the game's sockets are %s", want ? "streams over local wireless" : "the host's");
+}
+}  // namespace
+
+void net_link_wanted(bool on) { g_link_wanted.store(on, std::memory_order_relaxed); }
+
 void net_set_link(link::Carrier *carrier)
 {
     for (auto &kv : g_socks)   // the old network's streams are gone with it
         if (kv.second.link >= 0)
             kv.second.peer_gone = true, kv.second.link = -1;
     delete g_links;
-    g_links = carrier ? new link::Links(*carrier) : nullptr;
+    g_links = nullptr;
     g_carrier = carrier;
-    logf("net: local wireless %s", carrier ? "on: the game's sockets are streams over it" : "off");
 }
 
 void install_net(Bridge &br)
@@ -953,9 +976,11 @@ void install_net(Bridge &br)
         {57, "gethostname", 2, [](Cpu &c) -> uint32_t {
              if (c.arg(1) < 10)
                  return fail(c, 10014 /*WSAEFAULT*/);
-             if (g_net_on.load(std::memory_order_relaxed))
+             if (g_net_on.load(std::memory_order_relaxed)) {
+                 link_sync();
                  if (!g_links)
                      ensure_up();
+             }
              c.write(c.arg(0), "localhost", 10);
              return 0;
          }},

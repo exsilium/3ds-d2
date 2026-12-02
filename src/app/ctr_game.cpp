@@ -1688,6 +1688,7 @@ void present(const rt::Frame &f)
         const uint32_t play = g_ss.play_options();
         const game::PlayNumbers numbers = g_ss.play_numbers();
         if (play != said || numbers != said_numbers) {
+            rt::net_link_wanted((play & game::kPlayWireless) != 0);
             said = play;
             said_numbers = numbers;
             const std::string names = game::play_names(play, numbers);
@@ -1903,7 +1904,6 @@ uint32_t g_stall_ms = 150;
 int g_dyn_callret = -1, g_dyn_nopend = -1, g_dyn_budgettail = -1, g_dyn_forward = -1;
 
 bool g_net_trace = false;
-bool g_wireless = false;   // TCP/IP games over local wireless, no access point (settings: wireless=1)
 
 void load_settings()
 {
@@ -1966,8 +1966,9 @@ void load_settings()
         }
         else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
             g_net_trace = std::atoi(line + 9) != 0;
-        else if (std::strncmp(line, "wireless=", 9) == 0)   // the game's TCP/IP games between consoles nearby (issue #178)
-            g_wireless = std::atoi(line + 9) != 0;
+        else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)
+            g_ss.set_play_options(std::atoi(line + 9) ? g_ss.play_options() | game::kPlayWireless
+                                                      : g_ss.play_options() & ~game::kPlayWireless);
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -3344,8 +3345,8 @@ int main()
             logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
-    if (g_wireless)
-        uds::enable();
+    uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
+    rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
 #endif
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     uds::shutdown();

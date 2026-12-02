@@ -539,6 +539,9 @@ bool net_enabled();
 // from the game's thread, or while no guest code runs; the carrier outlives its use.
 namespace link { struct Carrier; }
 void net_set_link(link::Carrier *carrier);
+// Whether a carrier given is used (true unless said otherwise): taken up when the game next has no
+// socket open, so a change shows at the TCP/IP menu, not in a game. From any thread.
+void net_link_wanted(bool on);
 void install_files(d2rt::Bridge &br);
 void install_user32(d2rt::Bridge &br);
 

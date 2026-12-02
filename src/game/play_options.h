@@ -66,6 +66,11 @@ enum PlayOption : uint32_t {
     kPlayPlugyAutoNames = 1u << 22,
     kPlayPlugyOpenShared = 1u << 23,
     kPlayPlugySkillOneForOne = 1u << 24,
+    // The game's TCP/IP games played between consoles nearby over local
+    // wireless, with no access point (issue #178, app/ctr_uds.cpp): Host
+    // Game makes the network, Join Game with 10.255.0.1 enters the one
+    // found. Read when the TCP/IP menu is entered.
+    kPlayWireless = 1u << 25,
 };
 
 struct PlayOptionInfo {
@@ -81,6 +86,7 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayGoldPickup, "gold", "gold pickup", "gold within three tiles picked up"},
     {kPlayItemButtons, "items", "item pickup with Y", "Y held: D-pad chooses, B picks up"},
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
+    {kPlayWireless, "wireless", "TCP/IP games over local wireless", "no access point; join 10.255.0.1"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters", kPlayPlugyStash},
     {kPlayPlugyOpenShared, "openshared", "PlugY: stash opens on shared", "the shared pages first, in a game", kPlayPlugyShared},
@@ -117,7 +123,7 @@ inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayI
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
                                      kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
                                      kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages | kPlayPlugyBigStash |
-                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne;
+                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne | kPlayWireless;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.

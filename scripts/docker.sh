@@ -274,7 +274,7 @@ test)
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro" -e D2_NET=1 -e "D2_NET_TRACE=${D2_NET_TRACE:-1}"
                    -e "NET_HOST_ONLY=${NET_HOST_ONLY:-}" -e "NET_LINK=${NET_LINK:-}" -e "D2_NET_LINK_LOSE=${NET_LINK_LOSE:-0}" -e "NET_MS=$ms" -e "NET_HOST=${NET_HOST:-tests/m4/scripts/net-host.txt}"
                    -e "NET_JOIN=${NET_JOIN:-tests/m4/scripts/net-join.txt}" -e "NET_ADDR=${NET_ADDR:-}")
-        for v in D2_PLAY M4_FAST M4_BOTTOM; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        for v in D2_PLAY D2_PLAY_GOLD_OWN M4_FAST M4_BOTTOM; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
         if [ -n "${NET_HOST_ONLY:-}" ]; then RUN_EXTRA+=(-p 4000:4000 -p 4001:4001); elif [ -z "${NET_BIN:-}" ]; then RUN_EXTRA+=(-e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1); fi
         if [ -n "${NET_BIN:-}" ]; then
             [ -d "$ROOT/$NET_BIN" ] || die "test net: NET_BIN=$NET_BIN is not a folder (a test aot run's AOT_OUT)"

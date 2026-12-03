@@ -61,6 +61,10 @@ stop_azahar() {
     powershell -NoProfile -Command "Get-Process azahar -ErrorAction SilentlyContinue | Stop-Process -Force" || true
   else
     pkill -f azahar || true
+    # An instance that does not end at the first signal (seen on macOS: four were found hours later) is
+    # not left behind.
+    sleep 3
+    pkill -9 -f azahar || true
   fi
 }
 

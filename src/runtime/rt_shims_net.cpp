@@ -338,6 +338,10 @@ void links_pump()
     if (!g_links)
         return;
     g_links->pump(now_ms());
+    for (uint16_t gone = 0; g_carrier && g_carrier->node_left(&gone);) {
+        trace("link: node %u left the network", (unsigned)gone);
+        g_links->node_gone(gone);
+    }
     for (auto &kv : g_socks) {
         Sock &k = kv.second;
         if (k.listening) {
@@ -544,7 +548,16 @@ uint32_t net_connect_try(Cpu &c)
     trace("connect %x to %u.%u.%u.%u:%u", (unsigned)s, ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255, (unsigned)ntohs(a.sin_port));
     // To a console nearby: a stream over the local wireless carrier.
     if (g_links && (ip & 0xFFFF0000u) == kLinkNet && !(k->fd < 0 && listening_at(ntohs(a.sin_port)) && (uint16_t)ip == link_node())) {
-        if (!g_carrier->join()) {
+        int joined;
+        while ((joined = g_carrier->join()) == 2) {   // the player is choosing among the games nearby
+            wait_guest(c, 50);
+            if (!sock_of(c, s))
+                return kSocketError;
+            if (!g_carrier || !g_links)
+                return fail(c, WSAEHOSTUNREACH);
+        }
+        k = sock_of(c, s);
+        if (!joined) {
             trace("link: connect %x: no game nearby", (unsigned)s);
             return fail(c, WSAEHOSTUNREACH);
         }

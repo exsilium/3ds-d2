@@ -83,6 +83,8 @@ struct BottomView {
     std::vector<ItemRow> items;
     // A notice over the view (SecondScreen::set_notice).
     std::vector<std::string> notice;
+    // A choice over the view (SecondScreen::set_choice): its title, then a row each.
+    std::vector<std::string> choice;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -204,6 +206,14 @@ public:
     // refused to load, src/plugy/stash.h): lines of 38 characters, until
     // the screen is next touched. No lines: none.
     void set_notice(const std::vector<std::string> &lines);
+    // A choice over whatever the screen shows (the local wireless games nearby, issue #178): a title
+    // and up to kChoiceRows rows of 36 characters. A touch on a row chooses it, one anywhere else
+    // gives the choice up; take_choice says which once (the row from 0, -2 given up, -1 nothing yet).
+    // No lines: the choice is taken away.
+    void set_choice(const std::vector<std::string> &lines);
+    int take_choice() { const int r = choice_tap_; choice_tap_ = -1; return r; }
+    static constexpr int kChoiceRows = 6, kChoiceRowH = 22, kChoiceTop = 20;
+    static int choice_y(int rows) { return kBarH + (kAreaH - (kChoiceTop + rows * kChoiceRowH + 16)) / 2; }
     void set_play_options(uint32_t bits);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
@@ -265,6 +275,8 @@ private:
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
     std::vector<std::string> notice_;
+    std::vector<std::string> choice_;
+    int choice_tap_ = -1;
     int item_tap_ = -1;
     PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits

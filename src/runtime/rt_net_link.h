@@ -35,12 +35,17 @@ struct Carrier {
     // local wireless; the lane's stand-in needs none). node: this console's place in it, 0 while in none
     // (the one that hosts is always 1). host: the game began, or stopped, listening for players: the
     // network made, or given up. join: the game connects to another console: a network nearby found and
-    // entered, false when there is none. Both may take a second.
+    // entered (1), none (0), or not known yet, to be asked again in a moment (2: the player is choosing
+    // among several). Either may take a second.
     virtual uint16_t node() { return 0; }
     virtual bool host(bool on) { return true; }
-    virtual bool join() { return true; }
+    virtual int join() { return 1; }
     // The game has closed its last socket: a network joined is left (one hosted went with its listener).
     virtual void idle() {}
+    // A node that left the network since this was last asked (its console was switched off, went out
+    // of range, or left): one at each call, false when there is no more. Its streams are then Lost at
+    // once, not after kLostMs of silence.
+    virtual bool node_left(uint16_t *node) { return false; }
     virtual ~Carrier() {}
 };
 

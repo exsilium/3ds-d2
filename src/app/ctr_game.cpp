@@ -337,6 +337,8 @@ int console_sockets_acquire();   // ctr_tls.cpp
 namespace uds {
 void enable();     // ctr_uds.cpp
 void shutdown();
+std::vector<std::string> choice_lines();
+void choose(int row);
 }
 
 namespace {
@@ -2413,6 +2415,9 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     }
     {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
         g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
+        g_ss.set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
+        if (const int row = g_ss.take_choice(); row != -1)
+            uds::choose(row);
         if (g_home_refused.exchange(false, std::memory_order_relaxed))
             g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
                              "Leave the game first (Save and Exit", "Game), then press HOME."});

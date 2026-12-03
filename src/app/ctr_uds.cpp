@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
+#include <string>
+#include <vector>
 
 namespace uds {
 namespace {
@@ -43,6 +45,8 @@ struct Radio : rt::link::Carrier {
     u16 me = 0;
     udsBindContext bind{};
     u32 not_sent = 0;
+    u16 present = 0;        // the network's nodes as last seen: bit n-1 for node n
+    u16 left = 0;           // those gone since, not yet told (node_left)
 
     bool bring_up()
     {
@@ -72,8 +76,40 @@ struct Radio : rt::link::Carrier {
     void read_node()
     {
         udsConnectionStatus st{};
-        if (R_SUCCEEDED(udsGetConnectionStatus(&st)))
+        if (R_SUCCEEDED(udsGetConnectionStatus(&st))) {
             me = st.cur_NetworkNodeID;
+            present = st.node_bitmask;
+        }
+        left = 0;
+    }
+
+    // The network's nodes when the system says they changed: who came, who went. A console that is no
+    // longer host (6) or client (9) has lost the network itself, and with it everyone.
+    bool node_left(uint16_t *node) override
+    {
+        if (in_network && udsWaitConnectionStatusEvent(false, false)) {
+            udsConnectionStatus st{};
+            if (R_SUCCEEDED(udsGetConnectionStatus(&st))) {
+                const bool still = st.status == 6 || st.status == 9;
+                const u16 now = still ? st.node_bitmask : 0;
+                if (now & ~present)
+                    say("nodes in the network: %u (a console came)", (unsigned)__builtin_popcount(now));
+                if (!still)
+                    say("this console is out of the network (status %lu)", (unsigned long)st.status);
+                left |= present & ~now;
+                present = now;
+            }
+        }
+        for (int n = 0; n < UDS_MAXNODES; n++)
+            if (left & (1u << n)) {
+                left &= (u16)~(1u << n);
+                if (n + 1 == me)
+                    continue;
+                *node = (uint16_t)(n + 1);
+                say("node %u left", (unsigned)(n + 1));
+                return true;
+            }
+        return false;
     }
 
     uint16_t node() override { return me; }
@@ -105,17 +141,30 @@ struct Radio : rt::link::Carrier {
         return true;
     }
 
-    bool join() override
+    // Joining: the games nearby (a scan's), and when there are several, the player's choice among them
+    // (the bottom screen's list, uds::choice_lines and uds::choose).
+    static constexpr int kMostGames = 6;
+    static constexpr u64 kChooseMs = 30000;
+    udsNetworkScanInfo games[kMostGames];
+    int game_count = 0;
+    bool choosing = false;
+    int chosen = -1;        // the row touched; -2: none wanted
+    u64 choosing_since = 0;
+
+    static std::string host_name(const udsNetworkScanInfo &g)
     {
-        if (in_network)
-            return true;
-        if (!bring_up())
-            return false;
+        char name[11] = "";
+        udsGetNodeInfoUsername(&g.nodes[0], name);
+        return name[0] ? name : "a console";
+    }
+
+    bool scan()
+    {
         void *buf = std::malloc(kScanBuf);
         if (!buf)
             return false;
-        bool joined = false;
-        for (int pass = 0; pass < 3 && !joined; pass++) {   // a beacon is easily missed in one scan
+        game_count = 0;
+        for (int pass = 0; pass < 3 && !game_count; pass++) {   // a beacon is easily missed in one scan
             udsNetworkScanInfo *found = nullptr;
             size_t count = 0;
             std::memset(buf, 0, kScanBuf);
@@ -125,29 +174,61 @@ struct Radio : rt::link::Carrier {
                 continue;
             }
             say("scan %d: %u game%s nearby", pass + 1, (unsigned)count, count == 1 ? "" : "s");
-            for (size_t i = 0; i < count && !joined; i++) {
-                char name[11] = "";
-                udsGetNodeInfoUsername(&found[i].nodes[0], name);
-                Result cr = -1;
-                for (int attempt = 0; attempt < 5 && R_FAILED(cr); attempt++)
-                    cr = udsConnectNetwork(&found[i].network, kPass, sizeof kPass, &bind, UDS_BROADCAST_NETWORKNODEID,
-                                           UDSCONTYPE_Client, kChannel, UDS_DEFAULT_RECVBUFSIZE);
-                if (R_FAILED(cr)) {
-                    say("%s's game could not be entered (%08lx)", name, (unsigned long)cr);
-                    continue;
-                }
-                in_network = joined = true;
-                hosting = false;
-                read_node();
-                say("in %s's game (%u of %u consoles), this console is node %u", name, (unsigned)found[i].network.total_nodes + 1,
-                    (unsigned)found[i].network.max_nodes, (unsigned)me);
-            }
+            for (size_t i = 0; i < count && game_count < kMostGames; i++)
+                games[game_count++] = found[i];
             std::free(found);
         }
         std::free(buf);
-        if (!joined)
+        return game_count > 0;
+    }
+
+    bool enter(const udsNetworkScanInfo &g)
+    {
+        const std::string name = host_name(g);
+        Result cr = -1;
+        for (int attempt = 0; attempt < 5 && R_FAILED(cr); attempt++)
+            cr = udsConnectNetwork(&g.network, kPass, sizeof kPass, &bind, UDS_BROADCAST_NETWORKNODEID, UDSCONTYPE_Client, kChannel,
+                                   UDS_DEFAULT_RECVBUFSIZE);
+        if (R_FAILED(cr)) {
+            say("%s's game could not be entered (%08lx)", name.c_str(), (unsigned long)cr);
+            return false;
+        }
+        in_network = true;
+        hosting = false;
+        read_node();
+        say("in %s's game (%u of %u consoles), this console is node %u", name.c_str(), (unsigned)g.network.total_nodes + 1,
+            (unsigned)g.network.max_nodes, (unsigned)me);
+        return true;
+    }
+
+    int join() override
+    {
+        if (in_network)
+            return 1;
+        if (choosing) {
+            if (chosen == -1 && osGetTime() - choosing_since < kChooseMs)
+                return 2;
+            choosing = false;
+            const int row = chosen;
+            chosen = -1;
+            if (row < 0 || row >= game_count) {
+                say("%s", row == -2 ? "none of the games nearby was chosen" : "no game was chosen in time");
+                return 0;
+            }
+            return enter(games[row]) ? 1 : 0;
+        }
+        if (!bring_up())
+            return 0;
+        if (!scan()) {
             say("no game nearby");
-        return joined;
+            return 0;
+        }
+        if (game_count == 1)
+            return enter(games[0]) ? 1 : 0;
+        choosing = true;
+        chosen = -1;
+        choosing_since = osGetTime();
+        return 2;
     }
 
     void idle() override { leave(); }
@@ -183,6 +264,28 @@ struct Radio : rt::link::Carrier {
 Radio g_radio;
 
 }  // namespace
+
+// The games nearby for the player to choose among, while a join waits for that: a title and a row each
+// (none: nothing to choose). choose: the row touched, or -2 for none of them.
+std::vector<std::string> choice_lines()
+{
+    std::vector<std::string> lines;
+    if (!g_radio.choosing || g_radio.chosen != -1)
+        return lines;
+    lines.push_back("Games nearby: touch the one to join");
+    for (int i = 0; i < g_radio.game_count; i++) {
+        char row[48];
+        std::snprintf(row, sizeof row, "%s's game  (%u of %u)", Radio::host_name(g_radio.games[i]).c_str(),
+                      (unsigned)g_radio.games[i].network.total_nodes, (unsigned)g_radio.games[i].network.max_nodes);
+        lines.push_back(row);
+    }
+    return lines;
+}
+void choose(int row)
+{
+    if (g_radio.choosing)
+        g_radio.chosen = row;
+}
 
 // The game's sockets over local wireless from now on (before the game runs).
 void enable()

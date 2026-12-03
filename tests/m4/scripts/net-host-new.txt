@@ -1,0 +1,16 @@
+# net-host.txt with a new character (issue #178): the save's own character is
+# then the joining game's (test net's NET_JOIN_SAVE=1, net-join-char.txt).
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tap 115 500
+53000 tap 400 290
+58000 text Hoster
+60000 press R
+60100 press START
+60300 release START
+60400 release R
+61000 wait ingame
+64000 shot
+200000 shot

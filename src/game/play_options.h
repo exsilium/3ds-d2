@@ -242,6 +242,32 @@ inline std::string play_names(uint32_t bits, const PlayNumbers &numbers = PlayNu
     return s.empty() ? "-" : s;
 }
 
+// A network game's rows (issue #178). The host's rows are the game's rules: it says them in its hello
+// (rt::net_set_hello: "3ds-d2 1 play=<names>"), and a console that joined plays by the host's for the
+// rows where its own would not agree with the server (kPlayFromHost), by its own for those that are
+// its screen's alone. A host that says no hello is not this port: none of those rows.
+inline constexpr uint32_t kPlayFromHost = kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugySkillOneForOne;
+inline std::string play_hello(uint32_t bits, const PlayNumbers &numbers)
+{
+    return "3ds-d2 1 play=" + play_names(bits & ~kPlayNetworkOff, numbers);
+}
+inline bool play_of_hello(const std::string &line, uint32_t *bits)
+{
+    if (line.rfind("3ds-d2 ", 0) != 0)
+        return false;
+    const size_t at = line.find(" play=");
+    *bits = at == std::string::npos ? 0 : play_bits(line.c_str() + at + 6);
+    return true;
+}
+// role: rt::net_role's; host_bits: the host's rows, 0 when it said none.
+inline uint32_t play_in_network(uint32_t set, int role, uint32_t host_bits)
+{
+    if (!role)
+        return set;
+    const uint32_t mine = set & ~kPlayNetworkOff;
+    return role == 2 ? (mine & ~kPlayFromHost) | (host_bits & kPlayFromHost) : mine;
+}
+
 }  // namespace game
 
 #endif

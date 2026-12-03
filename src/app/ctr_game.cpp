@@ -1694,8 +1694,30 @@ void present(const rt::Frame &f)
         static int said_role = 0;
         const int role = rt::net_role();
         const uint32_t set = g_ss.play_options();
-        const uint32_t play = role ? set & ~game::kPlayNetworkOff : set;
         const game::PlayNumbers numbers = g_ss.play_numbers();
+        // Joined to another's game: the host's rows for what the server decides (its hello), none of
+        // those if it said nothing. Hosting: this console's rows are what its own hello says.
+        static uint32_t told = ~0u, host_said = ~0u;
+        static game::PlayNumbers told_numbers;
+        if (set != told || numbers != told_numbers) {
+            told = set;
+            told_numbers = numbers;
+            rt::net_set_hello(game::play_hello(set, numbers));
+        }
+        uint32_t host_bits = 0;
+        std::string hello;
+        if (role == 2 && rt::net_peer_hello(&hello)) {
+            const bool ours = game::play_of_hello(hello, &host_bits);
+            if (host_bits != host_said || !ours) {
+                if (host_said != host_bits + (ours ? 0u : 0x80000000u))
+                    logline(ours ? ("network game: the host's rows: " + game::play_names(host_bits)).c_str()
+                                 : "network game: the host is not this port (no hello): PlugY's rows are off in it");
+                host_said = host_bits + (ours ? 0u : 0x80000000u);
+            }
+        } else if (role != 2) {
+            host_said = ~0u;
+        }
+        const uint32_t play = game::play_in_network(set, role, host_bits);
         g_play_now.store(play, std::memory_order_relaxed);
         if (role != said_role) {
             said_role = role;

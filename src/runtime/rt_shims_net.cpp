@@ -256,6 +256,7 @@ void note_socks()
     }
     g_socks_open.store(live, std::memory_order_relaxed);
     g_net_role.store(hosting ? 1 : live ? 2 : 0, std::memory_order_relaxed);
+
 }
 
 uint32_t new_sock(int fd)
@@ -345,10 +346,112 @@ bool ensure_up()
     return g_net_is_up;
 }
 
+// ---- the hello (rt::net_set_hello) --------------------------------------------------------------
+// What a host says of itself to a console about to join, beside the game's own connection: one line,
+// given by the embedder (this port, its version, the rows that are the game's rules). It is served at
+// the game's port plus one, over the host's sockets or the local wireless streams, and asked for by a
+// joining console before its first connect; a host that is not this port (the PC's game) answers
+// nothing there, and the joiner then knows to send it nothing but the game's own packets.
+std::atomic_flag g_hello_lock = ATOMIC_FLAG_INIT;
+std::string g_hello_mine;                 // under g_hello_lock
+std::string g_hello_peer;                 // under g_hello_lock
+std::atomic<bool> g_hello_known{false};   // a host was asked (whatever it said)
+uint32_t g_hello_of = 0;                  // which: its address, or its node
+uint64_t g_hello_at = 0;                  // and when: the game connects twice to join, and asks once
+constexpr uint64_t kHelloKeepMs = 120000;
+bool hello_have(uint32_t of)
+{
+    const bool have = g_hello_known.load(std::memory_order_relaxed) && g_hello_of == of && now_ms() - g_hello_at < kHelloKeepMs;
+    g_hello_of = of;
+    g_hello_at = now_ms();
+    return have;
+}
+int g_hello_fd = -1;                      // the host's listener, over the host's sockets
+uint16_t g_hello_port = 0;                // where it is served (0: not hosting)
+uint64_t g_hello_asked_ms = 0;
+constexpr uint32_t kHelloWaitMs = 1500, kHelloEveryMs = 100;
+
+std::string hello_mine()
+{
+    while (g_hello_lock.test_and_set(std::memory_order_acquire)) {}
+    const std::string s = g_hello_mine;
+    g_hello_lock.clear(std::memory_order_release);
+    return s + "\n";
+}
+void hello_set_peer(const std::string &line)
+{
+    while (g_hello_lock.test_and_set(std::memory_order_acquire)) {}
+    g_hello_peer = line;
+    g_hello_lock.clear(std::memory_order_release);
+    g_hello_known.store(true, std::memory_order_relaxed);
+    trace("hello: the host says \"%s\"", line.c_str());
+}
+void hello_open(uint16_t game_port)
+{
+    g_hello_port = (uint16_t)(game_port + 1);
+    if (g_links)
+        return;   // served over the streams (links_pump)
+    g_hello_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (g_hello_fd < 0)
+        return;
+    const int one = 1;
+    ::setsockopt(g_hello_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(g_hello_port);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (::bind(g_hello_fd, (sockaddr *)&a, sizeof a) != 0 || ::listen(g_hello_fd, 4) != 0 || !set_nonblocking(g_hello_fd)) {
+        trace("hello: no listener at port %u (errno %d)", (unsigned)g_hello_port, errno);
+        ::close(g_hello_fd);
+        g_hello_fd = -1;
+    }
+}
+void hello_close()
+{
+    if (g_hello_fd >= 0)
+        ::close(g_hello_fd);
+    if (g_links && g_hello_port)
+        g_links->listen(g_hello_port, false);
+    g_hello_fd = -1;
+    g_hello_port = 0;
+}
+// The host's side: whoever asked is told and the connection closed.
+void hello_serve()
+{
+    if (!g_hello_port)
+        return;
+    if (g_links) {
+        g_links->listen(g_hello_port, true);
+        for (int id; (id = g_links->accept(g_hello_port)) >= 0;) {
+            const std::string line = hello_mine();
+            g_links->send(id, (const uint8_t *)line.data(), line.size());
+            g_links->close(id);
+            trace("hello: told node %u", (unsigned)g_links->node(id));
+        }
+        return;
+    }
+    const uint64_t now = now_ms();
+    if (g_hello_fd < 0 || now - g_hello_asked_ms < kHelloEveryMs)   // (each ask of the console's sockets is a call to a service)
+        return;
+    g_hello_asked_ms = now;
+    const int fd = ::accept(g_hello_fd, nullptr, nullptr);
+    if (fd < 0)
+        return;
+    const std::string line = hello_mine();
+#ifdef MSG_NOSIGNAL
+    ::send(fd, line.data(), line.size(), MSG_NOSIGNAL);
+#else
+    ::send(fd, line.data(), line.size(), 0);
+#endif
+    ::close(fd);
+    trace("hello: told a console that asked");
+}
+
 // The streams' datagrams taken and sent, what arrived moved to its socket, new streams queued at their
 // listener: at every socket call and at every pass of one that waits.
 void links_pump()
 {
+    hello_serve();
     if (!g_links)
         return;
     g_links->pump(now_ms());
@@ -430,6 +533,8 @@ uint32_t net_close(Cpu &c)
     } else {
         ::close(k->fd);
     }
+    if (k->listening && g_hello_port == k->port + 1)
+        hello_close();
     if (k->listening && g_links) {
         g_links->listen(k->port, false);
         if (k->fd < 0 && g_carrier)
@@ -481,6 +586,8 @@ uint32_t net_listen(Cpu &c)
     trace("listen %x -> %d", (unsigned)c.arg(0), r);
     k->listening = k->live = r == 0;
     note_socks();
+    if (r == 0 && !g_hello_port)
+        hello_open(k->port);
     return r == 0 ? 0 : fail(c, wsa_of(errno));
 }
 
@@ -537,6 +644,70 @@ bool listening_at(uint16_t port)
 uint32_t net_connect_try(Cpu &c);
 void last_closed();
 
+// The joiner's side, before its first connect to a host: the host's line, or none within kHelloWaitMs.
+void hello_ask(Cpu &c, sockaddr_in to)
+{
+    if (hello_have(to.sin_addr.s_addr))
+        return;
+    std::string line;
+    to.sin_port = htons((uint16_t)(ntohs(to.sin_port) + 1));
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd >= 0 && set_nonblocking(fd)) {
+        const uint64_t from = now_ms();
+        bool up = ::connect(fd, (sockaddr *)&to, sizeof to) == 0, dead = !up && errno != EINPROGRESS && errno != EWOULDBLOCK;
+        for (uint32_t slept = 0; !dead && waited_ms(from, slept) < kHelloWaitMs; slept += 10) {
+            if (!up) {
+                if (readable(fd, POLLOUT)) {
+                    int err = 0;
+                    socklen_t n = sizeof err;
+                    ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &n);
+                    up = !err;
+                    dead = err != 0;
+                    continue;
+                }
+            } else if (readable(fd, POLLIN)) {
+                char buf[256];
+                const ssize_t n = ::recv(fd, buf, sizeof buf, 0);
+                if (n <= 0)
+                    break;
+                line.append(buf, (size_t)n);
+                if (line.find('\n') != std::string::npos || line.size() > 4096)
+                    break;
+            }
+            if (d2rt::cpu_is_aot(c)) {
+                wait_guest(c, 10);
+            } else {   // Box86 (the lane's test): a shim can't be left midway, so the host waits on the socket itself
+                pollfd p{fd, (short)(up ? POLLIN : POLLOUT), 0};
+                ::poll(&p, 1, 10);
+            }
+        }
+    }
+    if (fd >= 0)
+        ::close(fd);
+    hello_set_peer(line.substr(0, line.find('\n')));
+}
+void hello_ask_link(Cpu &c, uint16_t node, uint16_t game_port)
+{
+    if (!g_links || hello_have(kLinkNet | node))
+        return;
+    std::string line;
+    const int id = g_links->connect(node, (uint16_t)(game_port + 1));
+    const uint64_t from = now_ms();
+    for (uint32_t slept = 0; g_links && waited_ms(from, slept) < kHelloWaitMs; slept += 10) {
+        g_links->pump(now_ms());
+        uint8_t buf[256];
+        const size_t n = g_links->recv(id, buf, sizeof buf, false);
+        line.append((const char *)buf, n);
+        const link::State st = g_links->state(id);
+        if (line.find('\n') != std::string::npos || (st != link::State::Open && st != link::State::Connecting && !n))
+            break;
+        wait_guest(c, 10);
+    }
+    if (g_links)
+        g_links->close(id);
+    hello_set_peer(line.substr(0, line.find('\n')));
+}
+
 uint32_t net_connect(Cpu &c)
 {
     const uint32_t s = c.arg(0);
@@ -579,6 +750,10 @@ uint32_t net_connect_try(Cpu &c)
             trace("link: connect %x: no game nearby", (unsigned)s);
             return fail(c, WSAEHOSTUNREACH);
         }
+        hello_ask_link(c, (uint16_t)ip, ntohs(a.sin_port));
+        k = sock_of(c, s);
+        if (!k)
+            return kSocketError;
         if (k->fd >= 0)
             ::close(k->fd);
         k->fd = -1;
@@ -620,6 +795,10 @@ uint32_t net_connect_try(Cpu &c)
             }
     if (k->fd < 0)
         return fail(c, WSAENETUNREACH);
+    hello_ask(c, a);
+    k = sock_of(c, s);
+    if (!k)
+        return kSocketError;
     if (::connect(k->fd, (sockaddr *)&a, sizeof a) == 0)
         return 0;
     if (errno != EINPROGRESS && errno != EWOULDBLOCK)
@@ -1018,6 +1197,21 @@ void link_sync()
 
 uint32_t net_sockets_open() { return g_socks_open.load(std::memory_order_relaxed); }
 int net_role() { return g_net_role.load(std::memory_order_relaxed); }
+void net_set_hello(const std::string &line)
+{
+    while (g_hello_lock.test_and_set(std::memory_order_acquire)) {}
+    g_hello_mine = line;
+    g_hello_lock.clear(std::memory_order_release);
+}
+bool net_peer_hello(std::string *line)
+{
+    if (!g_hello_known.load(std::memory_order_relaxed))
+        return false;
+    while (g_hello_lock.test_and_set(std::memory_order_acquire)) {}
+    *line = g_hello_peer;
+    g_hello_lock.clear(std::memory_order_release);
+    return true;
+}
 void net_refuse(bool on) { g_net_refused.store(on, std::memory_order_relaxed); }
 bool net_take_refusal() { return g_net_refusal_met.exchange(false, std::memory_order_relaxed); }
 void net_link_wanted(bool on) { g_link_wanted.store(on, std::memory_order_relaxed); }

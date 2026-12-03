@@ -745,8 +745,11 @@ int main(int argc, char **argv)
     });
 #endif
     // The game's sockets as the host's (issue #178): D2_NET=1, and D2_NET_TRACE=1 for each call in the log.
-    if (std::getenv("D2_NET"))
+    if (std::getenv("D2_NET")) {
         rt::net_enable(true, std::getenv("D2_NET_TRACE") != nullptr);
+        const char *play = std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "";   // what a host says of its rows (the hello)
+        rt::net_set_hello(game::play_hello(game::play_bits(play), game::play_numbers(play)));
+    }
     // Local wireless stood in for (D2_NET_LINK=<node>, a test aid): the streams' datagrams go over UDP on
     // this machine, node n at port 47000+n; D2_NET_LINK_LOSE=<per thousand> loses some on the way out.
     if (const char *node = std::getenv("D2_NET_LINK")) {

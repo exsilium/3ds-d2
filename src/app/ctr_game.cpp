@@ -2457,9 +2457,8 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         if (const int row = g_ss.take_choice(); row != -1)
             uds::choose(row);
         if (g_net_rows_off.exchange(false, std::memory_order_relaxed))
-            g_ss.set_notice({"Network game: some GAMEPLAY rows are", "off until you leave it.", "",
-                             "Gold pickup, the item helper and", "PlugY's stash pages, points and", "commands work at a console's own",
-                             "game only, for now."});
+            g_ss.set_notice({"Network game: PlugY's shared stash is", "off until you leave it.", "",
+                             "Its pages are single player's. Your", "own pages, points, gold pickup and", "the rest follow the host's rows."});
         if (rt::net_take_refusal())
             g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
                              "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});

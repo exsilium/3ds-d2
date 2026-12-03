@@ -1,0 +1,26 @@
+# PlugY's stash in a network game (issue #178), D2_NET=1 and D2_PLAY=stash:
+# a TCP/IP game hosted (net-host.txt's way in), then plugy-stash-move.txt's
+# steps. The character's .d2x goes to the server with its save ("sent to the
+# host", "arrived"), the pages are loaded from it, and Save and Exit Game
+# brings it back ("written from the host's"): its write folder then holds
+# <name>.d2x with two pages, as single player's does.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+55000 seek bank
+56000 tapobject last ui25
+59000 shot
+60000 tap 147 240
+62000 tap 223 400
+64000 tap 90 97
+66000 shot
+67000 tap 191 400
+69000 shot
+70000 press START
+70200 release START
+72000 press START
+72200 release START
+74000 tap 320 200
+79000 shot

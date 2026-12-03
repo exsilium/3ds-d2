@@ -123,8 +123,10 @@ inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
 // runs no server; a host's serves every player). Each comes back as it is made for network games.
 // PlugY's points are: their buttons' commands go to the host in packets (plugy/stash.cpp), and it is the
 // host's rows that say whether points are given back.
-inline constexpr uint32_t kPlayNetworkOff = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
-                                            kPlayPlugyOpenShared | kPlayPlugyAutoNames | kPlayPlugyCommands;
+// So are its stash pages: a console's .d2x goes to the host with its save and comes back at each save.
+// The shared stash is not sent: single player's alone, as PlugY has it unless told otherwise.
+inline constexpr uint32_t kPlayNetworkOff = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyShared | kPlayPlugyOpenShared |
+                                            kPlayPlugyCommands;
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
@@ -246,7 +248,7 @@ inline std::string play_names(uint32_t bits, const PlayNumbers &numbers = PlayNu
 // (rt::net_set_hello: "3ds-d2 1 play=<names>"), and a console that joined plays by the host's for the
 // rows where its own would not agree with the server (kPlayFromHost), by its own for those that are
 // its screen's alone. A host that says no hello is not this port: none of those rows.
-inline constexpr uint32_t kPlayFromHost = kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugySkillOneForOne;
+inline constexpr uint32_t kPlayFromHost = kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugySkillOneForOne | kPlayPlugyStash;
 inline std::string play_hello(uint32_t bits, const PlayNumbers &numbers)
 {
     return "3ds-d2 1 play=" + play_names(bits & ~kPlayNetworkOff, numbers);

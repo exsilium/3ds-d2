@@ -1,0 +1,50 @@
+# The item pickup helper in a network game (issue #178), D2_NET=1 and
+# D2_PLAY=items,itemlist: a TCP/IP game hosted, five items dropped from the
+# inventory, then the helper's steps (Y held, D-pad chooses, B picks up).
+# Its list is made at the client's frame there, with no server to ask:
+# "item pick:" in the log counts the picks and the items that left the ground.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+54000 press X
+54200 release X
+55500 hover 355 275
+56000 press Y
+56200 release Y
+58000 hover 385 275
+58500 press Y
+58700 release Y
+60500 hover 413 275
+61000 press Y
+61200 release Y
+63000 hover 441 275
+63500 press Y
+63700 release Y
+65500 hover 470 275
+66000 press Y
+66200 release Y
+68000 shot
+69000 press START
+69200 release START
+71000 press Y
+72500 shot
+73000 press RIGHT
+73200 release RIGHT
+74500 shot
+75000 press RIGHT
+75200 release RIGHT
+76500 shot
+77000 press LEFT
+77200 release LEFT
+78500 shot
+79000 press RIGHT
+79200 release RIGHT
+80000 press B
+80200 release B
+82500 shot
+83000 release Y
+85000 shot
+86000 touch 200 30
+89000 shot

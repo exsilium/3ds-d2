@@ -205,7 +205,8 @@ uint32_t on_frame(d2rt::Cpu &c)
             else
                 scan(c, edi);
         }
-        item_scan(c, edi);   // the item pickup helper's list (item_pick.h), when it is on
+        if (!rt::net_role())
+            item_scan(c, edi);   // the item pickup helper's list (item_pick.h), when it is on; a network game's is the client's
     }
     c.set_reg(d2rt::R_EBX, ebx);
     c.set_reg(d2rt::R_ECX, ecx);

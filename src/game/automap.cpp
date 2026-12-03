@@ -29,6 +29,7 @@
 // the frame, hence the copy aside.)
 #include "game/automap.h"
 #include "game/native_sites.h"
+#include "game/item_pick.h"
 #include "plugy/stash.h"
 
 #include "runtime/cpu.h"
@@ -198,6 +199,15 @@ bool capture_due()
 uint32_t pass_decide(Cpu &c)
 {
     plugy::stash_client_frame(c);   // a network game: PlugY's commands of this console, to the server (issue #178)
+    if (rt::net_role()) {           // and the item helper's list, made here: there is no server under this client
+        static unsigned pass = 0;
+        if (++pass % 5 == 0) {
+            const uint32_t r[8] = {c.reg(0), c.reg(1), c.reg(2), c.reg(3), c.reg(4), c.reg(5), c.reg(6), c.reg(7)};
+            item_scan(c, 0);
+            for (int i = 0; i < 8; i++)
+                c.set_reg(i, r[i]);
+        }
+    }
     const bool top = U32(kAutomapOn) != 0;
     const bool capture = capture_due();
     return (top ? 1u : 0u) | (capture ? 2u : 0u);

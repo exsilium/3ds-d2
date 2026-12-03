@@ -125,8 +125,9 @@ inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
 // host's rows that say whether points are given back.
 // So are its stash pages: a console's .d2x goes to the host with its save and comes back at each save.
 // The shared stash is not sent: single player's alone, as PlugY has it unless told otherwise.
-// And gold pickup: the host's server picks up for every player in its game (gold_pickup.cpp).
-inline constexpr uint32_t kPlayNetworkOff = kPlayItemButtons | kPlayItemList | kPlayPlugyShared | kPlayPlugyOpenShared | kPlayPlugyCommands;
+// And gold pickup: the host's server picks up for every player in its game (gold_pickup.cpp). The item
+// helper is each console's own: its list is made at the client's frame there.
+inline constexpr uint32_t kPlayNetworkOff = kPlayPlugyShared | kPlayPlugyOpenShared | kPlayPlugyCommands;
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |

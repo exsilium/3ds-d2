@@ -98,6 +98,10 @@ uint32_t command(Cpu &c, const std::string &text)
         const std::string name = after("/renamechar");
         if (name.empty() || name[0] != ' ' || !ch)
             return 1;
+        if (rt::net_role()) {   // the save's files are renamed here while the host holds the character: not in a network game
+            rt::logf("plugy: /renamechar is single player's: not in a network game");
+            return 0;
+        }
         return rename_character(c, ch, name.substr(1));
     }
     const StashView view = stash_view();
@@ -179,6 +183,8 @@ void set_commands(bool on) { g_on.store(on, std::memory_order_relaxed); }
 
 bool commands_server(Cpu &c, uint32_t game, uint32_t ch, uint32_t command, const std::string &text)
 {
+    if ((command == kSaveGame || command == kRenameChar) && !g_on.load(std::memory_order_relaxed))
+        return true;   // the host's commands are off: a console's packet for one does nothing
     if (command == kSaveGame) {   // savePlayers
         c.set_reg(d2rt::R_ECX, game);
         rt::guest_call(c, kSaveGameFn, {});

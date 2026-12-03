@@ -127,7 +127,8 @@ inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
 // The shared stash is not sent: single player's alone, as PlugY has it unless told otherwise.
 // And gold pickup: the host's server picks up for every player in its game (gold_pickup.cpp). The item
 // helper is each console's own: its list is made at the client's frame there.
-inline constexpr uint32_t kPlayNetworkOff = kPlayPlugyShared | kPlayPlugyOpenShared | kPlayPlugyCommands;
+// PlugY's commands go as its buttons' do; /renamechar alone is refused there (plugy/commands.cpp).
+inline constexpr uint32_t kPlayNetworkOff = kPlayPlugyShared | kPlayPlugyOpenShared;
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
@@ -250,7 +251,7 @@ inline std::string play_names(uint32_t bits, const PlayNumbers &numbers = PlayNu
 // rows where its own would not agree with the server (kPlayFromHost), by its own for those that are
 // its screen's alone. A host that says no hello is not this port: none of those rows.
 inline constexpr uint32_t kPlayFromHost = kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugySkillOneForOne | kPlayPlugyStash |
-                                          kPlayGoldPickup;
+                                          kPlayGoldPickup | kPlayPlugyCommands;
 inline std::string play_hello(uint32_t bits, const PlayNumbers &numbers)
 {
     return "3ds-d2 1 play=" + play_names(bits & ~kPlayNetworkOff, numbers);

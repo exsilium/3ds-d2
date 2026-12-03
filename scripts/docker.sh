@@ -259,6 +259,8 @@ test)
           # NET_ADDR=<address>: only the second, joining a game hosted elsewhere at that address (a console's, or
           # Azahar's on this machine). NET_HOST_ONLY=1: only the first, on the real clock and with its port 4000
           # published on this machine, for a console or Azahar to join (at this machine's address; Azahar: 127.0.0.1).
+          # NET_BIN=<a test aot run's AOT_OUT>: the two as compiled code (that run's program, CpuAot, the real
+          # clock) in place of Box86, which has none of PlugY's sites.
           # NET_LINK=1: the two over local wireless's streams (rt_net_link, the datagrams over UDP in the
           # container), the second joining 10.255.0.1; NET_LINK_LOSE=<per thousand>: datagrams lost on the way.
         [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] || die "test net <game-dir with Game.exe> <save-dir> [guest-ms]"
@@ -272,13 +274,19 @@ test)
                    -e "NET_HOST_ONLY=${NET_HOST_ONLY:-}" -e "NET_LINK=${NET_LINK:-}" -e "D2_NET_LINK_LOSE=${NET_LINK_LOSE:-0}" -e "NET_MS=$ms" -e "NET_HOST=${NET_HOST:-tests/m4/scripts/net-host.txt}"
                    -e "NET_JOIN=${NET_JOIN:-tests/m4/scripts/net-join.txt}" -e "NET_ADDR=${NET_ADDR:-}")
         for v in D2_PLAY M4_FAST M4_BOTTOM; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
-        if [ -n "${NET_HOST_ONLY:-}" ]; then RUN_EXTRA+=(-p 4000:4000 -p 4001:4001); else RUN_EXTRA+=(-e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1); fi
-        run_in "$HOSTTEST_IMAGE" make -s -C tests/m4 host OUT=/work/build/m4-net > "$ROOT/build/m4-net/make.txt" 2>&1 \
-            || { tail -30 "$ROOT/build/m4-net/make.txt"; die "test net: the build failed"; }
+        if [ -n "${NET_HOST_ONLY:-}" ]; then RUN_EXTRA+=(-p 4000:4000 -p 4001:4001); elif [ -z "${NET_BIN:-}" ]; then RUN_EXTRA+=(-e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1); fi
+        if [ -n "${NET_BIN:-}" ]; then
+            [ -d "$ROOT/$NET_BIN" ] || die "test net: NET_BIN=$NET_BIN is not a folder (a test aot run's AOT_OUT)"
+            RUN_EXTRA+=(-e D2_AOT=1 -e D2_AOT_FNS= -e M4_LAYOUT=ctr -e "NET_BIN=/work/$NET_BIN")
+        else
+            RUN_EXTRA+=(-e NET_BIN=/work/build/m4-net)
+            run_in "$HOSTTEST_IMAGE" make -s -C tests/m4 host OUT=/work/build/m4-net > "$ROOT/build/m4-net/make.txt" 2>&1 \
+                || { tail -30 "$ROOT/build/m4-net/make.txt"; die "test net: the build failed"; }
+        fi
         st=0
         RUN_NETWORK=bridge run_in "$HOSTTEST_IMAGE" sh -c '
             run() { [ -n "$NET_LINK" ] && { [ "$1" = host ] && export D2_NET_LINK=1 || export D2_NET_LINK=2; }
-                    M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=/work/build/m4-net MS=$NET_MS > /work/build/m4-net/$1.txt 2>&1; }
+                    M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=$NET_BIN MS=$NET_MS > /work/build/m4-net/$1.txt 2>&1; }
             if [ -n "$NET_ADDR" ]; then   # the other side is elsewhere: this one joins it alone
                 case "$NET_ADDR" in   # a name (host.docker.internal: the machine the container runs on) is looked up here
                 *[!0-9.]*) NET_ADDR="$(getent hosts "$NET_ADDR" | cut -d" " -f1 | head -1)"; echo "test net: joining $NET_ADDR" ;;

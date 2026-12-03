@@ -242,7 +242,21 @@ uint32_t live_socks()
         n += kv.second.live;
     return n;
 }
-void note_socks() { g_socks_open.store(live_socks(), std::memory_order_relaxed); }
+// And what this console is in it (rt::net_role): 1 the host (it listens), 2 joined to another's.
+std::atomic<int> g_net_role{0};
+// The embedder's word against network games (rt::net_refuse): while set, the game gets no socket.
+std::atomic<bool> g_net_refused{false}, g_net_refusal_met{false};
+void note_socks()
+{
+    uint32_t live = 0;
+    bool hosting = false;
+    for (const auto &kv : g_socks) {
+        live += kv.second.live;
+        hosting = hosting || (kv.second.live && kv.second.listening);
+    }
+    g_socks_open.store(live, std::memory_order_relaxed);
+    g_net_role.store(hosting ? 1 : live ? 2 : 0, std::memory_order_relaxed);
+}
 
 uint32_t new_sock(int fd)
 {
@@ -381,6 +395,10 @@ uint32_t net_socket(Cpu &c)
 {
     if (c.arg(0) != 2 /*AF_INET*/ || c.arg(1) != 1 /*SOCK_STREAM*/)
         return fail(c, WSAENETDOWN);
+    if (g_net_refused.load(std::memory_order_relaxed)) {
+        g_net_refusal_met.store(true, std::memory_order_relaxed);
+        return fail(c, WSAENETDOWN);
+    }
     link_sync();
     if (g_links) {   // on a local wireless network no socket is the host's: there may be no access point
         const uint32_t s = new_sock(-1);
@@ -999,6 +1017,9 @@ void link_sync()
 }  // namespace
 
 uint32_t net_sockets_open() { return g_socks_open.load(std::memory_order_relaxed); }
+int net_role() { return g_net_role.load(std::memory_order_relaxed); }
+void net_refuse(bool on) { g_net_refused.store(on, std::memory_order_relaxed); }
+bool net_take_refusal() { return g_net_refusal_met.exchange(false, std::memory_order_relaxed); }
 void net_link_wanted(bool on) { g_link_wanted.store(on, std::memory_order_relaxed); }
 
 void net_set_link(link::Carrier *carrier)

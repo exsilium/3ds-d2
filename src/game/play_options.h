@@ -118,6 +118,12 @@ constexpr bool play_options_fit(int i = 0)
 }
 static_assert(play_options_fit(), "a GAMEPLAY label or note is longer than the 36 characters the page shows");
 inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
+// The rows that are off while a network game is on (issue #178): what they do is done at this console's
+// own server with this console's own player, which is not how a network game works (a joined console
+// runs no server; a host's serves every player). Each comes back as it is made for network games.
+inline constexpr uint32_t kPlayNetworkOff = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
+                                            kPlayPlugyOpenShared | kPlayPlugyAutoNames | kPlayPlugyStatPoints | kPlayPlugySkillPoints |
+                                            kPlayPlugySkillOneForOne | kPlayPlugyShiftLimit | kPlayPlugyCommands;
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |

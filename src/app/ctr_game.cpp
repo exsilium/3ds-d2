@@ -343,6 +343,8 @@ void choose(int row);
 
 namespace {
 
+std::atomic<uint32_t> g_play_now{0};        // GAMEPLAY's rows as they are in effect (fewer in a network game)
+std::atomic<bool> g_net_rows_off{false};    // some were turned off for a network game: the bottom screen says so
 const char kRoot[] = "sdmc:/3ds/3ds-d2";
 const char kGameDir[] = "sdmc:/3ds/3ds-d2/game";
 const char kSpriteHeaders[] = "sdmc:/3ds/3ds-d2/sprite-headers.bin";   // game/sprite_headers.h
@@ -1687,10 +1689,24 @@ void present(const rt::Frame &f)
     {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
         static uint32_t said = ~0u;
         static game::PlayNumbers said_numbers;
-        const uint32_t play = g_ss.play_options();
+        // In a network game the rows that are this console's own server's are off (kPlayNetworkOff),
+        // and said so once at each game.
+        static int said_role = 0;
+        const int role = rt::net_role();
+        const uint32_t set = g_ss.play_options();
+        const uint32_t play = role ? set & ~game::kPlayNetworkOff : set;
         const game::PlayNumbers numbers = g_ss.play_numbers();
+        g_play_now.store(play, std::memory_order_relaxed);
+        if (role != said_role) {
+            said_role = role;
+            if (role && (set & game::kPlayNetworkOff)) {
+                logline(("network game (" + std::string(role == 1 ? "hosting" : "joined") + "): off until it is left: " +
+                         game::play_names(set & game::kPlayNetworkOff)).c_str());
+                g_net_rows_off.store(true, std::memory_order_relaxed);
+            }
+        }
         if (play != said || numbers != said_numbers) {
-            rt::net_link_wanted((play & game::kPlayWireless) != 0);
+            rt::net_link_wanted((set & game::kPlayWireless) != 0);
             said = play;
             said_numbers = numbers;
             const std::string names = game::play_names(play, numbers);
@@ -2386,7 +2402,7 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     g_ss.request(g_controls.take_bottom_request());   // Select + D-pad
     {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
         game::ItemPicker &picker = g_item_picker;
-        const uint32_t play = g_ss.play_options();
+        const uint32_t play = g_play_now.load(std::memory_order_relaxed);
         const bool buttons = (play & game::kPlayItemButtons) != 0, list = (play & game::kPlayItemList) != 0;
         picker.set_options(buttons, list);
         g_controls.set_item_buttons(buttons);
@@ -2418,6 +2434,13 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         g_ss.set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
         if (const int row = g_ss.take_choice(); row != -1)
             uds::choose(row);
+        if (g_net_rows_off.exchange(false, std::memory_order_relaxed))
+            g_ss.set_notice({"Network game: some GAMEPLAY rows are", "off until you leave it.", "",
+                             "Gold pickup, the item helper and", "PlugY's stash pages, points and", "commands work at a console's own",
+                             "game only, for now."});
+        if (rt::net_take_refusal())
+            g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
+                             "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
         if (g_home_refused.exchange(false, std::memory_order_relaxed))
             g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
                              "Leave the game first (Save and Exit", "Game), then press HOME."});
@@ -3088,6 +3111,10 @@ int main()
     load_settings();
     // PlugY's options that change a table as the game reads it are asked for before the game starts.
     plugy::set_extras(plugy::extras_of(g_ss.play_options(), g_ss.play_numbers().v));
+    // The big stash is read here once and changes the stash's size for the whole run: a console with it
+    // and one without do not agree about a character's stash, so no network game with it until that is
+    // settled between them (issue #178).
+    rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {

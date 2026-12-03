@@ -545,6 +545,12 @@ void net_link_wanted(bool on);
 // The sockets the game has open now: any, and a network game is on (hosted, joined or being joined).
 // From any thread.
 uint32_t net_sockets_open();
+// This console's part in a network game: 0 none, 1 it hosts (the game listens), 2 it joined another's.
+int net_role();
+// No network game while on: the game is given no socket (it says it has no network). net_take_refusal:
+// true once after the game asked for one and was refused, for the embedder to say why.
+void net_refuse(bool on);
+bool net_take_refusal();
 void install_files(d2rt::Bridge &br);
 void install_user32(d2rt::Bridge &br);
 

@@ -2,6 +2,8 @@
 // PlugY's it carries over.
 #include "plugy/stash.h"
 
+#include "game/d2_state.h"
+#include "game/gold_pickup.h"
 #include "game/native_sites.h"
 #include "plugy/commands.h"
 #include "plugy/guest.h"
@@ -1418,6 +1420,9 @@ uint32_t save_client_native(Cpu &c)
 // PlugY's rename does. What a player has sent so far is kept by its unit, not once for the process.
 constexpr uint32_t kSendToServer = 0x00478350;   // (edi size, data): ret 4; the client's packet to the server
 constexpr uint32_t kArgByte3 = 0x34, kArgByte2 = 0x35, kArgByte1 = 0x36;
+// And one that is not PlugY's at all, for gold pickup as a host's rule (game/gold_pickup.h): a console
+// says when a panel of its own opens (1) or closes (0), so that gold it drops is known for its own.
+constexpr uint32_t kPanelState = 0x37;
 struct Pending {
     uint32_t arg_high = 0;
     std::string text;
@@ -1426,6 +1431,10 @@ std::map<uint32_t, Pending> g_pending;   // by the server's unit
 
 bool server_packet(Cpu &c, uint32_t ch, uint32_t command, uint32_t arg)
 {
+    if (command == kPanelState) {
+        game::set_gold_panel(c.read_u32(ch + kUnitId), arg != 0);
+        return true;
+    }
     Pending &pd = g_pending[ch];
     if (command >= kArgByte3 && command <= kArgByte1) {
         pd.arg_high = (pd.arg_high << 8) | arg;
@@ -1490,9 +1499,19 @@ void stash_client_frame(Cpu &c)
     asks.swap(g_asks);
     g_view_lock.clear(std::memory_order_release);
     const uint32_t me = c.read_u32(kClientPlayerVa);
-    if (asks.empty() || !me)
+    if (!me)
         return;
     Saved keep(c);
+    {   // this console's panels, told to the host at each change (and once for each character entered)
+        static uint32_t told_for = 0;
+        static bool told = false;
+        const bool open = game::read_game_state().panel_open;
+        if (told_for != me || open != told) {
+            told_for = me;
+            told = open;
+            send_command(c, kPanelState, open);
+        }
+    }
     for (const Ask &a : asks) {
         Player *mine = player_of(c, me, false);
         if (a.command == kInsertPage && mine && mine->current)

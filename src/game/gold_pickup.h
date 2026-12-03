@@ -28,6 +28,9 @@ namespace game {
 bool install_gold_pickup(d2rt::Cpu &c);
 void set_gold_pickup(bool on);
 bool gold_pickup_on();
+// A network game this console hosts: a player's console says a panel of its own is open or closed (the
+// server's thread; plugy/stash.cpp's packet). A pile first seen near that player meanwhile is its own drop.
+void set_gold_panel(uint32_t player_id, bool open);
 // For a test (the lane's D2_PLAY_GOLD_OWN=0): the player's own drop is not
 // left, so a script's drop from the inventory is picked up again at once.
 void set_gold_own_rule(bool on);

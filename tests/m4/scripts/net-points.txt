@@ -1,0 +1,33 @@
+# PlugY's points in a network game (issue #178), D2_NET=1 and
+# D2_PLAY=statpts,skillpts,pages: a TCP/IP game hosted (net-host.txt's way in),
+# then plugy-points.txt's steps. The stat buttons' commands go to the server
+# in the game's button packet, as a joined console's do ("plugy points:" in
+# the log is the server's answer).
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+55000 press R
+55100 press A
+55300 release A
+55400 release R
+57000 shot
+58000 press Y
+59000 hover 300 300
+60000 shot
+61000 tap 140 95
+63000 tap 140 243
+65000 press L
+66000 tap 140 243
+68000 release L
+69000 hover 140 95
+70000 shot
+71000 release Y
+72000 press START
+72200 release START
+74000 press R
+74100 press B
+74300 release B
+74400 release R
+76000 shot

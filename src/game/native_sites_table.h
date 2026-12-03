@@ -176,7 +176,13 @@ NATIVE(PlugyInStash, 1)
 NATIVE(PlugySetFirstItem, 1)
 NATIVE(PlugySetNextItem, 1)
 NATIVE(PlugyItemUnplaced, 0)
+// 0x54bd33, in the server's handler of the button packet 0x3a (0x54bd10; ebx the player's unit, esi the
+// packet's word): PlugY's handleServerUpdate (issue #178, the commands of a console in a network game).
+// The native answers 1 for a command of PlugY's, done (the handler's own way out, 0x54bd66), or 0 with edi
+// the game's stat and esi its count plus one, as the code replaced left them for what follows.
+NATIVE(PlugyServerUpdate, 0)
 GROUP(plugy_stash, 1)
+SITE(plugy_stash, 0x0054bd33, "25 ff 00 00 00 c1 ee 08 57 8b f8 83 c6 01 83 ff 0f 77 35", "57 e8 {PlugyServerUpdate} 85 c0 75 29 83 ff 0f 77 39 90 90 90 90")
 SITE(plugy_stash, 0x006cbd40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "8b f8 85 ff 0f 85 {=0x534493} ff 74 24 18 e8 {PlugyLoadSP} 8b f8 85 ff 0f 85 {=0x534493} e9 {=0x534480}")
 SITE(plugy_stash, 0x0053447a, "8b f8 85 ff 75 13", "e9 {=0x6cbd40} 90")
 SITE(plugy_stash, 0x006cbd62, "00 00 00 00 00 00 00 00 00 00", "54 e8 {PlugyClientUpdate} 8b e5 5d c3")

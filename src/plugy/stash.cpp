@@ -1147,7 +1147,116 @@ uint32_t client_update_native(Cpu &c)
     return 1;
 }
 
+// ---- UpdateServer.cpp over the network (issue #178) -------------------------------------------
+// In a network game a console's commands reach the server as PlugY's do: the game's button packet
+// (0x3a) with a command past the game's own stat numbers and one byte of argument. The server's handler
+// of that packet (0x54bd10) asks the native below with the player's unit, whichever console's it is.
+//
+// The port's own, in PlugY's unused numbers: an argument past one byte is sent first, most significant
+// byte first (kArgByte3..1); a text goes a character a packet under its command, a zero ending it, as
+// PlugY's rename does. What a player has sent so far is kept by its unit, not once for the process.
+constexpr uint32_t kSendToServer = 0x00478350;   // (edi size, data): ret 4; the client's packet to the server
+constexpr uint32_t kArgByte3 = 0x34, kArgByte2 = 0x35, kArgByte1 = 0x36;
+struct Pending {
+    uint32_t arg_high = 0;
+    std::string text;
+};
+std::map<uint32_t, Pending> g_pending;   // by the server's unit
+
+bool server_packet(Cpu &c, uint32_t ch, uint32_t command, uint32_t arg)
+{
+    Pending &pd = g_pending[ch];
+    if (command >= kArgByte3 && command <= kArgByte1) {
+        pd.arg_high = (pd.arg_high << 8) | arg;
+        return true;
+    }
+    std::string text;
+    if (command == kRenameChar || command == kPageName) {
+        if (arg) {
+            if (pd.text.size() < 20)
+                pd.text.push_back((char)arg);
+            return true;
+        }
+        text.swap(pd.text);
+        if (command == kRenameChar && text.empty())
+            return true;
+    }
+    const uint32_t full = (pd.arg_high << 8) | arg;
+    pd.arg_high = 0;
+    const uint32_t game = c.read_u32(ch + kUnitGame);
+    Player *p = player_of(c, ch, false);
+    if (!points_command(c, ch, command) && !commands_server(c, game, ch, command, text) && p && (p->flags & kSelfOpened))
+        server_command(c, ch, *p, command, full, text, 0, nullptr);
+    return true;
+}
+
+// The site's: ebx the player's unit, esi the packet's word. 1: PlugY's, done (the handler leaves); 0: the
+// game's own (a stat's point), with edi and esi as its code goes on to use them.
+uint32_t server_update_native(Cpu &c)
+{
+    const uint32_t ch = c.reg(d2rt::R_EBX), word = c.reg(d2rt::R_ESI) & 0xffff;
+    const uint32_t command = word & 0xff, arg = word >> 8;
+    if (ch && command >= 0x10 && command <= 0x39) {
+        {
+            Saved keep(c);
+            server_packet(c, ch, command, arg);
+        }
+        return 1;
+    }
+    c.set_reg(d2rt::R_EDI, command);
+    c.set_reg(d2rt::R_ESI, arg + 1);
+    return 0;
+}
+
+void send_command(Cpu &c, uint32_t command, uint32_t arg)
+{
+    Below mem(c, 4);
+    const uint8_t packet[3] = {0x3a, (uint8_t)command, (uint8_t)arg};
+    c.write(mem.va, packet, sizeof packet);
+    const uint32_t edi = c.reg(d2rt::R_EDI);
+    c.set_reg(d2rt::R_EDI, sizeof packet);
+    std_call(c, kSendToServer, {mem.va});
+    c.set_reg(d2rt::R_EDI, edi);
+}
+
 }  // namespace
+
+// The client's side of the above, at each of its frames in a game (automap.cpp's pass): what the
+// controls asked for goes to the server in packets. PlugY's commands that change the client's own pages
+// first do so here.
+void stash_client_frame(Cpu &c)
+{
+    if (!rt::net_role())
+        return;
+    std::vector<Ask> asks;
+    while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
+    asks.swap(g_asks);
+    g_view_lock.clear(std::memory_order_release);
+    const uint32_t me = c.read_u32(kClientPlayerVa);
+    if (asks.empty() || !me)
+        return;
+    Saved keep(c);
+    for (const Ask &a : asks) {
+        Player *mine = player_of(c, me, false);
+        if (a.command == kInsertPage && mine && mine->current)
+            insert_stash(*mine);
+        if (a.command == kDeletePage && mine && mine->current && !delete_stash(c, me, *mine, true))
+            continue;
+        if (a.command == kRenameChar || a.command == kPageName) {
+            for (size_t i = 0; i < a.text.size() && i < 20; i++)
+                if (a.text[i])
+                    send_command(c, a.command, (uint8_t)a.text[i]);
+            send_command(c, a.command, 0);
+            continue;
+        }
+        if (a.arg >> 8) {
+            send_command(c, kArgByte3, a.arg >> 24);
+            send_command(c, kArgByte2, (a.arg >> 16) & 0xff);
+            send_command(c, kArgByte1, (a.arg >> 8) & 0xff);
+        }
+        send_command(c, a.command, a.arg & 0xff);
+    }
+}
 
 bool install_stash(Cpu &c)
 {
@@ -1164,7 +1273,8 @@ bool install_stash(Cpu &c)
     const uint32_t set_first = rt::native_entry("PlugySetFirstItem", 1, set_first_native);
     const uint32_t set_next = rt::native_entry("PlugySetNextItem", 1, set_next_native);
     const uint32_t unplaced = rt::native_entry("PlugyItemUnplaced", 0, unplaced_native);
-    return load && save && free_data && next_server && next_client && update_item && on_loading && client_update && carry1 &&
+    const uint32_t server_update = rt::native_entry("PlugyServerUpdate", 0, server_update_native);
+    return server_update && load && save && free_data && next_server && next_client && update_item && on_loading && client_update && carry1 &&
            in_stash && set_first && set_next && unplaced &&
            game::apply_sites(c, "plugy_stash",
                              {{"PlugyLoadSP", load},
@@ -1179,7 +1289,8 @@ bool install_stash(Cpu &c)
                               {"PlugyInStash", in_stash},
                               {"PlugySetFirstItem", set_first},
                               {"PlugySetNextItem", set_next},
-                              {"PlugyItemUnplaced", unplaced}});
+                              {"PlugyItemUnplaced", unplaced},
+                              {"PlugyServerUpdate", server_update}});
 }
 
 void set_stash(bool pages, bool shared)
@@ -1218,6 +1329,8 @@ void stash_ask(uint32_t command, uint32_t arg, const std::string &text)
 
 void stash_frame(Cpu &c, uint32_t game)
 {
+    if (rt::net_role())   // a network game: the asks go as packets, from the client's frame (stash_client_frame)
+        return;
     std::vector<Ask> asks;
     while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
     asks.swap(g_asks);

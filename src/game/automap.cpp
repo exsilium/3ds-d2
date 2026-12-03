@@ -29,6 +29,7 @@
 // the frame, hence the copy aside.)
 #include "game/automap.h"
 #include "game/native_sites.h"
+#include "plugy/stash.h"
 
 #include "runtime/cpu.h"
 #include "runtime/rt_host.h"
@@ -194,8 +195,9 @@ bool capture_due()
 // decide, copy and compare.
 //
 // Returns bit 0: draw the game's own map (Tab); bit 1: capture the units.
-uint32_t pass_decide(Cpu &)
+uint32_t pass_decide(Cpu &c)
 {
+    plugy::stash_client_frame(c);   // a network game: PlugY's commands of this console, to the server (issue #178)
     const bool top = U32(kAutomapOn) != 0;
     const bool capture = capture_due();
     return (top ? 1u : 0u) | (capture ? 2u : 0u);

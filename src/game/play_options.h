@@ -121,9 +121,10 @@ inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
 // The rows that are off while a network game is on (issue #178): what they do is done at this console's
 // own server with this console's own player, which is not how a network game works (a joined console
 // runs no server; a host's serves every player). Each comes back as it is made for network games.
+// PlugY's points are: their buttons' commands go to the host in packets (plugy/stash.cpp), and it is the
+// host's rows that say whether points are given back.
 inline constexpr uint32_t kPlayNetworkOff = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
-                                            kPlayPlugyOpenShared | kPlayPlugyAutoNames | kPlayPlugyStatPoints | kPlayPlugySkillPoints |
-                                            kPlayPlugySkillOneForOne | kPlayPlugyShiftLimit | kPlayPlugyCommands;
+                                            kPlayPlugyOpenShared | kPlayPlugyAutoNames | kPlayPlugyCommands;
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |

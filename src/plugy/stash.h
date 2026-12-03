@@ -50,6 +50,8 @@ enum : uint32_t {
 void stash_ask(uint32_t command, uint32_t arg = 0, const std::string &text = std::string());
 // From the server frame's native (src/game/gold_pickup.cpp), with its game.
 void stash_frame(d2rt::Cpu &c, uint32_t game);
+// In a network game: the same asks sent to the server in packets, at the client's frame.
+void stash_client_frame(d2rt::Cpu &c);
 
 // A character whose load was refused: the game's loader destroys an item it has no place for and says
 // nothing (an item in the big stash's squares with the big stash off), so a load that would lose one is

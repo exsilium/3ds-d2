@@ -8,8 +8,9 @@
 #   The game's files are fetched at each run and removed at its end: they go into no cache, artifact
 #   or log.
 # cia: at a push to development, the AOT build's CIA (the game's files on the SD card, none inside)
-#   as the draft release v<version> with a QR code for FBI. Not the x86 build. By hand
-#   (workflow_dispatch with "cia") from another branch: the same as the draft ci-<branch>, to try it.
+#   as the public pre-release v<version>, replaced at each push, so one QR code in FBI always installs
+#   the latest. Not the x86 build. By hand (workflow_dispatch with "cia") from another branch: the same
+#   as a draft, ci-<branch>, which nobody else sees, to try the job.
 name: CI
 
 on:
@@ -124,7 +125,7 @@ jobs:
         run: rm -rf dist/game dist/.game-*
 
   cia:
-    name: The AOT CIA as a draft release
+    name: The AOT CIA as a pre-release
     if: (github.event_name == 'push' && github.ref == 'refs/heads/development') || (github.event_name == 'workflow_dispatch' && inputs.cia)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 330
@@ -154,12 +155,13 @@ jobs:
           [ "$(echo "$cia" | wc -l)" = 1 ] || { echo "not one AOT CIA in dist/cia"; exit 1; }
           # What may be published (docs/build-and-run.md): the app alone, the game's files read from the SD card.
           grep -q '^mode: sdcard' "$cia.txt" || { echo "the CIA's mode is not sdcard: not published"; exit 1; }
-          if [ "$GITHUB_REF" = refs/heads/development ]; then tag="v$version"; else tag="ci-$(echo "${GITHUB_REF#refs/heads/}" | tr -c 'A-Za-z0-9.\n' '-')"; fi
+          if [ "$GITHUB_REF" = refs/heads/development ]; then tag="v$version"; kind=--prerelease; else tag="ci-$(echo "${GITHUB_REF#refs/heads/}" | tr -c 'A-Za-z0-9.\n' '-')"; kind=--draft; fi
           out="$RUNNER_TEMP/release"; mkdir -p "$out"
           cp "$cia" "$out/3ds-d2-$version.cia"
           cp "$cia.txt" "$out/3ds-d2-$version.cia.txt"
           cp "${cia%.cia}.elf" "$out/3ds-d2-$version.elf"
-          # The address the CIA has once the release is published: a draft's files need a login, which FBI has not.
+          # The CIA's address: the same at every push, the tag and the name being fixed. (A draft's files
+          # need a login, which FBI has not: a branch's draft is for trying the job, not for installing.)
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/3ds-d2-$version.cia"
           sudo apt-get install -y -q qrencode > /dev/null
           qrencode -l M -s 8 -o "$out/qr.png" "$url"
@@ -167,17 +169,17 @@ jobs:
           {
             echo "The AOT build of \`${GITHUB_REF#refs/heads/}\` at ${GITHUB_SHA:0:7}${id:+, build \`$id\`}. It reads the game's files from \`sdmc:/3ds/3ds-d2/game/\`: none are inside."
             echo
-            echo "Once this release is published: FBI, Remote Install, Scan QR Code."
+            echo "To install: FBI, Remote Install, Scan QR Code. The code is the same for every build of this branch; the build's ID is on the title screen."
             echo
             echo "![QR](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/qr.png)"
             echo
             echo "\`3ds-d2-$version.elf\` is this CIA's program with its symbols, for reading a crash."
           } > "$out/notes.md"
-          gh release delete "$tag" --yes 2>/dev/null || true   # the draft of the push before
-          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" --title "3ds-d2 $version" --notes-file "$out/notes.md" \
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true   # the push before's, and its tag
+          gh release create "$tag" $kind --target "$GITHUB_SHA" --title "3ds-d2 $version" --notes-file "$out/notes.md" \
             "$out/3ds-d2-$version.cia" "$out/3ds-d2-$version.cia.txt" "$out/3ds-d2-$version.elf" "$out/qr.png"
           {
-            echo "### Draft release \`$tag\`"
+            echo "### Release \`$tag\` (${kind#--})"
             echo
             echo "\`3ds-d2-$version.cia\`, $(du -h "$cia" | cut -f1)${id:+, build \`$id\`}"
             echo

@@ -8,8 +8,8 @@
 #   The game's files are fetched at each run and removed at its end: they go into no cache, artifact
 #   or log.
 # cia: at a push to development, the AOT build's CIA (the game's files on the SD card, none inside)
-#   as the public pre-release v<version>, replaced at each push, so one QR code in FBI always installs
-#   the latest. Not the x86 build. By hand (workflow_dispatch with "cia") from another branch: the same
+#   as the public pre-release "dev" (3ds-d2-dev.cia), replaced at each push: the tag and the name never
+#   change, so one QR code in FBI always installs the latest. Not the x86 build. By hand (workflow_dispatch with "cia") from another branch: the same
 #   as a draft, ci-<branch>, which nobody else sees, to try the job.
 name: CI
 
@@ -155,33 +155,33 @@ jobs:
           [ "$(echo "$cia" | wc -l)" = 1 ] || { echo "not one AOT CIA in dist/cia"; exit 1; }
           # What may be published (docs/build-and-run.md): the app alone, the game's files read from the SD card.
           grep -q '^mode: sdcard' "$cia.txt" || { echo "the CIA's mode is not sdcard: not published"; exit 1; }
-          if [ "$GITHUB_REF" = refs/heads/development ]; then tag="v$version"; kind=--prerelease; else tag="ci-$(echo "${GITHUB_REF#refs/heads/}" | tr -c 'A-Za-z0-9.\n' '-')"; kind=--draft; fi
+          if [ "$GITHUB_REF" = refs/heads/development ]; then tag=dev; kind=--prerelease; else tag="ci-$(echo "${GITHUB_REF#refs/heads/}" | tr -c 'A-Za-z0-9.\n' '-')"; kind=--draft; fi
           out="$RUNNER_TEMP/release"; mkdir -p "$out"
-          cp "$cia" "$out/3ds-d2-$version.cia"
-          cp "$cia.txt" "$out/3ds-d2-$version.cia.txt"
-          cp "${cia%.cia}.elf" "$out/3ds-d2-$version.elf"
-          # The CIA's address: the same at every push, the tag and the name being fixed. (A draft's files
+          cp "$cia" "$out/3ds-d2-dev.cia"
+          cp "$cia.txt" "$out/3ds-d2-dev.cia.txt"
+          cp "${cia%.cia}.elf" "$out/3ds-d2-dev.elf"
+          # The CIA's address: the same at every push and every version, the tag and the name being fixed. (A draft's files
           # need a login, which FBI has not: a branch's draft is for trying the job, not for installing.)
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/3ds-d2-$version.cia"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/3ds-d2-dev.cia"
           sudo apt-get install -y -q qrencode > /dev/null
           qrencode -l M -s 8 -o "$out/qr.png" "$url"
           id="$(basename "$cia" .cia)"; id="${id#3ds-d2-aot-$version-}"   # the build's ID, as the title screen shows it
           {
-            echo "The AOT build of \`${GITHUB_REF#refs/heads/}\` at ${GITHUB_SHA:0:7}${id:+, build \`$id\`}. It reads the game's files from \`sdmc:/3ds/3ds-d2/game/\`: none are inside."
+            echo "Version $version, the AOT build of \`${GITHUB_REF#refs/heads/}\` at ${GITHUB_SHA:0:7}${id:+, build \`$id\`}. It reads the game's files from \`sdmc:/3ds/3ds-d2/game/\`: none are inside."
             echo
             echo "To install: FBI, Remote Install, Scan QR Code. The code is the same for every build of this branch; the build's ID is on the title screen."
             echo
             echo "![QR](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/qr.png)"
             echo
-            echo "\`3ds-d2-$version.elf\` is this CIA's program with its symbols, for reading a crash."
+            echo "\`3ds-d2-dev.elf\` is this CIA's program with its symbols, for reading a crash."
           } > "$out/notes.md"
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true   # the push before's, and its tag
-          gh release create "$tag" $kind --target "$GITHUB_SHA" --title "3ds-d2 $version" --notes-file "$out/notes.md" \
-            "$out/3ds-d2-$version.cia" "$out/3ds-d2-$version.cia.txt" "$out/3ds-d2-$version.elf" "$out/qr.png"
+          gh release create "$tag" $kind --target "$GITHUB_SHA" --title "3ds-d2 development build ($version)" --notes-file "$out/notes.md" \
+            "$out/3ds-d2-dev.cia" "$out/3ds-d2-dev.cia.txt" "$out/3ds-d2-dev.elf" "$out/qr.png"
           {
             echo "### Release \`$tag\` (${kind#--})"
             echo
-            echo "\`3ds-d2-$version.cia\`, $(du -h "$cia" | cut -f1)${id:+, build \`$id\`}"
+            echo "\`3ds-d2-dev.cia\`, version $version, $(du -h "$cia" | cut -f1)${id:+, build \`$id\`}"
             echo
             sed 's/^/    /' "$cia.txt"
           } >> "$GITHUB_STEP_SUMMARY"

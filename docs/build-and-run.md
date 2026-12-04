@@ -80,6 +80,21 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 - **The recompiler itself:** `scripts/docker.sh test aot-compare dist/game rs@origin/development rs [census]` runs a commit's recompiler and this tree's on the same Game.exe (the coverage set, or d2d's whole list) and compares their output byte for byte, with each one's time and peak memory. A change to the recompiler that should not change its output is checked this way. `py@<rev>` is a commit's `recompile.py` (the Python version, removed in #144; `py@633e69a` is the last). After a change to the crates in `tools/aot/recompile/Cargo.lock`, `scripts/docker.sh image` builds the image again.
 - **The rest:** the recompiler's `--survey` (`build/aot-rs/target/release/recompile dist/game/Game.exe --survey`, run in the `hosttest` image after `scripts/docker.sh test aot-compare` or a `D2_AOT_BUILD=1` build has built it) answers the note's whole-binary questions; `tools/aot/code_size.py` sets the compiled code's size against Box86's (`WX86_BLOCKLOG=1` on the lane, backend patch 0061).
 
+## GitHub Actions
+
+`.github/workflows/ci.yml` (issue #25) runs the same commands on `ubuntu-24.04-arm`, at a push to `development` or to a `feature/` branch. A fork's pull request gets the first job alone.
+
+| Job | What it runs | Game files |
+|---|---|---|
+| Tests without game files | `test host`, `x86`, `cpu`, `m3`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`; `build release` | none |
+| The game in the lane | `test m4 dist/game 60000`; `test net` (two games, one hosts and one joins) | yes |
+| The compiled code checked against Box86 | `test aot` (town walk, fight, Act II) | yes |
+| The AOT CIA as a pre-release | `package-cia` for the AOT build, at a push to `development` | yes |
+
+**The test data.** `scripts/fetch-test-data.sh` fetches the three test saves from `<S3_BASE>/<name>.zip` into `dist/save/` and, with `S3_SECRET`, the game's files from `<S3_BASE>/dist-game-<S3_SECRET>.zip` into `dist/game/` (the archive holds `game/*`). `S3_BASE` is a repository variable and `S3_SECRET` a repository secret; the archive's name is its access token. The game's files are fetched at each run and removed at its end, and go into no cache, artifact or log. The same script fills a fresh clone's `dist/`. A fork sets its own two values to run the game's jobs.
+
+**The pre-release.** Each push to `development` replaces the public pre-release `dev`: `3ds-d2-dev.cia` (the AOT build; the game's files are read from the SD card, none are inside), its `.txt`, `3ds-d2-dev.elf` for reading a crash, and `qr.png`. The tag and the names never change, so the address does not either: in FBI, Remote Install, Scan QR Code installs the latest, and the title screen's build ID says which. The x86 build is not published. From another branch, Actions' "Run workflow" with `cia` on makes the same as a draft, `ci-<branch>`, to try the job.
+
 ## Run in Azahar
 
 ```sh

@@ -34,7 +34,7 @@ Either way works:
 - **From the SD card:** copy the `.cia` to the SD card, then FBI → *SD* → select it → *Install CIA*. You can delete the `.cia` afterwards.
 
 The HOME menu shows the Lord of Destruction icon, and the top screen shows the title screen's burning logo, with the opening of the title music, when the title is selected. They are taken from your Game.exe, d2data.mpq, d2exp.mpq and d2xmusic.mpq when the CIA is packaged with a game directory (`scripts/docker.sh package-cia <game-dir>`). Without one, a drawn "3ds-d2" icon and a silent banner are used. `D2_BANNER` on `scripts/docker.sh package-cia <game-dir>` picks the banner:
-- `animated` (the default): the burning logo as a 3D banner model, with "Expansion Set / Lord of Destruction" and the backend's version line under it ("v1.14D-AOT" or "v1.14D-X86"), without a background and always facing the viewer.
+- `animated` (the default): the burning logo as a 3D banner model, with "Expansion Set / Lord of Destruction" and the version line under it ("v1.14D", or "v1.14D-X86" for the x86 build), without a background and always facing the viewer.
 - `stack`: the same model without its animation, for diagnosis.
 - `still`: a single-frame model with no animation.
 - `static`: the first frame as bannertool's own still banner, with no model of ours.

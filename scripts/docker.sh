@@ -579,12 +579,12 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr "${report_vars[@]}" "../../../$ctr_out/3ds-d2-game-cia.elf" "../../../$ctr_out/tls.bin"
     RUN_EXTRA=("${saved_extra[@]}" -e "D2_VERSION=$version" -e "D2_BUILD_ID=$bid" -e "D2_CIA_CPU=$cia_cpu" -e "D2_CIA_ELF_DIR=$ctr_out")   # the CIA's name and code
     # The icon, banner model and tune (packaging/cia/game_art.py), once a backend: the banner's
-    # version line names it (v1.14D-AOT, v1.14D-X86; issue #116), so the two titles are told
-    # apart on the HOME menu.
+    # version line is "v1.14D" for the AOT build, the one released, and "v1.14D-X86" for the x86
+    # build (issue #116), so the two titles are told apart on the HOME menu.
     if [ -n "$art" ] && [ ! -d "$ROOT/build/cia/game-art-$cia_cpu" ]; then
         ensure_image banner "$BANNER_IMAGE"
         mkdir -p "$ROOT/build/cia/game-art-$cia_cpu"
-        RUN_EXTRA+=(-e "D2_BANNER_VERSION=v1.14D-$(echo "$cia_cpu" | tr a-z A-Z)")
+        RUN_EXTRA+=(-e "D2_BANNER_VERSION=v1.14D$([ "$cia_cpu" = aot ] || echo "-$(echo "$cia_cpu" | tr a-z A-Z)")")
         run_in "$BANNER_IMAGE" python3 -I packaging/cia/game_art.py build/cia/art-src "build/cia/game-art-$cia_cpu" /opt/pycgfx
     fi
     run_in "$CTRTOOLS_IMAGE" sh scripts/package-cia.sh

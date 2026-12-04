@@ -30,7 +30,7 @@ cpu="${D2_CIA_CPU:-x86}"
 # apart by the name and by the banner's version line (docker.sh). Both read
 # and write sdmc:/3ds/3ds-d2: one set of game files, saves and settings.
 case "$cpu" in
-aot) unique_id=0xD2D3D; product=CTR-H-D2DS; title_id=000400000D2D3D00; short="3ds-d2"; long="Diablo II LoD 1.14d on the n3DS (AOT)" ;;
+aot) unique_id=0xD2D3D; product=CTR-H-D2DS; title_id=000400000D2D3D00; short="3ds-d2"; long="Diablo II LoD 1.14d on the n3DS" ;;
 x86) unique_id=0xD2D3E; product=CTR-H-D2DX; title_id=000400000D2D3E00; short="3ds-d2 x86"; long="Diablo II LoD 1.14d on the n3DS (x86)" ;;
 *) echo "package-cia.sh: D2_CIA_CPU is x86 or aot" >&2; exit 1 ;;
 esac

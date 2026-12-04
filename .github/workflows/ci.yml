@@ -9,7 +9,7 @@ name: CI
 
 on:
   push:
-    branches: [development, master, "ci-*"]
+    branches: [development, master, "feature/ci-*"]
   pull_request:
   workflow_dispatch:
 

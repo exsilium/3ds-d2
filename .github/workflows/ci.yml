@@ -1,0 +1,112 @@
+# Issue #25. Everything runs through scripts/docker.sh in the pinned images, as on a developer's machine.
+#
+# tests: no game files; every push and pull request, forks included.
+# game, aot: with the game's files and the test saves (scripts/fetch-test-data.sh: the repository
+#   variable S3_BASE and the secret S3_SECRET). Not for a fork's pull request, which has no secrets.
+#   The game's files are fetched at each run and removed at its end: they go into no cache, artifact
+#   or log.
+name: CI
+
+on:
+  push:
+    branches: [development, master, "ci-*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests without game files
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Images
+        run: scripts/docker.sh image
+      - name: test host
+        run: scripts/docker.sh test host
+      - name: test x86
+        run: scripts/docker.sh test x86
+      - name: test cpu
+        run: scripts/docker.sh test cpu
+      - name: test m3
+        run: scripts/docker.sh test m3
+      - name: test report, governor, gameexe, frames, pad, pool, link
+        run: |
+          for t in report governor gameexe frames pad pool link; do
+            echo "::group::test $t"
+            scripts/docker.sh test "$t"
+            echo "::endgroup::"
+          done
+      - name: build release
+        run: scripts/docker.sh build release
+
+  game:
+    name: The game in the lane (Box86)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      S3_BASE: ${{ vars.S3_BASE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Test data
+        env:
+          S3_SECRET: ${{ secrets.S3_SECRET }}
+        run: scripts/fetch-test-data.sh
+      - name: test m4 (the menu, 60 s)
+        run: scripts/docker.sh test m4 dist/game 60000
+      - name: test net (two games, one hosts and one joins)
+        run: scripts/docker.sh test net dist/game dist/save/BeforeCh1End/save
+      - name: Logs
+        if: always()
+        run: |
+          for f in build/m4/err.txt build/m4-net/host/err.txt build/m4-net/join/err.txt; do
+            [ -f "$f" ] || continue
+            echo "::group::$f (its last 60 lines)"
+            tail -60 "$f" | cut -c1-240
+            echo "::endgroup::"
+          done
+      - name: Remove the game's files
+        if: always()
+        run: rm -rf dist/game dist/.game-*
+
+  aot:
+    name: The compiled code checked against Box86
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 330
+    env:
+      S3_BASE: ${{ vars.S3_BASE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Test data
+        env:
+          S3_SECRET: ${{ secrets.S3_SECRET }}
+        run: scripts/fetch-test-data.sh
+      - name: test aot (town walk, fight, Act II)
+        run: scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save
+      - name: Logs
+        if: always()
+        run: |
+          for f in build/m4-aot/*.txt; do
+            [ -f "$f" ] || continue
+            echo "::group::$f (its RESULT and aot lines)"
+            grep -a "RESULT\|aot check\|aot: \|STOP\|signal" "$f" | tail -40 | cut -c1-240
+            echo "::endgroup::"
+          done
+      - name: Remove the game's files
+        if: always()
+        run: rm -rf dist/game dist/.game-*

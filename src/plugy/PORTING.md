@@ -27,13 +27,18 @@ Four more forms came with the features:
 
 The stubs are in `.text`'s zero slack from `0x6cbd40` to `0x6cbfe0`, after the sprite frames' byte map; little of it is left (a few bytes at `0x6cbf7b`, `0x6cbf86`, `0x6cbfc4` and `0x6cbfea`).
 
-## Single player first
+## Single player and network games
 
-PlugY's sites for a character's files in a multiplayer game (the extra files sent in packets to the host and back: `SendSaveFiles`, `ReceiveSaveFiles`, `LoadMPCustomData`, `SendSaveFilesToSave`, `ManageNextPacketToSend`, `ReceivedSaveFilesToSave`, `SaveMPPlayerCustomData`) are left until the port plays over a network. The single-player paths (`LoadSPCustomData` at 0x53447a, `SaveSPPlayerCustomData` at 0x5324ec) come first.
+The single-player paths are `LoadSPCustomData` at 0x53447a and `SaveSPPlayerCustomData` at 0x5324ec. A network game's (issue #178) are PlugY's seven sites for a character's `.d2x` sent in packets to the host and back: `SendSaveFiles` 0x47807d, `ReceiveSaveFiles` 0x53f114, `LoadMPCustomData` 0x534572, `SendSaveFilesToSave` 0x532398, `ManageNextPacketToSend` 0x52e13e, `ReceivedSaveFilesToSave` 0x44c70c, `SaveMPPlayerCustomData` 0x45c565, and `handleServerUpdate` at 0x54bd29 for the commands. The shared stash's file is not sent.
+
+Two things these sites taught:
+
+- **A native answers in eax alone.** A register a native sets otherwise does not reach compiled code after the call. Where PlugY's stub leaves a value in ebx, ecx or edi, the stub here moves it there from eax (`8b c8`, `8b f8`), or loads it itself before the call.
+- **Stubs go in the padding after functions.** `.text`'s zero slack is used up; the fifteen `int3` after a function's `ret` hold a stub of up to fifteen bytes, chained by jumps where one is not enough. The recompiler follows the jumps and compiles them into the function.
 
 ## The stash's client and server
 
-As in PlugY: the server's unit holds every page's items; the page shown is in the unit's inventory (page 4), the others in host-kept chains. A page is chosen on the server, which swaps the items and tells the client with PlugY's message (0x9d); the client then swaps its own copies. Where PlugY's client sends its command as the game's button packet (0x3a), the port's client puts it in a queue the server's frame takes (`stash_ask`): single player has both in one process, and the server's 0x3a site is not needed until the port plays over a network.
+As in PlugY: the server's unit holds every page's items; the page shown is in the unit's inventory (page 4), the others in host-kept chains. A page is chosen on the server, which swaps the items and tells the client with PlugY's message (0x9d); the client then swaps its own copies. Where PlugY's client sends its command as the game's button packet (0x3a), the port's client puts it in a queue (`stash_ask`). In single player the server's frame takes the queue, both being one process; in a network game the client's frame sends it as PlugY does (`stash_client_frame`) and the server's handler of 0x3a asks `PlugyServerUpdate` with the sending player's unit. An argument past one byte and a text go in packets of the port's own (0x34 to 0x36 before the command; a character a packet), kept by player on the server.
 
 ## PlugY's interface
 

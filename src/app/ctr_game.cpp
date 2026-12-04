@@ -331,8 +331,20 @@ bool offer_one(const Host &host, const std::string &dir);
 bool offer_pending(const Host &host);
 }  // namespace report
 
+namespace tls {
+int console_sockets_acquire();   // ctr_tls.cpp
+}
+namespace uds {
+void enable();     // ctr_uds.cpp
+void shutdown();
+std::vector<std::string> choice_lines();
+void choose(int row);
+}
+
 namespace {
 
+std::atomic<uint32_t> g_play_now{0};        // GAMEPLAY's rows as they are in effect (fewer in a network game)
+std::atomic<bool> g_net_rows_off{false};    // some were turned off for a network game: the bottom screen says so
 const char kRoot[] = "sdmc:/3ds/3ds-d2";
 const char kGameDir[] = "sdmc:/3ds/3ds-d2/game";
 const char kSpriteHeaders[] = "sdmc:/3ds/3ds-d2/sprite-headers.bin";   // game/sprite_headers.h
@@ -1677,9 +1689,46 @@ void present(const rt::Frame &f)
     {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
         static uint32_t said = ~0u;
         static game::PlayNumbers said_numbers;
-        const uint32_t play = g_ss.play_options();
+        // In a network game the rows that are this console's own server's are off (kPlayNetworkOff),
+        // and said so once at each game.
+        static int said_role = 0;
+        const int role = rt::net_role();
+        const uint32_t set = g_ss.play_options();
         const game::PlayNumbers numbers = g_ss.play_numbers();
+        // Joined to another's game: the host's rows for what the server decides (its hello), none of
+        // those if it said nothing. Hosting: this console's rows are what its own hello says.
+        static uint32_t told = ~0u, host_said = ~0u;
+        static game::PlayNumbers told_numbers;
+        if (set != told || numbers != told_numbers) {
+            told = set;
+            told_numbers = numbers;
+            rt::net_set_hello(game::play_hello(set, numbers));
+        }
+        uint32_t host_bits = 0;
+        std::string hello;
+        if (role == 2 && rt::net_peer_hello(&hello)) {
+            const bool ours = game::play_of_hello(hello, &host_bits);
+            if (host_bits != host_said || !ours) {
+                if (host_said != host_bits + (ours ? 0u : 0x80000000u))
+                    logline(ours ? ("network game: the host's rows: " + game::play_names(host_bits)).c_str()
+                                 : "network game: the host is not this port (no hello): PlugY's rows are off in it");
+                host_said = host_bits + (ours ? 0u : 0x80000000u);
+            }
+        } else if (role != 2) {
+            host_said = ~0u;
+        }
+        const uint32_t play = game::play_in_network(set, role, host_bits);
+        g_play_now.store(play, std::memory_order_relaxed);
+        if (role != said_role) {
+            said_role = role;
+            if (role && (set & game::kPlayNetworkOff)) {
+                logline(("network game (" + std::string(role == 1 ? "hosting" : "joined") + "): off until it is left: " +
+                         game::play_names(set & game::kPlayNetworkOff)).c_str());
+                g_net_rows_off.store(true, std::memory_order_relaxed);
+            }
+        }
         if (play != said || numbers != said_numbers) {
+            rt::net_link_wanted((set & game::kPlayWireless) != 0);
             said = play;
             said_numbers = numbers;
             const std::string names = game::play_names(play, numbers);
@@ -1894,6 +1943,8 @@ uint32_t g_stall_ms = 150;
 // -1: the backend's default. A measurement's, from settings.txt.
 int g_dyn_callret = -1, g_dyn_nopend = -1, g_dyn_budgettail = -1, g_dyn_forward = -1;
 
+bool g_net_trace = false;
+
 void load_settings()
 {
     FILE *f = std::fopen(kSettings, "r");
@@ -1953,6 +2004,11 @@ void load_settings()
             g_ss.set_play_options(game::play_bits(line + 5));
             g_ss.set_play_numbers(game::play_numbers(line + 5));
         }
+        else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
+            g_net_trace = std::atoi(line + 9) != 0;
+        else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)
+            g_ss.set_play_options(std::atoi(line + 9) ? g_ss.play_options() | game::kPlayWireless
+                                                      : g_ss.play_options() & ~game::kPlayWireless);
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -2076,10 +2132,30 @@ void log_home_trip()
     logline(line);
 }
 
+// A network game (issue #178): while the game has a socket open the console neither sleeps nor leaves
+// for the HOME menu. Either would stop this console's part of the game for the others (a host's stops
+// everyone's), and local wireless does not outlast them at all. A HOME press then is answered by a
+// notice on the bottom screen; a closed lid leaves the game running.
+bool g_net_hold = false;
+std::atomic<bool> g_home_refused{false};
+void net_hold_service()
+{
+    const bool net = rt::net_sockets_open() != 0;
+    if (net != g_net_hold) {
+        g_net_hold = net;
+        aptSetSleepAllowed(!net);
+        aptSetHomeAllowed(!net);
+        logline(net ? "network game: sleep and the HOME menu are off until it is left" : "network game over: sleep and the HOME menu are back");
+    }
+    if (net && aptCheckHomePressRejected())
+        g_home_refused.store(true, std::memory_order_relaxed);
+}
+
 bool apt_service()
 {
     svcGetThreadId(&g_apt_thread, CUR_THREAD_HANDLE);
     trace_writes_service();
+    net_hold_service();
     // libctru takes the system's signals (the HOME press among them) on its
     // APT thread, priority 0x31 on core 0, below this thread (0x30), which
     // runs the game there and seldom blocks: a press waited seconds for it
@@ -2348,7 +2424,7 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     g_ss.request(g_controls.take_bottom_request());   // Select + D-pad
     {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
         game::ItemPicker &picker = g_item_picker;
-        const uint32_t play = g_ss.play_options();
+        const uint32_t play = g_play_now.load(std::memory_order_relaxed);
         const bool buttons = (play & game::kPlayItemButtons) != 0, list = (play & game::kPlayItemList) != 0;
         picker.set_options(buttons, list);
         g_controls.set_item_buttons(buttons);
@@ -2377,6 +2453,18 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     }
     {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
         g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
+        g_ss.set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
+        if (const int row = g_ss.take_choice(); row != -1)
+            uds::choose(row);
+        if (g_net_rows_off.exchange(false, std::memory_order_relaxed))
+            g_ss.set_notice({"Network game: PlugY's shared stash is", "off until you leave it.", "",
+                             "Its pages are single player's. Your", "own pages, points, gold pickup and", "the rest follow the host's rows."});
+        if (rt::net_take_refusal())
+            g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
+                             "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
+        if (g_home_refused.exchange(false, std::memory_order_relaxed))
+            g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
+                             "Leave the game first (Save and Exit", "Game), then press HOME."});
     }
     if (g_controls.take_keyboard_request()) {   // R+Select
         // In the game world with no chat line open (the game's panel 5), the chat line first: one
@@ -3044,6 +3132,10 @@ int main()
     load_settings();
     // PlugY's options that change a table as the game reads it are asked for before the game starts.
     plugy::set_extras(plugy::extras_of(g_ss.play_options(), g_ss.play_numbers().v));
+    // The big stash is read here once and changes the stash's size for the whole run: a console with it
+    // and one without do not agree about a character's stash, so no network game with it until that is
+    // settled between them (issue #178).
+    rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {
@@ -3319,7 +3411,23 @@ int main()
 #ifdef AOT_SAMPLE_ON
     start_aot_sampler();
 #endif
+#ifdef D2RT_CPU_AOT
+    // The game's sockets are the console's (issue #178; the AOT build's alone). The socket service and its
+    // 1 MiB buffer are taken at the first socket the game asks for, which is the TCP/IP menu's: a game
+    // played alone pays nothing.
+    rt::net_enable(true, g_net_trace, [] {
+        const int r = tls::console_sockets_acquire();
+        if (r)
+            logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
+        return r == 0;
+    });
+    uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
+    rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
+#endif
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
+    uds::shutdown();
+    aptSetSleepAllowed(true);   // a network game's hold (net_hold_service), should the game have ended in one
+    aptSetHomeAllowed(true);
     stop_input_sampler();
     join_io_thread();
     join_floor_thread();

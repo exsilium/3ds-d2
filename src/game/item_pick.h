@@ -49,6 +49,8 @@ struct GroundItem {
 // game, when the helper is on. Each item is checked with the server (the
 // client's lists keep one that was picked up); names are asked of the
 // game, a few a scan, and kept.
+// game 0: a network game's scan, from the client's own frame (automap.cpp's pass), with no server to
+// check with (issue #178).
 void item_scan(d2rt::Cpu &c, uint32_t game);
 void set_item_scan(bool on);
 // The list as last scanned, nearest first (at most kGroundItems).

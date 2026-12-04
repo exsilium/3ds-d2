@@ -176,7 +176,44 @@ NATIVE(PlugyInStash, 1)
 NATIVE(PlugySetFirstItem, 1)
 NATIVE(PlugySetNextItem, 1)
 NATIVE(PlugyItemUnplaced, 0)
+// 0x54bd29, in the server's handler of the button packet 0x3a (0x54bd10; ebx the player's unit): PlugY's
+// handleServerUpdate (issue #178, the commands of a console in a network game). The code written loads the
+// packet's word into esi as the game's does and asks the native, which answers 0x100 for a command of
+// PlugY's, done (the handler's way out past its pop of edi, 0x54bd67), or the word's low byte, the game's
+// stat, which the code then puts in edi, with esi the count plus one, as the game's own code left them. A
+// native's word to the code is eax alone: the other registers are the code's to set.
+NATIVE(PlugyServerUpdate, 0)
+// A character's .d2x between a console and its host in a network game (issue #178; PlugY's LoadPlayerData.cpp
+// and SavePlayerData.cpp, src/plugy/stash.cpp): 0x47807d the client's upload beside its .d2s, 0x53f114 the
+// server's taking of it, 0x534572 the server's load of the pages (three stubs: no unit, the native, its
+// result), 0x532398 the server's save queued for the client, 0x52e13e its pieces sent before the .d2s's,
+// 0x44c70c the client's taking of them, 0x45c565 the client's write when the .d2s is whole (two stubs).
+// The stubs are in the padding after eight functions' returns (fifteen int3 each). A native answers in eax
+// alone, so where PlugY's stub leaves a value in another register the stub here moves it there.
+NATIVE(PlugySendFiles, 0)
+NATIVE(PlugyReceiveFiles, 0)
+NATIVE(PlugyLoadMP, 1)
+NATIVE(PlugySaveMP, 0)
+NATIVE(PlugySendNext, 0)
+NATIVE(PlugyReceive, 0)
+NATIVE(PlugySaveClient, 0)
 GROUP(plugy_stash, 1)
+SITE(plugy_stash, 0x0047807d, "e8 ce ef f8 ff", "e8 {PlugySendFiles}")
+SITE(plugy_stash, 0x004048b1, "cc cc cc cc cc cc cc cc cc cc cc cc", "8b 1e e8 {PlugyReceiveFiles} e9 {=0x53f11a}")
+SITE(plugy_stash, 0x0053f114, "8b 1e 0f b6 46 04", "e9 {=0x4048b1} 90")
+SITE(plugy_stash, 0x004013b1, "cc cc cc cc cc cc cc cc cc cc cc cc cc cc", "83 3f 00 0f 84 {=0x534594} e9 {=0x4016b1}")
+SITE(plugy_stash, 0x004016b1, "cc cc cc cc cc cc cc cc cc cc cc cc cc cc", "ff 37 e8 {PlugyLoadMP} 85 c0 e9 {=0x403f51}")
+SITE(plugy_stash, 0x00403f51, "cc cc cc cc cc cc cc cc cc cc cc", "0f 84 {=0x534577} e9 {=0x534567}")
+SITE(plugy_stash, 0x00534572, "83 3f 00 74 1d", "e9 {=0x4013b1}")
+SITE(plugy_stash, 0x00406031, "cc cc cc cc cc cc cc cc cc cc cc cc", "e8 {PlugySaveMP} 8b f8 e9 {=0x53239e}")
+SITE(plugy_stash, 0x00532398, "8b bd f8 df ff ff", "e9 {=0x406031} 90")
+SITE(plugy_stash, 0x00406dd1, "cc cc cc cc cc cc cc cc cc cc cc cc", "e8 {PlugySendNext} 8b c8 e9 {=0x52e144}")
+SITE(plugy_stash, 0x0052e13e, "8b 8e 7c 01 00 00", "e9 {=0x406dd1} 90")
+SITE(plugy_stash, 0x0044c70c, "e8 3f 01 01 00", "e8 {PlugyReceive}")
+SITE(plugy_stash, 0x00404751, "cc cc cc cc cc cc cc cc cc cc", "e8 {PlugySaveClient} e9 {=0x404841}")
+SITE(plugy_stash, 0x00404841, "cc cc cc cc cc cc cc cc cc cc cc", "81 f9 55 aa 55 aa e9 {=0x45c56b}")
+SITE(plugy_stash, 0x0045c565, "81 f9 55 aa 55 aa", "e9 {=0x404751} 90")
+SITE(plugy_stash, 0x0054bd29, "0f b7 40 01 0f b7 c0 56 8b f0 25 ff 00 00 00 c1 ee 08 57 8b f8 83 c6 01 83 ff 0f 77 35", "0f b7 40 01 56 8b f0 e8 {PlugyServerUpdate} f6 c4 01 75 2d 57 8b f8 c1 ee 08 46 83 ff 0f 77 35")
 SITE(plugy_stash, 0x006cbd40, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "8b f8 85 ff 0f 85 {=0x534493} ff 74 24 18 e8 {PlugyLoadSP} 8b f8 85 ff 0f 85 {=0x534493} e9 {=0x534480}")
 SITE(plugy_stash, 0x0053447a, "8b f8 85 ff 75 13", "e9 {=0x6cbd40} 90")
 SITE(plugy_stash, 0x006cbd62, "00 00 00 00 00 00 00 00 00 00", "54 e8 {PlugyClientUpdate} 8b e5 5d c3")

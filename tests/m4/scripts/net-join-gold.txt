@@ -1,0 +1,26 @@
+# net-join-char.txt's way in, then net-gold.txt's steps as the second player
+# (issue #178; test net with NET_BIN, NET_JOIN_SAVE=1, D2_PLAY=gold,
+# D2_PLAY_GOLD_OWN=0): the joiner drops 100 gold and the host's server picks
+# it up for it ("1 piles picked up" in the host's log).
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 247
+48000 text 127.0.0.1
+51000 press R
+51100 press START
+51300 release START
+51400 release R
+60000 tapuntil ingame 690 555
+70000 press X
+70200 release X
+72000 tap 413 401
+74500 text 100
+76000 press R
+76100 press START
+76300 release START
+76400 release R
+78000 shot
+79000 press START
+79200 release START
+85000 shot

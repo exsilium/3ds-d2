@@ -1,0 +1,12 @@
+# A TCP/IP game hosted (issue #178, scripts/docker.sh test net): Other
+# Multiplayer, TCP/IP Game, Host Game, the save's character; then it stands
+# in the camp while net-join.txt's player joins, and a screenshot is taken
+# late enough for the other to be in the camp too.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+50000 shot
+124000 shot
+174000 shot

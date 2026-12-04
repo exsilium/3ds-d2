@@ -24,6 +24,7 @@
 #                                             default packaging/cia/report.dsn (scripts/sentry-setup.sh), empty: none
 #   scripts/docker.sh game-3dsx          the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh)
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
+#   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
 #   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
 #   scripts/docker.sh plugy-strings            PlugY's own strings in English: src/plugy/strings.inc (issue #175)
@@ -221,6 +222,7 @@ test)
     frames) run_in "$HOSTTEST_IMAGE" make -C tests/frames run ;;   # the allocator of the sprite cache's frames
     pad)  run_in "$HOSTTEST_IMAGE" make -C tests/pad run ;;   # presses shorter than a frame kept (issue #118)
     pool) run_in "$HOSTTEST_IMAGE" make -C tests/pool run ;;   # where the pool's VirtualAlloc face fits a block without the spare
+    link) run_in "$HOSTTEST_IMAGE" make -C tests/link run ;;   # streams over datagrams (local wireless play, issue #178) over a bad carrier
     d2d)  # [<game-dir>]: d2d's work tree, prepared and patched (issue #106); with the game directory
           # (mounted read-only), d2d's emulator-made cases against our natives (issue #108)
         if [ -n "${2:-}" ]; then
@@ -243,12 +245,73 @@ test)
         [ -n "${M4_OUT:-}" ] && make_args+=(OUT="/work/$M4_OUT")   # e.g. build/m4-b: a lane of its own
         [ -n "${4:-}" ] && make_args+=(CMD="$4")
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro")
-        for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_NET D2_NET_TRACE D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
         m4err="$ROOT/${M4_OUT:-build/m4}/err.txt"
         rm -f "$m4err"
         lane_progress "m4|$m4err|${3:-20000}|" & progress_pid=$!
         st=0; run_in "$HOSTTEST_IMAGE" make "${make_args[@]}" || st=$?
         lane_progress_stop "$progress_pid"
+        exit "$st" ;;
+    net)  # <game-dir> <save-dir> [guest-ms] (issue #178): two games in one container, on its network. The
+          # first hosts a TCP/IP game with the save's character (tests/m4/scripts/net-host.txt); once it is in
+          # the game the second joins it at 127.0.0.1 (net-join.txt). Their folders and logs are build/m4-net/host
+          # and build/m4-net/join; NET_JOIN=<script file> and NET_HOST=<script file> give other scripts.
+          # NET_ADDR=<address>: only the second, joining a game hosted elsewhere at that address (a console's, or
+          # Azahar's on this machine). NET_HOST_ONLY=1: only the first, on the real clock and with its port 4000
+          # published on this machine, for a console or Azahar to join (at this machine's address; Azahar: 127.0.0.1).
+          # NET_BIN=<a test aot run's AOT_OUT>: the two as compiled code (that run's program, CpuAot, the real
+          # clock) in place of Box86, which has none of PlugY's sites.
+          # NET_LINK=1: the two over local wireless's streams (rt_net_link, the datagrams over UDP in the
+          # container), the second joining 10.255.0.1; NET_LINK_LOSE=<per thousand>: datagrams lost on the way.
+        [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] || die "test net <game-dir with Game.exe> <save-dir> [guest-ms]"
+        [ -n "${3:-}" ] && [ -f "$3/registry.txt" ] || die "test net: ${3:-(none)} is not a save folder (no registry.txt)"
+        ms="${4:-170000}"
+        ensure_image hosttest "$HOSTTEST_IMAGE"
+        rm -rf "$ROOT/build/m4-net/host" "$ROOT/build/m4-net/join"
+        mkdir -p "$ROOT/build/m4-net/host/write" "$ROOT/build/m4-net/join/write"
+        # NET_JOIN_SAVE=1: the save is the joining game's (the host makes a character: net-host-new.txt).
+        cp -R "$3/." "$ROOT/build/m4-net/$([ -n "${NET_JOIN_SAVE:-}" ] && echo join || echo host)/write/"
+        RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro" -e D2_NET=1 -e "D2_NET_TRACE=${D2_NET_TRACE:-1}"
+                   -e "NET_HOST_ONLY=${NET_HOST_ONLY:-}" -e "NET_LINK=${NET_LINK:-}" -e "D2_NET_LINK_LOSE=${NET_LINK_LOSE:-0}" -e "NET_MS=$ms" -e "NET_HOST=${NET_HOST:-tests/m4/scripts/net-host.txt}"
+                   -e "NET_JOIN=${NET_JOIN:-tests/m4/scripts/net-join.txt}" -e "NET_ADDR=${NET_ADDR:-}")
+        for v in D2_PLAY D2_PLAY_GOLD_OWN M4_FAST M4_BOTTOM; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        if [ -n "${NET_HOST_ONLY:-}" ]; then RUN_EXTRA+=(-p 4000:4000 -p 4001:4001); elif [ -z "${NET_BIN:-}" ]; then RUN_EXTRA+=(-e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1); fi
+        if [ -n "${NET_BIN:-}" ]; then
+            [ -d "$ROOT/$NET_BIN" ] || die "test net: NET_BIN=$NET_BIN is not a folder (a test aot run's AOT_OUT)"
+            D2_AOT_BUILD=keep aot_prepare "$2"   # the program's name and parts, as that run built it (AOT_CPU, D2_AOT_SET as then)
+            RUN_EXTRA+=(-e D2_AOT=1 -e D2_AOT_FNS= -e M4_LAYOUT=ctr -e "NET_BIN=/work/$NET_BIN" -e "NET_MAKE=${AOT_MAKE[*]}")
+        else
+            RUN_EXTRA+=(-e NET_BIN=/work/build/m4-net -e NET_MAKE=)
+            run_in "$HOSTTEST_IMAGE" make -s -C tests/m4 host OUT=/work/build/m4-net > "$ROOT/build/m4-net/make.txt" 2>&1 \
+                || { tail -30 "$ROOT/build/m4-net/make.txt"; die "test net: the build failed"; }
+        fi
+        st=0
+        RUN_NETWORK=bridge run_in "$HOSTTEST_IMAGE" sh -c '
+            run() { [ -n "$NET_LINK" ] && { [ "$1" = host ] && export D2_NET_LINK=1 || export D2_NET_LINK=2; }
+                    M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=$NET_BIN MS=$NET_MS $NET_MAKE > /work/build/m4-net/$1.txt 2>&1; }
+            if [ -n "$NET_ADDR" ]; then   # the other side is elsewhere: this one joins it alone
+                case "$NET_ADDR" in   # a name (host.docker.internal: the machine the container runs on) is looked up here
+                *[!0-9.]*) NET_ADDR="$(getent hosts "$NET_ADDR" | cut -d" " -f1 | head -1)"; echo "test net: joining $NET_ADDR" ;;
+                esac
+                sed "s/127\\.0\\.0\\.1/$NET_ADDR/" "$NET_JOIN" > /work/build/m4-net/join.script
+                run join /work/build/m4-net/join.script
+                exit $?
+            fi
+            if [ -n "$NET_HOST_ONLY" ]; then run host "$NET_HOST"; exit $?; fi
+            run host "$NET_HOST" & host=$!
+            n=0
+            until grep -aq "autoplay: ingame reached" /work/build/m4-net/host/err.txt 2>/dev/null; do
+                n=$((n + 1)); [ $n -gt 600 ] && { echo "test net: the host did not reach the game"; kill $host; exit 1; }
+                kill -0 $host 2>/dev/null || { echo "test net: the host ended before it reached the game"; exit 1; }
+                sleep 1
+            done
+            if [ -n "$NET_LINK" ]; then sed "s/127\\.0\\.0\\.1/10.255.0.1/" "$NET_JOIN" > /work/build/m4-net/join.script; NET_JOIN=/work/build/m4-net/join.script; fi
+            run join "$NET_JOIN"
+            wait $host' || st=$?
+        for side in host join; do
+            echo "== $side"
+            grep -a "net:\|autoplay: \|fatal exit(\|STOP\|RESULT" "$ROOT/build/m4-net/$side/err.txt" 2>/dev/null | tail -14 | cut -c1-170
+        done
         exit "$st" ;;
     aot)  # <game-dir> [<save-dir>] (issue #114): the recompiler on its Game.exe, then the lane's scripts with
           # D2_AOT=5 in one lane of their own (build/m4-aot), each from a fresh write folder (Act II's a copy
@@ -267,7 +330,7 @@ test)
         if [ -n "${AOT_RUNS:-}" ]; then
             # By name alone: menu-exit (its end is an exit), and PlugY's stash (issue #175: with the save, and
             # AOT_CPU=aot and AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1 M4_BOTTOM=map"; the second enters the game from the first's write folder).
-            all=("${runs[@]}" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000"); runs=()
+            all=("${runs[@]}" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000" "net-points 105000" "net-stash 125000" "net-gold 100000" "net-items 125000" "net-stash-pages 110000"); runs=()
             for r in "${all[@]}"; do [[ " $AOT_RUNS " == *" ${r% *} "* ]] && runs+=("$r"); done
         fi
         # AOT_OUT=<dir under build/>: this run's folders and logs there (build/m4-aot); AOT_BIN=<dir>: the
@@ -296,8 +359,8 @@ test)
             local name="$1" ms="$2" dir="$out/$1"
             rm -rf "${ROOT:?}/$dir" && mkdir -p "$ROOT/$dir/write"
             case "$name" in
-            act2-east|plugy-stash-move|plugy-points|plugy-extras|plugy-pages) cp -R "$save/." "$ROOT/$dir/write/" ;;
-            plugy-stash-load|plugy-stash-pages) cp -R "$ROOT/$out/plugy-stash-move/write/." "$ROOT/$dir/write/" ;;   # what the first saved
+            act2-east|plugy-stash-move|plugy-points|plugy-extras|plugy-pages|net-host|net-host-exit|net-points|net-stash|net-gold|net-items) cp -R "$save/." "$ROOT/$dir/write/" ;;
+            plugy-stash-load|plugy-stash-pages|net-stash-pages) cp -R "$ROOT/$out/plugy-stash-move/write/." "$ROOT/$dir/write/" ;;   # what the first saved
             esac
             local RUN_EXTRA=(-v "$game_mount:/game:ro" -e "D2_AOT=${AOT_MODE:-5}" -e "D2_AOT_FNS=${D2_AOT_FNS:-}" -e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1
                        -e "M4_SCRIPT=$(cat "$ROOT/tests/m4/scripts/$name.txt")")

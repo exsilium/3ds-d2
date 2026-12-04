@@ -66,6 +66,11 @@ enum PlayOption : uint32_t {
     kPlayPlugyAutoNames = 1u << 22,
     kPlayPlugyOpenShared = 1u << 23,
     kPlayPlugySkillOneForOne = 1u << 24,
+    // The game's TCP/IP games played between consoles nearby over local
+    // wireless, with no access point (issue #178, app/ctr_uds.cpp): Host
+    // Game makes the network, Join Game with 10.255.0.1 enters the one
+    // found. Read when the TCP/IP menu is entered.
+    kPlayWireless = 1u << 25,
 };
 
 struct PlayOptionInfo {
@@ -81,6 +86,7 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayGoldPickup, "gold", "gold pickup", "gold within three tiles picked up"},
     {kPlayItemButtons, "items", "item pickup with Y", "Y held: D-pad chooses, B picks up"},
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
+    {kPlayWireless, "wireless", "TCP/IP games over local wireless", "no access point; join 10.255.0.1"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters", kPlayPlugyStash},
     {kPlayPlugyOpenShared, "openshared", "PlugY: stash opens on shared", "the shared pages first, in a game", kPlayPlugyShared},
@@ -112,12 +118,23 @@ constexpr bool play_options_fit(int i = 0)
 }
 static_assert(play_options_fit(), "a GAMEPLAY label or note is longer than the 36 characters the page shows");
 inline constexpr uint32_t kPlayDefault = 0;   // the vanilla game
+// The rows that are off while a network game is on (issue #178): what they do is done at this console's
+// own server with this console's own player, which is not how a network game works (a joined console
+// runs no server; a host's serves every player). Each comes back as it is made for network games.
+// PlugY's points are: their buttons' commands go to the host in packets (plugy/stash.cpp), and it is the
+// host's rows that say whether points are given back.
+// So are its stash pages: a console's .d2x goes to the host with its save and comes back at each save.
+// The shared stash is not sent: single player's alone, as PlugY has it unless told otherwise.
+// And gold pickup: the host's server picks up for every player in its game (gold_pickup.cpp). The item
+// helper is each console's own: its list is made at the client's frame there.
+// PlugY's commands go as its buttons' do; /renamechar alone is refused there (plugy/commands.cpp).
+inline constexpr uint32_t kPlayNetworkOff = kPlayPlugyShared | kPlayPlugyOpenShared;
 inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayItemList | kPlayPlugyStash | kPlayPlugyShared |
                                      kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugyItemLevel | kPlayPlugyLifeMana |
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
                                      kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
                                      kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages | kPlayPlugyBigStash |
-                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne;
+                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne | kPlayWireless;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.
@@ -227,6 +244,33 @@ inline std::string play_names(uint32_t bits, const PlayNumbers &numbers = PlayNu
             s += std::to_string(numbers.v[i]);
         }
     return s.empty() ? "-" : s;
+}
+
+// A network game's rows (issue #178). The host's rows are the game's rules: it says them in its hello
+// (rt::net_set_hello: "3ds-d2 1 play=<names>"), and a console that joined plays by the host's for the
+// rows where its own would not agree with the server (kPlayFromHost), by its own for those that are
+// its screen's alone. A host that says no hello is not this port: none of those rows.
+inline constexpr uint32_t kPlayFromHost = kPlayPlugyStatPoints | kPlayPlugySkillPoints | kPlayPlugySkillOneForOne | kPlayPlugyStash |
+                                          kPlayGoldPickup | kPlayPlugyCommands;
+inline std::string play_hello(uint32_t bits, const PlayNumbers &numbers)
+{
+    return "3ds-d2 1 play=" + play_names(bits & ~kPlayNetworkOff, numbers);
+}
+inline bool play_of_hello(const std::string &line, uint32_t *bits)
+{
+    if (line.rfind("3ds-d2 ", 0) != 0)
+        return false;
+    const size_t at = line.find(" play=");
+    *bits = at == std::string::npos ? 0 : play_bits(line.c_str() + at + 6);
+    return true;
+}
+// role: rt::net_role's; host_bits: the host's rows, 0 when it said none.
+inline uint32_t play_in_network(uint32_t set, int role, uint32_t host_bits)
+{
+    if (!role)
+        return set;
+    const uint32_t mine = set & ~kPlayNetworkOff;
+    return role == 2 ? (mine & ~kPlayFromHost) | (host_bits & kPlayFromHost) : mine;
 }
 
 }  // namespace game

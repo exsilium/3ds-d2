@@ -31,6 +31,13 @@ bool cpu_aot_is_trap(Cpu &c, uint32_t va);
 // The running thread stops here until the scheduler runs it again (a yield or
 // a wait the trap just asked for); the registers are `c`'s on both sides.
 void cpu_aot_yield(Cpu &c);
+// The same from inside a shim, before it returns (a socket call waiting, rt_shims_net.cpp): the run
+// ends as a slice that ran out does, so the scheduler neither ends the thread nor changes what a wait
+// the shim asked for made of it, and the shim goes on from here when the thread is run again.
+void cpu_aot_yield_inside(Cpu &c);
+// ExitThread's: the running thread has made its last call. Its host stack is given back when the next
+// thread at the same TIB first runs (it can't be while the thread stands on it).
+void cpu_aot_thread_ends(Cpu &c);
 // Where the threads' host stacks come from and go back to (8-byte aligned);
 // set before a thread runs. Not set: the heap (the lane maps its own).
 void cpu_aot_set_stack_alloc(void *(*alloc)(size_t), void (*release)(void *));

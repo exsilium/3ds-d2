@@ -2,6 +2,8 @@
 // PlugY's it carries over.
 #include "plugy/stash.h"
 
+#include "game/d2_state.h"
+#include "game/gold_pickup.h"
 #include "game/native_sites.h"
 #include "plugy/commands.h"
 #include "plugy/guest.h"
@@ -759,8 +761,10 @@ std::vector<std::string> page_items(Cpu &c, uint32_t first, bool in_inventory)
     return out;
 }
 
-// LoadSPCustomData: 0, or the game's "unable to enter" number.
-uint32_t load_custom_data(Cpu &c, uint32_t ch)
+// LoadSPCustomData: 0, or the game's "unable to enter" number. given: LoadMPCustomData's, the .d2x a
+// console sent to the host (issue #178); null: the file beside the save. The shared stash is single
+// player's alone.
+uint32_t load_custom_data(Cpu &c, uint32_t ch, const std::vector<uint8_t> *given = nullptr)
 {
     if (!g_pages_on.load(std::memory_order_relaxed))
         return 0;
@@ -785,7 +789,9 @@ uint32_t load_custom_data(Cpu &c, uint32_t ch)
     // readExtendedSaveFile, loadExtendedSaveFile
     {
         std::vector<uint8_t> bytes;
-        if (!read_file(c, name + ".d2x", bytes)) {
+        if (given)
+            bytes = *given;
+        if (given ? bytes.size() < 14 : !read_file(c, name + ".d2x", bytes)) {
             bytes.assign(14, 0);
             std::memcpy(bytes.data(), &kFileExtended, 4);
             std::memcpy(bytes.data() + 4, &kVersion01, 2);
@@ -802,7 +808,7 @@ uint32_t load_custom_data(Cpu &c, uint32_t ch)
         p->flags |= kSelfOpened;
     }
     // readSharedSaveFile, loadSharedSaveFile
-    if (g_shared_on.load(std::memory_order_relaxed)) {
+    if (!given && g_shared_on.load(std::memory_order_relaxed)) {
         std::vector<uint8_t> bytes;
         if (!read_file(c, shared_file(c, ch, ".sss"), bytes)) {
             bytes.assign(14, 0);
@@ -843,6 +849,23 @@ uint32_t load_custom_data(Cpu &c, uint32_t ch)
     rt::logf("plugy stash: %s entered with %u pages of its own%s", name.c_str(), (unsigned)p->self_pages,
              (p->flags & kSharedOpened) ? (", " + std::to_string(p->shared_pages) + " shared").c_str() : "");
     return 0;
+}
+
+// saveExtendedSaveFile's bytes: the .d2x of a player whose pages are open; empty: none.
+std::vector<uint8_t> extended_bytes(Cpu &c, uint32_t ch)
+{
+    std::vector<uint8_t> out;
+    Player *p = player_of(c, ch, false);
+    if (!p || !(p->flags & kSelfOpened))
+        return out;
+    Buffer b(c);
+    b.u32(kFileExtended);
+    b.u16(kVersion01);
+    b.u32(p->players_command);
+    save_stash_list(c, ch, *p, p->self, b);
+    out.resize(b.size);
+    c.read(b.va, out.data(), b.size);
+    return out;
 }
 
 // SaveSPPlayerCustomData
@@ -1147,7 +1170,369 @@ uint32_t client_update_native(Cpu &c)
     return 1;
 }
 
+// ---- a character's .d2x between a console and its host (issue #178) ---------------------------
+// LoadPlayerData.cpp's and SavePlayerData.cpp's multiplayer sites. A console that joins a game sends its
+// .d2x to the host with its .d2s, in pieces of the game's own packet for that (0x6c) marked as PlugY's by
+// the size's top bit; the host's server loads the pages from it when it builds the player. At each save
+// the host sends the .d2x back before the .d2s (0xb3, marked the same), and the console writes it beside
+// its save when the .d2s that follows has arrived whole. The shared stash stays at home: single player's.
+//
+// A host without these sites takes a marked 0x6c for a save too big and stops; a console sends none
+// unless its pages are on, and joined they are on only by the host's hello (play_options.h).
+constexpr uint32_t kSendToServerData = 0x0052ae50;   // (size, 0, data): ret 0xc; the client's
+constexpr uint32_t kSendToClientData = 0x0052b330;   // (0, client id, data, size): ret 0x10; the server's
+constexpr uint32_t kReceivePacket = 0x0045c850;      // (ecx packet, edx size): the client's reader of 0xaf..0xb4
+constexpr uint32_t kClientCharName = 0x007a05c4;     // the name of the character the client plays
+constexpr uint32_t kClientId = 0x00, kClientSave = 0x17c;   // NetClient: its id; the .d2s being sent to it
+constexpr uint32_t kCustomMark = 0x80000000u, kPiece = 0xfe;
+struct Upload {   // the host's, by client: a .d2x arriving
+    std::vector<uint8_t> bytes;
+    uint32_t size = 0;
+    bool complete = false;
+};
+struct Download {   // the host's, by client: a .d2x to send before the next .d2s
+    std::vector<uint8_t> bytes;
+    uint32_t at = 0;
+};
+std::map<uint32_t, Upload> g_uploads;
+std::map<uint32_t, Download> g_downloads;
+struct Received {   // the console's: the .d2x the host is sending
+    std::vector<uint8_t> bytes;
+    uint32_t size = 0;
+} g_received;
+bool g_sent_pages = false;   // the console sent its .d2x for the game it is in: what comes back is written
+
+// 0x47807d, the client's call of the save path (0x407050) where it reads the .d2s to send: SendSaveFiles.
+uint32_t send_files_native(Cpu &c)
+{
+    const uint32_t buf = c.reg(d2rt::R_ECX), size = c.reg(d2rt::R_EDX);
+    Saved keep(c);
+    const uint32_t r = fast_call(c, kFogGetSavePath, buf, size, {});
+    g_sent_pages = false;
+    g_received = Received();
+    if (!g_pages_on.load(std::memory_order_relaxed) || !rt::net_role())
+        return r;
+    std::string name;
+    for (uint32_t i = 0; i < 16; i++) {
+        const char ch8 = (char)rd8(c, kClientCharName + i);
+        if (!ch8)
+            break;
+        name += ch8;
+    }
+    std::vector<uint8_t> bytes;
+    if (name.empty() || !read_file(c, name + ".d2x", bytes) || bytes.size() < 14) {
+        bytes.assign(14, 0);   // none yet: an empty one, as PlugY sends
+        std::memcpy(bytes.data(), &kFileExtended, 4);
+        std::memcpy(bytes.data() + 4, &kVersion01, 2);
+    }
+    Below mem(c, 0x110);
+    for (uint32_t at = 0; at < bytes.size();) {
+        const uint32_t n = std::min<uint32_t>((uint32_t)bytes.size() - at, kPiece);
+        uint8_t pack[8 + kPiece] = {};
+        pack[0] = 0x6c;
+        pack[1] = (uint8_t)(n + 1);
+        const uint32_t total = (uint32_t)bytes.size() | kCustomMark;
+        std::memcpy(pack + 2, &total, 4);
+        pack[6] = 0;   // the .d2x (1: PlugY's shared stash, not sent)
+        std::memcpy(pack + 7, bytes.data() + at, n);
+        c.write(mem.va, pack, n + 8);
+        std_call(c, kSendToServerData, {n + 8, 0, mem.va});
+        at += n;
+    }
+    g_sent_pages = true;
+    rt::logf("plugy stash: %s's .d2x sent to the host (%u bytes)", name.c_str(), (unsigned)bytes.size());
+    return r;
+}
+
+// 0x53f114, the server's handler of a client's packets 0x67..0x70 (esi: the client's id, then the
+// packet): ReceiveSaveFiles. eax as the code replaced leaves it (the packet's number), past the
+// handler's cases for a piece taken here.
+uint32_t receive_files_native(Cpu &c)
+{
+    const uint32_t esi = c.reg(d2rt::R_ESI);
+    const uint32_t client = c.read_u32(esi), msg = esi + 4;
+    uint32_t id = rd8(c, msg);
+    const uint32_t total = c.read_u32(msg + 2);
+    if (id == 0x6c && (total & kCustomMark)) {
+        const uint32_t n = rd8(c, msg + 1), type = rd8(c, msg + 6), size = total & ~kCustomMark;
+        if (type == 0 && n >= 1 && size <= 0x400000) {
+            Upload &u = g_uploads[client];
+            if (u.complete || u.size != size) {
+                u = Upload();
+                u.size = size;
+            }
+            std::vector<uint8_t> piece(n - 1);
+            c.read(msg + 7, piece.data(), piece.size());
+            u.bytes.insert(u.bytes.end(), piece.begin(), piece.end());
+            if (u.bytes.size() >= u.size) {
+                u.bytes.resize(u.size);
+                u.complete = true;
+                rt::logf("plugy stash: client %u's .d2x arrived (%u bytes)", (unsigned)client, (unsigned)u.size);
+            }
+        }
+        id = 0x6c + 10;   // no case of the handler's
+    }
+    return id;
+}
+
+// 0x534572's stubs, in the server's load of a network game's character: LoadMPCustomData(char). 0, or
+// the game's "unable to enter" number.
+uint32_t load_mp_native(Cpu &c)
+{
+    Saved keep(c);
+    const uint32_t ch = c.arg(0);
+    const uint32_t client = ch ? fast_call(c, kGetClient, ch, 0, {0}) : 0;
+    if (!client)
+        return 0;
+    const uint32_t id = c.read_u32(client + kClientId);
+    const auto it = g_uploads.find(id);
+    // The host's pages off, or a console that sent none (its own off, or not this port): the game's own stash.
+    if (!g_pages_on.load(std::memory_order_relaxed) || it == g_uploads.end() || !it->second.complete) {
+        g_uploads.erase(id);
+        return 0;
+    }
+    const std::vector<uint8_t> bytes = std::move(it->second.bytes);
+    g_uploads.erase(it);
+    uint32_t ret = load_custom_data(c, ch, &bytes);
+    if (ret)
+        rt::logf("plugy stash: client %u's pages could not be loaded (%u)", (unsigned)id, (unsigned)ret);
+    const uint32_t lost = g_unplaced.exchange(0, std::memory_order_relaxed);
+    if (!ret && lost) {
+        rt::logf("plugy: %s is not let in: %u of its items had no place", player_name(c, ch).c_str(), (unsigned)lost);
+        ret = kLoadRefused;
+    }
+    return ret;
+}
+
+// 0x532398, in the server's save of a network game's character (ebx the character, esi its client),
+// after the .d2s is written to its buffer: SendSaveFilesToSave. edi as the code replaced loads it.
+uint32_t save_mp_native(Cpu &c)
+{
+    const uint32_t ch = c.reg(d2rt::R_EBX), client = c.reg(d2rt::R_ESI), ebp = c.reg(d2rt::R_EBP);
+    {
+        Saved keep(c);
+        std::vector<uint8_t> bytes = extended_bytes(c, ch);
+        if (!bytes.empty() && client) {
+            Download &d = g_downloads[c.read_u32(client + kClientId)];
+            d.bytes = std::move(bytes);
+            d.at = 0;
+            g_w.saves++;
+        }
+    }
+    return c.read_u32(ebp - 0x2008);   // what the code replaced loads into edi (the stub moves it there)
+}
+
+// 0x52e13e, the server's sender of a .d2s to a client (esi), a piece each time its count runs out:
+// ManageNextPacketToSend. A piece of the .d2x goes first while there is one, the game's own then
+// skipped (ecx 0); else ecx is the .d2s, as the code replaced loads it.
+uint32_t send_next_native(Cpu &c)
+{
+    const uint32_t client = c.reg(d2rt::R_ESI);
+    const uint32_t id = c.read_u32(client + kClientId);
+    const auto it = g_downloads.find(id);
+    if (it == g_downloads.end())
+        return c.read_u32(client + kClientSave);   // (the stub moves the answer to ecx)
+    {
+        Saved keep(c);
+        Download &d = it->second;
+        const uint32_t n = std::min<uint32_t>((uint32_t)d.bytes.size() - d.at, kPiece);
+        uint8_t pack[9 + kPiece] = {};
+        pack[0] = 0xb3;
+        pack[1] = (uint8_t)(n + 1);
+        pack[2] = d.at == 0;   // the first piece
+        const uint32_t total = (uint32_t)d.bytes.size() | kCustomMark;
+        std::memcpy(pack + 3, &total, 4);
+        pack[7] = 0;   // the .d2x
+        std::memcpy(pack + 8, d.bytes.data() + d.at, n);
+        Below mem(c, 0x110);
+        c.write(mem.va, pack, n + 8);
+        std_call(c, kSendToClientData, {0, id, mem.va, n + 8});
+        d.at += n;
+        if (d.at >= d.bytes.size())
+            g_downloads.erase(it);
+    }
+    return 0;
+}
+
+// 0x44c70c, the client's call of its reader of the server's packets (0x45c850; ecx the packet, edx its
+// size or -1): ReceiveSaveFilesToSave. A piece of the .d2x is kept and the packet is the game's no more.
+uint32_t receive_native(Cpu &c)
+{
+    const uint32_t msg = c.reg(d2rt::R_ECX), size = c.reg(d2rt::R_EDX);
+    Saved keep(c);
+    if (size != 0xffffffffu && msg && rd8(c, msg) == 0xb3 && (c.read_u32(msg + 3) & kCustomMark)) {
+        const uint32_t n = rd8(c, msg + 1), total = c.read_u32(msg + 3) & ~kCustomMark;
+        if (rd8(c, msg + 7) == 0 && n >= 1 && total <= 0x400000) {
+            if (rd8(c, msg + 2) || g_received.size != total) {
+                g_received = Received();
+                g_received.size = total;
+            }
+            std::vector<uint8_t> piece(n - 1);
+            c.read(msg + 8, piece.data(), piece.size());
+            g_received.bytes.insert(g_received.bytes.end(), piece.begin(), piece.end());
+        }
+        return 1;
+    }
+    return fast_call(c, kReceivePacket, msg, size, {});
+}
+
+// 0x45c565's stubs, where the client has a .d2s from the server whole and checks it before writing it:
+// SaveMPPlayerCustomData. The .d2x that came before it is written beside the save.
+uint32_t save_client_native(Cpu &c)
+{
+    const uint32_t eax = c.reg(d2rt::R_EAX);   // the .d2s, which the code after the stubs reads
+    Saved keep(c);
+    if (!g_sent_pages || !g_received.size || g_received.bytes.size() < g_received.size)
+        return eax;
+    std::string name;
+    for (uint32_t i = 0; i < 16; i++) {
+        const char ch8 = (char)rd8(c, kClientCharName + i);
+        if (!ch8)
+            break;
+        name += ch8;
+    }
+    std::string host_temp, host;
+    if (!name.empty() && save_file_path(c, name + ".d2~", true, host_temp) && save_file_path(c, name + ".d2x", true, host)) {
+        FILE *f = std::fopen(host_temp.c_str(), "wb");
+        const bool ok = f && std::fwrite(g_received.bytes.data(), 1, g_received.size, f) == g_received.size;
+        if (f)
+            std::fclose(f);
+        if (ok) {
+            std::remove(host.c_str());
+            std::rename(host_temp.c_str(), host.c_str());
+            rt::host_path_changed(host);
+            rt::logf("plugy stash: %s.d2x written from the host's (%u bytes)", name.c_str(), (unsigned)g_received.size);
+        } else {
+            rt::logf("plugy stash: %s.d2x could not be written", name.c_str());
+        }
+    }
+    g_received = Received();
+    return eax;
+}
+
+// ---- UpdateServer.cpp over the network (issue #178) -------------------------------------------
+// In a network game a console's commands reach the server as PlugY's do: the game's button packet
+// (0x3a) with a command past the game's own stat numbers and one byte of argument. The server's handler
+// of that packet (0x54bd10) asks the native below with the player's unit, whichever console's it is.
+//
+// The port's own, in PlugY's unused numbers: an argument past one byte is sent first, most significant
+// byte first (kArgByte3..1); a text goes a character a packet under its command, a zero ending it, as
+// PlugY's rename does. What a player has sent so far is kept by its unit, not once for the process.
+constexpr uint32_t kSendToServer = 0x00478350;   // (edi size, data): ret 4; the client's packet to the server
+constexpr uint32_t kArgByte3 = 0x34, kArgByte2 = 0x35, kArgByte1 = 0x36;
+// And one that is not PlugY's at all, for gold pickup as a host's rule (game/gold_pickup.h): a console
+// says when a panel of its own opens (1) or closes (0), so that gold it drops is known for its own.
+constexpr uint32_t kPanelState = 0x37;
+struct Pending {
+    uint32_t arg_high = 0;
+    std::string text;
+};
+std::map<uint32_t, Pending> g_pending;   // by the server's unit
+
+bool server_packet(Cpu &c, uint32_t ch, uint32_t command, uint32_t arg)
+{
+    if (command == kPanelState) {
+        game::set_gold_panel(c.read_u32(ch + kUnitId), arg != 0);
+        return true;
+    }
+    Pending &pd = g_pending[ch];
+    if (command >= kArgByte3 && command <= kArgByte1) {
+        pd.arg_high = (pd.arg_high << 8) | arg;
+        return true;
+    }
+    std::string text;
+    if (command == kRenameChar || command == kPageName) {
+        if (arg) {
+            if (pd.text.size() < 20)
+                pd.text.push_back((char)arg);
+            return true;
+        }
+        text.swap(pd.text);
+        if (command == kRenameChar && text.empty())
+            return true;
+    }
+    const uint32_t full = (pd.arg_high << 8) | arg;
+    pd.arg_high = 0;
+    const uint32_t game = c.read_u32(ch + kUnitGame);
+    Player *p = player_of(c, ch, false);
+    if (!points_command(c, ch, command) && !commands_server(c, game, ch, command, text) && p && (p->flags & kSelfOpened))
+        server_command(c, ch, *p, command, full, text, 0, nullptr);
+    return true;
+}
+
+// The site's: ebx the player's unit, esi the packet's word. 0x100: PlugY's, done (the handler leaves);
+// else the word's low byte, the game's own stat.
+uint32_t server_update_native(Cpu &c)
+{
+    const uint32_t ch = c.reg(d2rt::R_EBX), word = c.reg(d2rt::R_ESI) & 0xffff;
+    const uint32_t command = word & 0xff, arg = word >> 8;
+    if (ch && command >= 0x10 && command <= 0x39) {
+        Saved keep(c);
+        server_packet(c, ch, command, arg);
+        return 0x100;
+    }
+    return command;
+}
+
+void send_command(Cpu &c, uint32_t command, uint32_t arg)
+{
+    Below mem(c, 4);
+    const uint8_t packet[3] = {0x3a, (uint8_t)command, (uint8_t)arg};
+    c.write(mem.va, packet, sizeof packet);
+    const uint32_t edi = c.reg(d2rt::R_EDI);
+    c.set_reg(d2rt::R_EDI, sizeof packet);
+    std_call(c, kSendToServer, {mem.va});
+    c.set_reg(d2rt::R_EDI, edi);
+}
+
 }  // namespace
+
+// The client's side of the above, at each of its frames in a game (automap.cpp's pass): what the
+// controls asked for goes to the server in packets. PlugY's commands that change the client's own pages
+// first do so here.
+void stash_client_frame(Cpu &c)
+{
+    if (!rt::net_role())
+        return;
+    std::vector<Ask> asks;
+    while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
+    asks.swap(g_asks);
+    g_view_lock.clear(std::memory_order_release);
+    const uint32_t me = c.read_u32(kClientPlayerVa);
+    if (!me)
+        return;
+    Saved keep(c);
+    {   // this console's panels, told to the host at each change (and once for each character entered)
+        static uint32_t told_for = 0;
+        static bool told = false;
+        const bool open = game::read_game_state().panel_open;
+        if (told_for != me || open != told) {
+            told_for = me;
+            told = open;
+            send_command(c, kPanelState, open);
+        }
+    }
+    for (const Ask &a : asks) {
+        Player *mine = player_of(c, me, false);
+        if (a.command == kInsertPage && mine && mine->current)
+            insert_stash(*mine);
+        if (a.command == kDeletePage && mine && mine->current && !delete_stash(c, me, *mine, true))
+            continue;
+        if (a.command == kRenameChar || a.command == kPageName) {
+            for (size_t i = 0; i < a.text.size() && i < 20; i++)
+                if (a.text[i])
+                    send_command(c, a.command, (uint8_t)a.text[i]);
+            send_command(c, a.command, 0);
+            continue;
+        }
+        if (a.arg >> 8) {
+            send_command(c, kArgByte3, a.arg >> 24);
+            send_command(c, kArgByte2, (a.arg >> 16) & 0xff);
+            send_command(c, kArgByte1, (a.arg >> 8) & 0xff);
+        }
+        send_command(c, a.command, a.arg & 0xff);
+    }
+}
 
 bool install_stash(Cpu &c)
 {
@@ -1164,7 +1549,15 @@ bool install_stash(Cpu &c)
     const uint32_t set_first = rt::native_entry("PlugySetFirstItem", 1, set_first_native);
     const uint32_t set_next = rt::native_entry("PlugySetNextItem", 1, set_next_native);
     const uint32_t unplaced = rt::native_entry("PlugyItemUnplaced", 0, unplaced_native);
-    return load && save && free_data && next_server && next_client && update_item && on_loading && client_update && carry1 &&
+    const uint32_t server_update = rt::native_entry("PlugyServerUpdate", 0, server_update_native);
+    const uint32_t send_files = rt::native_entry("PlugySendFiles", 0, send_files_native);
+    const uint32_t receive_files = rt::native_entry("PlugyReceiveFiles", 0, receive_files_native);
+    const uint32_t load_mp = rt::native_entry("PlugyLoadMP", 1, load_mp_native);
+    const uint32_t save_mp = rt::native_entry("PlugySaveMP", 0, save_mp_native);
+    const uint32_t send_next = rt::native_entry("PlugySendNext", 0, send_next_native);
+    const uint32_t receive = rt::native_entry("PlugyReceive", 0, receive_native);
+    const uint32_t save_client = rt::native_entry("PlugySaveClient", 0, save_client_native);
+    return send_files && receive_files && load_mp && save_mp && send_next && receive && save_client && server_update && load && save && free_data && next_server && next_client && update_item && on_loading && client_update && carry1 &&
            in_stash && set_first && set_next && unplaced &&
            game::apply_sites(c, "plugy_stash",
                              {{"PlugyLoadSP", load},
@@ -1179,7 +1572,15 @@ bool install_stash(Cpu &c)
                               {"PlugyInStash", in_stash},
                               {"PlugySetFirstItem", set_first},
                               {"PlugySetNextItem", set_next},
-                              {"PlugyItemUnplaced", unplaced}});
+                              {"PlugyItemUnplaced", unplaced},
+                              {"PlugyServerUpdate", server_update},
+                              {"PlugySendFiles", send_files},
+                              {"PlugyReceiveFiles", receive_files},
+                              {"PlugyLoadMP", load_mp},
+                              {"PlugySaveMP", save_mp},
+                              {"PlugySendNext", send_next},
+                              {"PlugyReceive", receive},
+                              {"PlugySaveClient", save_client}});
 }
 
 void set_stash(bool pages, bool shared)
@@ -1218,6 +1619,8 @@ void stash_ask(uint32_t command, uint32_t arg, const std::string &text)
 
 void stash_frame(Cpu &c, uint32_t game)
 {
+    if (rt::net_role())   // a network game: the asks go as packets, from the client's frame (stash_client_frame)
+        return;
     std::vector<Ask> asks;
     while (g_view_lock.test_and_set(std::memory_order_acquire)) {}
     asks.swap(g_asks);

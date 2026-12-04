@@ -154,7 +154,12 @@ void item_scan(d2rt::Cpu &c, uint32_t game)
     // up item's unit in its lists, on the ground by its mode and its place
     // (seen: a pile of gold, unchanged in every field read here, after the
     // pickup), and the server's unit is gone or no longer on the ground.
-    {
+    // In a network game there is no server to ask from here (a joined console has none; a host's runs
+    // beside the client, not under it): the client's list as it is, which the server's packets keep.
+    if (!game) {
+        if ((int)found.size() > kGroundItems)
+            found.resize(kGroundItems);
+    } else {
         const uint32_t ecx0 = c.reg(d2rt::R_ECX), edx0 = c.reg(d2rt::R_EDX);
         std::vector<GroundItem> there;
         for (size_t i = 0; i < found.size() && (int)i < kAskServer && (int)there.size() < kGroundItems; i++) {

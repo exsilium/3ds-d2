@@ -238,6 +238,15 @@ void SecondScreen::set_notice(const std::vector<std::string> &lines)
     dirty_ = true;
 }
 
+void SecondScreen::set_choice(const std::vector<std::string> &lines)
+{
+    std::vector<std::string> kept(lines.begin(), lines.begin() + std::min<size_t>(lines.size(), 1 + kChoiceRows));
+    if (kept == choice_)
+        return;
+    choice_ = std::move(kept);
+    dirty_ = true;
+}
+
 void SecondScreen::set_play_numbers(const PlayNumbers &numbers)
 {
     if (numbers != play_numbers_)
@@ -420,8 +429,18 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
     cy_ = cursor_y;
     panel_geometry();
     const BottomView::Kind kind = shown_kind();
-    const bool down = pad.touching && !prev_touch_, up = !pad.touching && prev_touch_;
+    bool down = pad.touching && !prev_touch_;
+    const bool up = !pad.touching && prev_touch_;
     prev_touch_ = pad.touching;
+    if (down && choice_.size() > 1 && !pad.touchpad && kind != BottomView::kKeyboard && kind != BottomView::kVideo) {
+        // A choice: the touch is its own, on a row or not.
+        const int rows = (int)choice_.size() - 1, y0 = choice_y(rows) + kChoiceTop;
+        const int row = pad.touch_y >= y0 ? (pad.touch_y - y0) / kChoiceRowH : -1;
+        choice_tap_ = row >= 0 && row < rows ? row : -2;
+        choice_.clear();
+        dirty_ = true;
+        down = false;
+    }
     if (down && !notice_.empty() && !pad.touchpad) {   // a notice: the touch that reads it takes it away
         notice_.clear();
         dirty_ = true;
@@ -702,6 +721,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     v.panel_tab = panel_sides_ != 0;
     v.note.clear();
     v.notice = notice_;
+    v.choice = choice_;
     v.lines.clear();
     v.osk_keys.clear();
     v.items.clear();
@@ -1152,6 +1172,20 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         for (size_t i = 0; i < v.notice.size(); i++)
             cv.text(8, y + 6 + (int)i * 10, v.notice[i].substr(0, 38).c_str(), i == 0 ? kGold : rgb(230, 220, 200));
         cv.centred(0, y + h - 12, kW, "(touch to close)", kHint);
+    }
+    if (v.choice.size() > 1 && v.kind != BottomView::kKeyboard && v.kind != BottomView::kVideo) {
+        // A choice: a framed box, its title, a row to touch for each.
+        const int rows = (int)v.choice.size() - 1, y = SecondScreen::choice_y(rows);
+        const int h = SecondScreen::kChoiceTop + rows * SecondScreen::kChoiceRowH + 16;
+        cv.fill(4, y, kW - 8, h, kGold);
+        cv.fill(5, y + 1, kW - 10, h - 2, kBg);
+        cv.text(8, y + 6, v.choice[0].substr(0, 38).c_str(), kGold);
+        for (int i = 0; i < rows; i++) {
+            const int ry = y + SecondScreen::kChoiceTop + i * SecondScreen::kChoiceRowH;
+            cv.fill(8, ry, kW - 16, SecondScreen::kChoiceRowH - 2, rgb(52, 44, 36));
+            cv.text(12, ry + 6, v.choice[i + 1].substr(0, 36).c_str(), rgb(230, 220, 200));
+        }
+        cv.centred(0, y + h - 12, kW, "(touch a game; elsewhere: none)", kHint);
     }
 }
 

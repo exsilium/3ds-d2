@@ -421,6 +421,9 @@ bool exit_requested();
 // Blocks the calling guest thread for `ms` (0: yields) from inside a shim,
 // running the other guest threads meanwhile, exactly as Sleep does.
 void sleep_guest(uint32_t ms);
+// Whether the guest's clock is the host's (the console, a lane run without M4_VIRTUAL_CLOCK). On the
+// virtual clock a sleeping thread wakes only when no thread can run.
+bool real_clock();
 // The guest's clock: the scheduler's (virtual or real), so GetTickCount, QPC,
 // Sleep and timed waits always agree.
 uint64_t now_ms();
@@ -524,6 +527,35 @@ bool install_lock_fast_path(d2rt::Cpu &cpu, d2rt::Bridge &br);
 void install_advapi32(d2rt::Bridge &br);
 void install_misc(d2rt::Bridge &br);
 void install_net(d2rt::Bridge &br);
+// The game's sockets (rt_shims_net.cpp, issue #178). Off, every socket call fails with "network down", as
+// before. On, they are the host's TCP sockets. trace_calls: each call in the log ("net: ..."). bring_up:
+// called once, at the first socket the game asks for, to bring the network up (the console's socInit);
+// false from it leaves the calls failing.
+void net_enable(bool on, bool trace_calls = false, std::function<bool()> bring_up = nullptr);
+bool net_enabled();
+// Local wireless (rt_net_link.h): with a carrier, the game's sockets are streams over it and none is the
+// host's (no access point is needed); the game is given 10.255.0.<node> for each console's address
+// (the carrier names this one's node; the one that hosts is 1). Null: the host's sockets again. Called
+// from the game's thread, or while no guest code runs; the carrier outlives its use.
+namespace link { struct Carrier; }
+void net_set_link(link::Carrier *carrier);
+// Whether a carrier given is used (true unless said otherwise): taken up when the game next has no
+// socket open, so a change shows at the TCP/IP menu, not in a game. From any thread.
+void net_link_wanted(bool on);
+// The sockets the game has open now: any, and a network game is on (hosted, joined or being joined).
+// From any thread.
+uint32_t net_sockets_open();
+// This console's part in a network game: 0 none, 1 it hosts (the game listens), 2 it joined another's.
+int net_role();
+// The hello: one line a host says of itself (set by the embedder; no newline in it) to a console about
+// to join, served beside the game's port. net_peer_hello: on a joined console, true once the host was
+// asked, with its line, empty for a host that is not this port. From any thread.
+void net_set_hello(const std::string &line);
+bool net_peer_hello(std::string *line);
+// No network game while on: the game is given no socket (it says it has no network). net_take_refusal:
+// true once after the game asked for one and was refused, for the embedder to say why.
+void net_refuse(bool on);
+bool net_take_refusal();
 void install_files(d2rt::Bridge &br);
 void install_user32(d2rt::Bridge &br);
 

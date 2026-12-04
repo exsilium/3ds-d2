@@ -1,17 +1,27 @@
 # Issue #25. Everything runs through scripts/docker.sh in the pinned images, as on a developer's machine.
 #
-# tests: no game files; every push and pull request, forks included.
+# Runs at a push to development or to a feature/ branch; a fork's pull request gets the tests alone.
+#
+# tests: no game files.
 # game, aot: with the game's files and the test saves (scripts/fetch-test-data.sh: the repository
 #   variable S3_BASE and the secret S3_SECRET). Not for a fork's pull request, which has no secrets.
 #   The game's files are fetched at each run and removed at its end: they go into no cache, artifact
 #   or log.
+# cia: at a push to development, the AOT build's CIA (the game's files on the SD card, none inside)
+#   as the draft release v<version> with a QR code for FBI. Not the x86 build. By hand
+#   (workflow_dispatch with "cia") from another branch: the same as the draft ci-<branch>, to try it.
 name: CI
 
 on:
   push:
-    branches: [development, master, "feature/ci-*"]
+    branches: [development, "feature/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      cia:
+        description: Build the AOT CIA and make a draft release of it
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +33,8 @@ concurrency:
 jobs:
   tests:
     name: Tests without game files
+    # (a branch of this repository is run by its push; its pull request would run the same again)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -51,7 +63,7 @@ jobs:
 
   game:
     name: The game in the lane (Box86)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     env:
@@ -83,7 +95,7 @@ jobs:
 
   aot:
     name: The compiled code checked against Box86
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 330
     env:
@@ -110,3 +122,64 @@ jobs:
       - name: Remove the game's files
         if: always()
         run: rm -rf dist/game dist/.game-*
+
+  cia:
+    name: The AOT CIA as a draft release
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/development') || (github.event_name == 'workflow_dispatch' && inputs.cia)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 330
+    permissions:
+      contents: write
+    env:
+      S3_BASE: ${{ vars.S3_BASE }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Test data
+        env:
+          S3_SECRET: ${{ secrets.S3_SECRET }}
+        run: scripts/fetch-test-data.sh
+      - name: The AOT CIA
+        run: D2_CIA_CPU=aot D2_AOT_BUILD=1 AOT_JOBS=4 scripts/docker.sh package-cia dist/game
+      - name: Remove the game's files
+        if: always()
+        run: rm -rf dist/game dist/.game-*
+      - name: The draft release
+        run: |
+          set -euo pipefail
+          version="$(sh scripts/version.sh)"
+          cia="$(ls dist/cia/3ds-d2-aot-*.cia)"
+          [ "$(echo "$cia" | wc -l)" = 1 ] || { echo "not one AOT CIA in dist/cia"; exit 1; }
+          # What may be published (docs/build-and-run.md): the app alone, the game's files read from the SD card.
+          grep -q '^mode: sdcard' "$cia.txt" || { echo "the CIA's mode is not sdcard: not published"; exit 1; }
+          if [ "$GITHUB_REF" = refs/heads/development ]; then tag="v$version"; else tag="ci-$(echo "${GITHUB_REF#refs/heads/}" | tr -c 'A-Za-z0-9.\n' '-')"; fi
+          out="$RUNNER_TEMP/release"; mkdir -p "$out"
+          cp "$cia" "$out/3ds-d2-$version.cia"
+          cp "$cia.txt" "$out/3ds-d2-$version.cia.txt"
+          cp "${cia%.cia}.elf" "$out/3ds-d2-$version.elf"
+          # The address the CIA has once the release is published: a draft's files need a login, which FBI has not.
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/3ds-d2-$version.cia"
+          sudo apt-get install -y -q qrencode > /dev/null
+          qrencode -l M -s 8 -o "$out/qr.png" "$url"
+          id="$(basename "$cia" .cia)"; id="${id#3ds-d2-aot-$version-}"   # the build's ID, as the title screen shows it
+          {
+            echo "The AOT build of \`${GITHUB_REF#refs/heads/}\` at ${GITHUB_SHA:0:7}${id:+, build \`$id\`}. It reads the game's files from \`sdmc:/3ds/3ds-d2/game/\`: none are inside."
+            echo
+            echo "Once this release is published: FBI, Remote Install, Scan QR Code."
+            echo
+            echo "![QR](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/qr.png)"
+            echo
+            echo "\`3ds-d2-$version.elf\` is this CIA's program with its symbols, for reading a crash."
+          } > "$out/notes.md"
+          gh release delete "$tag" --yes 2>/dev/null || true   # the draft of the push before
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" --title "3ds-d2 $version" --notes-file "$out/notes.md" \
+            "$out/3ds-d2-$version.cia" "$out/3ds-d2-$version.cia.txt" "$out/3ds-d2-$version.elf" "$out/qr.png"
+          {
+            echo "### Draft release \`$tag\`"
+            echo
+            echo "\`3ds-d2-$version.cia\`, $(du -h "$cia" | cut -f1)${id:+, build \`$id\`}"
+            echo
+            sed 's/^/    /' "$cia.txt"
+          } >> "$GITHUB_STEP_SUMMARY"

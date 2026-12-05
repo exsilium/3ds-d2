@@ -95,7 +95,11 @@ constexpr uint32_t kCtrPoolSpare = 2u << 20;
 // at once, 1280 of the 1536 KiB then, and the six spare takes were the
 // game's own heap blocks of 282-533 KiB, which the zone now serves too when
 // the pool holds no piece for them: four frame blocks and one of those.
-constexpr uint32_t kCtrPoolLarge = 2048u << 10;
+// Before Mephisto (3DS-D2, 2026-12-05, 63 min in) the zone held 640, 320 and 896 KiB, the last a file of
+// his pictures held whole, and the next file, 825 KiB, had no room there, in the heap (357 KiB at most
+// in one piece) or in the spare: the game ended. 2681 KiB at once; 3 MiB, and the heap's rescue
+// (d2_memory.cpp's heap_rescue) for what comes after.
+constexpr uint32_t kCtrPoolLarge = 3072u << 10;
 uint32_t govern_sprite_cache(d2rt::Cpu &c, uint32_t pool_free, bool spare_taken, uint32_t evicted, uint32_t reserve,
                              uint32_t min_limit);
 

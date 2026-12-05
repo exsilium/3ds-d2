@@ -539,6 +539,13 @@ bool net_enabled();
 // from the game's thread, or while no guest code runs; the carrier outlives its use.
 namespace link { struct Carrier; }
 void net_set_link(link::Carrier *carrier);
+// The heap's last resort. A HeapAlloc of a block over pool_large_min that found no room
+// anywhere, asked on the frame's thread, is handed to `rescue` before it fails: it frees what it can of
+// the game's (the sprite cache's sprites not drawn of late), calling `retry` after each, until retry
+// gives the block or there is nothing more to free; it returns the block or 0. test: every such
+// request is handed to it first, as if it had found no room (a lane's check of the rescue itself).
+void set_heap_rescue(std::function<uint32_t(d2rt::Cpu &c, uint32_t bytes, const std::function<uint32_t()> &retry)> rescue);
+void set_heap_rescue_test(bool on);
 // Whether a carrier given is used (true unless said otherwise): taken up when the game next has no
 // socket open, so a change shows at the TCP/IP menu, not in a game. From any thread.
 void net_link_wanted(bool on);

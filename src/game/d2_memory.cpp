@@ -57,6 +57,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <unordered_map>
 #include <utility>
@@ -669,6 +670,68 @@ uint32_t big_room(d2rt::Cpu &c, uint32_t n, uint32_t pool)
     return va;
 }
 
+// The heap's last resort (rt::set_heap_rescue): a block over 256 KiB of the game's heap
+// that found no room in the zone, the heap or the spare. A boss's pictures are files of that size held
+// whole (Mephisto's: 866, 825, 640 and 621 KiB at once), and the game ends at the first that is
+// refused. The cache lets go of sprites not used in the last second (big_room's rule, for the same
+// reason), those with blocks of their own first, then the rest, the longest unused first, and the
+// block is asked for again after each, until it has room.
+uint32_t g_rescue_let_go = 0;
+uint32_t heap_rescue(d2rt::Cpu &c, uint32_t n, const std::function<uint32_t()> &retry)
+{
+    struct Old {
+        uint32_t entry, tick;
+        bool big;
+    };
+    std::vector<Old> old;
+    uint32_t newest = 0;
+    for (const uint32_t head : {0x1cu, 0x14u})
+        for (uint32_t e = c.read_u32(kSpriteCache + head), k = 0; e && k < 8192; e = c.read_u32(e + 0x14), k++) {
+            const uint32_t tick = c.read_u32(e + 0x10);
+            if ((int32_t)(tick - newest) > 0 || !newest)
+                newest = tick;
+            bool big = false;
+            for (const auto &b : g_big_entries)
+                big = big || b.second == e;
+            old.push_back({e, tick, big});
+        }
+    std::sort(old.begin(), old.end(), [&](const Old &x, const Old &y) {
+        return x.big != y.big ? x.big : newest - x.tick > newest - y.tick;
+    });
+    const uint32_t ecx = c.reg(d2rt::R_ECX), edx = c.reg(d2rt::R_EDX), eax = c.reg(d2rt::R_EAX);
+    uint32_t va = 0, gone = 0, recent = 0, refused = 0;
+    for (size_t i = 0; i < old.size() && !va; i++) {
+        if (newest - old[i].tick < kBigUnused) {
+            recent++;
+            continue;
+        }
+        const uint32_t entry = old[i].entry;
+        if (!c.read_u32(entry) || (c.read_u32(entry + 0xc) & 2)) {
+            refused++;
+            continue;
+        }
+        c.set_reg(d2rt::R_ECX, kSpriteCache);
+        c.set_reg(d2rt::R_EDX, entry);
+        if (!rt::guest_call(c, kCacheLetGo, {0})) {
+            refused++;
+            continue;
+        }
+        gone++;
+        if (old[i].big || gone % 8 == 0)   // (a small sprite's units leave no piece that large by themselves)
+            va = retry();
+    }
+    if (!va && gone)
+        va = retry();
+    c.set_reg(d2rt::R_ECX, ecx);
+    c.set_reg(d2rt::R_EDX, edx);
+    c.set_reg(d2rt::R_EAX, eax);
+    g_rescue_let_go += gone;
+    rt::logf("heap rescue: %u KiB wanted; the cache let go of %u of its %u sprites (%u used in the last second, %u in use "
+             "or refused)",
+             n >> 10, gone, (unsigned)old.size(), recent, refused);
+    return va;
+}
+
 // 0x60c103: the group's frames, edx bytes, of the pool system in ecx; or,
 // with no block to be had, 0x40b430 as the game called it.
 uint32_t frames_alloc(d2rt::Cpu &c)
@@ -701,6 +764,7 @@ uint32_t frames_alloc(d2rt::Cpu &c)
 
 bool install_sprite_frames(d2rt::Cpu &c)
 {
+    rt::set_heap_rescue(heap_rescue);
     // The pool the blocks come from: the map covers it in 64 KiB granules.
     const rt::Layout &L = rt::layout();
     const bool shared = L.heap_base + L.heap_size == L.va_base;

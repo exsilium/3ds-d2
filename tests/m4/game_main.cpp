@@ -276,6 +276,7 @@ int main(int argc, char **argv)
         game::install_frame_reads(c);
         // Sounds read off the game thread at their first play (D2_SOUND_DEFER=0: as the game does).
         game::set_big_room_test(std::getenv("D2_BIG_ROOM_TEST") != nullptr);
+        rt::set_heap_rescue_test(std::getenv("D2_HEAP_RESCUE_TEST") != nullptr);   // every heap block over 256 KiB by way of the rescue
         game::install_sound_defer(c, !std::getenv("D2_SOUND_DEFER") || std::string(std::getenv("D2_SOUND_DEFER")) != "0");
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).

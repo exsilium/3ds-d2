@@ -342,10 +342,15 @@ bool va_fits(uint32_t bytes)
 // filled again. Such a block now takes the zone first, as the sprite frames
 // do. Only then: a heap block the pool holds stays there, so long-lived ones
 // do not keep the zone from the frames.
+//
+// The pool's map is not the heap's last word: with a 512 KiB piece on the map, the heap, 192 KiB at most
+// in one piece of its own, turned down 445 KiB while the zone had 1728 KiB free, and the game ended
+// (3DS-D2, 2026-12-05, 27 min in, on the way to Mephisto). So the zone also takes the block when the
+// heap itself has no piece for it.
 uint32_t heap_alloc(uint32_t n)
 {
     if (g_large_size && g_pool_size && n > g_opt.pool_large_min &&
-        !pool_fits_bottom(g_pool.used_map(), g_pool.base(), g_pool_size, n, 16))
+        (!pool_fits_bottom(g_pool.used_map(), g_pool.base(), g_pool_size, n, 16) || g_heap.largest_free() < n + 64))
         if (const uint32_t a = g_large.alloc(n)) {
             g_large_takes++;
             g_large_heap++;
@@ -357,6 +362,10 @@ bool heap_free(uint32_t a) { return in_large(a) ? g_large.free(a) : g_heap.free(
 uint32_t heap_size(uint32_t a) { return in_large(a) ? g_large.size_of(a) : g_heap.size_of(a); }
 
 // WinVita's heap shims (win32_shims_memory.cpp) again, through heap_alloc:
+std::function<uint32_t(Cpu &, uint32_t, const std::function<uint32_t()> &)> g_heap_rescue;
+bool g_heap_rescue_test = false;
+uint32_t g_heap_rescues = 0, g_heap_rescued = 0;
+
 // registered after them, these win.
 void install_heap(Bridge &br)
 {
@@ -369,8 +378,27 @@ void install_heap(Bridge &br)
         br.register_shim("KERNEL32.dll", name, s);
     };
     K("HeapAlloc", 3, [](Cpu &c) {
-        const uint32_t n = c.arg(2), a = heap_alloc(n);
-        if (a && (c.arg(1) & 0x8u))   // HEAP_ZERO_MEMORY
+        const uint32_t n = c.arg(2), flags = c.arg(1);
+        uint32_t a = 0;
+        // (the frame's thread alone: the rescue runs the sprite cache's own code, which is that thread's)
+        const bool rescuable = g_heap_rescue && n > g_opt.pool_large_min && g_sched && g_sched->current() &&
+                               (int)g_sched->current()->id == g_stats.frame_thread;
+        if (!(rescuable && g_heap_rescue_test))
+            a = heap_alloc(n);
+        if (!a && rescuable) {
+            g_heap_rescues++;
+            a = g_heap_rescue(c, n, [n] { return heap_alloc(n); });
+            if (a) {
+                g_heap_rescued++;
+                if (g_stats.alloc_failures && !g_heap_rescue_test)
+                    g_stats.alloc_failures--;   // the heap's own refusal, counted before the rescue: served after all
+            }
+            else if (g_heap_rescue_test)
+                a = heap_alloc(n);
+            if (!g_heap_rescue_test || !a)
+                logf("heap rescue: %u KiB had no room; %s", n >> 10, a ? "it has now" : "and it still has none");
+        }
+        if (a && (flags & 0x8u))   // HEAP_ZERO_MEMORY
             wx86_gzero(c, a, n);
         return a;
     });
@@ -425,6 +453,12 @@ void init_teb(Cpu &cpu, uint32_t teb, uint32_t stack_top, uint32_t stack_limit)
 }
 
 }  // namespace
+
+void set_heap_rescue(std::function<uint32_t(Cpu &, uint32_t, const std::function<uint32_t()> &)> rescue)
+{
+    g_heap_rescue = std::move(rescue);
+}
+void set_heap_rescue_test(bool on) { g_heap_rescue_test = on; }
 
 const RunOptions &options() { return g_opt; }
 const Layout &layout() { return *g_opt.layout; }

@@ -176,7 +176,7 @@ jobs:
             echo "\`3ds-d2-dev.elf\` is this CIA's program with its symbols, for reading a crash."
           } > "$out/notes.md"
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true   # the push before's, and its tag
-          gh release create "$tag" $kind --target "$GITHUB_SHA" --title "3ds-d2 development build ($version)" --notes-file "$out/notes.md" \
+          gh release create "$tag" $kind --target "$GITHUB_SHA" --title "v$version" --notes-file "$out/notes.md" \
             "$out/3ds-d2-dev.cia" "$out/3ds-d2-dev.cia.txt" "$out/3ds-d2-dev.elf" "$out/qr.png"
           {
             echo "### Release \`$tag\` (${kind#--})"

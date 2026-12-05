@@ -310,8 +310,19 @@ test)
             wait $host' || st=$?
         for side in host join; do
             echo "== $side"
-            grep -a "net:\|autoplay: \|fatal exit(\|STOP\|RESULT" "$ROOT/build/m4-net/$side/err.txt" 2>/dev/null | tail -14 | cut -c1-170
+            grep -a "net:\|autoplay: \|fatal exit(\|STOP\|RESULT" "$ROOT/build/m4-net/$side/err.txt" 2>/dev/null |
+                grep -av "net: in [0-9]\|net: select's" | tail -14 | cut -c1-170
         done
+        # The verdict: the joining game reached the game (its script's wait), and neither stopped.
+        if [ -z "${NET_HOST_ONLY:-}" ]; then
+            if grep -aq "STOP\|signal 11" "$ROOT"/build/m4-net/*/err.txt 2>/dev/null; then
+                echo "RESULT net FAIL (a game stopped)"; st=1
+            elif grep -aq "autoplay: ingame reached" "$ROOT/build/m4-net/join/err.txt" 2>/dev/null; then
+                echo "RESULT net PASS (the joining game reached the game)"
+            else
+                echo "RESULT net FAIL (the joining game did not reach the game)"; st=1
+            fi
+        fi
         exit "$st" ;;
     aot)  # <game-dir> [<save-dir>] (issue #114): the recompiler on its Game.exe, then the lane's scripts with
           # D2_AOT=5 in one lane of their own (build/m4-aot), each from a fresh write folder (Act II's a copy

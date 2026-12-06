@@ -23,6 +23,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -63,7 +64,11 @@ enum : uint32_t {
     GR_TEXTURE_ALIGN = 0x24, GR_VIDEO_POSITION = 0x25, GR_VIEWPORT = 0x26, GR_WDEPTH_MIN_MAX = 0x27, GR_ZDEPTH_MIN_MAX = 0x28,
     GR_EXTENSION = 0xa0, GR_HARDWARE = 0xa1, GR_RENDERER = 0xa2, GR_VENDOR = 0xa3, GR_VERSION = 0xa4,
 };
-constexpr uint32_t kTmuBytes = 16u << 20;   // what a card's texture memory is said to be: the game's texture cache lives in it
+uint32_t kTmuBytes = 16u << 20;   // (rt::glide_set_memory) what a card's texture memory is said to be: the game's texture cache lives in it
+
+std::set<uint64_t> g_seen;                  // every download's texels, hashed
+uint32_t g_again = 0;                      // this window's downloads of texels seen before
+std::map<uint32_t, uint32_t> g_window_sizes;   // this window's downloads by size
 
 struct Count {
     uint32_t frames = 0, draws = 0, triangles = 0, lines = 0, points = 0;
@@ -172,7 +177,10 @@ void line()
          (double)n.tex_combine / f, (double)n.constant / f, (double)n.clip / f, (double)n.chroma / f, (unsigned)n.lfb_locks,
          (double)n.clears / f);
     if (n.tex_downloads)
-        logf("glide: downloads by format:%s; by size:%s", formats.c_str(), sizes.c_str());
+        logf("glide: downloads by format:%s; by size:%s; %u of them texels downloaded before", formats.c_str(), sizes.c_str(),
+             (unsigned)g_again);
+    g_again = 0;
+    g_window_sizes.clear();
     static uint32_t lines = 0;
     if (++lines == 8 || lines == 11)   // once in the menus' wake and once in play
         states_line();
@@ -201,6 +209,7 @@ uint32_t gr_get(Cpu &c)
     case GR_MEMORY_FB: v[0] = 4u << 20; break;
     case GR_MEMORY_TMU: v[0] = kTmuBytes; break;
     case GR_MEMORY_UMA: v[0] = 0; break;
+    case 0x2a: v[0] = 8; break;   // GR_BITS_GAMMA
     case GR_NUM_BOARDS: v[0] = 1; break;
     case GR_NON_POWER_OF_TWO_TEXTURES: v[0] = 0; break;
     case GR_NUM_FB: v[0] = 1; break;
@@ -288,7 +297,7 @@ void to_backend(Cpu &c, uint32_t mode, uint32_t count, const std::function<uint3
         v[i].s = g_layout.st0 >= 0 ? rdf(c, at + g_layout.st0) * scale : 0;
         v[i].t = g_layout.st0 >= 0 ? rdf(c, at + g_layout.st0 + 4) * scale : 0;
     }
-    g_backend->quad(g_state, v);
+    g_backend->fan(g_state, v);
 }
 
 uint32_t draw_array(uint32_t mode, uint32_t count)
@@ -313,6 +322,7 @@ void set_backend(Backend *backend) { g_backend = backend; }
 }  // namespace glide
 
 void glide_enable(bool on) { g_glide_on = on; }
+void glide_set_memory(uint32_t bytes) { kTmuBytes = bytes; }
 bool glide_enabled() { return g_glide_on; }
 
 void install_glide(Bridge &br)
@@ -437,6 +447,13 @@ void install_glide(Bridge &br)
              if (g_backend && c.read_u32(c.arg(3) + 12) == 5) {   // 8-bit paletted, the game's only format
                  std::vector<uint8_t> indices(bytes);
                  c.read(c.read_u32(c.arg(3) + 16), indices.data(), bytes);
+                 // The same texels as an earlier download's (the game made the texture again)?
+                 uint64_t hash = 1469598103934665603ull ^ (w << 16 | h);
+                 for (uint8_t b : indices)
+                     hash = (hash ^ b) * 1099511628211ull;
+                 if (!g_seen.insert(hash).second)
+                     g_again++;
+                 g_window_sizes[w << 16 | h]++;
                  g_backend->texture(c.arg(1), (bytes + 7) & ~7u, (int)w, (int)h, indices.data());
              }
              if (c.arg(1) == g_source)

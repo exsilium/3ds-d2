@@ -532,6 +532,8 @@ void install_net(d2rt::Bridge &br);
 void install_glide(d2rt::Bridge &br);
 void glide_enable(bool on);
 bool glide_enabled();
+// What the card's texture memory is said to be (16 MiB unless set): the game's texture cache fills it.
+void glide_set_memory(uint32_t bytes);
 // The game's sockets (rt_shims_net.cpp, issue #178). Off, every socket call fails with "network down", as
 // before. On, they are the host's TCP sockets. trace_calls: each call in the log ("net: ..."). bring_up:
 // called once, at the first socket the game asks for, to bring the network up (the console's socInit);

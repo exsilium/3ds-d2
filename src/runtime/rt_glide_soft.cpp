@@ -63,7 +63,7 @@ struct Soft : Backend {
 
     // The fan's two triangles, each pixel's centre tested against the three edges (a pixel on an edge
     // the two share is the first's), s, t and the colour by its barycentric weights.
-    void quad(const State &st, const Vertex v[4]) override
+    void fan(const State &st, const Vertex v[4]) override
     {
         quads++;
         const Texture *tex = nullptr;

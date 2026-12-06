@@ -1,0 +1,28 @@
+; The Glide backend's vertex shader (ctr_glide.cpp, issue #120): a quad's corner in the game's window
+; coordinates times eight, its texture coordinate times 8192, its colour in bytes.
+.fvec projection[4]
+.fvec scale            ; x: the position's, y: the texture coordinate's, z: the colour's
+.constf consts(0.0, 1.0, 0.5, 0.0)
+
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+.alias inpos v0
+.alias intc v1
+.alias inclr v2
+
+.proc main
+	mul r0.xy, scale.xx, inpos.xy
+	mov r0.z, consts.z
+	mov r0.w, consts.y
+	dp4 outpos.x, projection[0], r0
+	dp4 outpos.y, projection[1], r0
+	dp4 outpos.z, projection[2], r0
+	dp4 outpos.w, projection[3], r0
+	mov r1, consts.xxxy
+	mul r1.xy, scale.yy, intc.xy
+	mov outtc0, r1
+	mul outclr, scale.zzzz, inclr
+	end
+.end

@@ -44,7 +44,7 @@ struct Backend {
     virtual void texture(uint32_t address, uint32_t bytes, int width, int height, const uint8_t *indices) = 0;
     virtual void palette(const uint32_t argb[256]) = 0;
     // The four corners in the fan's order.
-    virtual void quad(const State &state, const Vertex v[4]) = 0;
+    virtual void fan(const State &state, const Vertex v[4]) = 0;
     virtual void clear(uint32_t rgb) = 0;
     virtual void swap() = 0;
 };

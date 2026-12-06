@@ -24,6 +24,7 @@
 // palette lookup per sample, no texture upload, no GPU state. Cinematics
 // (src/game/cinematics.cpp) arrive as YUV and are drawn the same way, scaled
 // to fit the screen with their aspect ratio; their sound is ctr_audio.cpp's.
+#include "app/ctr_glide.h"
 #include "app/ctr_writer.h"
 #include "game/autoplay.h"
 #include "game/automap.h"
@@ -1043,6 +1044,10 @@ const uint8_t *g_copy_src = nullptr;
 int32_t g_copy_stride = 0;
 LightEvent g_copy_event;
 bool g_copy_check = false;
+bool g_glide = false;            // glide=1 in settings.txt (issue #120)
+uint32_t g_glide_kib = 8192;     // glidemem=: the game refuses Glide with less than 4 MiB, and re-makes textures all the time with it
+uint32_t g_glide_dump = 0;       // glidedump=<n>: every n-th frame's picture into logs/ (Azahar)
+bool g_glide_half = true;        // glidehalf=0: textures with all their texels (four times the VRAM)
 uint64_t g_copy_wait_us = 0;        // since the frame trace's last frame
 uint32_t g_copy_changed = 0;        // copycheck: the mismatches logged
 std::atomic<uint32_t> g_copy_bad{0};   // copycheck: copies that differ from the frame at present
@@ -2012,6 +2017,14 @@ void load_settings()
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
+        else if (std::strncmp(line, "glide=", 6) == 0)   // the game's Glide mode on the GPU (issue #120, an experiment)
+            g_glide = std::atoi(line + 6) != 0;
+        else if (std::strncmp(line, "glidedump=", 10) == 0)
+            g_glide_dump = (uint32_t)std::atoi(line + 10);
+        else if (std::strncmp(line, "glidehalf=", 10) == 0)
+            g_glide_half = std::atoi(line + 10) != 0;
+        else if (std::strncmp(line, "glidemem=", 9) == 0)   // KiB of texture memory the game is told of
+            g_glide_kib = (uint32_t)std::atoi(line + 9);
         else if (std::strncmp(line, "copycheck=", 10) == 0)   // a measurement's (Azahar), issue #80
             g_copy_check = std::atoi(line + 10) != 0;
         else if (std::strncmp(line, "bigroomtest=", 12) == 0)   // issue #153: the room made for a large sprite, at every one
@@ -3162,6 +3175,13 @@ int main()
     opt.write_root = kSaveDir;
     opt.exe_name = "Game.exe";
     opt.command_line = "game.exe -w";
+    if (g_glide) {   // issue #120: the game's own Glide renderer, drawn by the GPU (ctr_glide.cpp)
+        opt.command_line = "game.exe -3dfx";
+        rt::glide_enable(true);
+        rt::glide_set_memory(g_glide_kib << 10);
+        rt::glide::set_backend(ctr_glide::backend(logline, g_glide_half, g_glide_dump));
+        status("Glide mode on the GPU (settings.txt's glide=1): %u KiB of texture memory", (unsigned)g_glide_kib);
+    }
     opt.cpuid_edx = rt::kCpuidNoSimd;
     opt.total_phys_mb = 64;   // the game's own 24 MiB sprite-cache floor
     opt.pool_spare = game::kCtrPoolSpare;

@@ -747,7 +747,9 @@ int main(int argc, char **argv)
     });
 #endif
     // The game's sockets as the host's (issue #178): D2_NET=1, and D2_NET_TRACE=1 for each call in the log.
-    rt::glide_enable(std::getenv("D2_GLIDE") != nullptr);   // glide3x.dll, counted (issue #120): with the command line's -3dfx
+    rt::glide_enable(std::getenv("D2_GLIDE") != nullptr);
+    if (const char *kb = std::getenv("D2_GLIDE_MEM_KB"))   // the texture memory the game is told of
+        rt::glide_set_memory((uint32_t)std::atoi(kb) << 10);   // glide3x.dll, counted (issue #120): with the command line's -3dfx
     // D2_GLIDE=soft: drawn too, in software, and every D2_GLIDE_DUMP-th frame (250 unless given) saved as
     // g<frame>.png in the run's shots folder.
     if (const char *g = std::getenv("D2_GLIDE"))

@@ -12,6 +12,7 @@
 //
 // Off unless rt::glide_enable (the lane's D2_GLIDE=1): without it LoadLibrary("glide3x.dll") fails as
 // before and the game has no Glide mode.
+#include "runtime/rt_glide.h"
 #include "runtime/rt_host.h"
 
 #include "runtime/bridge.h"
@@ -23,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 using namespace d2rt;
 
@@ -30,6 +32,26 @@ namespace rt {
 namespace {
 
 bool g_glide_on = false;
+// What the game has set, for the backend (rt::glide::set_backend); null, the calls are counted alone.
+glide::Backend *g_backend = nullptr;
+glide::State g_state;
+uint32_t g_color_format = 0;        // grSstWinOpen's: 0 ARGB, 1 ABGR, 2 RGBA, 3 BGRA, for the constant and the key
+uint32_t g_blend_src = 4, g_blend_dst = 0;
+std::map<uint32_t, uint32_t> g_tex_scale;   // by address: the longer side, s and t being 0..256 over it
+// A colour as the game gives it, to 0x00RRGGBB and its alpha.
+uint32_t rgb_of(uint32_t v, uint8_t *alpha = nullptr)
+{
+    uint32_t a, r, g, b;
+    switch (g_color_format) {
+    default: a = v >> 24, r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255; break;
+    case 1: a = v >> 24, b = v >> 16 & 255, g = v >> 8 & 255, r = v & 255; break;
+    case 2: r = v >> 24, g = v >> 16 & 255, b = v >> 8 & 255, a = v & 255; break;
+    case 3: b = v >> 24, g = v >> 16 & 255, r = v >> 8 & 255, a = v & 255; break;
+    }
+    if (alpha)
+        *alpha = (uint8_t)a;
+    return r << 16 | g << 8 | b;
+}
 
 // Glide 3's names for what the game asks of grGet and grGetString.
 enum : uint32_t {
@@ -221,6 +243,11 @@ uint32_t win_open(Cpu &c)
     const uint32_t res = c.arg(1);
     g_width = res == 8 ? 800 : 640;
     g_height = res == 8 ? 600 : 480;
+    g_color_format = c.arg(3);
+    g_state = glide::State();
+    g_state.clip[2] = (int)g_width, g_state.clip[3] = (int)g_height;
+    if (g_backend)
+        g_backend->open((int)g_width, (int)g_height);
     logf("glide: grSstWinOpen: resolution %u (%ux%u), refresh %u, colour format %u, origin %u, %u colour and %u aux buffers",
          (unsigned)res, (unsigned)g_width, (unsigned)g_height, (unsigned)c.arg(2), (unsigned)c.arg(3), (unsigned)c.arg(4),
          (unsigned)c.arg(5), (unsigned)c.arg(6));
@@ -244,6 +271,26 @@ uint32_t lfb_lock(Cpu &c)
     return 1;
 }
 
+// A fan of four to the backend: the vertices as the game's layout has them (x, y, a packed colour,
+// s and t over 0..256 of the texture's longer side).
+void to_backend(Cpu &c, uint32_t mode, uint32_t count, const std::function<uint32_t(uint32_t)> &vertex)
+{
+    if (!g_backend || mode != 5 || count != 4 || g_layout.xy < 0)
+        return;
+    const auto sc = g_tex_scale.find(g_state.texture);
+    const float scale = sc == g_tex_scale.end() ? 1.0f : (float)sc->second / 256.0f;
+    glide::Vertex v[4];
+    for (uint32_t i = 0; i < 4; i++) {
+        const uint32_t at = vertex(i);
+        v[i].x = rdf(c, at + g_layout.xy);
+        v[i].y = rdf(c, at + g_layout.xy + 4);
+        v[i].argb = g_layout.pargb >= 0 ? c.read_u32(at + g_layout.pargb) : 0xffffffffu;
+        v[i].s = g_layout.st0 >= 0 ? rdf(c, at + g_layout.st0) * scale : 0;
+        v[i].t = g_layout.st0 >= 0 ? rdf(c, at + g_layout.st0 + 4) * scale : 0;
+    }
+    g_backend->quad(g_state, v);
+}
+
 uint32_t draw_array(uint32_t mode, uint32_t count)
 {
     g_n.draws++;
@@ -260,6 +307,10 @@ uint32_t draw_array(uint32_t mode, uint32_t count)
 }
 
 }  // namespace
+
+namespace glide {
+void set_backend(Backend *backend) { g_backend = backend; }
+}  // namespace glide
 
 void glide_enable(bool on) { g_glide_on = on; }
 bool glide_enabled() { return g_glide_on; }
@@ -310,26 +361,67 @@ void install_glide(Bridge &br)
         {"_grDitherMode@4", 1, [](Cpu &c) { state(c, "grDitherMode", 1); return 0u; }},
         {"_grLoadGammaTable@16", 4, nothing},
         {"_guGammaCorrectionRGB@12", 3, nothing},
-        {"_grBufferClear@12", 3, [](Cpu &) { g_n.clears++; return 0u; }},
+        {"_grBufferClear@12", 3, [](Cpu &c) {
+             g_n.clears++;
+             if (g_backend)
+                 g_backend->clear(rgb_of(c.arg(0)));
+             return 0u;
+         }},
         {"_grBufferSwap@4", 1, [](Cpu &) {
+             if (g_backend)
+                 g_backend->swap();
              if (++g_n.frames >= 250)
                  line();
              return 0u;
          }},
-        {"_grClipWindow@16", 4, [](Cpu &c) { g_n.clip++; (void)c; return 0u; }},
-        {"_grChromakeyMode@4", 1, [](Cpu &c) { state(c, "grChromakeyMode", 1); g_n.chroma++; (void)c; return 0u; }},
-        {"_grChromakeyValue@4", 1, [](Cpu &c) { g_n.chroma++; (void)c; return 0u; }},
+        {"_grClipWindow@16", 4, [](Cpu &c) {
+             g_n.clip++;
+             for (int i = 0; i < 4; i++)
+                 g_state.clip[i] = (int)c.arg(i);
+             return 0u;
+         }},
+        {"_grChromakeyMode@4", 1, [](Cpu &c) {
+             state(c, "grChromakeyMode", 1);
+             g_n.chroma++;
+             g_state.chroma = c.arg(0) != 0;
+             return 0u;
+         }},
+        {"_grChromakeyValue@4", 1, [](Cpu &c) {
+             if (g_states.size() < 400)
+                 state(c, "grChromakeyValue", 1);
+             g_n.chroma++;
+             g_state.key = rgb_of(c.arg(0));
+             return 0u;
+         }},
         {"_grConstantColorValue@4", 1, [](Cpu &c) {
              if (g_states.size() < 400)
                  state(c, "grConstantColorValue", 1);
              g_n.constant++;
+             g_state.constant = rgb_of(c.arg(0), &g_state.alpha);
              return 0u;
          }},
-        {"_grAlphaBlendFunction@16", 4, [](Cpu &c) { state(c, "grAlphaBlendFunction", 4); g_n.blend++; (void)c; return 0u; }},
+        {"_grAlphaBlendFunction@16", 4, [](Cpu &c) {
+             state(c, "grAlphaBlendFunction", 4);
+             g_n.blend++;
+             const uint32_t src = c.arg(0), dst = c.arg(1);   // 0 zero, 1 source alpha, 2 colour, 4 one, 5 one minus source alpha
+             g_state.blend = src == 1 && dst == 5 ? glide::Blend::Alpha : src == 4 && dst == 4 ? glide::Blend::Add :
+                             src == 0 && dst == 2 ? glide::Blend::Multiply : glide::Blend::Opaque;
+             return 0u;
+         }},
         {"_grAlphaCombine@20", 5, [](Cpu &c) { state(c, "grAlphaCombine", 5); g_n.alpha_combine++; (void)c; return 0u; }},
-        {"_grColorCombine@20", 5, [](Cpu &c) { state(c, "grColorCombine", 5); g_n.color_combine++; (void)c; return 0u; }},
+        {"_grColorCombine@20", 5, [](Cpu &c) {
+             state(c, "grColorCombine", 5);
+             g_n.color_combine++;
+             g_state.textured = c.arg(0) == 3;   // 3: the texture scaled by the vertex's colour; 1: the constant
+             return 0u;
+         }},
         {"_grTexCombine@28", 7, [](Cpu &c) { state(c, "grTexCombine", 7); g_n.tex_combine++; (void)c; return 0u; }},
-        {"_grTexFilterMode@12", 3, [](Cpu &c) { state(c, "grTexFilterMode", 3); g_n.filter++; (void)c; return 0u; }},
+        {"_grTexFilterMode@12", 3, [](Cpu &c) {
+             state(c, "grTexFilterMode", 3);
+             g_n.filter++;
+             g_state.bilinear = c.arg(2) != 0;
+             return 0u;
+         }},
         {"_grTexMipMapMode@12", 3, [](Cpu &c) { state(c, "grTexMipMapMode", 3); return 0u; }},
         {"_grTexMinAddress@4", 1, nothing},
         {"_grTexMaxAddress@4", 1, [](Cpu &) { return kTmuBytes - 8; }},
@@ -341,17 +433,33 @@ void install_glide(Bridge &br)
              g_n.tex_bytes += bytes;
              g_n.tex_formats[c.read_u32(c.arg(3) + 12)]++;
              g_n.tex_sizes[w << 16 | h]++;
+             g_tex_scale[c.arg(1)] = w > h ? w : h;
+             if (g_backend && c.read_u32(c.arg(3) + 12) == 5) {   // 8-bit paletted, the game's only format
+                 std::vector<uint8_t> indices(bytes);
+                 c.read(c.read_u32(c.arg(3) + 16), indices.data(), bytes);
+                 g_backend->texture(c.arg(1), (bytes + 7) & ~7u, (int)w, (int)h, indices.data());
+             }
              if (c.arg(1) == g_source)
                  g_source = ~0u;   // the texture set was written over: the next grTexSource is a change
              return 0u;
          }},
-        {"_grTexDownloadTable@8", 2, [](Cpu &c) { state(c, "grTexDownloadTable type", 1); g_n.tables++; return 0u; }},
+        {"_grTexDownloadTable@8", 2, [](Cpu &c) {
+             state(c, "grTexDownloadTable type", 1);
+             g_n.tables++;
+             if (g_backend && c.arg(0) == 2) {   // GR_TEXTABLE_PALETTE: 256 of 0x00RRGGBB
+                 uint32_t pal[256];
+                 c.read(c.arg(1), pal, sizeof pal);
+                 g_backend->palette(pal);
+             }
+             return 0u;
+         }},
         {"_grTexSource@16", 4, [](Cpu &c) {
              if (c.arg(1) == g_source)
                  g_n.same_source++;
              else
                  g_n.tex_sources++;
              g_source = c.arg(1);
+             g_state.texture = c.arg(1);
              return 0u;
          }},
         {"_grDrawPoint@4", 1, [](Cpu &) { g_n.draws++, g_n.points++; return 0u; }},
@@ -365,12 +473,14 @@ void install_glide(Bridge &br)
         {"_grDrawVertexArray@12", 3, [](Cpu &c) {
              const uint32_t list = c.arg(2);
              sample(c, c.arg(0), c.arg(1), [&](uint32_t i) { return c.read_u32(list + 4 * i); });
+             to_backend(c, c.arg(0), c.arg(1), [&](uint32_t i) { return c.read_u32(list + 4 * i); });
              g_states["grDrawVertexArray mode " + std::to_string(c.arg(0)) + " count " + std::to_string(c.arg(1))]++;
              return draw_array(c.arg(0), c.arg(1));
          }},
         {"_grDrawVertexArrayContiguous@16", 4, [](Cpu &c) {
              const uint32_t base = c.arg(2), stride = c.arg(3);
              sample(c, c.arg(0), c.arg(1), [&](uint32_t i) { return base + stride * i; });
+             to_backend(c, c.arg(0), c.arg(1), [&](uint32_t i) { return base + stride * i; });
              g_states["grDrawVertexArrayContiguous mode " + std::to_string(c.arg(0)) + " count " + std::to_string(c.arg(1)) + " stride " +
                       std::to_string(stride)]++;
              return draw_array(c.arg(0), c.arg(1));

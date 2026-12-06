@@ -67,6 +67,7 @@
 #include "game/second_screen.h"
 #include "game/sprite_trace.h"
 #include "game/storm_reads.h"
+#include "runtime/rt_glide.h"
 #include "runtime/rt_net_link.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -747,6 +748,29 @@ int main(int argc, char **argv)
 #endif
     // The game's sockets as the host's (issue #178): D2_NET=1, and D2_NET_TRACE=1 for each call in the log.
     rt::glide_enable(std::getenv("D2_GLIDE") != nullptr);   // glide3x.dll, counted (issue #120): with the command line's -3dfx
+    // D2_GLIDE=soft: drawn too, in software, and every D2_GLIDE_DUMP-th frame (250 unless given) saved as
+    // g<frame>.png in the run's shots folder.
+    if (const char *g = std::getenv("D2_GLIDE"))
+        if (std::string(g) == "soft") {
+            static std::string dir;
+            dir = std::string(argv[2]) + "/../shots";
+            std::system(("mkdir -p '" + dir + "'").c_str());
+            rt::glide::set_backend(rt::glide::soft_backend());
+            rt::glide::set_soft_swap_hook([](const rt::glide::SoftFrame &f) {
+                static const uint32_t every = std::getenv("D2_GLIDE_DUMP") ? (uint32_t)std::atoi(std::getenv("D2_GLIDE_DUMP")) : 250;
+                if (!every || f.swaps % every)
+                    return;
+                std::vector<uint8_t> rgb((size_t)f.width * f.height * 3);
+                for (size_t i = 0; i < (size_t)f.width * f.height; i++) {
+                    rgb[3 * i] = (uint8_t)(f.pixels[i] >> 16);
+                    rgb[3 * i + 1] = (uint8_t)(f.pixels[i] >> 8);
+                    rgb[3 * i + 2] = (uint8_t)f.pixels[i];
+                }
+                char name[32];
+                std::snprintf(name, sizeof name, "/g%05u.png", (unsigned)f.swaps);
+                png::write_rgb(dir + name, rgb.data(), f.width, f.height);
+            });
+        }
     if (std::getenv("D2_NET")) {
         rt::net_enable(true, std::getenv("D2_NET_TRACE") != nullptr);
         const char *play = std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "";   // what a host says of its rows (the hello)

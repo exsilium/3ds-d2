@@ -52,6 +52,63 @@ struct Count {
 } g_n;
 uint32_t g_source = ~0u, g_width = 640, g_height = 480, g_lfb = 0;
 std::map<uint32_t, uint32_t> g_asked;   // grGet names the shim has no answer for, said once
+// Every distinct setting the game makes of each state call, with how often: what a backend has to know.
+std::map<std::string, uint32_t> g_states;
+void state(Cpu &c, const char *name, uint32_t argc)
+{
+    char key[160];
+    int at = std::snprintf(key, sizeof key, "%s(", name);
+    for (uint32_t i = 0; i < argc && at < (int)sizeof key - 12; i++)
+        at += std::snprintf(key + at, sizeof key - at, i ? ",%x" : "%x", (unsigned)c.arg(i));
+    std::snprintf(key + at, sizeof key - at, ")");
+    g_states[key]++;
+}
+uint32_t g_draw_samples = 0;
+struct Layout {
+    int xy = -1, z = -1, w = -1, q = -1, a = -1, rgb = -1, pargb = -1, st0 = -1, q0 = -1;
+} g_layout;
+float rdf(Cpu &c, uint32_t va)
+{
+    const uint32_t u = c.read_u32(va);
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+// The first vertices of a few draws in play, as the game's layout has them: positions, colours, s and t.
+void sample(Cpu &c, uint32_t mode, uint32_t count, const std::function<uint32_t(uint32_t)> &vertex)
+{
+    if (g_n.frames < 200 || g_draw_samples >= 24 || g_layout.xy < 0)
+        return;
+    g_draw_samples++;
+    std::string line;
+    char item[96];
+    for (uint32_t i = 0; i < count && i < 4; i++) {
+        const uint32_t v = vertex(i);
+        std::snprintf(item, sizeof item, " (%.1f,%.1f", rdf(c, v + g_layout.xy), rdf(c, v + g_layout.xy + 4));
+        line += item;
+        if (g_layout.pargb >= 0) {
+            std::snprintf(item, sizeof item, " argb %08x", (unsigned)c.read_u32(v + g_layout.pargb));
+            line += item;
+        }
+        if (g_layout.st0 >= 0) {
+            std::snprintf(item, sizeof item, " st %.1f,%.1f", rdf(c, v + g_layout.st0), rdf(c, v + g_layout.st0 + 4));
+            line += item;
+        }
+        if (g_layout.q >= 0) {
+            std::snprintf(item, sizeof item, " q %.3f", rdf(c, v + g_layout.q));
+            line += item;
+        }
+        line += ")";
+    }
+    logf("glide: draw mode %u, %u vertices:%s", (unsigned)mode, (unsigned)count, line.c_str());
+}
+void states_line()
+{
+    for (const auto &k : g_states)
+        logf("glide: state %s x%u", k.first.c_str(), (unsigned)k.second);
+    logf("glide: vertex layout: xy %d z %d w %d q %d a %d rgb %d pargb %d st0 %d q0 %d", g_layout.xy, g_layout.z, g_layout.w,
+         g_layout.q, g_layout.a, g_layout.rgb, g_layout.pargb, g_layout.st0, g_layout.q0);
+}
 
 // GrTexInfo {smallLodLog2, largeLodLog2, aspectRatioLog2, format, data}: the bytes of its largest level
 // (the game downloads no mip maps: grTexMipMapMode is told so). A LOD is log2 of the longer side; the
@@ -94,7 +151,13 @@ void line()
          (double)n.clears / f);
     if (n.tex_downloads)
         logf("glide: downloads by format:%s; by size:%s", formats.c_str(), sizes.c_str());
+    static uint32_t lines = 0;
+    if (++lines == 8 || lines == 11)   // once in the menus' wake and once in play
+        states_line();
+    const uint32_t frames = g_n.frames;
     g_n = Count();
+    g_n.frames = 0;
+    (void)frames;
 }
 
 uint32_t gr_get(Cpu &c)
@@ -219,16 +282,32 @@ void install_glide(Bridge &br)
         {"_grGet@12", 3, gr_get},
         {"_grGetString@4", 1, gr_get_string},
         {"_grGetProcAddress@4", 1, nothing},
-        {"_grEnable@4", 1, nothing},
-        {"_grDisable@4", 1, nothing},
+        {"_grEnable@4", 1, [](Cpu &c) { state(c, "grEnable", 1); return 0u; }},
+        {"_grDisable@4", 1, [](Cpu &c) { state(c, "grDisable", 1); return 0u; }},
         {"_grFinish@0", 0, nothing},
-        {"_grCoordinateSpace@4", 1, nothing},
-        {"_grVertexLayout@12", 3, nothing},
-        {"_grColorMask@8", 2, nothing},
-        {"_grDepthMask@4", 1, nothing},
-        {"_grDepthBufferMode@4", 1, nothing},
-        {"_grDepthBufferFunction@4", 1, nothing},
-        {"_grDitherMode@4", 1, nothing},
+        {"_grCoordinateSpace@4", 1, [](Cpu &c) { state(c, "grCoordinateSpace", 1); return 0u; }},
+        {"_grVertexLayout@12", 3, [](Cpu &c) {
+             state(c, "grVertexLayout", 3);
+             const int at = c.arg(2) ? (int)c.arg(1) : -1;   // (param, offset, mode: 1 enables)
+             switch (c.arg(0)) {
+             case 0x01: g_layout.xy = at; break;
+             case 0x02: g_layout.z = at; break;
+             case 0x03: g_layout.w = at; break;
+             case 0x04: g_layout.q = at; break;
+             case 0x10: g_layout.a = at; break;
+             case 0x20: g_layout.rgb = at; break;
+             case 0x30: g_layout.pargb = at; break;
+             case 0x40: g_layout.st0 = at; break;
+             case 0x50: g_layout.q0 = at; break;
+             default: break;
+             }
+             return 0u;
+         }},
+        {"_grColorMask@8", 2, [](Cpu &c) { state(c, "grColorMask", 2); return 0u; }},
+        {"_grDepthMask@4", 1, [](Cpu &c) { state(c, "grDepthMask", 1); return 0u; }},
+        {"_grDepthBufferMode@4", 1, [](Cpu &c) { state(c, "grDepthBufferMode", 1); return 0u; }},
+        {"_grDepthBufferFunction@4", 1, [](Cpu &c) { state(c, "grDepthBufferFunction", 1); return 0u; }},
+        {"_grDitherMode@4", 1, [](Cpu &c) { state(c, "grDitherMode", 1); return 0u; }},
         {"_grLoadGammaTable@16", 4, nothing},
         {"_guGammaCorrectionRGB@12", 3, nothing},
         {"_grBufferClear@12", 3, [](Cpu &) { g_n.clears++; return 0u; }},
@@ -237,16 +316,21 @@ void install_glide(Bridge &br)
                  line();
              return 0u;
          }},
-        {"_grClipWindow@16", 4, [](Cpu &) { g_n.clip++; return 0u; }},
-        {"_grChromakeyMode@4", 1, [](Cpu &) { g_n.chroma++; return 0u; }},
-        {"_grChromakeyValue@4", 1, [](Cpu &) { g_n.chroma++; return 0u; }},
-        {"_grConstantColorValue@4", 1, [](Cpu &) { g_n.constant++; return 0u; }},
-        {"_grAlphaBlendFunction@16", 4, [](Cpu &) { g_n.blend++; return 0u; }},
-        {"_grAlphaCombine@20", 5, [](Cpu &) { g_n.alpha_combine++; return 0u; }},
-        {"_grColorCombine@20", 5, [](Cpu &) { g_n.color_combine++; return 0u; }},
-        {"_grTexCombine@28", 7, [](Cpu &) { g_n.tex_combine++; return 0u; }},
-        {"_grTexFilterMode@12", 3, [](Cpu &) { g_n.filter++; return 0u; }},
-        {"_grTexMipMapMode@12", 3, nothing},
+        {"_grClipWindow@16", 4, [](Cpu &c) { g_n.clip++; (void)c; return 0u; }},
+        {"_grChromakeyMode@4", 1, [](Cpu &c) { state(c, "grChromakeyMode", 1); g_n.chroma++; (void)c; return 0u; }},
+        {"_grChromakeyValue@4", 1, [](Cpu &c) { g_n.chroma++; (void)c; return 0u; }},
+        {"_grConstantColorValue@4", 1, [](Cpu &c) {
+             if (g_states.size() < 400)
+                 state(c, "grConstantColorValue", 1);
+             g_n.constant++;
+             return 0u;
+         }},
+        {"_grAlphaBlendFunction@16", 4, [](Cpu &c) { state(c, "grAlphaBlendFunction", 4); g_n.blend++; (void)c; return 0u; }},
+        {"_grAlphaCombine@20", 5, [](Cpu &c) { state(c, "grAlphaCombine", 5); g_n.alpha_combine++; (void)c; return 0u; }},
+        {"_grColorCombine@20", 5, [](Cpu &c) { state(c, "grColorCombine", 5); g_n.color_combine++; (void)c; return 0u; }},
+        {"_grTexCombine@28", 7, [](Cpu &c) { state(c, "grTexCombine", 7); g_n.tex_combine++; (void)c; return 0u; }},
+        {"_grTexFilterMode@12", 3, [](Cpu &c) { state(c, "grTexFilterMode", 3); g_n.filter++; (void)c; return 0u; }},
+        {"_grTexMipMapMode@12", 3, [](Cpu &c) { state(c, "grTexMipMapMode", 3); return 0u; }},
         {"_grTexMinAddress@4", 1, nothing},
         {"_grTexMaxAddress@4", 1, [](Cpu &) { return kTmuBytes - 8; }},
         {"_grTexTextureMemRequired@8", 2, [](Cpu &c) { return (tex_bytes(c, c.arg(1)) + 7) & ~7u; }},
@@ -261,7 +345,7 @@ void install_glide(Bridge &br)
                  g_source = ~0u;   // the texture set was written over: the next grTexSource is a change
              return 0u;
          }},
-        {"_grTexDownloadTable@8", 2, [](Cpu &) { g_n.tables++; return 0u; }},
+        {"_grTexDownloadTable@8", 2, [](Cpu &c) { state(c, "grTexDownloadTable type", 1); g_n.tables++; return 0u; }},
         {"_grTexSource@16", 4, [](Cpu &c) {
              if (c.arg(1) == g_source)
                  g_n.same_source++;
@@ -272,9 +356,25 @@ void install_glide(Bridge &br)
          }},
         {"_grDrawPoint@4", 1, [](Cpu &) { g_n.draws++, g_n.points++; return 0u; }},
         {"_grDrawLine@8", 2, [](Cpu &) { g_n.draws++, g_n.lines++; return 0u; }},
-        {"_grDrawTriangle@12", 3, [](Cpu &) { g_n.draws++, g_n.triangles++; return 0u; }},
-        {"_grDrawVertexArray@12", 3, [](Cpu &c) { return draw_array(c.arg(0), c.arg(1)); }},
-        {"_grDrawVertexArrayContiguous@16", 4, [](Cpu &c) { return draw_array(c.arg(0), c.arg(1)); }},
+        {"_grDrawTriangle@12", 3, [](Cpu &c) {
+             sample(c, 99, 3, [&](uint32_t i) { return c.arg(i); });
+             g_states["grDrawTriangle"]++;
+             g_n.draws++, g_n.triangles++;
+             return 0u;
+         }},
+        {"_grDrawVertexArray@12", 3, [](Cpu &c) {
+             const uint32_t list = c.arg(2);
+             sample(c, c.arg(0), c.arg(1), [&](uint32_t i) { return c.read_u32(list + 4 * i); });
+             g_states["grDrawVertexArray mode " + std::to_string(c.arg(0)) + " count " + std::to_string(c.arg(1))]++;
+             return draw_array(c.arg(0), c.arg(1));
+         }},
+        {"_grDrawVertexArrayContiguous@16", 4, [](Cpu &c) {
+             const uint32_t base = c.arg(2), stride = c.arg(3);
+             sample(c, c.arg(0), c.arg(1), [&](uint32_t i) { return base + stride * i; });
+             g_states["grDrawVertexArrayContiguous mode " + std::to_string(c.arg(0)) + " count " + std::to_string(c.arg(1)) + " stride " +
+                      std::to_string(stride)]++;
+             return draw_array(c.arg(0), c.arg(1));
+         }},
         {"_grLfbLock@24", 6, lfb_lock},
         {"_grLfbUnlock@8", 2, one},
     };

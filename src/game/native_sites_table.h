@@ -73,6 +73,12 @@ GROUP(pool_release, 1)
 SITE(pool_release, 0x006cb660, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "80 3d a0 b6 6c 00 00 74 28 50 51 52 e8 {PoolReleaseNext} 85 c0 74 19 52 68 00 80 00 00 6a 00 50 ff 15 20 c2 6c 00 e8 {=0x683fc0} 83 c4 04 eb de 5a 59 58 55 8b ec 53 8b d9 e9 {=0x40a086}")
 SITE(pool_release, 0x0040a080, "55 8b ec 53 8b d9", "e9 {=0x6cb660} 90")
 
+// d2_memory.cpp, pool_block_alloc: the pool system's VirtualAlloc for a block of its own (0x409681, four
+// stack arguments) by way of a native that, refused, has the sprite cache let go and asks again.
+NATIVE(PoolBlockAlloc, 4)
+GROUP(pool_block_rescue, 1)
+SITE(pool_block_rescue, 0x00409681, "ff 15 1c c2 6c 00", "e8 {PoolBlockAlloc} 90")
+
 // d2_memory.cpp, set_pool_block_size: 0x409dd0's blocks of 0x80000 bytes
 // (mov eax, 0x80000 at 0x409fa8) become the data dword's at 0x6cb6a4, or one
 // unit where a unit is larger.

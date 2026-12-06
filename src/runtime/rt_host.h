@@ -546,6 +546,12 @@ void net_set_link(link::Carrier *carrier);
 // request is handed to it first, as if it had found no room (a lane's check of the rescue itself).
 void set_heap_rescue(std::function<uint32_t(d2rt::Cpu &c, uint32_t bytes, const std::function<uint32_t()> &retry)> rescue);
 void set_heap_rescue_test(bool on);
+bool heap_rescue_test();
+// For a rescue of the game layer's own (d2_memory.cpp's pool blocks, on the frame's thread alone): the
+// allocators' refusals neither logged nor counted while a rescue asks again and again
+// (alloc_refusals_quiet), the one refusal that began it taken back if it ended well (alloc_refusal_served).
+void alloc_refusals_quiet(bool on);
+void alloc_refusal_served();
 // Whether a carrier given is used (true unless said otherwise): taken up when the game next has no
 // socket open, so a change shows at the TCP/IP menu, not in a game. From any thread.
 void net_link_wanted(bool on);

@@ -732,6 +732,43 @@ uint32_t heap_rescue(d2rt::Cpu &c, uint32_t n, const std::function<uint32_t()> &
     return va;
 }
 
+// 0x409681, the pool system's VirtualAlloc for a new block of its own (64 to 512 KiB; four stack
+// arguments). The same last resort: with 5.4 MiB of the pool free in pieces of 367 KiB at most and the
+// spare taken, a block of 256 KiB was refused and the game ended ("va full", 3DS-D2 2026-12-06, 19 min
+// in, between areas after Mephisto). On the frame's thread a refused block has the cache let go as
+// heap_rescue does, asking again after each few.
+constexpr uint32_t kVirtualAllocSlot = 0x006cc21c;
+uint32_t g_block_rescues = 0, g_block_rescued = 0;
+uint32_t pool_block_alloc(d2rt::Cpu &c)
+{
+    const uint32_t a0 = c.arg(0), bytes = c.arg(1), a2 = c.arg(2), a3 = c.arg(3);
+    const uint32_t r[8] = {c.reg(0), c.reg(1), c.reg(2), c.reg(3), c.reg(4), c.reg(5), c.reg(6), c.reg(7)};
+    const uint32_t fn = c.read_u32(kVirtualAllocSlot);
+    auto ask = [&]() {
+        const uint32_t va = rt::guest_call(c, fn, {a0, bytes, a2, a3});
+        for (int i = 0; i < 8; i++)
+            c.set_reg(i, r[i]);
+        return va;
+    };
+    const bool rescuable = rt::on_frame_thread();
+    uint32_t va = rescuable && rt::heap_rescue_test() ? 0 : ask();
+    if (!va && rescuable) {
+        g_block_rescues++;
+        rt::alloc_refusals_quiet(true);
+        va = heap_rescue(c, bytes, ask);
+        rt::alloc_refusals_quiet(false);
+        if (va && !rt::heap_rescue_test())
+            rt::alloc_refusal_served();
+        if (va)
+            g_block_rescued++;
+        else
+            va = ask();   // (and its refusal said, as before)
+        if (!rt::heap_rescue_test() || !va)
+            rt::logf("pool block rescue: %u KiB had no room; %s", bytes >> 10, va ? "it has now" : "and it still has none");
+    }
+    return va;
+}
+
 // 0x60c103: the group's frames, edx bytes, of the pool system in ecx; or,
 // with no block to be had, 0x40b430 as the game called it.
 uint32_t frames_alloc(d2rt::Cpu &c)
@@ -765,6 +802,9 @@ uint32_t frames_alloc(d2rt::Cpu &c)
 bool install_sprite_frames(d2rt::Cpu &c)
 {
     rt::set_heap_rescue(heap_rescue);
+    if (const uint32_t block = rt::native_entry("PoolBlockAlloc", 4, pool_block_alloc))
+        if (!apply_sites(c, "pool_block_rescue", {{"PoolBlockAlloc", block}}))
+            rt::logf("pool block rescue: its site is not the game's bytes: none");
     // The pool the blocks come from: the map covers it in 64 KiB granules.
     const rt::Layout &L = rt::layout();
     const bool shared = L.heap_base + L.heap_size == L.va_base;

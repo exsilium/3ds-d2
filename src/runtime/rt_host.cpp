@@ -363,7 +363,7 @@ uint32_t heap_size(uint32_t a) { return in_large(a) ? g_large.size_of(a) : g_hea
 
 // WinVita's heap shims (win32_shims_memory.cpp) again, through heap_alloc:
 std::function<uint32_t(Cpu &, uint32_t, const std::function<uint32_t()> &)> g_heap_rescue;
-bool g_heap_rescue_test = false;
+bool g_heap_rescue_test = false, g_refusals_quiet = false;
 uint32_t g_heap_rescues = 0, g_heap_rescued = 0;
 
 // registered after them, these win.
@@ -387,7 +387,9 @@ void install_heap(Bridge &br)
             a = heap_alloc(n);
         if (!a && rescuable) {
             g_heap_rescues++;
+            g_refusals_quiet = true;
             a = g_heap_rescue(c, n, [n] { return heap_alloc(n); });
+            g_refusals_quiet = false;
             if (a) {
                 g_heap_rescued++;
                 if (g_stats.alloc_failures && !g_heap_rescue_test)
@@ -459,6 +461,13 @@ void set_heap_rescue(std::function<uint32_t(Cpu &, uint32_t, const std::function
     g_heap_rescue = std::move(rescue);
 }
 void set_heap_rescue_test(bool on) { g_heap_rescue_test = on; }
+bool heap_rescue_test() { return g_heap_rescue_test; }
+void alloc_refusals_quiet(bool on) { g_refusals_quiet = on; }
+void alloc_refusal_served()
+{
+    if (g_stats.alloc_failures)
+        g_stats.alloc_failures--;
+}
 
 const RunOptions &options() { return g_opt; }
 const Layout &layout() { return *g_opt.layout; }
@@ -1716,7 +1725,7 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
         // The large-block zone turning a block down is not a failure: it goes
         // to the pool (va_alloc logs it). Counted, those misses ended a
         // session with "ran out of memory" and nothing refused (3DS-D2-14).
-        if (std::strcmp(f.name, "large") == 0)
+        if (std::strcmp(f.name, "large") == 0 || g_refusals_quiet)
             return;
         static unsigned n = 0;
         g_stats.alloc_failures++;

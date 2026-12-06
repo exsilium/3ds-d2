@@ -1,0 +1,24 @@
+# PlugY's pages kept by the game's own saves (the stash's fourth script):
+# plugy-stash-move.txt's steps up to the item put on page 2 and the stash
+# closed, then seven minutes stood in the camp and the run ended there, with no
+# Save and Exit Game. The game saves the character every five minutes or so
+# while it is played (the same save as Save and Exit Game's, its second
+# argument 0, at which PlugY's stub writes no pages); the pages are written
+# with it, so the write folder holds <name>.d2x with two pages. Before, it held
+# none: a game that ended otherwise than by Save and Exit Game lost what
+# had been put on the other pages since the last one.
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+43000 seek bank
+44000 tapobject last ui25
+47000 shot
+48000 tap 147 240
+50000 tap 223 400
+52000 tap 90 97
+54000 shot
+55000 tap 191 400
+57000 shot
+58000 press START
+58200 release START
+420000 shot

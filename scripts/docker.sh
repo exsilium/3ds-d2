@@ -341,7 +341,7 @@ test)
         if [ -n "${AOT_RUNS:-}" ]; then
             # By name alone: menu-exit (its end is an exit), and PlugY's stash (issue #175: with the save, and
             # AOT_CPU=aot and AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1 M4_BOTTOM=map"; the second enters the game from the first's write folder).
-            all=("${runs[@]}" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000" "net-points 105000" "net-stash 125000" "net-gold 100000" "net-items 125000" "net-stash-pages 110000"); runs=()
+            all=("${runs[@]}" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-autosave 450000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000" "net-points 105000" "net-stash 125000" "net-gold 100000" "net-items 125000" "net-stash-pages 110000"); runs=()
             for r in "${all[@]}"; do [[ " $AOT_RUNS " == *" ${r% *} "* ]] && runs+=("$r"); done
         fi
         # AOT_OUT=<dir under build/>: this run's folders and logs there (build/m4-aot); AOT_BIN=<dir>: the
@@ -370,7 +370,7 @@ test)
             local name="$1" ms="$2" dir="$out/$1"
             rm -rf "${ROOT:?}/$dir" && mkdir -p "$ROOT/$dir/write"
             case "$name" in
-            act2-east|plugy-stash-move|plugy-points|plugy-extras|plugy-pages|net-host|net-host-exit|net-points|net-stash|net-gold|net-items) cp -R "$save/." "$ROOT/$dir/write/" ;;
+            act2-east|plugy-stash-move|plugy-stash-autosave|plugy-points|plugy-extras|plugy-pages|net-host|net-host-exit|net-points|net-stash|net-gold|net-items) cp -R "$save/." "$ROOT/$dir/write/" ;;
             plugy-stash-load|plugy-stash-pages|net-stash-pages) cp -R "$ROOT/$out/plugy-stash-move/write/." "$ROOT/$dir/write/" ;;   # what the first saved
             esac
             local RUN_EXTRA=(-v "$game_mount:/game:ro" -e "D2_AOT=${AOT_MODE:-5}" -e "D2_AOT_FNS=${D2_AOT_FNS:-}" -e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1

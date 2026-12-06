@@ -761,6 +761,9 @@ std::vector<std::string> page_items(Cpu &c, uint32_t first, bool in_inventory)
     return out;
 }
 
+std::map<std::string, std::vector<uint8_t>> g_written;   // (see unchanged, below)
+uint32_t g_writes_spared = 0;
+
 // LoadSPCustomData: 0, or the game's "unable to enter" number. given: LoadMPCustomData's, the .d2x a
 // console sent to the host (issue #178); null: the file beside the save. The shared stash is single
 // player's alone.
@@ -777,6 +780,7 @@ uint32_t load_custom_data(Cpu &c, uint32_t ch, const std::vector<uint8_t> *given
     if (!p)
         return 0;
     const std::string name = player_name(c, ch);
+    g_written.clear();   // (what is on the card is read anew: nothing is taken for written)
     g_w.loads++;
     // The .d2s's own stash is in the inventory now. PlugY drops it when the
     // .d2x has pages (the first change of page has no page to give the items
@@ -868,6 +872,24 @@ std::vector<uint8_t> extended_bytes(Cpu &c, uint32_t ch)
     return out;
 }
 
+// What was last written of each file, by its name: the pages are saved with every save of the
+// character, each 10 to 45 seconds while a game is played, and the card is written only when they have
+// changed since (a write is a tenth of a second and more of the frame's thread).
+bool unchanged(Cpu &c, const std::string &file, const Buffer &b)
+{
+    std::vector<uint8_t> now(b.size);
+    c.read(b.va, now.data(), b.size);
+    auto it = g_written.find(file);
+    if (it != g_written.end() && it->second == now) {
+        g_writes_spared++;
+        return true;
+    }
+    if (g_written.size() > 8)
+        g_written.clear();
+    g_written[file] = std::move(now);
+    return false;
+}
+
 // SaveSPPlayerCustomData
 void save_custom_data(Cpu &c, uint32_t ch)
 {
@@ -884,8 +906,10 @@ void save_custom_data(Cpu &c, uint32_t ch)
         b.u16(kVersion01);
         b.u32(p->players_command);
         save_stash_list(c, ch, *p, p->self, b);
-        if (!write_file(c, name + ".d2~", name + ".d2x", b))
+        if (!unchanged(c, name + ".d2x", b) && !write_file(c, name + ".d2~", name + ".d2x", b)) {
+            g_written.erase(name + ".d2x");
             rt::logf("plugy stash: %s.d2x could not be written", name.c_str());
+        }
     }
     if (p->flags & kSharedOpened) {   // saveSharedSaveFile, writeSharedSaveFile
         Buffer b(c);
@@ -897,8 +921,11 @@ void save_custom_data(Cpu &c, uint32_t ch)
             b.u16(kVersion01);
         }
         save_stash_list(c, ch, *p, p->shared, b);
-        if (!write_file(c, shared_file(c, ch, ".ss~"), shared_file(c, ch, ".sss"), b))
+        const std::string file = shared_file(c, ch, ".sss");
+        if (!unchanged(c, file, b) && !write_file(c, shared_file(c, ch, ".ss~"), file, b)) {
+            g_written.erase(file);
             rt::logf("plugy stash: the shared stash could not be written");
+        }
     }
     g_w.saves++;
 }
@@ -949,8 +976,12 @@ uint32_t save_native(Cpu &c)
 {
     const uint32_t game = c.reg(d2rt::R_ECX), ch = c.reg(d2rt::R_EDX), a = c.arg(0), b = c.arg(1);
     Saved keep(c);
-    if (b)   // the stub's test of [esp+8]
-        save_custom_data(c, ch);
+    // PlugY's stub leaves its files out when the second argument is 0, and so did the port. That is the
+    // game's own save every five minutes or so while it is played (Save and Exit Game's has 1): the .d2s
+    // is written either way, and a game that then ended otherwise than by Save and Exit Game (two "ran
+    // out of memory" on a console, 2026-12-05 and -06) left a .d2s of its last minutes beside a .d2x of
+    // the session before; what had been put on the other pages since was in neither. Both, always.
+    save_custom_data(c, ch);
     return fast_call(c, kSaveSPChar, game, ch, {a, b});
 }
 

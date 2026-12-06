@@ -135,6 +135,8 @@ Module *module_by_base(uint32_t base)
 
 bool is_system(const std::string &key)
 {
+    if (key == "glide3x.dll")   // the game's Glide mode, when it is to be had (rt::glide_enable)
+        return glide_enabled();
     for (const char *n : kSystemDlls)
         if (key == n)
             return true;

@@ -1801,6 +1801,7 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
     install_advapi32(*br);
     install_misc(*br);
     install_net(*br);   // includes DSOUND "no driver"; ds_emul replaces it when audio is on
+    install_glide(*br);
     if (g_opt.audio) {
         dsound::set_logger([](const char *line) { logf("%s", line); });
         dsound::HostOps ops;

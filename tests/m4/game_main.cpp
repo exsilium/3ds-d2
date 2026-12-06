@@ -746,6 +746,7 @@ int main(int argc, char **argv)
     });
 #endif
     // The game's sockets as the host's (issue #178): D2_NET=1, and D2_NET_TRACE=1 for each call in the log.
+    rt::glide_enable(std::getenv("D2_GLIDE") != nullptr);   // glide3x.dll, counted (issue #120): with the command line's -3dfx
     if (std::getenv("D2_NET")) {
         rt::net_enable(true, std::getenv("D2_NET_TRACE") != nullptr);
         const char *play = std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "";   // what a host says of its rows (the hello)

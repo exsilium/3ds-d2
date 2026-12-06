@@ -527,6 +527,11 @@ bool install_lock_fast_path(d2rt::Cpu &cpu, d2rt::Bridge &br);
 void install_advapi32(d2rt::Bridge &br);
 void install_misc(d2rt::Bridge &br);
 void install_net(d2rt::Bridge &br);
+// glide3x.dll as shims that draw nothing and count (rt_shims_glide.cpp, issue #120): with glide_enable
+// the game finds the DLL and can be started in its Glide mode (-3dfx).
+void install_glide(d2rt::Bridge &br);
+void glide_enable(bool on);
+bool glide_enabled();
 // The game's sockets (rt_shims_net.cpp, issue #178). Off, every socket call fails with "network down", as
 // before. On, they are the host's TCP sockets. trace_calls: each call in the log ("net: ..."). bring_up:
 // called once, at the first socket the game asks for, to bring the network up (the console's socInit);

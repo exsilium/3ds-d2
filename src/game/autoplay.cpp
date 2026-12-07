@@ -2,11 +2,14 @@
 #include "game/autoplay.h"
 
 #include "game/d2_units.h"
+#include "game/second_screen.h"
 
 #include "runtime/rt_host.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -84,6 +87,11 @@ bool Autoplay::goto_near() const
 void Autoplay::load(const std::string &script)
 {
     events_.clear();
+    loaded_ = true;
+    finished_ = false;
+    checks_ = failures_ = 0;
+    type_.clear();
+    drag_until_ = 0;
     next_ = 0;
     shift_ms_ = 0;
     wait_at_ = 0;
@@ -111,6 +119,50 @@ void Autoplay::load(const std::string &script)
             item += ch;
         }
     }
+}
+
+bool Autoplay::holds(const std::string &what, const GameState &state) const
+{
+    if (!what.empty() && what[0] == '!')
+        return !holds(what.substr(1), state);
+    if (what.compare(0, 7, "bottom:") == 0)
+        return bottom_ && bottom_->is(what.substr(7));
+    return (what == "textfield" && state.edit_focus) || (what == "ingame" && state.in_game) ||
+           (what == "menus" && !state.in_game) || (what == "npcmenu" && state.in_game && (state.ui >> kNpcMenuUi & 1)) ||
+           (what == "menuclosed" && !(state.in_game && (state.ui >> kNpcMenuUi & 1))) ||
+           (what.size() > 2 && what.compare(0, 2, "ui") == 0 && state.in_game && (state.ui >> std::atoi(what.c_str() + 2) & 1)) ||
+           (what.size() == 4 && what.compare(0, 3, "act") == 0 && state.in_game && player_act() == what[3] - '0') ||
+           (what == "goto" && state.in_game && goto_near()) || (what == "seek" && state.in_game && seek_near()) ||
+           (what == "typed" && type_.empty() && !pad_.touching);
+}
+
+void Autoplay::fail(const char *fmt, ...)
+{
+    char line[200];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    failures_++;
+    rt::logf("autoplay: FAILED: %s", line);
+}
+
+void Autoplay::touch(int x, int y, int ms, uint64_t now_ms, bool touchpad)
+{
+    pad_.touching = true;
+    pad_.touchpad = touchpad;
+    pad_.touch_x = x;
+    pad_.touch_y = y;
+    touch_until_ = now_ms + (uint64_t)ms;
+}
+
+bool Autoplay::take_finished()
+{
+    if (!loaded_ || finished_ || active())
+        return false;
+    finished_ = true;
+    rt::logf("autoplay: script done: %u checks, %u failed: %s", (unsigned)checks_, (unsigned)failures_, failures_ ? "FAIL" : "PASS");
+    return true;
 }
 
 const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const GameState &state)
@@ -164,17 +216,51 @@ const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const
         pad_.held &= ~kA;
         click_until_ = 0;
     }
+    // drag: the touch on its way.
+    if (drag_until_) {
+        const uint64_t span = drag_until_ - drag_from_, at = now_ms >= drag_until_ ? span : now_ms - drag_from_;
+        pad_.touch_x = drag_x0_ + (int)((int64_t)(drag_x1_ - drag_x0_) * (int64_t)at / (int64_t)span);
+        pad_.touch_y = drag_y0_ + (int)((int64_t)(drag_y1_ - drag_y0_) * (int64_t)at / (int64_t)span);
+        if (now_ms >= drag_until_)
+            drag_until_ = 0;   // let go at touch_until_, a little after arriving
+    }
+    // type: the next key, once the last touch is up.
+    if (!type_.empty() && !pad_.touching && now_ms >= type_next_ms_) {
+        const char c = type_[0];
+        const bool capital = std::isupper((unsigned char)c) != 0;
+        std::string key = "key:";
+        if (capital && !type_shifted_)
+            key += "shift";
+        else if (c == ' ')
+            key += "space";
+        else
+            key += (char)std::tolower((unsigned char)c);
+        int x = 0, y = 0;
+        std::string why;
+        if (!bottom_ || !bottom_->target(key, x, y, why)) {
+            fail("type: %s: %s", key.c_str(), bottom_ ? why.c_str() : "no bottom screen");
+            type_.clear();
+        } else {
+            touch(x, y, 100, now_ms);
+            if (capital && !type_shifted_) {
+                type_shifted_ = true;
+            } else {
+                type_shifted_ = false;
+                type_.erase(0, 1);
+            }
+            type_next_ms_ = now_ms + 250;
+        }
+    }
     if (!waiting_for_.empty()) {
-        const bool met = (waiting_for_ == "textfield" && state.edit_focus) ||
-                         (waiting_for_ == "ingame" && state.in_game) || (waiting_for_ == "menus" && !state.in_game) ||
-                         (waiting_for_ == "npcmenu" && state.in_game && (state.ui >> kNpcMenuUi & 1)) ||
-                         (waiting_for_ == "menuclosed" && !(state.in_game && (state.ui >> kNpcMenuUi & 1))) ||
-                         (waiting_for_.size() > 2 && waiting_for_.compare(0, 2, "ui") == 0 && state.in_game &&
-                          (state.ui >> std::atoi(waiting_for_.c_str() + 2) & 1)) ||
-                         (waiting_for_.size() == 4 && waiting_for_.compare(0, 3, "act") == 0 && state.in_game &&
-                          player_act() == waiting_for_[3] - '0') ||
-                         (waiting_for_ == "goto" && state.in_game && goto_near()) ||
-                         (waiting_for_ == "seek" && state.in_game && seek_near());
+        bool met = holds(waiting_for_, state);
+        const bool check = waiting_for_.find("bottom:") <= 1;   // "bottom:..." or "!bottom:..."
+        if (check && !met && now_ms >= wait_until_) {
+            fail("wait %s: not within 10 s (the bottom screen shows %s)", waiting_for_.c_str(),
+                 bottom_ ? bottom_->state().c_str() : "nothing");
+            met = true;   // the script goes on
+        } else if (check && met) {
+            checks_++;
+        }
         if (waiting_for_ == "seek" && !met && now_ms >= next_retry_ms_ && !click_until_ && !click_at_)
             seek_step(now_ms, controls);
         if (waiting_for_ == "goto" && !met && now_ms >= next_retry_ms_) {
@@ -268,11 +354,45 @@ const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const
         } else if (v == "touch" && std::sscanf(ev, "%*s %*s %d %d", &x, &y) == 2) {
             int ms = 100;
             std::sscanf(ev, "%*s %*s %*d %*d %d", &ms);
-            pad_.touching = true;
-            pad_.touchpad = false;
-            pad_.touch_x = x;
-            pad_.touch_y = y;
-            touch_until_ = now_ms + (uint64_t)ms;
+            touch(x, y, ms, now_ms);
+        } else if (v == "touchbtn" && std::sscanf(ev, "%*s %*s %63s", arg) == 1) {
+            int ms = 100;
+            std::sscanf(ev, "%*s %*s %*s %d", &ms);
+            std::string why;
+            if (bottom_ && bottom_->target(arg, x, y, why)) {
+                rt::logf("autoplay: %s is at %d,%d", arg, x, y);
+                touch(x, y, ms, now_ms);
+            } else {
+                fail("touchbtn %s: %s", arg, bottom_ ? why.c_str() : "no bottom screen");
+            }
+        } else if (v == "type") {
+            const char *t = std::strstr(ev, "type ");
+            type_ = t ? t + 5 : "";
+            type_shifted_ = false;
+            type_next_ms_ = now_ms;
+            waiting_for_ = "typed";
+            wait_at_ = script_at;
+            break;
+        } else if (v == "drag") {
+            int x1 = 0, y1 = 0, ms = 500;
+            if (std::sscanf(ev, "%*s %*s %d %d %d %d %d", &x, &y, &x1, &y1, &ms) >= 4 && ms > 0) {
+                drag_x0_ = x, drag_y0_ = y, drag_x1_ = x1, drag_y1_ = y1;
+                drag_from_ = now_ms;
+                drag_until_ = now_ms + (uint64_t)ms;
+                touch(x, y, ms + 60, now_ms, std::strstr(ev, " pad") != nullptr);
+            }
+        } else if (v == "padtap") {
+            int ms = 100;
+            std::sscanf(ev, "%*s %*s %d", &ms);
+            touch(160, 120, ms, now_ms, true);
+        } else if (v == "expect" && std::sscanf(ev, "%*s %*s %63s", arg) == 1) {
+            checks_++;
+            if (holds(arg, state))
+                rt::logf("autoplay: ok: %s", arg);
+            else if (std::strstr(arg, "bottom:"))
+                fail("expect %s (the bottom screen shows %s)", arg, bottom_ ? bottom_->state().c_str() : "nothing");
+            else
+                fail("expect %s", arg);
         } else if (v == "hover" && std::sscanf(ev, "%*s %*s %d %d", &x, &y) == 2) {
             controls.warp_cursor(x, y);
         } else if (v == "circle" && std::sscanf(ev, "%*s %*s %d %d", &x, &y) == 2) {
@@ -356,9 +476,10 @@ const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const
             wait_at_ = script_at;
             next_retry_ms_ = now_ms;
             break;
-        } else if (v == "wait" && std::sscanf(ev, "%*s %*s %15s", arg) == 1) {
+        } else if (v == "wait" && std::sscanf(ev, "%*s %*s %63s", arg) == 1) {
             waiting_for_ = arg;
             wait_at_ = script_at;   // this event's own script time
+            wait_until_ = now_ms + 10000;
             break;
         }
     }

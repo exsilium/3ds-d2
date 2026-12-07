@@ -191,6 +191,26 @@ On the Linux lane, `M4_SCRIPT` drives the same `game::Controls` with scripted pa
 
 The events are listed in `src/game/autoplay.h`. Besides taps, buttons and text, a script can wait for a state (`ingame`, `menus`, `textfield`, `npcmenu`, `menuclosed`, `act1` to `act5`). `tapunit <npc>` clicks an NPC where it stands, read from the game's units (`warriv`, or a monstats class number), and keeps clicking until its menu opens. `tapmenu <line>` then picks a line of that menu, and `units` logs the units near the player. Every tap puts the cursor on its spot 300 ms before it presses, so a slow frame rate still sees the spot hovered. `skipvideos` presses A as each cinematic starts, which skips it. `tests/m4/scripts/act2-east.txt` uses them to go from Act I to Act II.
 
+### The bottom screen in a script (issue #67)
+
+A script touches the bottom screen's own things by name, and the run fails if one is not where the script expects it.
+
+- **Named targets:** `touchbtn <target>` touches the middle of a thing on the screen as it is now. `SecondScreen::target` (`src/game/second_screen.h`) resolves the name from the layout's own constants, so scripts hold no pixels. Examples: `tab:info`, `map:help`, `info:profiler`, `checklist:frames`, `options:gameplay`, `gameplay:next`, `keys:inventory`, `key:a`, `choice:2`.
+- **Waits:** `wait bottom:<state>` holds the script until the screen shows `map`, `help`, `keys`, `zoom`, `panel`, `info`, `checklist`, `options`, `gameplay:<page>`, `keyboard` or `video`. It also takes `profiling`, `report`, `paneltab`, `choice`, `notice`, `typed:<n>` and `ticked:<row>`, and any of them with `!` in front.
+- **Checks:** every `wait bottom:` is a check that gives up after 10 s, and `expect <state>` checks at once. A target that is not on the screen is a failure too.
+- **Typing:** `type <string>` touches the keyboard's keys one after another, with Shift before a capital.
+- **Touch kinds:** `padtap` is a touchpad tap (a click where the cursor is); `drag <x0> <y0> <x1> <y1> [ms] [pad]` is a touch that moves.
+- **The verdict:** when the script runs out, the log has `autoplay: script done: <n> checks, <m> failed: PASS` (or `FAIL`), on the lane, in Azahar and on the console alike. On the lane the run also ends with `RESULT script PASS` or `FAIL`, and a failure is the run's exit code. A script cut off before its end has not passed.
+
+`tests/m4/scripts/bottom-touch.txt` goes through every tab, starts and stops a profiler run from INFO's checklist, visits OPTIONS, GAMEPLAY and HELP, opens the inventory from KEYS and types a line of chat, with a check after each step. It needs a save with a character:
+
+```sh
+M4_SAVE=dist/save/BeforeCh1End/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 \
+    M4_SCRIPT="$(cat tests/m4/scripts/bottom-touch.txt)" scripts/docker.sh test m4 dist/game 90000
+```
+
+In Azahar the same file is the `--autoplay` script of `scripts/run-game-azahar.sh`; on the console it is `sdmc:/3ds/3ds-d2/autoplay.txt`.
+
 ## On-screen keyboard
 
 When the game focuses a text field, such as the hero name box, a keyboard takes over the bottom screen, under the diagnostics. R + Select opens it at any time. `src/game/osk.cpp` holds the layout and behaviour.

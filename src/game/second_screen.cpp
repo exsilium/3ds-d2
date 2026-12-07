@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace game {
 namespace {
@@ -164,6 +165,249 @@ BottomView::Kind SecondScreen::shown_kind() const
     case BottomTab::Info: return BottomView::kInfo;
     }
     return BottomView::kInfo;
+}
+
+// --- For scripted runs (issue #67): what is shown, and where its things are. ---
+
+std::string SecondScreen::state() const
+{
+    switch (shown_kind()) {
+    case BottomView::kKeyboard: return "keyboard";
+    case BottomView::kVideo: return "video";
+    case BottomView::kHelp: return "help";
+    case BottomView::kMap: return "map";
+    case BottomView::kKeys: return "keys";
+    case BottomView::kViewport: return shown_tab() == BottomTab::Panel ? "panel" : "zoom";
+    case BottomView::kInfo:
+        if (checklist_)
+            return "checklist";
+        if (options_ && gameplay_)
+            return "gameplay:" + std::to_string(play_page_ + 1);
+        return options_ ? "options" : "info";
+    default: return "none";
+    }
+}
+
+namespace {
+
+// "skill 1" and "Close all" as skill1 and closeall.
+std::string plain(const char *label)
+{
+    std::string out;
+    for (const char *c = label; *c; c++)
+        if (std::isalnum((unsigned char)*c))
+            out += (char)std::tolower((unsigned char)*c);
+    return out;
+}
+
+// A row's number: "3" (from 1), or the name one of `count` rows has; -1 if neither.
+template <typename Name> int row_of(const std::string &what, int count, Name name)
+{
+    if (!what.empty() && std::isdigit((unsigned char)what[0])) {
+        const int n = std::atoi(what.c_str());
+        return n >= 1 && n <= count ? n - 1 : -1;
+    }
+    for (int i = 0; i < count; i++)
+        if (what == name(i))
+            return i;
+    return -1;
+}
+
+int play_row_of(const std::string &what)
+{
+    return row_of(what, SecondScreen::kPlayRowCount, [](int i) {
+        return std::string(i < kPlayOptionCount ? kPlayOptions[i].name : kPlayNumbers[i - kPlayOptionCount].name);
+    });
+}
+
+}  // namespace
+
+bool SecondScreen::is(const std::string &what) const
+{
+    if (!what.empty() && what[0] == '!')
+        return !is(what.substr(1));
+    if (what == "choice")
+        return choice_.size() > 1;
+    if (what == "notice")
+        return !notice_.empty();
+    if (what == "profiling")
+        return profiling_;
+    if (what == "report")
+        return report_;
+    if (what == "paneltab")
+        return panel_sides_ != 0;
+    if (what.compare(0, 6, "typed:") == 0)
+        return osk_ && osk_->taken() == (uint32_t)std::atoi(what.c_str() + 6);
+    if (what.compare(0, 7, "ticked:") == 0) {
+        const std::string row = what.substr(7);
+        const size_t colon = row.find(':');
+        const std::string page = row.substr(0, colon), name = colon == std::string::npos ? "" : row.substr(colon + 1);
+        if (page == "checklist") {
+            const int i = row_of(name, kProfileOptionCount, [](int k) { return std::string(kProfileOptions[k].name); });
+            return i >= 0 && (profile_ & kProfileOptions[i].bit);
+        }
+        if (page == "options") {
+            const int i = row_of(name, kPortOptionCount, [](int k) { return std::string(kPortOptions[k].name); });
+            return i >= 0 && (port_ & kPortOptions[i].bit);
+        }
+        if (page == "gameplay") {
+            const int i = play_row_of(name);
+            return i >= 0 && i < kPlayOptionCount && (play_ & kPlayOptions[i].bit);
+        }
+        return false;
+    }
+    return what == state();
+}
+
+bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &why) const
+{
+    const size_t colon = name.find(':');
+    const std::string group = name.substr(0, colon), what = colon == std::string::npos ? "" : name.substr(colon + 1);
+    const BottomView::Kind kind = shown_kind();
+    const std::string shown = state();
+    const auto not_shown = [&](const char *wanted) {
+        why = std::string("the screen shows ") + shown + ", not " + wanted;
+        return false;
+    };
+    const auto no_such = [&] {
+        why = "no such thing as " + name;
+        return false;
+    };
+    const int strip_y = kMapBtnY + kMapBtnH / 2;
+    if (group == "key") {   // the keyboard's
+        if (kind != BottomView::kKeyboard)
+            return not_shown("keyboard");
+        const std::string want = what == "ok" ? "OK" : what == "shift" ? "Shift" : what == "close" ? "Close" : what == "space" ? "Space"
+                                 : what == "del" ? "<-" : what;
+        for (const Osk::KeyView &k : osk_->keys()) {
+            std::string label = k.label;
+            if (label.size() == 1)
+                label[0] = (char)std::tolower((unsigned char)label[0]);
+            if (label == want) {
+                x = k.x + k.w / 2;
+                y = kOskY + k.y + k.h / 2;
+                return true;
+            }
+        }
+        return no_such();
+    }
+    if (kind == BottomView::kKeyboard || kind == BottomView::kVideo)
+        return not_shown(group.c_str());
+    if (group == "choice") {
+        if (choice_.size() <= 1)
+            return not_shown("a choice");
+        const int rows = (int)choice_.size() - 1, y0 = choice_y(rows) + kChoiceTop;
+        x = kW / 2;
+        if (what == "none") {
+            y = kBarH + 2;   // anywhere off the rows gives it up
+            return true;
+        }
+        const int n = std::atoi(what.c_str());
+        if (n < 1 || n > rows)
+            return no_such();
+        y = y0 + (n - 1) * kChoiceRowH + kChoiceRowH / 2;
+        return true;
+    }
+    if (group == "tab") {
+        BottomTab t;
+        if (!bottom_tab_from_name(what.c_str(), t))
+            return no_such();
+        const int n = panel_sides_ ? 5 : 4;
+        if ((int)t >= n) {
+            why = "PANEL is not offered: no panel is open";
+            return false;
+        }
+        x = ((int)t * 2 + 1) * kW / (2 * n);
+        y = kBarH / 2;
+        return true;
+    }
+    if (group == "map" || group == "item") {
+        if (kind != BottomView::kMap)
+            return not_shown("map");
+        y = strip_y;
+        if (group == "map" && what == "help") {
+            x = kHelpBtnX + kHelpBtnW / 2;
+            return true;
+        }
+        if (!gs_.in_game) {
+            why = "the map's buttons are there in a game only";
+            return false;
+        }
+        if (group == "map" && what == "refresh")
+            x = kMsBtnX + kMsBtnW / 2;
+        else if (group == "map" && what == "size")
+            x = kScaleBtnX + kScaleBtnW / 2;
+        else if (group == "map" && what == "nearest" && !item_rows_.empty())
+            x = kNearBtnX + kNearBtnW / 2;
+        else if (group == "item" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)item_rows_.size()) {
+            x = kItemRowX + kItemRowW / 2;
+            y = kItemRowY + (std::atoi(what.c_str()) - 1) * kItemRowH + kItemRowH / 2;
+        } else if (group == "item" || what == "nearest") {
+            why = "the item list has " + std::to_string(item_rows_.size()) + " rows";
+            return false;
+        } else {
+            return no_such();
+        }
+        return true;
+    }
+    if (group == "help") {
+        if (kind != BottomView::kHelp)
+            return not_shown("help");
+        if (what != "map")
+            return no_such();
+        x = kHelpBtnX + kHelpBtnW / 2;
+        y = strip_y;
+        return true;
+    }
+    if (group == "keys") {
+        if (kind != BottomView::kKeys)
+            return not_shown("keys");
+        const int i = row_of(what, kKeyCount, [](int k) { return plain(kKeys[k].label); });
+        if (i < 0)
+            return no_such();
+        x = (i % kKeyCols) * kKeyW + kKeyW / 2;
+        y = kBarH + (i / kKeyCols) * kKeyH + kKeyH / 2;
+        return true;
+    }
+    if (group == "info" || group == "checklist" || group == "options" || group == "gameplay") {
+        if (shown.compare(0, group.size(), group) != 0)
+            return not_shown(group.c_str());
+        y = strip_y;
+        const int left = kInfoBtnX0 + kInfoBtnW / 2, right = kInfoBtnX2 + kInfoBtnW / 2;
+        if (group == "info") {
+            x = what == "profiler" ? left : what == "options" ? kInfoBtnX1 + kInfoBtnW / 2 : what == "report" ? right : -1;
+            return x >= 0 || no_such();
+        }
+        if (what == "back") {
+            x = kReportBtnX + kReportBtnW / 2;
+            return true;
+        }
+        if ((group == "checklist" && what == "run") || (group == "options" && what == "gameplay") ||
+            (group == "gameplay" && what == "next")) {
+            x = kProfBtnX + kProfBtnW / 2;
+            return true;
+        }
+        x = kW / 2;
+        int row = -1;
+        if (group == "checklist") {
+            row = what == "writes" ? kProfileOptionCount
+                                   : row_of(what, kProfileOptionCount, [](int k) { return std::string(kProfileOptions[k].name); });
+            y = kProfRowY + row * kProfRowH + kProfRowH / 2;
+        } else if (group == "options") {
+            row = row_of(what, kPortOptionCount, [](int k) { return std::string(kPortOptions[k].name); });
+            y = kOptRowY + row * kOptRowH + kOptRowH / 2;
+        } else {
+            row = play_row_of(what);
+            if (row >= 0 && row / kPlayPageRows != play_page_) {
+                why = name + " is on the GAMEPLAY page's page " + std::to_string(row / kPlayPageRows + 1) + ", and page " +
+                      std::to_string(play_page_ + 1) + " is shown";
+                return false;
+            }
+            y = kOptRowY + (row % kPlayPageRows) * kOptRowH + kOptRowH / 2;
+        }
+        return row >= 0 || no_such();
+    }
+    return no_such();
 }
 
 bool SecondScreen::wants_automap() const { return gs_.in_game && shown_kind() == BottomView::kMap; }

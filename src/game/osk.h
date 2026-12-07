@@ -47,6 +47,9 @@ public:
     };
     std::string title() const;
     std::vector<KeyView> keys() const;
+    // How many keys it has taken since it was opened (a scripted run's check; what was typed is
+    // not kept: d2_state.h).
+    uint32_t taken() const { return taken_; }
     bool dirty() const { return dirty_; }    // what to draw changed since the last clear_dirty()
     void clear_dirty() { dirty_ = false; }
 
@@ -57,6 +60,22 @@ private:
     bool open_ = false, shift_ = false, dirty_ = true;
     int flash_ = -1;                   // index of the key shown pressed, -1 = none
     uint64_t now_ms_ = 0, flash_until_ms_ = 0;
+    uint32_t taken_ = 0;
+};
+
+struct Pad;
+
+// The keyboard's part of each poll, before SecondScreen::update (the console app's and the lane's
+// alike, issue #67): a newly focused text field (the hero name box, a game name) opens it; while it
+// is open it has the touch screen and the buttons, and the game gets an idle pad, which also releases
+// anything that was held; the button that closed it does not reach the game.
+class OskPump {
+public:
+    void step(Osk &osk, Pad &pad, uint32_t edit_focus, uint64_t now_ms, int osk_y);
+
+private:
+    uint32_t last_focus_ = 0, prev_held_ = 0;
+    bool prev_touch_ = false, wait_release_ = false;
 };
 
 }  // namespace game

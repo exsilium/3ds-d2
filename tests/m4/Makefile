@@ -78,7 +78,9 @@ define RUN_GAME
 	@status=0; timeout $(TIMEOUT) $(QEMU) $(HOST) $(GAME) $(OUT)/write $(MS) "$(CMD)" \
 	   > $(OUT)/out.txt 2> $(OUT)/err.txt || status=$$?; \
 	 echo "exit status $$status"; grep -E '^\[rt\]' $(OUT)/err.txt | head -150; \
-	 echo "--- stdout:"; tail -40 $(OUT)/out.txt; echo "--- write root:"; find $(OUT)/write -type f | head -40; echo "--- shots:"; ls $(OUT)/shots
+	 echo "--- stdout:"; tail -40 $(OUT)/out.txt; echo "--- write root:"; find $(OUT)/write -type f | head -40; echo "--- shots:"; ls $(OUT)/shots; \
+	 grep -E '^\[rt\] RESULT script' $(OUT)/err.txt; \
+	 if grep -q '^\[rt\] RESULT script FAIL' $(OUT)/err.txt; then exit 4; fi   # a script's checks (autoplay.h, issue #67)
 endef
 
 run: $(HOST)

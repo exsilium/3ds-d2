@@ -246,6 +246,12 @@ test)
         [ -n "${4:-}" ] && make_args+=(CMD="$4")
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro")
         for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_NET D2_NET_TRACE D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        if [ -n "${M4_SAVE:-}" ]; then   # M4_SAVE=<save folder>: the run starts from a copy of it (a script that needs a character)
+            [ -f "$M4_SAVE/registry.txt" ] || die "test m4: M4_SAVE=$M4_SAVE is not a save folder (no registry.txt)"
+            rm -rf "$ROOT/${M4_OUT:-build/m4}/write"
+            mkdir -p "$ROOT/${M4_OUT:-build/m4}/write"
+            cp -R "$M4_SAVE/." "$ROOT/${M4_OUT:-build/m4}/write/"
+        fi
         m4err="$ROOT/${M4_OUT:-build/m4}/err.txt"
         rm -f "$m4err"
         lane_progress "m4|$m4err|${3:-20000}|" & progress_pid=$!

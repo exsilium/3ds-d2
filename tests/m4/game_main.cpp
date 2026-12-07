@@ -64,6 +64,7 @@
 #include "game/aot_spike.h"
 #include "game/d2_native.h"
 #include "game/d2_state.h"
+#include "game/osk.h"
 #include "game/second_screen.h"
 #include "game/sprite_trace.h"
 #include "game/storm_reads.h"
@@ -113,6 +114,7 @@ static bool shot_now = false;   // M4_SCRIPT "shot": save the next frame
 // The 3DS app's bottom screen (game::SecondScreen), driven by the scripted
 // pad; each "shot" also saves it, as the console would show it, as b<ms>.png.
 static game::SecondScreen second_screen;
+static game::Autoplay *g_autoplay = nullptr;   // the script, for its verdict at the end
 static game::BottomView bottom_view;
 
 // The cinematics' sound on the lane: a consumer that plays in real time on
@@ -630,6 +632,12 @@ int main(int argc, char **argv)
     static game::Autoplay autoplay;
     if (const char *sc = std::getenv("M4_SCRIPT"))
         autoplay.load(sc);
+    autoplay.set_bottom(&second_screen);
+    g_autoplay = &autoplay;
+    // The on-screen keyboard, as the console app has it (issue #67): a script touches its keys.
+    static game::Osk osk;
+    static game::OskPump osk_pump;
+    second_screen.set_keyboard(&osk);
     static game::Controls controls;
     opt.poll_input = [] {
         const uint64_t now = rt::now_ms();
@@ -659,10 +667,19 @@ int main(int argc, char **argv)
         game::Pad pad = autoplay.step(now, controls, shot, gs);
         if (shot)
             shot_now = true;
+        autoplay.take_finished();   // its verdict in the log, once
+        osk_pump.step(osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
         second_screen.update(pad, gs, controls.cursor_x(), controls.cursor_y(), now);
         controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
         controls.update(pad, now);
         second_screen.request(controls.take_bottom_request());
+        if (controls.take_keyboard_request()) {   // R+Select, as the console app: in the game, the chat line first
+            if (gs.in_game && !(gs.ui >> 5 & 1) && !osk.is_open()) {
+                rt::input_key(0x0D, true);
+                rt::input_key(0x0D, false);
+            }
+            osk.open();
+        }
         {   // the item pickup helper (item_pick.h; D2_PLAY=items,itemlist): a script's "pickitem <n>" too
             game::ItemPicker &picker = g_item_picker;
             static const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
@@ -820,6 +837,19 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "[rt] %s\n", l.c_str());
     std::fprintf(stderr, "[rt] RESULT exited=%d timed_out=%d code=%u %s\n", r.exited, r.timed_out, r.exit_code,
                  r.error.c_str());
+    // A script with checks (expect, waits for the bottom screen; issue #67): its verdict, and the
+    // run's exit code. One cut off before its end has not passed.
+    if (g_autoplay && (g_autoplay->checks() || g_autoplay->failures())) {
+        const bool cut = g_autoplay->active();
+        const bool pass = !g_autoplay->failures() && !cut;
+        std::fprintf(stderr, "[rt] RESULT script %s: %u checks, %u failed%s\n", pass ? "PASS" : "FAIL", (unsigned)g_autoplay->checks(),
+                     (unsigned)g_autoplay->failures(), cut ? ", cut off before its end" : "");
+        if (!pass) {
+            std::fflush(stderr);
+            std::fflush(stdout);
+            std::_Exit(4);
+        }
+    }
     std::fflush(stdout);
     std::_Exit(0);
 }

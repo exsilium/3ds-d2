@@ -1899,8 +1899,6 @@ void present(const rt::Frame &f)
 
 // ---- on-screen keyboard (drawn by the second screen) ------------------------------
 
-bool g_wait_release = false;         // after the keyboard closes: ignore buttons until all are up
-uint32_t g_last_focus = 0;           // the last focused edit box seen (auto-open on a new one)
 
 // ---- settings: the bottom screen's tab and map size -------------------------------------
 
@@ -2386,33 +2384,11 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
             }
         }
     }
-    // A newly focused text field (the hero name box, a game name) opens the keyboard.
-    if (gs.edit_focus && gs.edit_focus != g_last_focus && !g_osk.is_open())
-        g_osk.open();
-    g_last_focus = gs.edit_focus;
-
-    static uint32_t prev_held = 0;
-    static bool prev_touch = false;
-    const uint32_t pressed = pad.held & ~prev_held;
-    prev_held = pad.held;
-    const bool touch_down = pad.touching && !prev_touch;
-    prev_touch = pad.touching;
-    g_osk.tick(now);
-    if (g_osk.is_open()) {
-        // The keyboard has the touch screen and its buttons; the game gets
-        // an idle pad, which also releases anything that was held.
-        g_osk.buttons(pressed);
-        if (touch_down)
-            g_osk.tap(pad.touch_x, pad.touch_y - game::SecondScreen::kOskY);
-        if (!g_osk.is_open())
-            g_wait_release = true;   // the button that closed it must not reach the game
-        pad = game::Pad();
-    } else if (g_wait_release) {
-        if (pad.held || pad.touching)
-            pad = game::Pad();
-        else
-            g_wait_release = false;
-    }
+    g_autoplay.take_finished();   // a script's verdict in the log, once (issue #67)
+    // The keyboard's part (osk.h's OskPump, the lane's too): opened by a newly focused text field,
+    // and while open it has the touch screen and the buttons.
+    static game::OskPump osk_pump;
+    osk_pump.step(g_osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
     g_ss.update(pad, gs, g_controls.cursor_x(), g_controls.cursor_y(), now);
     if (g_ss.take_settings_changed())
         save_settings();
@@ -3041,6 +3017,7 @@ int main()
     consoleInit(GFX_BOTTOM, &g_log_con);   // all 40 x 30 of it: text from the top, scrolling once full
     consoleSelect(&g_log_con);
     g_ss.set_keyboard(&g_osk);
+    g_autoplay.set_bottom(&g_ss);
     mkdir("sdmc:/3ds", 0777);
     mkdir(kRoot, 0777);
     mkdir(kSaveDir, 0777);

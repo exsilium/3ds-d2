@@ -247,6 +247,27 @@ public:
     void set_stats(std::vector<BottomView::Line> lines);
     void log(const char *s);
 
+    // For scripted runs (autoplay.h, issue #67). What the screen shows: keyboard, video, map, help,
+    // keys, zoom, panel, info, checklist, options, gameplay:<page from 1>.
+    std::string state() const;
+    // Whether `what` holds: a state's name; choice, notice (one is up); profiling, report (INFO's
+    // flags); paneltab (PANEL is offered); typed:<n> (the keyboard has taken n keys since it opened);
+    // ticked:<row> (a row named as target() names it has its tick). "!" before it: that it does not.
+    bool is(const std::string &what) const;
+    // The middle of a named thing on what the screen shows now, to touch; false, and why, when it is
+    // not there. From the layout's own constants, so a script holds no pixels:
+    //   tab:map|keys|zoom|info|panel
+    //   map:refresh|size|help|nearest   item:<n>      (the item list's row, from 1)
+    //   help:map
+    //   info:profiler|options|report
+    //   checklist:<name or n>|writes|run|back         (profiler.h's names)
+    //   options:<name or n>|gameplay|back             (port_options.h's)
+    //   gameplay:<name or n>|next|back                (play_options.h's; a row on the page shown)
+    //   keys:<n>|<label>                              (KEYS' buttons from 1; inventory, skill1, closeall...)
+    //   key:<label>                                   (the keyboard's: a, 1, space, ok, shift, close, del)
+    //   choice:<n>|none
+    bool target(const std::string &name, int &x, int &y, std::string &why) const;
+
     // At a present that will be drawn: fills `view` and says whether the
     // screen needs drawing (something changed, or the frame did and the view
     // shows it).

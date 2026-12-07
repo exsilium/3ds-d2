@@ -3,7 +3,7 @@
 #
 #   S3_BASE=<url> [S3_SECRET=<word>] scripts/fetch-test-data.sh
 #
-# - the test saves, public: <S3_BASE>/{BeforeCh1End,DuringCh2Mid,BeforeCh2End}.zip into dist/save/<name>/;
+# - the test saves, public: <S3_BASE>/{BeforeCh1End,DuringCh2Mid,BeforeCh2End,DuringCh4Mid}.zip into dist/save/<name>/;
 # - with S3_SECRET, the game's files: <S3_BASE>/dist-game-<S3_SECRET>.zip into dist/game/.
 #
 # What is already there is left alone. The game archive's name is its access token: nothing here prints
@@ -44,7 +44,7 @@ with zipfile.ZipFile(archive) as z:
 PY
 }
 
-for save in BeforeCh1End DuringCh2Mid BeforeCh2End; do
+for save in BeforeCh1End DuringCh2Mid BeforeCh2End DuringCh4Mid; do
     if [ -f "$dest/save/$save/save/registry.txt" ]; then
         echo "fetch-test-data.sh: dist/save/$save is there"
         continue

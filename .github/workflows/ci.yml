@@ -83,12 +83,17 @@ jobs:
         run: |
           M4_SAVE=dist/save/BeforeCh1End/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 M4_OUT=build/m4-touch \
             M4_SCRIPT="$(cat tests/m4/scripts/bottom-touch.txt)" scripts/docker.sh test m4 dist/game 90000
+      - name: test m4 (Act IV, to the River of Flame, the natives checked against the game's code)
+        run: |
+          D2_NATIVE_CHECK=1 M4_SAVE=dist/save/DuringCh4Mid/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 M4_OUT=build/m4-act4 \
+            M4_SCRIPT="$(cat tests/m4/scripts/act4-river.txt)" scripts/docker.sh test m4 dist/game 110000
+          ! grep -a "native check" build/m4-act4/err.txt | grep -av ", 0 differ" | grep -a "differ"
       - name: test net (two games, one hosts and one joins)
         run: scripts/docker.sh test net dist/game dist/save/BeforeCh1End/save
       - name: Logs
         if: always()
         run: |
-          for f in build/m4/err.txt build/m4-touch/err.txt build/m4-net/host/err.txt build/m4-net/join/err.txt; do
+          for f in build/m4/err.txt build/m4-touch/err.txt build/m4-act4/err.txt build/m4-net/host/err.txt build/m4-net/join/err.txt; do
             [ -f "$f" ] || continue
             echo "::group::$f (its last 60 lines)"
             tail -60 "$f" | cut -c1-240

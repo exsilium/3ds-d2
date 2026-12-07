@@ -81,7 +81,10 @@ void Autoplay::seek_step(uint64_t now_ms, Controls &controls)
 bool Autoplay::goto_near() const
 {
     UnitSpot u;
-    return find_unit(goto_cls_, u, 2) && u.distance <= 8;
+    if (find_unit(goto_cls_, u, goto_type_))
+        return u.distance <= 8;
+    double dx, dy, d;   // a tile's unit may not be in the tables: its preset's place then
+    return goto_type_ == 5 && find_preset(goto_cls_, 5, dx, dy, d) && d <= 6;
 }
 
 void Autoplay::load(const std::string &script)
@@ -132,6 +135,7 @@ bool Autoplay::holds(const std::string &what, const GameState &state) const
            (what == "menuclosed" && !(state.in_game && (state.ui >> kNpcMenuUi & 1))) ||
            (what.size() > 2 && what.compare(0, 2, "ui") == 0 && state.in_game && (state.ui >> std::atoi(what.c_str() + 2) & 1)) ||
            (what.size() == 4 && what.compare(0, 3, "act") == 0 && state.in_game && player_act() == what[3] - '0') ||
+           (what.size() > 5 && what.compare(0, 5, "level") == 0 && state.in_game && player_level() == std::atoi(what.c_str() + 5)) ||
            (what == "goto" && state.in_game && goto_near()) || (what == "seek" && state.in_game && seek_near()) ||
            (what == "typed" && type_.empty() && !pad_.touching);
 }
@@ -267,7 +271,7 @@ const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const
             // Steer towards the preset: the circle pad held its way, the
             // game walking (and finding its path) towards the cursor.
             double dx, dy, d;
-            if (find_preset(goto_cls_, 2, dx, dy, d)) {
+            if (find_preset(goto_cls_, goto_type_, dx, dy, d)) {
                 const double sx = (dx - dy) * 16, sy = (dx + dy) * 8, len = std::sqrt(sx * sx + sy * sy);
                 pad_.circle_x = len > 0 ? (int)std::lround(sx / len * 140) : 0;
                 pad_.circle_y = len > 0 ? (int)std::lround(-sy / len * 140) : 0;   // the pad: y up
@@ -430,8 +434,8 @@ const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const
         } else if (v == "tapobject" && std::sscanf(ev, "%*s %*s %15s", arg) == 1) {
             char state[16] = "ui20";   // the waypoint's panel
             std::sscanf(ev, "%*s %*s %*s %15s", state);
-            retry_unit_ = std::strcmp(arg, "last") == 0 ? seek_cls_ : (uint32_t)std::strtoul(arg, nullptr, 10);
-            retry_type_ = 2;
+            retry_type_ = std::strncmp(arg, "tile:", 5) == 0 ? 5 : 2;
+            retry_unit_ = std::strcmp(arg, "last") == 0 ? seek_cls_ : (uint32_t)std::strtoul(retry_type_ == 5 ? arg + 5 : arg, nullptr, 10);
             retry_line_ = 0;
             waiting_for_ = state;
             wait_at_ = script_at;
@@ -471,7 +475,8 @@ const Pad &Autoplay::step(uint64_t now_ms, Controls &controls, bool &shot, const
             next_retry_ms_ = now_ms;
             break;
         } else if (v == "goto" && std::sscanf(ev, "%*s %*s %15s", arg) == 1) {
-            goto_cls_ = (uint32_t)std::strtoul(arg, nullptr, 10);
+            goto_type_ = std::strncmp(arg, "tile:", 5) == 0 ? 5 : 2;
+            goto_cls_ = (uint32_t)std::strtoul(goto_type_ == 5 ? arg + 5 : arg, nullptr, 10);
             waiting_for_ = "goto";
             wait_at_ = script_at;
             next_retry_ms_ = now_ms;

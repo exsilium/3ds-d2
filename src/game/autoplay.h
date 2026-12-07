@@ -41,7 +41,9 @@
 //                          <state> (ui20: the waypoint's panel)
 //   <ms> goto <class>      walk towards the level's preset object of that class (the
 //                          circle pad held its way) until it is loaded and within 8
-//                          subtiles, then let go; later events count from there
+//                          subtiles, then let go; later events count from there.
+//                          tile:<class>: a way to another level instead (stairs, a door: "units all"
+//                          lists the level's), which "tapobject tile:<class> level<n>" then takes
 //   <ms> seek <name>       look for an object by its objects.txt name (Waypoint): walk to
 //                          the nearest room not loaded yet until one is loaded, then to
 //                          it, until within 8 subtiles; "tapobject last" then taps it
@@ -56,6 +58,7 @@
 //   <ms> profile <names>   start a profiler run with these options (profiler.h's
 //                          names, comma-separated: frames,guest,...); "off" stops it
 //   states: textfield, ingame, menus, npcmenu, menuclosed, act1 to act5 (in a game, in that act),
+//           level<n> (in that level, levels.txt's number: 107 the River of Flame),
 //           ui<n> (in a game, the game's UI entry n open: 8 an NPC's menu, 20 the waypoints),
 //           bottom:<what> (the bottom screen, second_screen.h's is(): bottom:info, bottom:keyboard,
 //           bottom:profiling, bottom:ticked:checklist:frames, bottom:typed:5...), and any of them
@@ -127,6 +130,7 @@ private:
     uint32_t retry_unit_ = 0;        // tapunit, tapobject: the class tapped, where it is
     uint32_t retry_type_ = 1;        // its unit type: 1 monster or NPC, 2 object
     uint32_t goto_cls_ = 0;          // goto: the object class walked to
+    uint32_t goto_type_ = 2;         // its kind: 2 an object, 5 a tile (the way to another level)
     bool goto_near() const;          // goto: the object loaded and within 8 subtiles
     // seek: the object named, the rooms given up on, the one steered to.
     std::string seek_name_;

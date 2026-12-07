@@ -344,6 +344,11 @@ test)
         [ "${AOT_C_ONLY:-}" = 1 ] && exit 0   # the recompiler's C and report alone (build/aot/spike): no build, no run
         runs=("town-walk 70000" "fight 120000")
         [ -n "${3:-}" ] && runs+=("act2-east 150000")
+        # Act IV's save beside the one given (dist/save/DuringCh4Mid/save, or AOT_SAVE_ACT4=<save folder>): the
+        # River of Flame too.
+        save4="${AOT_SAVE_ACT4:-}"
+        [ -n "$save4" ] || { [ -n "${3:-}" ] && save4="$(dirname "$(dirname "$3")")/DuringCh4Mid/save"; }
+        [ -n "$save4" ] && [ -f "$save4/registry.txt" ] && runs+=("act4-river 110000")
         if [ -n "${AOT_RUNS:-}" ]; then
             # By name alone: menu-exit (its end is an exit), and PlugY's stash (issue #175: with the save, and
             # AOT_CPU=aot and AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1 M4_BOTTOM=map"; the second enters the game from the first's write folder).
@@ -377,6 +382,7 @@ test)
             rm -rf "${ROOT:?}/$dir" && mkdir -p "$ROOT/$dir/write"
             case "$name" in
             act2-east|plugy-stash-move|plugy-stash-autosave|plugy-points|plugy-extras|plugy-pages|net-host|net-host-exit|net-points|net-stash|net-gold|net-items) cp -R "$save/." "$ROOT/$dir/write/" ;;
+            act4-river) cp -R "$save4/." "$ROOT/$dir/write/" ;;
             plugy-stash-load|plugy-stash-pages|net-stash-pages) cp -R "$ROOT/$out/plugy-stash-move/write/." "$ROOT/$dir/write/" ;;   # what the first saved
             esac
             local RUN_EXTRA=(-v "$game_mount:/game:ro" -e "D2_AOT=${AOT_MODE:-5}" -e "D2_AOT_FNS=${D2_AOT_FNS:-}" -e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1

@@ -253,9 +253,11 @@ It plays `tests/m4/scripts/smooth-walk.txt`:
 2. a profiler run with the frame trace only;
 3. 90 s of circle-pad loops around the town. A panel the walk clicks open (an NPC's menu) is closed with START (`closepanels`).
 
-`--save` picks the starting point: `BeforeCh1End` (the Rogue Encampment), `DuringCh2Mid` (Lut Gholein, the busier one) or `BeforeCh2End` (Lut Gholein with Act II finished: Meshif sails east). The zips beside the saves in `dist/save/` restore them (`cd dist/save && unzip BeforeCh2End.zip`).
+`--save` picks the starting point: `BeforeCh1End` (the Rogue Encampment), `DuringCh2Mid` (Lut Gholein, the busier one), `DuringCh4Mid` (the Pandemonium Fortress, Act IV) or `BeforeCh2End` (Lut Gholein with Act II finished: Meshif sails east). The zips beside the saves in `dist/save/` restore them (`cd dist/save && unzip BeforeCh2End.zip`).
 
 **To Act III:** `tests/m4/scripts/act3-load.txt` with `--save BeforeCh2End --seconds 330` walks east to the harbour wall and along it to Meshif, picks Sail East and walks loops in the Kurast Docks, with the frame trace on, as `act-load.txt` does for Act II. Meshif is loaded only once the player is near, so the script walks first and then finds him in the game's units (`tapunit 210`, his monstats class). Azahar 2127.0.1, AOT `fe76e7e81200-aot0f28a4`, one run: Act III reached, no stop; the act's load is the trace's one long gap, 21.9 s.
+
+**To the River of Flame (Act IV):** `tests/m4/scripts/act4-river.txt` with `--save DuringCh4Mid --setting play=stash` (the character's stash has PlugY's pages) takes the Pandemonium Fortress's waypoint to the City of the Damned, climbs that level's stairs and walks a short square by them, with a screenshot at each turn. The run fails unless the character ends in the River of Flame. On the lane: `M4_SAVE=dist/save/DuringCh4Mid/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 M4_SCRIPT="$(cat tests/m4/scripts/act4-river.txt)" scripts/docker.sh test m4 dist/game 110000`; `scripts/docker.sh test aot` runs it too when the save is beside the one it is given.
 
 Two runs of the same build differ by a few points, so compare settings over alternating runs, two or more each. Azahar is slower than the console per guest instruction, so its figures compare builds with each other; they are not the console's.
 

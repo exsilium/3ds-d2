@@ -1,0 +1,36 @@
+# The River of Flame (Act IV, level 107): from the Pandemonium Fortress by its waypoint to
+# the City of the Damned (the second line), up that level's stairs (its one way out, tile
+# 69, a few steps from the waypoint), then a short walk by the stairs with a picture at
+# each turn. For the DuringCh4Mid save, whose stash has PlugY's pages: with PlugY's stash
+# on where the lane has it (D2_PLAY=stash; the console's GAMEPLAY page). The run fails if
+# the character is not in the River of Flame at the end.
+#   M4_SAVE=dist/save/DuringCh4Mid/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 \
+#       M4_SCRIPT="$(cat tests/m4/scripts/act4-river.txt)" scripts/docker.sh test m4 dist/game 110000
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+41000 expect act4
+43000 seek Waypoint
+43100 tapobject last
+44600 tap 110 112
+44700 wait level106
+47000 shot
+47400 tapobject tile:69 level107
+47500 wait level107
+49500 shot
+50000 units
+50500 profile frames
+# A short walk and back: a pack waits by the stairs, and the character does not outlive a long one.
+51000 circle 120 0
+52500 shot
+52600 circle 0 120
+54100 shot
+54200 circle -120 0
+55700 shot
+55800 circle 0 -120
+57300 shot
+57400 circle 0 0
+58000 units
+58500 expect level107
+59000 profile off

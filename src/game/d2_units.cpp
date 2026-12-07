@@ -269,8 +269,8 @@ void log_units(bool all)
         int counts[8] = {};
         each_preset([&](uint32_t t, uint32_t c, int32_t x, int32_t y) {
             counts[t & 7]++;
-            if (t == 2 || t == 1)
-                rt::logf("units: preset %s class %u at %d,%d, %.1f subtiles away", t == 2 ? "object" : "monster", c,
+            if (t == 2 || t == 1 || t == 5)   // a tile (5) is a way to another level: stairs, a door
+                rt::logf("units: preset %s class %u at %d,%d, %.1f subtiles away", t == 2 ? "object" : t == 5 ? "tile" : "monster", c,
                          x, y, std::sqrt((x - px) * (x - px) + (y - py) * (y - py)));
         });
         rt::logf("units: presets by type: %d %d %d %d %d %d", counts[0], counts[1], counts[2], counts[3], counts[4],

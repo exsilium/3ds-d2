@@ -16,7 +16,8 @@
 #                       a change that frees the game's core shows only below 100
 #                       (issue #80: 70 left the frame thread as short of time).
 #   --save <name>       the save to start from, dist/save/<name>/save (default BeforeCh1End: Act I;
-#                       DuringCh2Mid: Act II, Lut Gholein; BeforeCh2End: Act II finished, for
+#                       DuringCh2Mid: Act II, Lut Gholein; DuringCh4Mid: Act IV, the Pandemonium
+#                       Fortress (with --setting play=stash); BeforeCh2End: Act II finished, for
 #                       tests/m4/scripts/act3-load.txt). The zips beside them restore them.
 #
 # Azahar is slower than the console per guest instruction, so its figures are

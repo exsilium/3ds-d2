@@ -4,7 +4,9 @@ Issue #120 asked whether moving drawing to the 3DS's GPU would make the game fas
 
 **Recommendation: no-go, as a way to speed the game up.** It works, and the picture is right, but in the crowded scenes it was meant to help it is slower than the software renderer, and the reason is the console's memory, not the backend's code. The experiment is on the branch `feature/pica-120` and can be picked up again from there.
 
-Everything below was measured in the host lane and in Azahar. Nothing was run on a console.
+Everything below was measured in the host lane and in Azahar.
+
+**On a console** (New 3DS, build `08e6c4a8f7f2` with `glide=1`, 7 December 2026, by eye): the game runs, visibly slower than the software renderer already in town, and its text is illegible. No figures: the report panel is on the second screen, which this mode does not draw, so no report could be sent. The experiment ended there.
 
 ## What was built
 

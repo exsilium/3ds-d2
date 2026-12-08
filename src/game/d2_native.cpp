@@ -1268,14 +1268,22 @@ bool floor_tile_blocks(Cpu *c, uint32_t tile, int32_t x, int32_t y, const uint8_
 //
 // A frame's floor is its first drawing after the clear: the tiles 4ded10
 // draws, called from the world's draw (476bc0) at 476cdc, and nothing else
-// drawn among them (the lane's draw census). The tiles do not overlap, so
-// their order does not matter. Queued there, they can be drawn later, on
-// another core, before the world's draw goes on at 476ce1 (473c00, which
-// draws over them). A tile that needs the game's own blitters is drawn at
-// once, after the queue.
+// drawn among them (the lane's draw census). Tiles at different places do
+// not overlap, so their order does not matter. Queued there, they can be
+// drawn later, on another core, before the world's draw goes on at 476ce1
+// (473c00, which draws over them). A tile that needs the game's own
+// blitters is drawn at once, after the queue.
+//
+// A level may have two floors, one over the other (the River of Flame: its
+// stone over the lava), and those two tiles are at one place: the upper is
+// drawn after the lower, whichever thread has each (FloorJob::after). With
+// the order free among them, the console showed lava through the floor,
+// flickering as the two threads' turns fell (act4-river.txt with
+// D2_FLOOR_QUEUE=3 finds it on the lane).
 //
 // D2_FLOOR_QUEUE (lane) or the app: 0 off, 1 on, 2 the lane's check that
-// the order is free (drawn at 476ce1 in reverse, on the frame thread).
+// the order is free (drawn at 476ce1 in reverse, on the frame thread: the
+// lower floor's tiles in reverse, then the upper's).
 //
 // With a worker (set_floor_worker, the app's thread on the second core), a
 // queued tile is drawn there as soon as it is queued; at 476ce1 the frame
@@ -1290,8 +1298,11 @@ struct FloorJob {
     uint32_t tile;
     int32_t x, y;
     FloorView view;
+    uint32_t after;   // the tile queued before it at its place (the floor under it), or kFloorNone
+    uint8_t depth;    // how many are under it
     uint8_t light[kLightBytes];
 };
+constexpr uint32_t kFloorNone = ~0u;
 constexpr uint32_t kFloorJobs = 512;   // a town frame queues ~90; more are drawn at once
 int g_floor_mode = 0, g_floor_mode_wanted = 0;
 bool g_floor_on = true;                // the bottom screen's switch: queue the tiles, or draw them at once
@@ -1300,13 +1311,14 @@ uint64_t g_floor_t0 = 0;               // the floor's start (476cdc), host us
 uint64_t g_floor_us = 0, g_flush_us = 0;   // since floor_queue_take
 FloorJob *g_floor_ring = nullptr;
 std::atomic<uint32_t> g_floor_pub{0}, g_floor_next{0}, g_floor_done{0};
+std::atomic<uint8_t> g_floor_drawn[512];   // a slot's tile is drawn (kFloorJobs of them: for the tile over it)
 uint32_t g_floor_start = 0;            // the frame thread's: the first tile not yet flushed
 FloorWorker g_floor_host{};
 bool g_floor_worker = false;           // a worker is running
 std::atomic<bool> g_floor_sleeping{false};   // the worker is (about to be) waiting: a tile wakes it
 std::atomic<bool> g_floor_quit{false};
 struct FloorQueueStats {
-    uint64_t queued = 0, at_once = 0, flushes = 0, guarded = 0, wait_us = 0;
+    uint64_t queued = 0, at_once = 0, flushes = 0, guarded = 0, wait_us = 0, stacked = 0;
     std::atomic<uint64_t> by_worker{0};
 } g_floor_stats;
 
@@ -1322,7 +1334,13 @@ bool floor_take_one(bool worker)
         if (g_floor_next.compare_exchange_weak(i, i + 1, std::memory_order_acq_rel))
             break;
     }
-    floor_job_draw(g_floor_ring[i % kFloorJobs]);
+    const FloorJob &j = g_floor_ring[i % kFloorJobs];
+    if (j.after != kFloorNone) {   // the tile under it first: the other thread may have it still
+        while (!g_floor_drawn[j.after % kFloorJobs].load(std::memory_order_acquire)) {
+        }
+    }
+    floor_job_draw(j);
+    g_floor_drawn[i % kFloorJobs].store(1, std::memory_order_release);
     if (worker)
         g_floor_stats.by_worker.fetch_add(1, std::memory_order_relaxed);
     g_floor_done.fetch_add(1, std::memory_order_release);
@@ -1379,8 +1397,13 @@ void floor_queue_flush()
         return;
     g_floor_stats.flushes++;
     if (g_floor_mode == 2) {
-        for (uint32_t i = n; i-- != start;)
-            floor_job_draw(g_floor_ring[i % kFloorJobs]);
+        uint8_t deepest = 0;
+        for (uint32_t i = start; i != n; i++)
+            deepest = std::max(deepest, g_floor_ring[i % kFloorJobs].depth);
+        for (unsigned depth = 0; depth <= deepest; depth++)
+            for (uint32_t i = n; i-- != start;)
+                if (g_floor_ring[i % kFloorJobs].depth == depth)
+                    floor_job_draw(g_floor_ring[i % kFloorJobs]);
         g_floor_next.store(n, std::memory_order_release);
         g_floor_done.store(n, std::memory_order_release);
     } else {
@@ -1409,6 +1432,18 @@ bool floor_queue_push(uint32_t tile, int32_t x, int32_t y, const uint8_t *light,
     j.x = x;
     j.y = y;
     j.view = v;
+    j.after = kFloorNone;
+    j.depth = 0;
+    for (uint32_t i = n; i-- != g_floor_start;) {   // the last one queued at its place: the floor under it
+        const FloorJob &under = g_floor_ring[i % kFloorJobs];
+        if (under.x == x && under.y == y) {
+            j.after = i;
+            j.depth = (uint8_t)(under.depth + 1);
+            g_floor_stats.stacked++;
+            break;
+        }
+    }
+    g_floor_drawn[n % kFloorJobs].store(0, std::memory_order_relaxed);
     std::memcpy(j.light, light, kLightBytes);
     g_floor_pub.store(n + 1, std::memory_order_seq_cst);   // seq_cst: against the worker's look before it sleeps
     g_floor_stats.queued++;
@@ -1427,7 +1462,8 @@ uint32_t floor_tile(Cpu &c)
     if (g_floor_armed && floor_tile_blocks(nullptr, tile, x, y, light, v, true)) {
         if (floor_queue_push(tile, x, y, light, v))
             return 0;
-        g_floor_stats.at_once++;   // the ring full: drawn now, beside the queue (the order is free)
+        g_floor_stats.at_once++;   // the ring full: drawn now, after what is queued (one of those may be under it)
+        floor_queue_flush();
         floor_tile_blocks(nullptr, tile, x, y, light, v, false);
         return 0;
     }
@@ -2310,12 +2346,12 @@ uint32_t floor_queue_end(Cpu &c)
     resume_original(c, kAfterFloorFn, c.reg(R_ESP), 0);
     static uint32_t frames = 0;
     if (++frames % 250 == 0)
-        rt::logf("floor queue: %u frames, %llu tiles queued (%llu drawn by the worker), %llu at once, %llu flushes, "
+        rt::logf("floor queue: %u frames, %llu tiles queued (%llu drawn by the worker, %llu over another), %llu at once, %llu flushes, "
                  "%llu by another native (at once: %llu interpolated light, %llu light past the copy); waited for the "
                  "worker %.2f ms a frame; drawn again %llu, differed %llu",
                  frames, (unsigned long long)g_floor_stats.queued,
                  (unsigned long long)g_floor_stats.by_worker.load(std::memory_order_relaxed),
-                 (unsigned long long)g_floor_stats.at_once, (unsigned long long)g_floor_stats.flushes,
+                 (unsigned long long)g_floor_stats.stacked, (unsigned long long)g_floor_stats.at_once, (unsigned long long)g_floor_stats.flushes,
                  (unsigned long long)g_floor_stats.guarded, (unsigned long long)g_scan_fail[0],
                  (unsigned long long)g_scan_fail[1], g_floor_stats.wait_us / 1000.0 / frames,
                  (unsigned long long)g_floor_verified, (unsigned long long)g_floor_mismatch);

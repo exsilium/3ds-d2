@@ -4,6 +4,9 @@
 # each turn. For the DuringCh4Mid save, whose stash has PlugY's pages: with PlugY's stash
 # on where the lane has it (D2_PLAY=stash; the console's GAMEPLAY page). The run fails if
 # the character is not in the River of Flame at the end.
+# The level has two floors, stone over lava: with D2_FLOOR_QUEUE=3 the lane draws the floor
+# queue's tiles again in order and logs a frame that differs (lava through the floor on the
+# console, with "draw on core 2").
 #   M4_SAVE=dist/save/DuringCh4Mid/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 \
 #       M4_SCRIPT="$(cat tests/m4/scripts/act4-river.txt)" scripts/docker.sh test m4 dist/game 110000
 0 skipvideos

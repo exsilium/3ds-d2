@@ -91,9 +91,22 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 | The compiled code checked against Box86 | `test aot` (town walk, fight, Act II) | yes |
 | The AOT CIA as a pre-release | `package-cia` for the AOT build, at a push to `development` | yes |
 
-**The test data.** `scripts/fetch-test-data.sh` fetches the three test saves from `<S3_BASE>/<name>.zip` into `dist/save/` and, with `S3_SECRET`, the game's files from `<S3_BASE>/dist-game-<S3_SECRET>.zip` into `dist/game/` (the archive holds `game/*`). `S3_BASE` is a repository variable and `S3_SECRET` a repository secret; the archive's name is its access token. The game's files are fetched at each run and removed at its end, and go into no cache, artifact or log. The same script fills a fresh clone's `dist/`. A fork sets its own two values to run the game's jobs.
+**The test data.** `scripts/fetch-test-data.sh` fetches the test saves from `<S3_BASE>/<name>.zip` into `dist/save/` and, with `S3_SECRET`, the game's files from `<S3_BASE>/dist-game-<S3_SECRET>.zip` into `dist/game/` (the archive holds `game/*`). `S3_BASE` is a repository variable and `S3_SECRET` a repository secret; the archive's name is its access token. The game's files are fetched at each run and removed at its end, and go into no cache, artifact or log. The same script fills a fresh clone's `dist/`. A fork sets its own two values to run the game's jobs.
 
 **The pre-release.** Each push to `development` replaces the public pre-release `dev`: `3ds-d2-dev.cia` (the AOT build; the game's files are read from the SD card, none are inside), its `.txt`, `3ds-d2-dev.elf` for reading a crash, and `qr.png`. The tag and the names never change, so the address does not either: in FBI, Remote Install, Scan QR Code installs the latest, and the title screen's build ID says which. The x86 build is not published. From another branch, Actions' "Run workflow" with `cia` on makes the same as a draft, `ci-<branch>`, to try the job.
+
+### A release's files
+
+`.github/workflows/release.yml` adds the files to a release once it is published.
+
+1. Merge `development` into `master` (the release's pull request). `version=` in `scripts/package-cia.sh` is the release's version by then.
+2. On GitHub, create a release on `master` with a new tag `v<version>` (`v0.6.0`), write its notes and publish it.
+3. The workflow checks the tag, runs `ci.yml`'s tests on it and builds the AOT CIA from it, side by side: about 20 minutes. If both pass it adds `3ds-d2-v<version>.cia`, its `.txt`, `3ds-d2-v<version>.elf` (the program with its symbols) and `qr.png`, a QR code of the CIA's address, to the release, and puts an "Install" block with the QR code and the SHA-256 under the notes. The notes written by hand stay as they are.
+
+- **The tag must match.** The workflow stops unless the tag is `v` + `version=`, is on `master`, and `scripts/version.sh` gives the version without `-dev` there. The tag is what makes a build a release's: the app's problem reports go by that version.
+- **Until the workflow is done the release has no files.** If it fails, fix the cause and run it again from the Actions page (Re-run jobs); the block under the notes is replaced, not added twice.
+- **Not for pre-releases**, and not the x86 build.
+- **A rehearsal:** a push to a `feature/release-...` branch does the same from that branch into a draft release, `ci-release-rehearsal`, which nobody else sees.
 
 ## Run in Azahar
 

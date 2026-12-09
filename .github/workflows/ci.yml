@@ -17,6 +17,7 @@ on:
   push:
     branches: [development, "feature/**"]
   pull_request:
+  workflow_call:   # release.yml: the same jobs on a release's tag (not the cia job)
   workflow_dispatch:
     inputs:
       cia:

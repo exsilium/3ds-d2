@@ -1,0 +1,131 @@
+# A release's files (issue #25). When a release is published (its tag v<version>, on master), the AOT
+# build's CIA is made from that tag and added to the release as 3ds-d2-v<version>.cia, with its .txt,
+# its program with symbols (.elf) and a QR code of the CIA's address; the QR and how to install are put
+# under the notes written by hand, which are left as they are. Not the x86 build.
+#
+# The tag is what makes the build a release's: scripts/version.sh gives the version without "-dev"
+# only at a commit tagged v<version>, and the app's problem reports go by it.
+#
+# The release is public before its files are there: the tests (ci.yml's jobs, on the tag) and the
+# build run side by side, some 20 minutes, and the files are added only if both pass.
+#
+# A rehearsal, at a push to a feature/release-... branch: the same from that branch, with no tag to
+# check and no tests (ci.yml runs them at the same push), into a draft release, ci-release-rehearsal,
+# which nobody else sees.
+name: Release
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: ["feature/release-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: The tag and the version
+    # Not the "dev" pre-release, which ci.yml makes (with the workflow's own token, which starts no workflow anyway).
+    if: github.event_name != 'release' || (!github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      rehearsal: ${{ steps.check.outputs.rehearsal }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the tags, and master to find the commit on
+      - id: check
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: scripts/release-check.sh "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests
+    needs: check
+    if: needs.check.outputs.rehearsal != 'true'
+    # (contents: write is what ci.yml's cia job asks for; it does not run here, but a called workflow's
+    # jobs may ask for no more than their caller has.)
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  build:
+    name: The AOT CIA
+    needs: check
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 330
+    env:
+      S3_BASE: ${{ vars.S3_BASE }}
+      TAG: ${{ needs.check.outputs.tag }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0   # the tag: scripts/version.sh looks for it at HEAD
+      - name: Test data
+        env:
+          S3_SECRET: ${{ secrets.S3_SECRET }}
+        run: scripts/fetch-test-data.sh
+      - name: The AOT CIA
+        run: D2_CIA_CPU=aot D2_AOT_BUILD=1 AOT_JOBS=4 scripts/docker.sh package-cia dist/game
+      - name: Remove the game's files
+        if: always()
+        run: rm -rf dist/game dist/.game-*
+      - name: The release's files
+        run: |
+          set -euo pipefail
+          cia="$(ls dist/cia/3ds-d2-aot-*.cia)"
+          [ "$(echo "$cia" | wc -l)" = 1 ] || { echo "not one AOT CIA in dist/cia"; exit 1; }
+          # What may be published (docs/build-and-run.md): the app alone, the game's files read from the SD card.
+          grep -q '^mode: sdcard' "$cia.txt" || { echo "the CIA's mode is not sdcard: not published"; exit 1; }
+          # The version the build reports is the release's (a tag not at HEAD, or a file changed, makes it -dev).
+          grep -q "^version: $VERSION " "$cia.txt" || { echo "the CIA is not version $VERSION:"; grep '^version' "$cia.txt"; exit 1; }
+          out="$RUNNER_TEMP/release"; mkdir -p "$out"
+          cp "$cia" "$out/3ds-d2-$TAG.cia"
+          cp "$cia.txt" "$out/3ds-d2-$TAG.cia.txt"
+          cp "${cia%.cia}.elf" "$out/3ds-d2-$TAG.elf"
+          sed 's/^/    /' "$cia.txt" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          retention-days: 1
+          compression-level: 1
+
+  attach:
+    name: The files and the QR code on the release
+    needs: [check, tests, build]
+    if: always() && needs.build.result == 'success' && (needs.tests.result == 'success' || needs.check.outputs.rehearsal == 'true')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: A rehearsal's draft release
+        if: needs.check.outputs.rehearsal == 'true'
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "A rehearsal of the release's files" \
+            --notes "Notes written by hand, which stay as they are."
+      - name: The files and the notes
+        run: |
+          sudo apt-get install -y -q qrencode > /dev/null
+          scripts/release-attach.sh "$TAG" "$RUNNER_TEMP/release" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -736,7 +736,9 @@ uint32_t heap_rescue(d2rt::Cpu &c, uint32_t n, const std::function<uint32_t()> &
 // arguments). The same last resort: with 5.4 MiB of the pool free in pieces of 367 KiB at most and the
 // spare taken, a block of 256 KiB was refused and the game ended ("va full", 3DS-D2 2026-12-06, 19 min
 // in, between areas after Mephisto). On the frame's thread a refused block has the cache let go as
-// heap_rescue does, asking again after each few.
+// heap_rescue does, asking again after each few. And when that gives nothing, the large-block zone
+// gives the pool room while it is empty (3DS-D2 2026-12-09:
+// 256 KiB refused with every piece of the pool under 124 KiB and the zone's 3 MiB empty).
 constexpr uint32_t kVirtualAllocSlot = 0x006cc21c;
 uint32_t g_block_rescues = 0, g_block_rescued = 0;
 uint32_t pool_block_alloc(d2rt::Cpu &c)
@@ -750,8 +752,24 @@ uint32_t pool_block_alloc(d2rt::Cpu &c)
             c.set_reg(i, r[i]);
         return va;
     };
-    const bool rescuable = rt::on_frame_thread();
+    // On the frame's thread, and on the game's read thread: its loads' callback decodes the sprite group
+    // just read (0x5ff6e0, storm_reads.cpp) and asks here for its frames. The guest's threads take turns
+    // (one runs at a time), and the rescue lets go only of sprites not used in the last second, so a draw
+    // the frame's thread is in the middle of keeps its own.
+    const bool frame = rt::on_frame_thread();
+    const bool rescuable = true;
+    // (the zone's test: the first blocks asked for find no room, on any thread, and the cache is left alone)
+    static uint32_t zone_tests = 0;
+    if (rt::zone_cede_test() && zone_tests < 3) {
+        zone_tests++;
+        uint32_t va = 0;
+        if (rt::large_zone_cede(bytes))
+            va = ask();
+        rt::logf("pool block: the zone's test %u: %u KiB %s", zone_tests, bytes >> 10, va ? "served from what the zone gave" : "refused");
+        return va ? va : ask();
+    }
     uint32_t va = rescuable && rt::heap_rescue_test() ? 0 : ask();
+    const bool refused = !va;
     if (!va && rescuable) {
         g_block_rescues++;
         rt::alloc_refusals_quiet(true);
@@ -766,6 +784,18 @@ uint32_t pool_block_alloc(d2rt::Cpu &c)
         if (!rt::heap_rescue_test() || !va)
             rt::logf("pool block rescue: %u KiB had no room; %s", bytes >> 10, va ? "it has now" : "and it still has none");
     }
+    // The last resort: the large-block zone, while it is empty, gives the pool room.
+    if (!va && rt::large_zone_cede(bytes)) {
+        rt::alloc_refusals_quiet(true);
+        va = ask();
+        rt::alloc_refusals_quiet(false);
+        if (va)
+            rt::alloc_refusal_served();
+        rt::logf("pool block: %u KiB had no room; %s", bytes >> 10, va ? "the zone gave it" : "and what the zone gave did not hold it");
+    }
+    if (refused && !frame && !rt::heap_rescue_test())
+        rt::logf("pool block: %u KiB asked for off the frame's thread (thread %d) had no room at first; %s", bytes >> 10,
+                 rt::current_thread_id(), va ? "it has now" : "and it still has none");
     return va;
 }
 

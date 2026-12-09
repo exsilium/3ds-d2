@@ -380,9 +380,9 @@ void install_heap(Bridge &br)
     K("HeapAlloc", 3, [](Cpu &c) {
         const uint32_t n = c.arg(2), flags = c.arg(1);
         uint32_t a = 0;
-        // (the frame's thread alone: the rescue runs the sprite cache's own code, which is that thread's)
-        const bool rescuable = g_heap_rescue && n > g_opt.pool_large_min && g_sched && g_sched->current() &&
-                               (int)g_sched->current()->id == g_stats.frame_thread;
+        // (on any of the guest's threads: they take turns, and the rescue lets go only of what was not used
+        // in the last second. The game's read thread asks too, decoding the sprite group it has just read.)
+        const bool rescuable = g_heap_rescue && n > g_opt.pool_large_min && g_sched && g_sched->current();
         if (!(rescuable && g_heap_rescue_test))
             a = heap_alloc(n);
         if (!a && rescuable) {
@@ -461,6 +461,44 @@ void set_heap_rescue(std::function<uint32_t(Cpu &, uint32_t, const std::function
     g_heap_rescue = std::move(rescue);
 }
 void set_heap_rescue_test(bool on) { g_heap_rescue_test = on; }
+
+namespace {
+bool g_zone_cede_test = false;
+uint32_t g_zone_ceded = 0;
+}
+void set_zone_cede_test(bool on) { g_zone_cede_test = on; }
+bool zone_cede_test() { return g_zone_cede_test; }
+bool large_zone_cede(uint32_t bytes)
+{
+    // The zone is one block of the pool, kept for blocks over pool_large_min. With every piece of the pool
+    // under 256 KiB and the spare taken, the pool system's next block of 256 KiB was refused and the game
+    // ended, the zone's 3 MiB empty beside it (3DS-D2 2026-12-09, 45 min in, the Chaos Sanctuary as Diablo
+    // came). Its blocks cannot be lent one by one: the game frees a pool block with VirtualFree, which
+    // knows the zone only as that one block.
+    if (!g_large_size || g_large.cur())
+        return false;
+    const uint32_t was = g_large_size;
+    uint32_t step = (bytes + 0xffff) & ~0xffffu;
+    if (step < (512u << 10))
+        step = 512u << 10;
+    const uint32_t keep = was > step ? was - step : 0;
+    g_va_owner.erase(g_large_base);
+    g_va.free(g_large_base);
+    g_large_base = g_large_size = 0;
+    if (keep >= (1024u << 10)) {
+        if (const uint32_t a = g_va.alloc(keep)) {
+            g_large = wx86::GuestRegion();
+            g_large.init(a, keep, 0x10000, "large");
+            g_large_base = a;
+            g_large_size = keep;
+            g_va_owner[a] = 0x1a26e;
+        }
+    }
+    g_zone_ceded += was - g_large_size;
+    logf("pool large zone: empty, and the pool had no room for %u KiB: %u of its %u KiB given to the pool (%u KiB so far), %u KiB kept",
+         bytes >> 10, (was - g_large_size) >> 10, was >> 10, g_zone_ceded >> 10, g_large_size >> 10);
+    return true;
+}
 bool heap_rescue_test() { return g_heap_rescue_test; }
 void alloc_refusals_quiet(bool on) { g_refusals_quiet = on; }
 void alloc_refusal_served()

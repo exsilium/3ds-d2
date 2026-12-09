@@ -540,13 +540,21 @@ bool net_enabled();
 namespace link { struct Carrier; }
 void net_set_link(link::Carrier *carrier);
 // The heap's last resort. A HeapAlloc of a block over pool_large_min that found no room
-// anywhere, asked on the frame's thread, is handed to `rescue` before it fails: it frees what it can of
+// anywhere is handed to `rescue` before it fails: it frees what it can of
 // the game's (the sprite cache's sprites not drawn of late), calling `retry` after each, until retry
 // gives the block or there is nothing more to free; it returns the block or 0. test: every such
 // request is handed to it first, as if it had found no room (a lane's check of the rescue itself).
 void set_heap_rescue(std::function<uint32_t(d2rt::Cpu &c, uint32_t bytes, const std::function<uint32_t()> &retry)> rescue);
 void set_heap_rescue_test(bool on);
 bool heap_rescue_test();
+// The large-block zone gives the pool room: a last resort of the game layer's (d2_memory.cpp's pool
+// blocks), on any thread. Only while the zone holds nothing: it is given back to the pool and taken
+// again smaller by `bytes` (512 KiB at least), or not at all once under 1 MiB. True if the pool has
+// that much more room now. test: the game layer asks for it at its first blocks, as if they had found
+// no room (a lane's check).
+bool large_zone_cede(uint32_t bytes);
+void set_zone_cede_test(bool on);
+bool zone_cede_test();
 // For a rescue of the game layer's own (d2_memory.cpp's pool blocks, on the frame's thread alone): the
 // allocators' refusals neither logged nor counted while a rescue asks again and again
 // (alloc_refusals_quiet), the one refusal that began it taken back if it ended well (alloc_refusal_served).

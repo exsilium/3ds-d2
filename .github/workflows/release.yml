@@ -1,6 +1,6 @@
 # A release's files (issue #25). When a release is published (its tag v<version>, on master), the AOT
 # build's CIA is made from that tag and added to the release as 3ds-d2-v<version>.cia, with its .txt,
-# its program with symbols (.elf) and a QR code of the CIA's address; the QR and how to install are put
+# its program with symbols (.elf) and qr.png, a QR code of the CIA's address; the QR and how to install are put
 # under the notes written by hand, which are left as they are. Not the x86 build.
 #
 # The tag is what makes the build a release's: scripts/version.sh gives the version without "-dev"

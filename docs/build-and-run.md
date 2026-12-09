@@ -101,7 +101,7 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 
 1. Merge `development` into `master` (the release's pull request). `version=` in `scripts/package-cia.sh` is the release's version by then.
 2. On GitHub, create a release on `master` with a new tag `v<version>` (`v0.6.0`), write its notes and publish it.
-3. The workflow checks the tag, runs `ci.yml`'s tests on it and builds the AOT CIA from it, side by side: about 20 minutes. If both pass it adds `3ds-d2-v<version>.cia`, its `.txt`, `3ds-d2-v<version>.elf` (the program with its symbols) and a QR code of the CIA's address to the release, and puts an "Install" block with the QR code and the SHA-256 under the notes. The notes written by hand stay as they are.
+3. The workflow checks the tag, runs `ci.yml`'s tests on it and builds the AOT CIA from it, side by side: about 20 minutes. If both pass it adds `3ds-d2-v<version>.cia`, its `.txt`, `3ds-d2-v<version>.elf` (the program with its symbols) and `qr.png`, a QR code of the CIA's address, to the release, and puts an "Install" block with the QR code and the SHA-256 under the notes. The notes written by hand stay as they are.
 
 - **The tag must match.** The workflow stops unless the tag is `v` + `version=`, is on `master`, and `scripts/version.sh` gives the version without `-dev` there. The tag is what makes a build a release's: the app's problem reports go by that version.
 - **Until the workflow is done the release has no files.** If it fails, fix the cause and run it again from the Actions page (Re-run jobs); the block under the notes is replaced, not added twice.

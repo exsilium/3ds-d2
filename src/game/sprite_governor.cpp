@@ -31,7 +31,14 @@ uint32_t SpriteGovernor::step(const Beat &b, uint32_t reserve, uint32_t min_limi
 
     const uint32_t top = game_limit_;
     uint32_t want = b.limit;
-    if (b.spare_taken) {
+    if (b.spare_taken && b.rescued) {
+        // The rescue made the room: one step under what the cache holds, and no deeper.
+        short_beats_ = 0;
+        const uint32_t from = b.used < b.limit ? b.used : b.limit;
+        want = from > kStep + min_limit ? (from - kStep) & ~(kStep - 1) : min_limit;
+        if (want > top)
+            want = top;
+    } else if (b.spare_taken) {
         // At once, by what the pool is short of the reserve and the spare's
         // own step, from what the cache holds: the least recently used go,
         // the sprites on screen stay (issue #80).

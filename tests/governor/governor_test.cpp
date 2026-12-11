@@ -35,6 +35,16 @@ static SpriteGovernor started()
 
 int main()
 {
+    {   // The spare taken in a beat where a rescue had the cache let go of sprites: one step under
+        // what it holds, not the shortfall (the Chaos Sanctuary, 2026-12-11: 14.3 MiB held, the pool
+        // 4.2 MiB short, cut to 9 MiB and 657 sprites let go of). Without the rescue, as before.
+        SpriteGovernor g = started();
+        SpriteGovernor::Beat b = beat(kGame, 14 * MiB + 256 * KiB, 98, 2 * MiB, true);
+        b.rescued = true;
+        CHECK(g.step(b, kReserve, kMin) == 14 * MiB);
+        SpriteGovernor h = started();
+        CHECK(h.step(beat(kGame, 14 * MiB + 256 * KiB, 98, 2 * MiB, true), kReserve, kMin) == 10 * MiB);
+    }
     {   // The game's own limit, never changed yet: two short beats lower it. (In the
         // 4 h 25 min session, every beat before the first change counted as a new
         // cache, and the pool reached the spare with the cache at 16 MiB.)

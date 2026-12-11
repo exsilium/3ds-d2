@@ -179,6 +179,7 @@ constexpr uint32_t kFreeStub = 0x006cb820, kFramesBase = 0x006cb8b8, kFramesLen 
 
 uint32_t g_fatal_caller = 0;
 SpriteGovernor g_governor;
+uint32_t g_rescue_let_go = 0;   // sprites heap_rescue had the cache let go of (the governor is told of a rescue)
 uint32_t g_inserted = 0;   // since the start, wrapping
 uint32_t g_decodes = 0;    // sprites decoded since the start, and the time it took
 uint64_t g_decode_us = 0;
@@ -473,14 +474,17 @@ uint32_t govern_sprite_cache(d2rt::Cpu &c, uint32_t pool_free, bool spare_taken,
     // space, as the pool systems' would if they could be told apart.
     if (g_frames)
         pool_free += g_frames->stats().held - g_frames->stats().in_use;
-    const SpriteGovernor::Beat beat{cur, c.read_u32(kSpriteCache + 8), evicted, pool_free, spare_taken};
+    static uint32_t rescues_seen = 0;
+    const bool rescued = g_rescue_let_go != rescues_seen;   // (heap_rescue's count of sprites let go of)
+    rescues_seen = g_rescue_let_go;
+    const SpriteGovernor::Beat beat{cur, c.read_u32(kSpriteCache + 8), evicted, pool_free, spare_taken, rescued};
     const uint32_t want = g_governor.step(beat, reserve, min_limit);
     last = want;
     if (want == cur)
         return cur;
     c.write_u32(kSpriteCache + 4, want);
     rt::logf("sprite cache limit %u KiB (pool free %u KiB%s, working set %u KiB)", want >> 10, pool_free >> 10,
-             spare_taken ? ", spare taken" : "", g_governor.working_set() >> 10);
+             spare_taken ? (rescued ? ", spare taken after a rescue" : ", spare taken") : "", g_governor.working_set() >> 10);
     return want;
 }
 
@@ -676,7 +680,6 @@ uint32_t big_room(d2rt::Cpu &c, uint32_t n, uint32_t pool)
 // refused. The cache lets go of sprites not used in the last second (big_room's rule, for the same
 // reason), those with blocks of their own first, then the rest, the longest unused first, and the
 // block is asked for again after each, until it has room.
-uint32_t g_rescue_let_go = 0;
 uint32_t heap_rescue(d2rt::Cpu &c, uint32_t n, const std::function<uint32_t()> &retry)
 {
     struct Old {

@@ -43,6 +43,13 @@
 //   stayed at 4 MiB with 12 MiB of the pool free, against a 12 MiB working
 //   set in the Halls of the Dead, and re-decoded 550 sprites per 10 s: the
 //   game ran at 1 frame per second until the player quit (2026-11-07).
+// - but not when a rescue has just had the cache let go of sprites for a request (d2_memory.cpp's
+//   heap_rescue): the room is made already, and the least recently used are gone. The limit then goes
+//   one step under what the cache holds, so that it grows no further, and no deeper. With the cut by
+//   the shortfall on top of a rescue of 98 sprites, a 16 MiB working set was held to 9 MiB: 657 and
+//   1031 sprites let go of in the next two windows and decoded again, 62 frames in the worse one's
+//   10 s (3DS-D2 2026-12-11, the Chaos Sanctuary). The two short beats' rule still lowers it after,
+//   if the pool stays short.
 //
 // The first limit seen is the game's size for the cache; a limit other than
 // the one step() last returned means the game re-created the cache (between
@@ -67,6 +74,7 @@ public:
         uint32_t evicted;      // sprites it let go of since the last beat
         uint32_t pool_free;    // the guest pool's free bytes
         bool spare_taken;      // a request was served from the pool's spare since the last beat
+        bool rescued = false;  // a rescue had the cache let go of sprites since the last beat
     };
 
     // The limit to set (== beat.limit: no change).

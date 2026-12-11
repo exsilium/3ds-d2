@@ -38,6 +38,7 @@
 #include "game/draw_census.h"
 #include "game/dcc_native.h"
 #include "game/frame_reads.h"
+#include "game/draw_miss.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
 #include "game/play_options.h"
@@ -1213,6 +1214,8 @@ std::atomic<bool> g_lock_on{false};
 // would put them a quarter second apart.
 std::atomic<bool> g_lock_in_game{false};
 bool g_lock_test = false;
+uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
+bool g_draw_miss = true;     // drawmiss=0 in settings.txt: a sprite missing at its draw read there, as the game does (issue #183)
 bool g_monster_pace = true;  // monsterpace=0 in settings.txt: a monster's modes asked for at once, as the game does (issue #153)
 uint64_t g_archives_sig = 0;    // the archives' sizes, for the kept headers to be this copy's
 void note_archives(const std::string &game_dir)
@@ -1637,6 +1640,7 @@ void present(const rt::Frame &f)
     if (g_guest_cpu) {   // issue #89: the tiles the next frames will load, read ahead (the OPTIONS row)
         game::set_tile_prefetch((g_ss.port_options() & game::kPortTilePrefetch) != 0);
         game::tiles_ahead_scan(*g_guest_cpu);
+        game::draw_miss_frame(*g_guest_cpu);   // issue #183: how long a piece asked for in the background is left out
     }   // issue #89: the tiles the next frames will load
     copy_wait();   // the last frame's copy, should the game not have drawn since
     const uint64_t t0 = host_us();
@@ -2016,6 +2020,10 @@ void load_settings()
             game::set_big_room_test(std::atoi(line + 12) != 0);
         else if (std::strncmp(line, "monsterpace=", 12) == 0)   // issue #153: 0 for a run to compare
             g_monster_pace = std::atoi(line + 12) != 0;
+        else if (std::strncmp(line, "spritemb=", 9) == 0)
+            g_sprite_mb = (uint32_t)std::atoi(line + 9);
+        else if (std::strncmp(line, "drawmiss=", 9) == 0)
+            g_draw_miss = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "playermodes=", 12) == 0)   // issue #153: 0, 1 or 2
             g_player_modes = std::atoi(line + 12);
         else if (std::strncmp(line, "spritekeep=", 11) == 0)
@@ -2875,6 +2883,8 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
         logline_held(l.c_str());
     for (const std::string &l : game::dcc_frame_lines())
         logline_held(l.c_str());
+    for (const std::string &l : game::draw_miss_lines())
+        logline_held(l.c_str());
     for (const std::string &l : game::monster_pace_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::player_modes_lines())
@@ -3259,7 +3269,7 @@ int main()
     // blocks of their own, in finer classes (issue #44).
     opt.install_native = [](d2rt::Cpu &c) {
         g_guest_cpu = &c;
-        game::set_sprite_cache_floor(c, game::kCtrSpriteCacheFloor);
+        game::set_sprite_cache_floor(c, g_sprite_mb ? g_sprite_mb << 20 : game::kCtrSpriteCacheFloor);
         game::install_sprite_cache_counter(c);
         game::install_sprite_decode_timer(c);
         game::install_sprite_trace(c);
@@ -3270,6 +3280,7 @@ int main()
         game::install_frame_reads(c);
         game::install_sound_defer(c, g_sound_defer);
         game::install_monster_pace(c, g_monster_pace);
+        game::install_draw_miss(c, g_draw_miss);
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
 #ifdef D2RT_CPU_AOT

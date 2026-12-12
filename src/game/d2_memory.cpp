@@ -472,13 +472,19 @@ uint32_t govern_sprite_cache(d2rt::Cpu &c, uint32_t pool_free, bool spare_taken,
     // What the cache evicts goes back to the frames' blocks, which the pool
     // has back only once they empty: their free units count with its free
     // space, as the pool systems' would if they could be told apart.
-    if (g_frames)
+    // (Not with the frames in memory beyond the arena, issue #187: their blocks are not the pool's.)
+    if (g_frames && !rt::ext_size())
         pool_free += g_frames->stats().held - g_frames->stats().in_use;
     static uint32_t rescues_seen = 0;
     const bool rescued = g_rescue_let_go != rescues_seen;   // (heap_rescue's count of sprites let go of)
     rescues_seen = g_rescue_let_go;
     const SpriteGovernor::Beat beat{cur, c.read_u32(kSpriteCache + 8), evicted, pool_free, spare_taken, rescued};
-    const uint32_t want = g_governor.step(beat, reserve, min_limit);
+    uint32_t want = g_governor.step(beat, reserve, min_limit);
+    // With the frames beyond the arena the cache is never raised past what that memory holds, less
+    // 4 MiB for what its blocks waste: a group with no block there would go to the pool.
+    if (const uint32_t beyond = rt::ext_size())
+        if (beyond > (8u << 20) && want > beyond - (4u << 20) && want > cur)
+            want = std::max(cur, beyond - (4u << 20));
     last = want;
     if (want == cur)
         return cur;

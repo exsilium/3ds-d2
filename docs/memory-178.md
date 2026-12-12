@@ -85,6 +85,22 @@ The extra arrives as linear memory, outside the heap where the game's memory is.
 - **The AOT build only.** The x86 build stays at 124 MB; it has no use for more.
 - **The 124 MB path is kept.** With `beyondmb=0`, or where the memory is not there, the same build puts the frames back in the pool with a 16 MiB cache and the governor as before.
 
+## What it did
+
+The console in the siege on Harrogath, the 124 MB layout's session against the 178 MB one's (build `9d2e513f0aa2`, session `87d4f41d`):
+
+| | 124 MB (`2999a440`) | 178 MB (`87d4f41d`) |
+|---|---|---|
+| Sprite cache | 16 MiB, full | 40 MiB, 23.8 MiB in use at the most |
+| Sprites out of the cache | about 10,700 | 9 |
+| Slowest 10 s | 11 frames | 149 frames |
+| Decoding in the worst 10 s | 8.3 s | 1.7 s |
+| The pool free at the end | 3 to 7 MiB | 16.7 MiB |
+
+The fight was no longer painfully slow. What is left in it is the processor (the frame thread running 9.9 s of the slowest 10), missiles' and effects' sprites read as they are drawn, and the 5 MiB of sound memory, full.
+
+In Azahar the same scene (`tests/m4/scripts/act5-siege.txt`) shows the cache holding everything (9 to 33 sprites out against some 300) and no difference in frame rate: its 100 s are nearly all first decodes, and it does not reproduce the console's turnover.
+
 ## What would show it was not worth it
 
 The experiment is not merged unless it makes the game faster. It would have failed if, in the same crowded fights:

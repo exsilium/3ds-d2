@@ -64,11 +64,14 @@ uint32_t SpriteGovernor::step(const Beat &b, uint32_t reserve, uint32_t min_limi
         }
     } else {
         short_beats_ = 0;
-        if (b.pool_free >= reserve + 2 * kStep && full && b.limit < top) {
+        // Past the game's own size while the cache is letting sprites go and the pool has room over its
+        // reserve: the size is the game's guess from the memory it was told of, not a need of its own.
+        const uint32_t ceiling = b.evicted ? top + kOverGame : top;
+        if (b.pool_free >= reserve + 2 * kStep && full && b.limit < ceiling) {
             uint32_t up = ((b.pool_free - reserve) / 2) & ~(kStep - 1);
             if (up < kStep)
                 up = kStep;
-            want = top - b.limit > up ? b.limit + up : top;
+            want = ceiling - b.limit > up ? b.limit + up : ceiling;
         }
     }
     last_ = want;

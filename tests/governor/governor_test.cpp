@@ -35,6 +35,24 @@ static SpriteGovernor started()
 
 int main()
 {
+    {   // Past the game's size while the cache lets sprites go and the pool is over its reserve (the
+        // siege on Harrogath, 2026-12-12: 16 MiB, 1,500 sprites out a beat, the pool 3 MiB over); not
+        // when it lets none go, not when the pool is at its reserve, and never by more than kOverGame.
+        SpriteGovernor g = started();
+        CHECK(g.step(beat(kGame, kGame - 8 * KiB, 1500, kReserve + 3 * MiB), kReserve, kMin) == kGame + 1 * MiB + 512 * KiB);
+        SpriteGovernor h = started();
+        CHECK(h.step(beat(kGame, kGame - 8 * KiB, 0, kReserve + 3 * MiB), kReserve, kMin) == kGame);
+        SpriteGovernor i = started();
+        CHECK(i.step(beat(kGame, kGame - 8 * KiB, 1500, kReserve + 256 * KiB), kReserve, kMin) == kGame);
+        SpriteGovernor j = started();
+        uint32_t limit = kGame;
+        for (int k = 0; k < 40; k++)
+            limit = j.step(beat(limit, limit, 1500, kReserve + 20 * MiB), kReserve, kMin);
+        CHECK(limit == kGame + SpriteGovernor::kOverGame);
+        // And back under the rules that lower it: two beats short of the reserve.
+        j.step(beat(limit, limit, 5, kReserve - 2 * MiB), kReserve, kMin);
+        CHECK(j.step(beat(limit, limit, 5, kReserve - 2 * MiB), kReserve, kMin) == limit - 2 * MiB);
+    }
     {   // The spare taken in a beat where a rescue had the cache let go of sprites: one step under
         // what it holds, not the shortfall (the Chaos Sanctuary, 2026-12-11: 14.3 MiB held, the pool
         // 4.2 MiB short, cut to 9 MiB and 657 sprites let go of). Without the rescue, as before.
@@ -75,15 +93,19 @@ int main()
         CHECK(g.step(beat(10 * MiB, 10 * MiB, 5, kReserve + 512 * KiB), kReserve, kMin) == 10 * MiB + 256 * KiB);
         // Not while the cache has room: in town it would drift up to the game's size.
         CHECK(g.step(beat(10 * MiB + 256 * KiB, 6 * MiB, 0, 20 * MiB), kReserve, kMin) == 10 * MiB + 256 * KiB);
-        // Never above the game's size.
+        // Never above the game's size while the cache lets nothing go; kOverGame above it at the most
+        // while it does.
         SpriteGovernor h = started();
         h.step(beat(kGame, kGame - 100 * KiB, 5, 4 * MiB), kReserve, kMin);
         const uint32_t low = h.step(beat(kGame, kGame - 100 * KiB, 5, 4 * MiB), kReserve, kMin);
         CHECK(low < kGame);
         uint32_t limit = low;
         for (int i = 0; i < 40; i++)
-            limit = h.step(beat(limit, limit, 5, 20 * MiB), kReserve, kMin);
+            limit = h.step(beat(limit, limit, 0, 20 * MiB), kReserve, kMin);
         CHECK(limit == kGame);
+        for (int i = 0; i < 40; i++)
+            limit = h.step(beat(limit, limit, 5, 20 * MiB), kReserve, kMin);
+        CHECK(limit == kGame + SpriteGovernor::kOverGame);
     }
     {   // The working set: what the cache held with room and no evictions holds the limit there...
         SpriteGovernor g = started();
@@ -148,8 +170,10 @@ int main()
         CHECK(g.step(beat(kMin, 12 * MiB, 3, 12 * MiB), kReserve, kMin) == 7 * MiB);
         // 7.3 MiB free: half of 1.3 MiB is 640 KiB, 512 in steps.
         CHECK(g.step(beat(7 * MiB, 7 * MiB, 3, 7 * MiB + 300 * KiB), kReserve, kMin) == 7 * MiB + 512 * KiB);
-        // Never above the game's size.
-        CHECK(g.step(beat(7 * MiB + 512 * KiB, 7 * MiB + 512 * KiB, 3, 30 * MiB), kReserve, kMin) == kGame);
+        // 30 MiB free: half of the 24 over the reserve would be 12 MiB up, and the most is kOverGame
+        // over the game's size (the cache is letting sprites go).
+        CHECK(g.step(beat(7 * MiB + 512 * KiB, 7 * MiB + 512 * KiB, 3, 30 * MiB), kReserve, kMin) == 19 * MiB + 512 * KiB);
+        CHECK(g.step(beat(19 * MiB + 512 * KiB, 19 * MiB + 512 * KiB, 3, 30 * MiB), kReserve, kMin) == kGame + SpriteGovernor::kOverGame);
         // A cache filling each raise leaves the pool above the reserve.
         SpriteGovernor h = started();
         h.step(beat(kGame, 5 * MiB, 3, 4 * MiB, true), kReserve, kMin);   // to the minimum

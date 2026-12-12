@@ -129,6 +129,6 @@ cp "$elf" "${cia%.cia}.elf"   # the exact code of this CIA: decodes its crash du
         ls -lL "$game" | awk 'NR>1 {printf "  %-14s %12s\n", $9, $5}'
     fi
     echo "title_id: $title_id"
-    echo "memory: New 3DS extended mode (124 MiB), 804 MHz, L2 cache"
+    echo "memory: New 3DS extended mode (178 MiB), 804 MHz, L2 cache"
 } > "$cia.txt"
 cat "$cia.txt"

@@ -3,7 +3,6 @@
 # What matters for the game:
 #   SystemModeExt          New 3DS extended memory, set by package-cia.sh: 178 MB for the
 #                          compiled game (issue #187), 124 MB for the x86 build; ~96 without
-#                          memory instead of ~96 (src/app/ctr_game.cpp, D2_CIA)
 #   CpuSpeed 804MHz, L2    the New 3DS's full speed
 #   SystemCallAccess       includes ControlProcessMemory (0x70), which makes
 #                          the JIT's code chunks executable on hardware

@@ -26,6 +26,7 @@
 #ifndef D2_GAME_SOUND_DEFER_H
 #define D2_GAME_SOUND_DEFER_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,13 @@ namespace game {
 // After linking. `on` false: the site alone, the records as sounds.txt has
 // them. False, changing nothing, on a different Game.exe.
 bool install_sound_defer(d2rt::Cpu &c, bool on = true);
+
+// A measurement's: the game's sound memory made this small from then on (0: its own, 5 MiB), so that a
+// fight's sounds put each other out (settings.txt's soundkib=).
+void set_sound_limit_test(uint32_t bytes);
+// Whether a sound still loading is kept from being freed for another's room (on; off for a run to
+// compare, settings.txt's soundprotect=0).
+void set_sound_protect(bool on);
 
 // The heartbeat's line: the loads that came in since the last call, and how
 // long from asked to the record's sound. None with nothing asked.

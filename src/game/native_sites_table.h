@@ -445,6 +445,10 @@ GROUP(sound_defer, 1)
 SITE(sound_defer, 0x00482173, "a1 a4 c9 7b 00", "e8 {SoundTable}")
 SITE(sound_defer, 0x00482b64, "8b c1 2b 05 c0 c9 7b 00 83 f8 19 0f 82 9d 00 00 00", "e8 {SoundScanDue} 83 f8 01 0f 82 {=0x482c12} 90 90 90")
 SITE(sound_defer, 0x00482b1d, "01 3d c8 c9 7b 00", "e8 {SoundAsked} 90")
+// And 0x4824a0, which frees sounds to make room for a load, asks a native in place of its "is it
+// playing?" (0x482535: mov ecx, esi; call 0x4df9d0): a sound still loading is as busy as one playing.
+NATIVE(SoundBusy, 0)
+SITE(sound_defer, 0x00482535, "8b ce e8 94 d4 05 00", "e8 {SoundBusy} 90 90")
 SITE(sound_defer, 0x00481772, "83 2d c8 c9 7b 00 01", "e8 {SoundLoaded} 90 90")
 
 // cinematics.cpp, install_cinematics: the GDI renderer's three video entries

@@ -2032,6 +2032,10 @@ void load_settings()
             g_sprites_ahead = std::atoi(line + 13) != 0;
         else if (std::strncmp(line, "spriteheaders=", 14) == 0)   // issue #153: 0 for a run to compare
             g_sprite_headers = std::atoi(line + 14) != 0;
+        else if (std::strncmp(line, "soundprotect=", 13) == 0)   // 0: a sound still loading freed for another's room, as the game does
+            game::set_sound_protect(std::atoi(line + 13) != 0);
+        else if (std::strncmp(line, "soundkib=", 9) == 0)   // a measurement's: the game's sound memory this small
+            game::set_sound_limit_test((uint32_t)std::atoi(line + 9) << 10);
         else if (std::strncmp(line, "sounddefer=", 11) == 0)   // issue #153: 0 for a run to compare
             g_sound_defer = std::atoi(line + 11) != 0;
         else if (std::strncmp(line, "stoptest=", 9) == 0)   // a stop as a test (issue #139)

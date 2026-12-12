@@ -842,7 +842,16 @@ bool install_sprite_frames(d2rt::Cpu &c)
     const rt::Layout &L = rt::layout();
     const bool shared = L.heap_base + L.heap_size == L.va_base;
     g_map_base = (shared ? L.heap_base : L.va_base) & ~0xffffu;
-    const uint32_t map_len = L.va_base + L.va_size - g_map_base;
+    uint32_t map_len = L.va_base + L.va_size - g_map_base;
+    // With memory beyond the arena (rt::ext_alloc, issue #187: the 178 MB layout's linear memory) the
+    // frames' blocks all come from it and the map covers it alone: the pool is left to the game's
+    // other data, and the cache is as large as that memory instead of what the pool can spare. A
+    // group with no block there goes to the pool system, as one with no block in the pool did.
+    const bool beyond = rt::ext_size() != 0;
+    if (beyond) {
+        g_map_base = rt::ext_base();
+        map_len = rt::ext_size();
+    }
     static const uint8_t kZero[kFramesSlackEnd - kFreeStub] = {};
     if (!bytes_are(c, kFramesCall, kFramesCallOrig, sizeof kFramesCallOrig) ||
         !bytes_are(c, kPoolFree, kPoolFreeOrig, sizeof kPoolFreeOrig) ||
@@ -897,15 +906,22 @@ bool install_sprite_frames(d2rt::Cpu &c)
     });
     if (!alloc || !free || !destroy || !held)
         return false;
+    static bool from_beyond = false;
+    from_beyond = beyond;
+    if (beyond)
+        rt::logf("sprite frames: in the memory beyond the arena, %u KiB at %08x", map_len >> 10, g_map_base);
     g_frames = new FrameHeap({[](uint32_t bytes) -> uint32_t {
-                                  const uint32_t va = rt::va_alloc(bytes, kFramesCall + 5);
+                                  const uint32_t va = from_beyond ? rt::ext_alloc(bytes) : rt::va_alloc(bytes, kFramesCall + 5);
                                   if (va)
                                       mark_granules(va, bytes, 1);
                                   return va;
                               },
                               [](uint32_t va, uint32_t bytes) {
                                   mark_granules(va, bytes, 0);
-                                  rt::va_free(va);
+                                  if (from_beyond)
+                                      rt::ext_free(va);
+                                  else
+                                      rt::va_free(va);
                               }});
     // The stubs and their entries: native_sites_table.h, sprite_frames. The
     // free stub reads the granules' base and length from data.

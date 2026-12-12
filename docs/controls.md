@@ -218,6 +218,7 @@ When the game focuses a text field, such as the hero name box, a keyboard takes 
 - **Typing:** tap the keys, or click them with the mouse in Azahar. Characters go to the game as `WM_CHAR`.
 - **Keys:** `<-` deletes, `Shift` capitalises the next letter, `OK` sends Enter and closes, `Close` just closes.
 - **The chat and its commands** (`/players 8`, PlugY's `/save`): in the game world **R + Select** opens the game's chat line and the keyboard together; type the line (`/` is beside Space) and tap **OK**, which sends it. (R + Start alone is Enter.)
+  - PlugY's commands are taken only with the GAMEPLAY page's "PlugY: chat commands" on; without it a line such as `/dp` is sent as chat. Its page commands (`/dp`, `/ip`, `/setindex`, `/swappage` …) also need the stash open. `tests/m4/scripts/chat-commands.txt` types `/players 8` and `/save` on the keyboard.
 - **Buttons while it is open:** B deletes, Y is shift, Start is OK, Select closes. The button that closed the keyboard is held back from the game until it is released.
 - **Field detection:** D2Win's focused-control pointer at `0x7D55C8`; type 1 at the control is an edit box. The field's text is never read: on Battle.net it can be a password.
 

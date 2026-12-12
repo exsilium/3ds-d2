@@ -18,7 +18,10 @@ namespace {
 constexpr uint32_t kAskInBackground = 0x006004e0;   // the sprite's description; ret 4
 constexpr uint32_t kFetch = 0x006001f0;             // the description, "only if it is there", a third; ret 0xc
 constexpr uint32_t kDescBytes = 0x48;
-constexpr uint32_t kGiveUpFrames = 250;             // a sprite asked for and not there after so many frames
+constexpr uint32_t kGiveUpFrames = 250;             // a sprite asked for and not there after so many frames,
+constexpr uint64_t kGiveUpUs = 3 * 1000 * 1000;     // or so long: the cache let it go again, or never took it.
+// (By frames alone, six that never came held the six places for 250 frames, which at a frame a second
+// was three minutes of every miss read at once: the siege on Harrogath, session 2999a440.)
 // The most asked for and not there yet. The requests go through the game's one read thread, one at
 // a time: with a cache of 7 MiB in Azahar's Cold Plains (hundreds of sprites coming back every 10 s)
 // pieces were left out a second on average and 37 s at most, and the frame's thread waited behind
@@ -145,7 +148,7 @@ void draw_miss_frame(d2rt::Cpu &c)
             g_w.us += now - p.us;
             g_w.most_frames = std::max(g_w.most_frames, p.frames);
             g_w.most_us = std::max(g_w.most_us, now - p.us);
-        } else if (p.frames >= kGiveUpFrames) {
+        } else if (p.frames >= kGiveUpFrames || now - p.us >= kGiveUpUs) {
             g_w.never++;
         } else {
             i++;
@@ -168,7 +171,7 @@ std::vector<std::string> draw_miss_lines()
     char line[520];
     int at = std::snprintf(line, sizeof line,
                            "[rt] draw miss: %u monsters' sprites missing at a draw asked for in the background; %u came, their pieces left out "
-                           "%.1f frames and %.0f ms on average, %u frames and %u ms at most; %u not there after %u frames, %u still asked for; "
+                           "%.1f frames and %.0f ms on average, %u frames and %u ms at most; %u not there after %u frames or 3 s, %u still asked for; "
                            "%u misses read at once (a draw's: %u the player's, %u monsters', %u objects', %u others', %u with %u asked for already, %u off the frame's thread)",
                            g_w.asked, g_w.came, g_w.came ? (double)g_w.frames / g_w.came : 0.0, g_w.came ? g_w.us / 1000.0 / g_w.came : 0.0,
                            g_w.most_frames, (unsigned)(g_w.most_us / 1000), g_w.never, (unsigned)kGiveUpFrames, (unsigned)g_pending.size(),

@@ -90,6 +90,12 @@ struct RunOptions {
     // blocks over pool_large_min that no free piece of the pool holds.
     uint32_t pool_large = 0;
     uint32_t pool_large_min = 256u << 10;
+    // Memory beyond the arena for the guest (issue #187: the 178 MB layout's linear memory, which the
+    // heap's window cannot hold): a block of the host's that the compiled game reaches at the guest
+    // addresses the arena's base gives it. A region of its own, in 64 KiB granules, for those who ask
+    // for it by name (ext_alloc: the sprites' frames); the pool and its faces know nothing of it.
+    void *ext_host = nullptr;
+    uint32_t ext_size = 0;
     // The scheduler's slice for every guest thread but the frame thread, in
     // instructions (0: the scheduler's quantum, 300000, for all). The
     // threads take turns on one core: a file loader decompressing for a
@@ -457,6 +463,16 @@ wx86::GuestRegion &va_region();
 // RunOptions::pool_large_min comes from the pool's large-block zone when
 // that has room. And its return.
 uint32_t va_alloc(uint32_t bytes, uint32_t owner);
+// The extension (RunOptions::ext_host): its guest address and size (0: none), a block of it (0: no
+// room), a block's return, and what it holds.
+uint32_t ext_base();
+uint32_t ext_size();
+uint32_t ext_alloc(uint32_t bytes);
+void ext_free(uint32_t va);
+struct ExtStats {
+    uint32_t size = 0, held = 0, peak = 0, largest_free = 0, refused = 0;
+};
+ExtStats ext_stats();
 void va_free(uint32_t va);
 
 // Guest paths (rt_shims_files.cpp). A guest path ("C:\\Data\\x.mpq",

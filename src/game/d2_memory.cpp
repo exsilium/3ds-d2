@@ -472,13 +472,19 @@ uint32_t govern_sprite_cache(d2rt::Cpu &c, uint32_t pool_free, bool spare_taken,
     // What the cache evicts goes back to the frames' blocks, which the pool
     // has back only once they empty: their free units count with its free
     // space, as the pool systems' would if they could be told apart.
-    if (g_frames)
+    // (Not with the frames in memory beyond the arena, issue #187: their blocks are not the pool's.)
+    if (g_frames && !rt::ext_size())
         pool_free += g_frames->stats().held - g_frames->stats().in_use;
     static uint32_t rescues_seen = 0;
     const bool rescued = g_rescue_let_go != rescues_seen;   // (heap_rescue's count of sprites let go of)
     rescues_seen = g_rescue_let_go;
     const SpriteGovernor::Beat beat{cur, c.read_u32(kSpriteCache + 8), evicted, pool_free, spare_taken, rescued};
-    const uint32_t want = g_governor.step(beat, reserve, min_limit);
+    uint32_t want = g_governor.step(beat, reserve, min_limit);
+    // With the frames beyond the arena the cache is never raised past what that memory holds, less
+    // 4 MiB for what its blocks waste: a group with no block there would go to the pool.
+    if (const uint32_t beyond = rt::ext_size())
+        if (beyond > (8u << 20) && want > beyond - (4u << 20) && want > cur)
+            want = std::max(cur, beyond - (4u << 20));
     last = want;
     if (want == cur)
         return cur;
@@ -842,7 +848,16 @@ bool install_sprite_frames(d2rt::Cpu &c)
     const rt::Layout &L = rt::layout();
     const bool shared = L.heap_base + L.heap_size == L.va_base;
     g_map_base = (shared ? L.heap_base : L.va_base) & ~0xffffu;
-    const uint32_t map_len = L.va_base + L.va_size - g_map_base;
+    uint32_t map_len = L.va_base + L.va_size - g_map_base;
+    // With memory beyond the arena (rt::ext_alloc, issue #187: the 178 MB layout's linear memory) the
+    // frames' blocks all come from it and the map covers it alone: the pool is left to the game's
+    // other data, and the cache is as large as that memory instead of what the pool can spare. A
+    // group with no block there goes to the pool system, as one with no block in the pool did.
+    const bool beyond = rt::ext_size() != 0;
+    if (beyond) {
+        g_map_base = rt::ext_base();
+        map_len = rt::ext_size();
+    }
     static const uint8_t kZero[kFramesSlackEnd - kFreeStub] = {};
     if (!bytes_are(c, kFramesCall, kFramesCallOrig, sizeof kFramesCallOrig) ||
         !bytes_are(c, kPoolFree, kPoolFreeOrig, sizeof kPoolFreeOrig) ||
@@ -897,15 +912,22 @@ bool install_sprite_frames(d2rt::Cpu &c)
     });
     if (!alloc || !free || !destroy || !held)
         return false;
+    static bool from_beyond = false;
+    from_beyond = beyond;
+    if (beyond)
+        rt::logf("sprite frames: in the memory beyond the arena, %u KiB at %08x", map_len >> 10, g_map_base);
     g_frames = new FrameHeap({[](uint32_t bytes) -> uint32_t {
-                                  const uint32_t va = rt::va_alloc(bytes, kFramesCall + 5);
+                                  const uint32_t va = from_beyond ? rt::ext_alloc(bytes) : rt::va_alloc(bytes, kFramesCall + 5);
                                   if (va)
                                       mark_granules(va, bytes, 1);
                                   return va;
                               },
                               [](uint32_t va, uint32_t bytes) {
                                   mark_granules(va, bytes, 0);
-                                  rt::va_free(va);
+                                  if (from_beyond)
+                                      rt::ext_free(va);
+                                  else
+                                      rt::va_free(va);
                               }});
     // The stubs and their entries: native_sites_table.h, sprite_frames. The
     // free stub reads the granules' base and length from data.

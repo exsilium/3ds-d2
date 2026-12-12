@@ -181,6 +181,9 @@ wx86::GuestRegion g_large;
 uint32_t g_large_base = 0, g_large_size = 0, g_large_takes = 0, g_large_missed = 0;
 uint32_t g_large_heap = 0;   // of g_large_takes: the heap's blocks (heap_alloc)
 bool in_large(uint32_t va) { return g_large_size && va - g_large_base < g_large_size; }
+// RunOptions::ext_host: memory beyond the arena, a region of its own.
+wx86::GuestRegion g_ext;
+uint32_t g_ext_base = 0, g_ext_size = 0, g_ext_refused = 0;
 
 // VirtualAlloc blocks by the guest code that allocated them (the return
 // address of its VirtualAlloc call), so an allocation failure can say who
@@ -540,6 +543,31 @@ uint32_t va_alloc(uint32_t bytes, uint32_t owner)
         g_va_owner[a] = owner;
     return a;
 }
+uint32_t ext_base() { return g_ext_base; }
+uint32_t ext_size() { return g_ext_size; }
+uint32_t ext_alloc(uint32_t bytes)
+{
+    if (!g_ext_size || g_ext.largest_free() < bytes)   // (asked first: a refusal there is not the pool's)
+        return g_ext_refused += g_ext_size != 0, 0;
+    return g_ext.alloc(bytes);
+}
+void ext_free(uint32_t va)
+{
+    if (g_ext_size && va - g_ext_base < g_ext_size)
+        g_ext.free(va);
+}
+ExtStats ext_stats()
+{
+    ExtStats s;
+    if (g_ext_size) {
+        s.size = g_ext_size;
+        s.held = g_ext.cur();
+        s.peak = g_ext.peak();
+        s.largest_free = g_ext.largest_free();
+        s.refused = g_ext_refused;
+    }
+    return s;
+}
 void va_free(uint32_t va)
 {
     if (in_large(va)) {
@@ -552,7 +580,8 @@ void va_free(uint32_t va)
 Stats &stats() { return g_stats; }
 bool guest_read(uint32_t va, void *out, uint32_t n)
 {
-    if (!g_br || !g_opt.layout || (uint64_t)va + n > g_opt.layout->span || va < 0x10000)
+    const bool ext = g_ext_size && va >= g_ext_base && (uint64_t)va + n <= (uint64_t)g_ext_base + g_ext_size;
+    if (!g_br || !g_opt.layout || (((uint64_t)va + n > g_opt.layout->span || va < 0x10000) && !ext))
         return false;
     return g_br->cpu()->read(va, out, n);
 }
@@ -1763,7 +1792,7 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
         // The large-block zone turning a block down is not a failure: it goes
         // to the pool (va_alloc logs it). Counted, those misses ended a
         // session with "ran out of memory" and nothing refused (3DS-D2-14).
-        if (std::strcmp(f.name, "large") == 0 || g_refusals_quiet)
+        if (std::strcmp(f.name, "large") == 0 || std::strcmp(f.name, "ext") == 0 || g_refusals_quiet)
             return;
         static unsigned n = 0;
         g_stats.alloc_failures++;
@@ -1789,6 +1818,18 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
             if (g_pool.set_spare(g_spare, g_opt.pool_spare, 0x10000))
                 g_spare_size = g_spare.largest_free();   // all of it, still unused
             logf("pool spare: %u KiB%s", g_opt.pool_spare >> 10, g_spare_size ? "" : " does not fit, none");
+        }
+        g_ext_base = g_ext_size = g_ext_refused = 0;
+        if (g_opt.ext_host && g_opt.ext_size) {
+            if (const uint32_t va = d2rt::cpu_aot_set_extension(*g_br->cpu(), g_opt.ext_host, g_opt.ext_size)) {
+                const uint32_t lost = va - (uint32_t)((uintptr_t)g_opt.ext_host - ((uintptr_t)g_br->cpu()->hostptr(L.heap_base, 1) - L.heap_base));
+                g_ext_base = va;
+                g_ext_size = (g_opt.ext_size - lost) & ~0xffffu;
+                g_ext = wx86::GuestRegion();
+                g_ext.init(g_ext_base, g_ext_size, 0x10000, "ext");
+            }
+            logf("memory beyond the arena: %u KiB at %08x%s", g_ext_size >> 10, g_ext_base,
+                 g_ext_size ? "" : ": not reachable from the arena's base (or not the compiled game), none");
         }
         g_large_size = g_large_base = g_large_takes = g_large_missed = g_large_heap = 0;
         if (g_opt.pool_large) {

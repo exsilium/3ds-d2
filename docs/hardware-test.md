@@ -284,6 +284,8 @@ It plays `tests/m4/scripts/smooth-walk.txt`:
 
 **To Act V:** `tests/m4/scripts/act5-load.txt` with `--save BeforeCh4End --setting play=stash --seconds 330` (Diablo dead) clicks Tyrael, who speaks and opens the portal, takes the portal, skips the cinematic and walks loops in Harrogath. The run fails unless the character ends in Act V. `AOT_RUNS=act5-load scripts/docker.sh test aot …` runs it with the save beside the one it is given, with `AOT_CPU=aot` (the compiled game); the check over Box86 with its own few functions compiled ends at the portal as the plain lane does, so it is not among the runs `test aot` makes by itself. On the plain Box86 lane (`test m4` with `M4_SAVE`) the game ends at the portal: its read of Harrogath's map, `townWest.ds1`, comes back as 5 instead of the file (found 2026-12-11, not yet explained; the compiled game reads it as it should, and so does the check with the whole game compiled).
 
+**To the siege on Harrogath (Act V):** `tests/m4/scripts/act5-siege.txt` with `--save DuringCh5Mid --setting play=stash --seconds 260` takes Harrogath's waypoint to the Frigid Highlands and walks down and right by taps into the crowd at the end of the Bloody Foothills, where Shenk the Overseer is: some thirty monsters and their spells at once, the scene that a 16 MiB sprite cache cannot hold (issue #187).
+
 Two runs of the same build differ by a few points, so compare settings over alternating runs, two or more each. Azahar is slower than the console per guest instruction, so its figures compare builds with each other; they are not the console's.
 
 **What made the frames uneven, and the changes.** All guest threads take turns on one core.

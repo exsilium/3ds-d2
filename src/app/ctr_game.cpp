@@ -1214,6 +1214,7 @@ std::atomic<bool> g_lock_on{false};
 // would put them a quarter second apart.
 std::atomic<bool> g_lock_in_game{false};
 bool g_lock_test = false;
+uint32_t g_beyond_mb = ~0u;  // beyondmb=<MiB> in settings.txt: so much linear memory for the guest at the most (0: none), issue #187
 uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
 bool g_draw_miss = true;     // drawmiss=0 in settings.txt: a sprite missing at its draw read there, as the game does (issue #183)
 bool g_monster_pace = true;  // monsterpace=0 in settings.txt: a monster's modes asked for at once, as the game does (issue #153)
@@ -2020,6 +2021,8 @@ void load_settings()
             game::set_big_room_test(std::atoi(line + 12) != 0);
         else if (std::strncmp(line, "monsterpace=", 12) == 0)   // issue #153: 0 for a run to compare
             g_monster_pace = std::atoi(line + 12) != 0;
+        else if (std::strncmp(line, "beyondmb=", 9) == 0)
+            g_beyond_mb = (uint32_t)std::atoi(line + 9);
         else if (std::strncmp(line, "spritemb=", 9) == 0)
             g_sprite_mb = (uint32_t)std::atoi(line + 9);
         else if (std::strncmp(line, "drawmiss=", 9) == 0)
@@ -3157,6 +3160,24 @@ int main()
     opt.total_phys_mb = 64;   // the game's own 24 MiB sprite-cache floor
     opt.pool_spare = game::kCtrPoolSpare;
     opt.pool_large = game::kCtrPoolLarge;
+#if defined(D2_CIA) && defined(D2RT_CPU_AOT)
+    // The 178 MB layout (issue #187): what the heap's window could not take came as linear memory
+    // (the linear heap, 60 MiB of it in place of 2). All but 10 MiB of what is free goes to the guest,
+    // beyond its arena, for the sprites' frames: the tile store and the read cache take 3.5 MiB of the
+    // rest after this, and with 6 MiB kept 2.6 MiB was left in play (Azahar). `beyondmb=0` in
+    // settings.txt: none of it (to compare).
+    if (g_beyond_mb && linearSpaceFree() > (26u << 20)) {
+        uint32_t want = ((uint32_t)linearSpaceFree() - (10u << 20)) & ~0xFFFFFu;
+        if (g_beyond_mb != ~0u && want > g_beyond_mb << 20)
+            want = g_beyond_mb << 20;
+        if (void *p = linearMemAlign(want, 0x10000)) {
+            opt.ext_host = p;
+            opt.ext_size = want;
+            status("memory beyond the arena: %u KiB of linear memory (%u KiB left)", (unsigned)(want >> 10),
+                   (unsigned)(linearSpaceFree() >> 10));
+        }
+    }
+#endif
     opt.background_quantum = g_background_quantum;
     rt::set_dynarec_knobs(g_dyn_callret, g_dyn_nopend, g_dyn_budgettail, g_dyn_forward);
     opt.background_slice_us = g_background_slice_us;
@@ -3273,7 +3294,14 @@ int main()
     // blocks of their own, in finer classes (issue #44).
     opt.install_native = [](d2rt::Cpu &c) {
         g_guest_cpu = &c;
-        game::set_sprite_cache_floor(c, g_sprite_mb ? g_sprite_mb << 20 : game::kCtrSpriteCacheFloor);
+        // With the sprites' frames in memory beyond the arena (issue #187), the cache is as large as
+        // that memory less 4 MiB for what its blocks waste, 40 MiB at the most.
+        const uint32_t beyond = rt::ext_size();
+        const uint32_t floor = !beyond ? game::kCtrSpriteCacheFloor
+                                       : std::min<uint32_t>(beyond > (20u << 20) ? beyond - (4u << 20) : game::kCtrSpriteCacheFloor, 40u << 20);
+        game::set_sprite_cache_floor(c, g_sprite_mb ? g_sprite_mb << 20 : floor);
+        if (beyond)
+            rt::logf("sprite cache: %u KiB, with %u KiB beyond the arena for its frames", floor >> 10, beyond >> 10);
         game::install_sprite_cache_counter(c);
         game::install_sprite_decode_timer(c);
         game::install_sprite_trace(c);

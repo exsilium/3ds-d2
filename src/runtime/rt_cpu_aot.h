@@ -48,6 +48,11 @@ void *cpu_aot_fpu(Cpu &c);
 bool cpu_aot_take_code_changed(Cpu &c);
 // The image's span: invalidate_code outside it changes no code (the heap reports its copies).
 void cpu_aot_set_code_span(Cpu &c, uint32_t lo, uint32_t hi);
+// Host memory beyond the arena made the guest's too (issue #187): `size` bytes at `host`, at the
+// guest address the arena's base gives them (host = guest + base, as everywhere). Returns that
+// address, rounded up to 64 KiB (the block is that much shorter, and its length rounded down to
+// 64 KiB), or 0 when it cannot be: the block under the arena, 2 GiB or more above it, or another CPU.
+uint32_t cpu_aot_set_extension(Cpu &c, void *host, uint32_t size);
 // After a trap that asked for no yield: whether the running thread's slice is
 // over (its share of trap calls made). True once; cpu_aot_yield then.
 bool cpu_aot_slice_over(Cpu &c);

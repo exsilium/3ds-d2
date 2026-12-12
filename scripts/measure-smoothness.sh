@@ -18,7 +18,9 @@
 #   --save <name>       the save to start from, dist/save/<name>/save (default BeforeCh1End: Act I;
 #                       DuringCh2Mid: Act II, Lut Gholein; DuringCh4Mid: Act IV, the Pandemonium
 #                       Fortress (with --setting play=stash); BeforeCh2End: Act II finished, for
-#                       tests/m4/scripts/act3-load.txt). The zips beside them restore them.
+#                       tests/m4/scripts/act3-load.txt; DuringCh5Mid: Act V, Harrogath with the Frigid
+#                       Highlands' waypoint, for tests/m4/scripts/act5-siege.txt). The zips beside them
+#                       restore them.
 #
 # Azahar is slower than the console per guest instruction, so its figures are
 # for comparing builds and settings with each other, not the console's own:

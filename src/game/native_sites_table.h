@@ -75,6 +75,15 @@ SITE(pool_release, 0x0040a080, "55 8b ec 53 8b d9", "e9 {=0x6cb660} 90")
 
 // d2_memory.cpp, pool_block_alloc: the pool system's VirtualAlloc for a block of its own (0x409681, four
 // stack arguments) by way of a native that, refused, has the sprite cache let go and asks again.
+// draw_miss.cpp (issue #183): the fetch's miss, 0x600445 (cmp [ebp+0xc], ebx; jne 0x6003c9), asks a
+// native whether the sprite is read now (0: on to 0x60044e) or asked for in the background and the
+// fetch answers 0 (0x6003c9). The stub is in the padding after two functions' returns.
+NATIVE(SpriteMiss, 0)
+GROUP(draw_miss, 1)
+SITE(draw_miss, 0x00600445, "39 5d 0c 0f 85 7b ff ff ff", "e9 {=0x600781} 90 90 90 90")
+SITE(draw_miss, 0x00600781, "cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc", "e8 {SpriteMiss} e9 {=0x600951} cc cc cc cc cc")
+SITE(draw_miss, 0x00600951, "cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc", "85 c0 0f 84 {=0x60044e} e9 {=0x6003c9} cc cc")
+
 NATIVE(PoolBlockAlloc, 4)
 GROUP(pool_block_rescue, 1)
 SITE(pool_block_rescue, 0x00409681, "ff 15 1c c2 6c 00", "e8 {PoolBlockAlloc} 90")

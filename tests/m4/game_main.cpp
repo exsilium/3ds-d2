@@ -38,6 +38,7 @@
 
 #include "game/dcc_native.h"
 #include "game/frame_reads.h"
+#include "game/draw_miss.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
 #include "game/play_options.h"
@@ -282,6 +283,8 @@ int main(int argc, char **argv)
         rt::set_heap_rescue_test(std::getenv("D2_HEAP_RESCUE_TEST") != nullptr);   // every heap block over 256 KiB by way of the rescue
         game::install_sound_defer(c, !std::getenv("D2_SOUND_DEFER") || std::string(std::getenv("D2_SOUND_DEFER")) != "0");
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
+        // A sprite missing at its draw asked for in the background (issue #183; D2_DRAW_MISS=0: read there, as the game does).
+        game::install_draw_miss(c, !std::getenv("D2_DRAW_MISS") || std::string(std::getenv("D2_DRAW_MISS")) != "0");
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
@@ -358,6 +361,8 @@ int main(int argc, char **argv)
         for (const std::string &l : game::frame_reads_lines())   // "[rt] ..." lines: logf adds the prefix
             rt::logf("%s", l.c_str() + (l.compare(0, 5, "[rt] ") == 0 ? 5 : 0));
         for (const std::string &l : game::dcc_frame_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : game::draw_miss_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::monster_pace_lines())
             rt::logf("%s", l.c_str() + 5);
@@ -539,6 +544,8 @@ int main(int argc, char **argv)
         }
         last_yuv = false;
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
+        if (guest_cpu)
+            game::draw_miss_frame(*guest_cpu);   // issue #183
         if (framehash) {
             static unsigned n = 0;
             uint32_t h = 2166136261u;

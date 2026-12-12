@@ -104,6 +104,15 @@ uint32_t on_miss(d2rt::Cpu &c)
 
 bool install_draw_miss(d2rt::Cpu &c, bool on)
 {
+    // The request is a call into the game from inside a native, and it may wait (the sprite table's
+    // lock, the read thread's queue). Compiled code takes its turn from inside such a call; under
+    // Box86 the thread stays where it is and the game stops (the lane's River of Flame, the frame's
+    // thread gone from the scheduler's figures a few seconds in). So only where the game is compiled.
+#ifndef D2RT_CPU_AOT
+    if (on)
+        rt::logf("draw miss: not under Box86 (a call into the game from a native cannot wait there)");
+    on = false;
+#endif
     g_on = on;
     const uint32_t native = rt::native_entry("SpriteMiss", 0, on_miss);
     if (!native || !apply_sites(c, "draw_miss", {{"SpriteMiss", native}}))

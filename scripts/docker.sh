@@ -245,7 +245,7 @@ test)
         [ -n "${M4_OUT:-}" ] && make_args+=(OUT="/work/$M4_OUT")   # e.g. build/m4-b: a lane of its own
         [ -n "${4:-}" ] && make_args+=(CMD="$4")
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro")
-        for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_NET D2_NET_TRACE D2_ZONE_CEDE_TEST D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
+        for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_NET D2_NET_TRACE D2_ZONE_CEDE_TEST D2_DRAW_MISS D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
         if [ -n "${M4_SAVE:-}" ]; then   # M4_SAVE=<save folder>: the run starts from a copy of it (a script that needs a character)
             [ -f "$M4_SAVE/registry.txt" ] || die "test m4: M4_SAVE=$M4_SAVE is not a save folder (no registry.txt)"
             rm -rf "$ROOT/${M4_OUT:-build/m4}/write"
@@ -349,14 +349,16 @@ test)
         save4="${AOT_SAVE_ACT4:-}"
         [ -n "$save4" ] || { [ -n "${3:-}" ] && save4="$(dirname "$(dirname "$3")")/DuringCh4Mid/save"; }
         [ -n "$save4" ] && [ -f "$save4/registry.txt" ] && runs+=("act4-river 110000")
-        # And Act IV finished (dist/save/BeforeCh4End/save, or AOT_SAVE_ACT5=<save folder>): to Act V.
+        # And Act IV finished (dist/save/BeforeCh4End/save, or AOT_SAVE_ACT5=<save folder>): to Act V, by name
+        # alone (AOT_RUNS=act5-load, with AOT_CPU=aot or the whole game compiled): where Box86 runs the
+        # game's read of Harrogath's map the game ends at the portal (docs/hardware-test.md), and the check
+        # with its own few functions compiled is that.
         save5="${AOT_SAVE_ACT5:-}"
         [ -n "$save5" ] || { [ -n "${3:-}" ] && save5="$(dirname "$(dirname "$3")")/BeforeCh4End/save"; }
-        [ -n "$save5" ] && [ -f "$save5/registry.txt" ] && runs+=("act5-load 130000")
         if [ -n "${AOT_RUNS:-}" ]; then
             # By name alone: menu-exit (its end is an exit), and PlugY's stash (issue #175: with the save, and
             # AOT_CPU=aot and AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1 M4_BOTTOM=map"; the second enters the game from the first's write folder).
-            all=("${runs[@]}" "coldplains 150000" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-autosave 450000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000" "net-points 105000" "net-stash 125000" "net-gold 100000" "net-items 125000" "net-stash-pages 110000"); runs=()
+            all=("${runs[@]}" "act5-load 130000" "coldplains 150000" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-autosave 450000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000" "net-points 105000" "net-stash 125000" "net-gold 100000" "net-items 125000" "net-stash-pages 110000"); runs=()
             for r in "${all[@]}"; do [[ " $AOT_RUNS " == *" ${r% *} "* ]] && runs+=("$r"); done
         fi
         # AOT_OUT=<dir under build/>: this run's folders and logs there (build/m4-aot); AOT_BIN=<dir>: the

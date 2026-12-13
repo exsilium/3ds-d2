@@ -195,6 +195,7 @@ std::vector<std::string> sound_defer_lines()
 }
 
 void set_sound_limit_test(uint32_t bytes) { g_limit_test = bytes; }
+bool sound_limit_is_set() { return g_limit_test != 0; }
 void set_sound_protect(bool on) { g_protect = on; }
 
 bool install_sound_defer(d2rt::Cpu &c, bool on)

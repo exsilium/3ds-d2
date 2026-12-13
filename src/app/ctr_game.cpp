@@ -3302,6 +3302,11 @@ int main()
         game::set_sprite_cache_floor(c, g_sprite_mb ? g_sprite_mb << 20 : floor);
         if (beyond)
             rt::logf("sprite cache: %u KiB, with %u KiB beyond the arena for its frames", floor >> 10, beyond >> 10);
+        // And the pool, without the frames, has room for more of the game's sounds than its 5 MiB.
+        if (beyond && !game::sound_limit_is_set()) {
+            game::set_sound_limit_test(8u << 20);
+            rt::logf("sound memory: 8192 KiB, with the sprites' frames beyond the arena");
+        }
         game::install_sprite_cache_counter(c);
         game::install_sprite_decode_timer(c);
         game::install_sprite_trace(c);

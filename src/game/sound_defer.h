@@ -39,9 +39,10 @@ namespace game {
 bool install_sound_defer(d2rt::Cpu &c, bool on = true);
 
 // The game's sound memory made this size from then on (0: its own, 5 MiB). settings.txt's soundkib=
-// (a measurement's: small, so that a fight's sounds put each other out), and 8 MiB where the sprites'
+// (a measurement's: small, so that a fight's sounds put each other out), and 10 MiB where the sprites'
 // frames are beyond the arena and the pool has the room (issue #187: in 1 h 52 min on the console
-// 10,800 sounds were loaded through the 5 MiB, 1,064 of them more than a second late, session 5d202e8b).
+// 10,800 sounds were loaded through the 5 MiB, 1,064 of them more than a second late, session 5d202e8b;
+// with 8 MiB a third as many in 10 s and a tenth of the late ones, the 8 MiB full, session 13b55f5f).
 void set_sound_limit_test(uint32_t bytes);
 bool sound_limit_is_set();
 // Whether a sound still loading is kept from being freed for another's room (on; off for a run to

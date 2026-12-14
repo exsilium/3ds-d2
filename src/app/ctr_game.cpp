@@ -3295,17 +3295,19 @@ int main()
     opt.install_native = [](d2rt::Cpu &c) {
         g_guest_cpu = &c;
         // With the sprites' frames in memory beyond the arena (issue #187), the cache is as large as
-        // that memory less 4 MiB for what its blocks waste, 40 MiB at the most.
+        // that memory less 10 MiB for what its blocks waste, 40 MiB at the most: with 4 MiB allowed and
+        // the cache full at 40 MiB, the blocks held 45 to 47 MiB of the 47.9 there (13 to 15% over the
+        // sprites in them) and three groups in an hour found no block (the console, session 13b55f5f).
         const uint32_t beyond = rt::ext_size();
         const uint32_t floor = !beyond ? game::kCtrSpriteCacheFloor
-                                       : std::min<uint32_t>(beyond > (20u << 20) ? beyond - (4u << 20) : game::kCtrSpriteCacheFloor, 40u << 20);
+                                       : std::min<uint32_t>(beyond > (26u << 20) ? beyond - (10u << 20) : game::kCtrSpriteCacheFloor, 40u << 20);
         game::set_sprite_cache_floor(c, g_sprite_mb ? g_sprite_mb << 20 : floor);
         if (beyond)
             rt::logf("sprite cache: %u KiB, with %u KiB beyond the arena for its frames", floor >> 10, beyond >> 10);
         // And the pool, without the frames, has room for more of the game's sounds than its 5 MiB.
         if (beyond && !game::sound_limit_is_set()) {
-            game::set_sound_limit_test(8u << 20);
-            rt::logf("sound memory: 8192 KiB, with the sprites' frames beyond the arena");
+            game::set_sound_limit_test(10u << 20);
+            rt::logf("sound memory: 10240 KiB, with the sprites' frames beyond the arena");
         }
         game::install_sprite_cache_counter(c);
         game::install_sprite_decode_timer(c);

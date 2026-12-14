@@ -1,0 +1,138 @@
+// The game as the interface's own files reach it: its structures and addresses by the names D2BS
+// gives them (third_party/d2bs, D2Structs.h and D2Ptrs.h, read where they stand), so that what
+// D2BS's C++ does to the game reads the same here.
+//
+//   d2.fn("D2COMMON_GetUnitStat", unit, stat, 0)     the game's function, by its convention
+//   d2.va("D2CLIENT_PlayerUnit")                     a variable's address;  d2.var32(name): its 32 bits
+//   d2.view("UnitAny", ptr).dwMode                   a structure's field;   .$("pPath"): the field's address
+//   d2.off("Level", "dwLevelNo")                     a field's offset
+//   d2.tmp(n)                                        n bytes of the game's memory to hand to a function
+declare const __d2: any;
+
+(function () {
+  const d2 = __d2;
+  const H = JSON.parse(d2.headers);
+  const base: number = d2.exeBase;
+  d2.S = H.structs;
+  d2.P = H.ptrs;
+
+  const ptr = function (name: string) {
+    const p = H.ptrs[name];
+    if (!p) throw new Error("D2BS has no pointer named " + name);
+    return p;
+  };
+  d2.va = function (name: string): number { return (base + ptr(name).off) >>> 0; };
+  d2.var32 = function (name: string): number { return d2.u32(d2.va(name)); };
+  d2.setVar32 = function (name: string, v: number) { d2.w32(d2.va(name), v); };
+  /** The game's function at an address: registers ({ecx, edx, eax, ebx, esi, edi}) and stack arguments. eax. */
+  d2.callAt = function (va: number, regs: any, args: number[]): number {
+    const r = regs || {};
+    const n = (x: any) => (x === undefined || x === null ? null : x >>> 0);
+    return d2.call(va >>> 0, n(r.eax), n(r.ecx), n(r.edx), n(r.ebx), n(r.esi), n(r.edi), JSON.stringify((args || []).map((a) => a >>> 0)));
+  };
+  /** A function D2BS names, called by the convention its declaration has. */
+  d2.fn = function (name: string, ...args: any[]): number {
+    const p = ptr(name);
+    const a = args.map((x) => (typeof x === "boolean" ? (x ? 1 : 0) : (Number(x) || 0)));
+    const va = (base + p.off) >>> 0;
+    if (p.conv === "fastcall") return d2.callAt(va, { ecx: a[0] || 0, edx: a[1] || 0 }, a.slice(2));
+    if (p.conv === "thiscall") return d2.callAt(va, { ecx: a[0] || 0 }, a.slice(1));
+    return d2.callAt(va, null, a);
+  };
+  d2.fnSigned = function (name: string, ...args: any[]): number { return d2.fn(name, ...args) | 0; };
+
+  d2.off = function (struct: string, field: string): number {
+    const s = H.structs[struct];
+    if (!s || !s.fields[field]) throw new Error("D2BS has no " + struct + "." + field);
+    return s.fields[field].off;
+  };
+  d2.sizeOf = function (struct: string): number { return H.structs[struct].size; };
+
+  const SIGNED: Record<string, boolean> = { int: true, long: true, short: true, char: true, LONG: true, int32_t: true, int16_t: true, int8_t: true };
+  const classes: Record<string, any> = {};
+  const viewClass = function (struct: string) {
+    if (classes[struct]) return classes[struct];
+    const s = H.structs[struct];
+    if (!s) throw new Error("D2BS has no structure named " + struct);
+    const View: any = function (this: any, va: number) { this.$va = va >>> 0; };
+    View.prototype.$ = function (field: string) { return (this.$va + s.fields[field].off) >>> 0; };
+    View.prototype.$struct = struct;
+    for (const name of Object.keys(s.fields)) {
+      if (name.indexOf(".") >= 0) continue;
+      const f = s.fields[name];
+      const bits = /^bits:(\d+):(\d+)$/.exec(f.type);
+      const base1 = f.type.replace(/\b(unsigned|signed|const|struct)\b/g, "").trim();
+      const signed = SIGNED[base1] && !/unsigned/.test(f.type);
+      let get: (this: any) => any;
+      if (bits) {
+        const shift = Number(bits[1]), mask = (1 << Number(bits[2])) - 1;
+        get = function () { return ((f.size === 1 ? d2.u8(this.$va + f.off) : f.size === 2 ? d2.u16(this.$va + f.off) : d2.u32(this.$va + f.off)) >>> shift) & mask; };
+      } else if (f.count > 1 && f.type !== "ptr" && (base1 === "char" || base1 === "CHAR")) {
+        get = function () { return d2.cstr(this.$va + f.off, f.count); };
+      } else if (f.count > 1 && f.type !== "ptr" && (base1 === "wchar_t" || base1 === "WCHAR")) {
+        get = function () { return d2.wstr(this.$va + f.off, f.count); };
+      } else if (f.count > 1 || f.type === "union" || f.type === "struct" || H.structs[base1]) {
+        get = function () { return (this.$va + f.off) >>> 0; };   // an array or a structure inside: its address
+      } else if (f.size === 1) {
+        get = signed ? function () { return d2.i8(this.$va + f.off); } : function () { return d2.u8(this.$va + f.off); };
+      } else if (f.size === 2) {
+        get = signed ? function () { return d2.i16(this.$va + f.off); } : function () { return d2.u16(this.$va + f.off); };
+      } else {
+        get = signed ? function () { return d2.i32(this.$va + f.off); } : function () { return d2.u32(this.$va + f.off); };
+      }
+      Object.defineProperty(View.prototype, name, { get, enumerable: true, configurable: true });
+    }
+    return (classes[struct] = View);
+  };
+  /** A structure of the game's at `va`, its fields read as they are asked for. Null for a null pointer. */
+  d2.view = function (struct: string, va: number): any {
+    if (!va) return null;
+    const C = viewClass(struct);
+    return new C(va);
+  };
+
+  // --- D2Helpers.cpp's first few: the player, the client's state, where a unit is
+  d2.playerUnit = function (): number { return d2.fn("D2CLIENT_GetPlayerUnit"); };
+  d2.clientState = function (): string {
+    const player = d2.view("UnitAny", d2.playerUnit());
+    const firstControl = d2.var32("D2WIN_FirstControl");
+    if (player && !firstControl) {
+      if (player.pUpdateUnit) return "busy";
+      const act = d2.view("Act", d2.var32("D2CLIENT_CurrentAct"));
+      if (!act || player.pAct !== act.$va || !act.pMisc) return "busy";   // (ActLoadedFor)
+      const path = d2.view("Path", player.pPath);
+      const room1 = path && d2.view("Room1", path.pRoom1);
+      const room2 = room1 && d2.view("Room2", room1.pRoom2);
+      const level = room2 && d2.view("Level", room2.pLevel);
+      return player.pInventory && level && level.dwLevelNo ? "ingame" : "busy";
+    }
+    if (!player && firstControl) return "menu";
+    return "null";
+  };
+  d2.gameReady = function (): boolean { return d2.clientState() === "ingame"; };
+  d2.unitX = function (unit: number): number { return unit ? d2.fn("D2CLIENT_GetUnitX", unit) | 0 : 0; };
+  d2.unitY = function (unit: number): number { return unit ? d2.fn("D2CLIENT_GetUnitY", unit) | 0 : 0; };
+  d2.unitArea = function (unit: number): number {
+    const u = d2.view("UnitAny", unit);
+    if (!u) return 0;
+    // players, monsters and missiles have a Path; objects, items and tiles an ObjectPath/ItemPath
+    const room1 = u.dwType === 0 || u.dwType === 1 || u.dwType === 3 ? (u.pPath ? d2.view("Path", u.pPath).pRoom1 : 0) : (u.pPath ? d2.u32(u.pPath + d2.off("ObjectPath", "pRoom1")) : 0);
+    const r1 = d2.view("Room1", room1);
+    const r2 = r1 && d2.view("Room2", r1.pRoom2);
+    const lv = r2 && d2.view("Level", r2.pLevel);
+    return lv ? lv.dwLevelNo : 0;
+  };
+
+  // The game's memory that is the lab's own (the port's scratch): handed out round and round.
+  let tmpAt = 0;
+  d2.tmp = function (n: number): number {
+    n = (n + 3) & ~3;
+    if (n > d2.scratchSize) throw new Error("no scratch for " + n + " bytes");
+    if (tmpAt + n > d2.scratchSize) tmpAt = 0;
+    const va = d2.scratch + tmpAt;
+    tmpAt += n;
+    return va >>> 0;
+  };
+  d2.tmpCstr = function (s: string): number { const va = d2.tmp(String(s).length + 1); d2.writeCstr(va, String(s)); return va; };
+  d2.tmpWstr = function (s: string): number { const va = d2.tmp(2 * String(s).length + 2); d2.writeWstr(va, String(s)); return va; };
+})();

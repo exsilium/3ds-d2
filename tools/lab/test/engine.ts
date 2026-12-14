@@ -12,7 +12,7 @@ const rw = fs.mkdtempSync(path.join(os.tmpdir(), "lab-engine-"));
 const server = await fakePort(47991);
 const port = await Port.connect("127.0.0.1", 47991);
 const lines: string[] = [];
-const lab = new Broker(port, { roots: [rw, path.join(here, "scripts")], profile: "test", log: (l) => { lines.push(l); console.log(l); } });
+const lab = new Broker(port, { roots: [rw, path.join(here, "scripts")], d2bsDir: path.join(here, "../../../third_party/d2bs"), profile: "test", log: (l) => { lines.push(l); console.log(l); } });
 await lab.init();
 lab.start("main.dbj");
 await lab.run();

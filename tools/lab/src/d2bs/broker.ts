@@ -22,6 +22,7 @@ interface Script {
 
 export interface LabOptions {
   roots: string[];
+  d2bsDir: string;
   profile: string;
   log?: (line: string) => void;
   /** Called with the game's clock each time the game has run. False ends the run. */
@@ -60,7 +61,7 @@ export class Broker {
     const sab = new SharedArrayBuffer(DATA_AT + DATA_SIZE);
     const id = this.nextId++;
     const init: ScriptInit = {
-      id, file, sab, world: this.world, roots: this.opt.roots, profile: this.opt.profile, args,
+      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, profile: this.opt.profile, args,
       info: { scratch: this.info.scratch, scratchSize: this.info.scratchSize, exeBase: this.info.exeBase, now: this.now },
     };
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: init, stdout: false, stderr: false });

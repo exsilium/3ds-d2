@@ -11,6 +11,7 @@ import { workerData } from "node:worker_threads";
 import { Kind, type ScriptInit } from "./rpc.ts";
 import { Mem, Rpc } from "./mem.ts";
 import { Vfs } from "./vfs.ts";
+import { loadHeaders } from "./headers.ts";
 
 const init = workerData as ScriptInit;
 const rpc = new Rpc(init.sab, init.world);
@@ -126,6 +127,10 @@ const bridge = {
     const data = file ? fs.readFileSync(vfs.resolve(text) ?? "") : Buffer.from(text, "latin1");
     return crypto.createHash(algo).update(data).digest("hex");
   },
+  headers: (() => {
+    const h = loadHeaders(init.d2bsDir);
+    return JSON.stringify({ structs: h.structs, ptrs: h.ptrs });
+  })(),
   memStats: () => JSON.stringify({ reads: mem.reads, calls: mem.calls }),
 };
 sandbox.__d2 = bridge;

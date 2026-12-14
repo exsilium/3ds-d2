@@ -18,6 +18,7 @@ export interface ScriptInit {
   sab: SharedArrayBuffer;
   world: SharedArrayBuffer;
   roots: string[];       // the layers of the script tree, the first written to
+  d2bsDir: string;       // third_party/d2bs: the game's structures and addresses as D2BS has them
   info: { scratch: number; scratchSize: number; exeBase: number; now: number };
   profile: string;
   args: unknown[];

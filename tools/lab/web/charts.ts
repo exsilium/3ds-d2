@@ -5,7 +5,7 @@ import type { LabEvent } from "./lib.ts";
 
 // The plot's margins. The left one is the same for every chart of a stack, so their time axes
 // line up and one cursor runs straight through them.
-const LEFT = 64, RIGHT = 10, TOP = 6, BOTTOM = 18;
+const LEFT = 80, RIGHT = 10, TOP = 6, BOTTOM = 18;
 
 export interface Series {
   name: string;
@@ -143,7 +143,8 @@ class Plot {
     for (const v of timeTicks(a, b, width - LEFT - RIGHT)) {
       const px = this.x(v);
       box.append(svg("line", { class: "tick", x1: px, x2: px, y1: this.bottom, y2: this.bottom + 3 }),
-        svg("text", { class: "axis", x: px, y: height - 4, "text-anchor": "middle" }, mss(v)));
+        // (A label at the plot's right edge is set against it, not cut by it.)
+        svg("text", { class: "axis", x: Math.min(px, width - 2), y: height - 4, "text-anchor": px > width - RIGHT - 16 ? "end" : "middle" }, mss(v)));
     }
     box.append(svg("line", { class: "base", x1: LEFT, x2: width - RIGHT, y1: this.bottom, y2: this.bottom }));
     const data = svg("g", { "clip-path": `url(#${clipId})` });

@@ -58,6 +58,37 @@ declare const __d2: any;
   };
   /** A function D2BS names, called by the convention its declaration has. */
   const itemText = new Map<number, number>();
+  let statChecks = 0, statFast = true;
+  const unitStat = function (unit: number, stat: number, layer: number): number {
+    if (!unit) return 0;
+    const list = d2.u32(unit + 0x5c);
+    if (!list) return 0;
+    const tables = d2.u32(0x744304);
+    if (stat < 0 || stat >= d2.i32(tables + 0xbd4)) return 0;
+    const cost = (d2.u32(tables + 0xbcc) + stat * 0x144) >>> 0;
+    if (!cost) return 0;
+    const whole = (d2.u32(list + 0x10) & 0x80000000) !== 0;
+    const vec = list + (whole ? 0x48 : 0x24);
+    const at = d2.u32(vec), count = d2.i16(vec + 4);
+    const key = ((stat << 16) | (layer & 0xffff)) >>> 0;
+    let lo = 0, hi = count - 1, found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1, k = d2.u32(at + 8 * mid);
+      if (k === key) { found = mid; break; }
+      if (k < key) lo = mid + 1; else hi = mid - 1;
+    }
+    if (found < 0) return 0;
+    let value = d2.i32(at + 8 * found + 4);
+    // A stat with a least value (a player's or a monster's): what is under it reads as the least.
+    if ((d2.u8(cost + 5) & d2.u8(0x6ce270)) && whole) {
+      const owner = d2.u32(list + 0x44);
+      if (owner && (d2.u32(owner) === 0 || d2.u32(owner) === 1)) {
+        const least = d2.i32(cost + 0x2c);
+        if (value < least) value = least << (d2.u8(cost + 0x18) & 31);
+      }
+    }
+    return value >>> 0;
+  };
   d2.fn = function (name: string, ...args: any[]): number {
     if (name === "D2CLIENT_GetUnitX") return unitXY(Number(args[0]) || 0, false);
     if (name === "D2CLIENT_GetUnitY") return unitXY(Number(args[0]) || 0, true);
@@ -66,6 +97,24 @@ declare const __d2: any;
       let row = itemText.get(no);
       if (row === undefined) itemText.set(no, (row = d2.callAt((base + ptr(name).off) >>> 0, null, [no])));
       return row;
+    }
+    if (name === "D2COMMON_GetUnitStat") {
+      // The most called of the game's functions (a script asks a unit's life at every turn): what
+      // it does (0x625480 and 0x624f60 of 1.14d) is a search of the unit's list of stats, done
+      // here on what is read. The first few hundred answers are checked against the game's own.
+      const unit = Number(args[0]) || 0, stat = Number(args[1]) | 0, layer = Number(args[2]) || 0;
+      const mine = unitStat(unit, stat, layer);
+      if (statChecks < 400) {
+        statChecks++;
+        const game = d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
+        if (game !== mine) {
+          statChecks = 1e9;
+          statFast = false;
+          d2.log("[lab] the stat read differs from the game's function (unit " + unit.toString(16) + " stat " + stat + ": " + mine + " against " + game + "): the game is asked from here on");
+        }
+        return game;
+      }
+      return statFast ? mine : d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
     }
     if (name === "D2COMMON_GetNextItemFromInventory") {   // the next of an inventory's items: the item's own link
       const item = d2.view("UnitAny", Number(args[0]) || 0);

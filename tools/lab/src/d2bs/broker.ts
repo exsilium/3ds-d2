@@ -38,7 +38,7 @@ export class Broker {
   private world = new SharedArrayBuffer(WORLD_WORDS * 4);
   private worldWords = new Int32Array(this.world);
   private stopping = false;
-  stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0 };
+  stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0, batches: 0 };
   /** How often each of the game's functions was called (by address), for finding what costs. */
   callsBy = new Map<number, number>();
 
@@ -123,7 +123,8 @@ export class Broker {
       if (kind === Kind.port) {
         this.stats.portAsks++;
         const op = body[0];
-        if (op === Op.wait || op === Op.release || op === Op.batch) {
+        if (op === Op.batch) this.stats.batches++;
+        if (op === Op.wait || op === Op.release) {
           this.answer(s, 2, null);
           continue;
         }

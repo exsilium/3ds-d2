@@ -113,7 +113,7 @@ const lab = new Broker(p, {
     if (now - last >= 30000) {
       last = now;
       const top = [...lab.callsBy.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([va, n]) => `${names.get(va) ?? va.toString(16)} ${n}`).join(", ");
-      log(`[lab] game clock ${(now / 1000).toFixed(1)} s; to the game: ${lab.stats.reads} reads, ${lab.stats.calls} calls, ${lab.stats.writes} writes; ${lab.stats.waits} waits; scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
+      log(`[lab] game clock ${(now / 1000).toFixed(1)} s; to the game: ${lab.stats.reads} reads, ${lab.stats.batches} reads of many, ${lab.stats.calls} calls, ${lab.stats.writes} writes; ${lab.stats.waits} waits; scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
       if (top) log(`[lab]   most called: ${top}`);
     }
     return !(most && now - first >= most);

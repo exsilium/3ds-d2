@@ -41,6 +41,12 @@ export class Rpc {
 export class Mem {
   private pages = new Map<number, Buffer | null>();
   private epoch = -1;
+  // The pages read since what was read last went stale: a script reads much the same ones after
+  // each of the game's steps (the player, the units near, their stats), so when the pages go stale
+  // these are all read again in one asking and not one by one (a round trip to the lane's game is
+  // half a millisecond; a run's 400,000 page reads were most of its time).
+  private used = new Set<number>();
+  prefetches = 0;
   reads = 0;
   calls = 0;
   private rpc: Rpc;
@@ -53,6 +59,9 @@ export class Mem {
     if (e !== this.epoch) {
       this.pages.clear();
       this.epoch = e;
+      const again = [...this.used].slice(0, 192);
+      this.used.clear();
+      if (again.length > 1) this.prefetch(again);
     }
   }
   private port(op: number, words: Buffer): Buffer {
@@ -63,8 +72,38 @@ export class Mem {
     if (status !== 0) throw new GameError(`bot port: op ${op} failed (${status})`);
     return Buffer.from(bytes);   // a copy: the next ask overwrites the view
   }
+  /** Several pages in one asking (the port's batch of reads). */
+  private prefetch(nos: number[]) {
+    const parts: Buffer[] = [];
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(nos.length, 0);
+    parts.push(head);
+    for (const no of nos) {
+      const r = Buffer.alloc(13);
+      r.writeUInt32LE(9, 0);
+      r[4] = Op.read;
+      r.writeUInt32LE((no * PAGE) >>> 0, 5);
+      r.writeUInt32LE(PAGE, 9);
+      parts.push(r);
+    }
+    let b: Buffer;
+    try {
+      b = this.port(Op.batch, Buffer.concat(parts));
+    } catch {
+      return;   // read one by one, then
+    }
+    this.prefetches++;
+    let at = 4;
+    for (const no of nos) {
+      const len = b.readUInt32LE(at);
+      const status = b[at + 4];
+      this.pages.set(no, status === 0 && len === 1 + PAGE ? b.subarray(at + 5, at + 5 + PAGE) : null);
+      at += 4 + len;
+    }
+  }
   private page(no: number): Buffer | null {
     this.fresh();
+    this.used.add(no);
     let p = this.pages.get(no);
     if (p === undefined) {
       const w = Buffer.alloc(8);

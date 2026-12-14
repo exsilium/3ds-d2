@@ -5,31 +5,61 @@ import type { SessionDetail, Columns, LabEvent } from "../lib.ts";
 import { TimeGroup, timeChart, eventLanes, kindRank } from "../charts.ts";
 import type { ChartOpts, Series } from "../charts.ts";
 
-const MiB = (v: number) => num(v / 1024, v >= 10240 * 10 ? 0 : 1);
+const MiB = (v: number) => num(v, v >= 100 ? 0 : 1);
+
+// A pause (HOME, the lid) can be longer than the play around it, and on the game's clock it would
+// take most of every chart. The charts' axis is the time played instead: the clock with each pause
+// cut down to a sliver, which is shaded. `at` takes a time of the clock to its place on that axis.
+const PAUSE = 60, SLIVER = 30;
+function playedAxis(clock: number[]): { axis: number[]; pauses: [number, number][]; at: (t: number) => number; clockAt: (x: number) => number } {
+  const axis: number[] = [], pauses: [number, number][] = [];
+  clock.forEach((t, i) => {
+    if (i === 0) { axis.push(Math.min(t, 10)); return; }
+    const dt = t - clock[i - 1];
+    if (dt > PAUSE) pauses.push([axis[i - 1] + 10, axis[i - 1] + 10 + SLIVER]);
+    axis.push(axis[i - 1] + (dt > PAUSE ? 10 + SLIVER : Math.max(0, dt)));
+  });
+  // The last window at or before a time, then as far past it as the time is, but never into the next.
+  const at = (t: number) => {
+    if (!clock.length) return t;
+    let i = 0;
+    while (i < clock.length - 1 && clock[i + 1] <= t) i++;
+    if (t < clock[0]) return Math.max(0, axis[0] - (clock[0] - t));
+    const room = i < clock.length - 1 ? axis[i + 1] - axis[i] : 10;
+    return axis[i] + Math.min(t - clock[i], Math.max(0, room - 1));
+  };
+  const clockAt = (x: number) => {
+    let i = 0;
+    while (i < axis.length - 1 && axis[i + 1] <= x) i++;
+    return clock.length ? clock[i] + Math.min(x - axis[i], 10) : x;
+  };
+  return { axis, pauses, at, clockAt };
+}
 
 // The charts, top to bottom. Each has one unit and one axis; a pair of measures in different units
 // is two charts. A chart whose columns the log did not have is left out.
-function charts(w: Columns): ChartOpts[] {
+function charts(w: Columns, t: number[]): ChartOpts[] {
   const c = (k: string) => w[k] as (number | null)[] | undefined;
+  const inMiB = (s: Series | null): Series | null => s && { ...s, values: s.values.map((v) => (v == null ? null : v / 1024)) };
   const line = (name: string, key: string, color: string, more: Partial<Series> = {}): Series | null =>
     c(key) ? { name, color, values: c(key)!, ...more } : null;
   const limit = (name: string, key: string): Series | null => line(name, key, "var(--ink2)", { style: "step", dashed: true });
   const some = (...s: (Series | null)[]) => s.filter((x): x is Series => x != null);
   const out: (ChartOpts | null)[] = [
-    { title: "Frames", unit: "per 10 s", t: w.t, height: 150, series: some(line("frames", "frames", "var(--s1)")) },
+    { title: "Frames", unit: "per 10 s", t, height: 150, series: some(line("frames", "frames", "var(--s1)")) },
     c("f50") ? {
-      title: "Frame times", unit: "frames per 10 s, by how long each took", t: w.t, stacked: true, height: 150,
+      title: "Frame times", unit: "frames per 10 s, by how long each took", t, stacked: true, height: 150,
       series: some(line("≤ 50 ms", "f50", "var(--o1)"), line("≤ 100 ms", "f100", "var(--o2)"), line("≤ 250 ms", "f250", "var(--o3)"), line("> 250 ms", "fbig", "var(--o4)")),
     } : null,
-    { title: "Longest frame", unit: "ms", t: w.t, height: 104, series: some(line("longest", "longest_ms", "var(--s1)")) },
-    { title: "Sprite cache", unit: "MiB", t: w.t, fmt: MiB, series: some(line("in use", "cache_use", "var(--s1)"), limit("limit", "cache_cap")) },
-    { title: "Sprites in and out of the cache", unit: "per 10 s", t: w.t, height: 110, series: some(line("in", "sprites_in", "var(--s1)"), line("out", "sprites_out", "var(--s2)")) },
-    { title: "Decoding and waiting on files", unit: "ms per 10 s", t: w.t,
+    { title: "Longest frame", unit: "ms", t, height: 104, series: some(line("longest", "longest_ms", "var(--s1)")) },
+    { title: "Sprite cache", unit: "MiB", t, fmt: MiB, series: some(inMiB(line("in use", "cache_use", "var(--s1)")), inMiB(limit("limit", "cache_cap"))) },
+    { title: "Sprites in and out of the cache", unit: "per 10 s", t, height: 110, series: some(line("in", "sprites_in", "var(--s1)"), line("out", "sprites_out", "var(--s2)")) },
+    { title: "Decoding and waiting on files", unit: "ms per 10 s", t,
       series: some(line("sprite decode", "decode_ms", "var(--s1)"), line("frame thread waiting on files", "file_wait_ft_ms", "var(--s2)")) },
-    { title: "Sound loads", unit: "per 10 s", t: w.t, height: 110, series: some(line("for a play", "snd_loads", "var(--s1)"), line("over 250 ms", "snd_over250", "var(--s2)")) },
-    { title: "Sound memory", unit: "MiB", t: w.t, height: 96, fmt: MiB, series: some(line("held at most", "snd_held_kib", "var(--s1)"), limit("limit", "snd_cap_kib")) },
-    { title: "Memory free", unit: "MiB", t: w.t, height: 150, fmt: MiB,
-      series: some(line("pool", "pool_free", "var(--s1)"), line("linear", "sys_linear", "var(--s2)"), line("system", "sys_sys", "var(--s3)"), line("heap room", "heap_room", "var(--s4)")) },
+    { title: "Sound loads", unit: "per 10 s", t, height: 110, series: some(line("for a play", "snd_loads", "var(--s1)"), line("over 250 ms", "snd_over250", "var(--s2)")) },
+    { title: "Sound memory", unit: "MiB", t, height: 96, fmt: MiB, series: some(inMiB(line("held at most", "snd_held_kib", "var(--s1)")), inMiB(limit("limit", "snd_cap_kib"))) },
+    { title: "Memory free", unit: "MiB", t, height: 150, fmt: MiB,
+      series: some(inMiB(line("pool", "pool_free", "var(--s1)")), inMiB(line("linear", "sys_linear", "var(--s2)")), inMiB(line("system", "sys_sys", "var(--s3)")), inMiB(line("heap room", "heap_room", "var(--s4)"))) },
   ];
   return out.filter((o): o is ChartOpts => o != null && o.series.length > 0);
 }
@@ -77,14 +107,12 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
     m.linear_free_min != null ? tile("Linear free, least", num(m.linear_free_min), "KiB", m.heap_room_min != null ? `heap room least ${num(m.heap_room_min)} KiB` : undefined) : null);
 
   // ---- the charts ----
-  const group = new TimeGroup(w.t.length ? Math.min(w.t[0], ...events.map((e) => e.t)) : 0, w.t.length ? w.t[w.t.length - 1] : 10);
-  group.events = events;
-  // The game is away between a HOME event and the next block: that stretch is shaded in every chart.
-  for (const e of events) {
-    if (e.kind !== "home") continue;
-    const next = w.t.find((t) => t > e.t);
-    if (next !== undefined) group.bands.push([e.t, next]);
-  }
+  const played = playedAxis(w.t);
+  // The events at their places on the charts' axis; the list below keeps the clock's times.
+  const placed: LabEvent[] = events.map((e) => ({ ...e, t: played.at(e.t) }));
+  const group = new TimeGroup(0, played.axis.length ? played.axis[played.axis.length - 1] : 10);
+  group.events = placed;
+  group.bands = played.pauses;
   const kinds = [...new Set(events.map((e) => e.kind))].sort((a, b) => kindRank(a) - kindRank(b) || a.localeCompare(b));
   // (The cache's limit moves a hundred times a session and the chart of the cache shows it: its
   // lane starts hidden so the rarer kinds are seen.)
@@ -92,7 +120,7 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
 
   const at = h("span", { class: "t" }, "");
   const reset = h("button", { hidden: true, onclick: () => group.reset() }, "Whole session");
-  group.onCursor = (t) => { at.textContent = t == null ? "" : mss(t); };
+  group.onCursor = (t) => { at.textContent = t == null ? "" : `played ${mss(t)} · clock ${mss(played.clockAt(t))}`; };
   group.onZoom = () => { reset.hidden = !group.zoomed; span.textContent = `${mss(group.domain[0])} – ${mss(group.domain[1])}`; };
   const span = h("span", { class: "mono" }, `${mss(group.domain[0])} – ${mss(group.domain[1])}`);
 
@@ -100,12 +128,12 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
   const fillEvents = () => {
     const rows = events.filter((e) => shown.has(e.kind));
     list.replaceChildren(...rows.map((e: LabEvent) => h("tr", null,
-      h("td", { class: "n" }, h("a", { href: `#/session/${id}`, title: "Show the two minutes either side", onclick: (ev: Event) => { ev.preventDefault(); group.zoom(e.t - 120, e.t + 120); stack.scrollIntoView({ block: "start" }); } }, mss(e.t))),
+      h("td", { class: "n" }, h("a", { href: `#/session/${id}`, title: "Show the two minutes either side", onclick: (ev: Event) => { ev.preventDefault(); group.zoom(played.at(e.t) - 120, played.at(e.t) + 120); stack.scrollIntoView({ block: "start" }); } }, mss(e.t))),
       h("td", null, h("span", { class: "chip" }, e.kind)),
       h("td", { class: "wrap mono" }, e.text))));
     if (!rows.length) list.append(h("tr", null, h("td", { class: "empty", colSpan: 3 }, events.length ? "Every kind is hidden." : "The log has no events.")));
   };
-  const lanes = eventLanes(group, events, () => shown);
+  const lanes = eventLanes(group, placed, () => shown);
   const chips = h("div", { class: "bar" }, kinds.map((k) => {
     const b = h("button", { class: `chip${shown.has(k) ? " on" : ""}`, "aria-pressed": String(shown.has(k)), onclick: () => {
       if (shown.has(k)) shown.delete(k); else shown.add(k);
@@ -118,7 +146,7 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
   }));
   fillEvents();
 
-  const stack = h("div", { class: "stack" }, events.length ? lanes : null, charts(w).map((o) => timeChart(group, o)));
+  const stack = h("div", { class: "stack" }, events.length ? lanes : null, charts(w, played.axis).map((o) => timeChart(group, o)));
 
   // ---- label, notes, tags ----
   const labelIn = h("input", { type: "text", value: s.label });
@@ -155,12 +183,12 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
     h("h2", null, "Ran on"), facts,
     h("h2", null, "Over the session"),
     w.t.length ? [
-      h("div", { class: "cursorbar" }, span, at, h("span", { class: "spacer" }), h("span", null, "drag across a chart to zoom, double-click for the whole session"), reset),
+      h("div", { class: "cursorbar" }, span, at, h("span", { class: "spacer" }), h("span", null, played.pauses.length ? `time played; ${played.pauses.length} pause${played.pauses.length === 1 ? "" : "s"} cut short (shaded) · ` : "time played · ", "drag across a chart to zoom, double-click for the whole session"), reset),
       stack,
     ] : h("div", { class: "card empty" }, "The log has no blocks of statistics."),
     h("h2", null, `Events (${num(events.length)})`),
     events.length ? [chips, h("div", { class: "card scroll", style: "max-height:420px; overflow-y:auto" }, h("table", null,
-      h("thead", null, h("tr", null, h("th", { class: "n" }, "At", h("small", null, "m:ss, to ten seconds")), h("th", null, "Kind"), h("th", null, "What the log said"))), list))]
+      h("thead", null, h("tr", null, h("th", { class: "n" }, "At", h("small", null, "the game's clock, to 10 s")), h("th", null, "Kind"), h("th", null, "What the log said"))), list))]
       : h("div", { class: "card empty" }, "The log has no events."),
     h("h2", null, "Label, notes and tags"), edit,
     settings.length ? [h("h2", null, "Settings"), h("details", { class: "card" },

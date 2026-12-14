@@ -809,13 +809,14 @@ declare const __d2: any;
         // FillBaseStat("levels", id, "Waypoint"): 255 is a level without one
         if (typeof global.getBaseStat === "function" && global.getBaseStat("levels", waypointId, "Waypoint") === 255) return false;
         if (!d2.gameReady()) return false;
-        // MISSING: D2CLIENT_TakeWaypoint(rec.id, waypointId) enters the game's function in its middle
-        // (D2CLIENT_TakeWaypoint_I, with edx = the waypoint's id, ecx = the area, ebx = 1, edi = 0, esi = a
-        // zeroed 0x20-byte structure, and on the stack the area, four saved registers, the return and a 0):
-        // callAt puts the return first, so the port cannot make that call. D2BS then closes the panel:
-        //   if (!uiState(UI_GAME)) d2.fn("D2CLIENT_CloseInteract");
-        d2.missing("unit.interact(area): D2CLIENT_TakeWaypoint");
-        return false;
+        // D2CLIENT_TakeWaypoint(rec.id, waypointId) enters the game's function in its middle
+        // (D2CLIENT_TakeWaypoint_I), which compiled code has no door for. What the game does from
+        // there is send the server its waypoint packet: 0x49, the waypoint's id, the area. Sent here
+        // as it is; D2BS then closes the panel.
+        const le = (v: number) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+        d2.sendNetPacket([0x49].concat(le(rec.id), le(waypointId)));
+        if (!uiState(UI_GAME)) d2.fn("D2CLIENT_CloseInteract");
+        return true;
       }
 
       if (!d2.gameReady()) return false;

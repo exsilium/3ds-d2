@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "runtime/cpu.h"
 #include "runtime/rt_host.h"
 
 namespace game {

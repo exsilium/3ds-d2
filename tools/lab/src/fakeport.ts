@@ -1,5 +1,5 @@
-// A stand-in for the game's bot port, for the engine's own tests: a clock that moves on a wait and
-// memory that is not there.
+// A stand-in for the game's bot port, for the engine's own tests: a clock that moves on a wait,
+// memory of zeros and functions that return 0 (no player: the game at no menu and in no game).
 import net from "node:net";
 
 export function fakePort(port: number): Promise<net.Server> {
@@ -26,7 +26,11 @@ export function fakePort(port: number): Promise<net.Server> {
           now += Math.max(20, words.readUInt32LE(0));
           body = Buffer.alloc(9);
           body.writeBigUInt64LE(BigInt(now), 1);
-        } else if (op === 6) {
+        } else if (op === 2) {
+          body = Buffer.alloc(1 + words.readUInt32LE(4));   // memory with nothing in it: no player, no game
+        } else if (op === 4) {
+          body = Buffer.alloc(9);
+        } else if (op === 6 || op === 3 || op === 8) {
           body = Buffer.from([0]);
         } else {
           body = Buffer.from([1]);

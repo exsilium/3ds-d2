@@ -19,7 +19,7 @@ await lab.run();
 port.close();
 server.close();
 fs.rmSync(rw, { recursive: true, force: true });
-const want = ["main starts at 1000, helper says 42", "second starts with 7", "main got tick 0", "second is threads\\second.js #2", "file: one|two|", "array is this world's: true true", "main ends at"];
+const want = ["main starts at 3601000, helper says 42", "second starts with 7", "main got tick 0", "second is threads\\second.js #2", "file: one|two|", "array is this world's: true true", "main ends at"];
 const missing = want.filter((w) => !lines.some((l) => l.includes(w)));
 console.log(missing.length ? `FAIL: missing ${JSON.stringify(missing)}` : "PASS");
 process.exit(missing.length ? 1 : 0);

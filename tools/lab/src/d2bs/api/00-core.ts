@@ -108,7 +108,11 @@ declare const __d2: any;
     if (r.events.length || timers.length) dispatch(r.events);
   };
   now = JSON.parse(d2.delay(0)).now;
-  global.getTickCount = function () { return now; };
+  // GetTickCount is Windows' time since it started, never small: kolbot compares it against times
+  // it holds as 0 until first set ("more than a minute since the last chores?", which skipped the
+  // town's chores of a run begun in the game's first minute). An hour is added to the game's clock.
+  const BOOT = 3600000;
+  global.getTickCount = function () { return now + BOOT; };
   global.delay = function (ms: number) {
     ms = Number(ms) || 0;
     if (ms < 1) ms = 1;

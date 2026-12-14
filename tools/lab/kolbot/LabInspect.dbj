@@ -1,0 +1,32 @@
+/**
+ * The lab's look at a save's character (issue #189): what an experiment's settings have to suit.
+ * Run as the entry in place of kolbot's default.dbj: node src/run.ts --entry LabInspect.dbj
+ */
+js_strict(true);
+include("critical.js");
+includeCoreLibs();
+
+function main() {
+  while (!me.gameReady) delay(50);
+  var out = { name: me.name, classid: me.classid, level: me.charlvl, diff: me.diff, area: me.area, hp: me.hpmax, mp: me.mpmax, gold: me.getStat(14) + me.getStat(15),
+    str: me.getStat(0), dex: me.getStat(2), vit: me.getStat(3), energy: me.getStat(1), fcr: me.getStat(105), res: [me.getStat(39), me.getStat(41), me.getStat(43), me.getStat(45)] };
+  print("@inspect character " + JSON.stringify(out));
+  var skills = me.getSkill(4) || [];
+  print("@inspect skills " + JSON.stringify(skills.map(function (s) { return [s[0], getSkillById(s[0]), s[1], s[2]]; })));
+  print("@inspect hands left " + me.getSkill(2) + " " + getSkillById(me.getSkill(2)) + ", right " + me.getSkill(3) + " " + getSkillById(me.getSkill(3)));
+  var items = me.getItems() || [];
+  var belt = [], worn = [], other = {};
+  items.forEach(function (i) {
+    if (i.location === 2) belt.push(i.code);
+    else if (i.location === 1) worn.push(i.bodylocation + ":" + i.fname.split("\n").reverse().join(" "));
+    else other[i.code] = (other[i.code] || 0) + 1;
+  });
+  print("@inspect belt " + belt.join(" "));
+  print("@inspect worn " + worn.join(" | "));
+  print("@inspect carried " + JSON.stringify(other));
+  var tome = me.getItem("tbk");
+  print("@inspect town portal tome: " + (tome ? tome.getStat(70) + " scrolls" : "none"));
+  var merc = me.getMerc();
+  print("@inspect mercenary: " + (merc ? merc.name + " class " + merc.classid + " hp " + merc.hp + "/" + merc.hpmax : "none (alive)"));
+  print("@inspect done");
+}

@@ -18,6 +18,20 @@
     "Config.OpenChests.Enabled": false,
     "Config.PacketCasting": 0,
     "Config.PacketShopping": false,
-    "Config.FastPick": false
+    "Config.FastPick": false,
+    "Config.TownCheck": true,
+    "Config.MercWatch": true,
+    "Config.TownHP": 35,
+    "Config.UseHP": 75,
+    "Config.UseRejuvHP": 40,
+    "Config.UseMP": 30,
+    "Config.HPBuffer": 4,
+    "Config.MPBuffer": 6,
+    "Config.LowManaSkill[0]": 0,
+    "Config.LowManaSkill[1]": 113,
+    "Config.Redemption": [
+      0,
+      0
+    ]
   }
 }

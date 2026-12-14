@@ -1,0 +1,204 @@
+// The broker: the controller's main thread. It owns the bot port, starts a thread for each script
+// kolbot loads, and lets one of them run at a time. The game is held while a script runs and moves
+// on only when every script is in a delay, by the shortest of them: so scripts see the game as
+// D2BS's do inside its loop, and a run is the same each time on the lane's virtual clock.
+import { Worker } from "node:worker_threads";
+import { Port, Op, type Info } from "../port.ts";
+import { CTRL_WORDS, DATA_AT, DATA_SIZE, Kind, WORLD_WORDS, type ScriptEvent, type ScriptInit } from "./rpc.ts";
+
+interface Script {
+  id: number;
+  file: string;
+  worker: Worker;
+  ctrl: Int32Array;
+  data: Uint8Array;
+  state: "sleeping" | "running" | "done";
+  until: number;           // the game's clock at which its delay ends
+  order: number;           // among those due at once: the longest waiting first
+  events: ScriptEvent[];
+  gone: Promise<void>;
+  exitCode: number | null;
+}
+
+export interface LabOptions {
+  roots: string[];
+  profile: string;
+  log?: (line: string) => void;
+  /** Called with the game's clock each time the game has run. False ends the run. */
+  tick?: (now: number) => boolean | void;
+}
+
+export class Broker {
+  info!: Info;
+  now = 0;
+  scripts: Script[] = [];
+  private nextId = 1;
+  private order = 0;
+  private world = new SharedArrayBuffer(WORLD_WORDS * 4);
+  private worldWords = new Int32Array(this.world);
+  private stopping = false;
+  stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0 };
+
+  port: Port;
+  private opt: LabOptions;
+  constructor(port: Port, opt: LabOptions) {
+    this.port = port;
+    this.opt = opt;
+  }
+
+  private log(line: string) {
+    (this.opt.log ?? console.log)(line);
+  }
+
+  async init() {
+    this.info = await this.port.info();
+    this.now = this.info.now;
+  }
+
+  /** Starts a script as a thread of its own; it runs when its turn comes. */
+  start(file: string, args: unknown[] = []): Script {
+    const sab = new SharedArrayBuffer(DATA_AT + DATA_SIZE);
+    const id = this.nextId++;
+    const init: ScriptInit = {
+      id, file, sab, world: this.world, roots: this.opt.roots, profile: this.opt.profile, args,
+      info: { scratch: this.info.scratch, scratchSize: this.info.scratchSize, exeBase: this.info.exeBase, now: this.now },
+    };
+    const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: init, stdout: false, stderr: false });
+    const s: Script = {
+      id, file, worker, ctrl: new Int32Array(sab, 0, CTRL_WORDS), data: new Uint8Array(sab, DATA_AT),
+      state: "sleeping", until: this.now, order: this.order++, events: [], exitCode: null,
+      gone: new Promise<void>((resolve) => {
+        worker.once("exit", (code) => {
+          s.exitCode = code;
+          s.state = "done";
+          resolve();
+        });
+        worker.once("error", (e) => this.log(`[lab] script ${file}: ${e instanceof Error ? e.stack : String(e)}`));
+      }),
+    };
+    this.scripts.push(s);
+    return s;
+  }
+
+  stop() {
+    this.stopping = true;
+  }
+
+  private answer(s: Script, status: number, bytes: Uint8Array | null) {
+    const n = bytes ? bytes.length : 0;
+    if (n) s.data.set(bytes!, 0);
+    s.ctrl[2] = n;
+    s.ctrl[3] = status;
+    Atomics.store(s.ctrl, 0, 2);
+    Atomics.notify(s.ctrl, 0);
+  }
+  private answerJson(s: Script, value: unknown, status = 0) {
+    this.answer(s, status, value === undefined ? null : Buffer.from(JSON.stringify(value)));
+  }
+
+  /** The script's next asking, or false when its thread ended first. */
+  private async asked(s: Script): Promise<boolean> {
+    for (;;) {
+      if (Atomics.load(s.ctrl, 0) === 1) return true;
+      if (s.state === "done") return false;
+      const w = Atomics.waitAsync(s.ctrl, 0, 0, 1000) as { async: boolean; value: Promise<string> | string };
+      if (w.async) await Promise.race([w.value, s.gone]);
+      else if (Atomics.load(s.ctrl, 0) === 2) await new Promise((r) => setImmediate(r));   // it has not taken its answer yet
+    }
+  }
+
+  /** Lets `s` run until its next delay (or its end), answering what it asks meanwhile. */
+  private async serve(s: Script) {
+    s.state = "running";
+    const events = s.events.splice(0);
+    this.answerJson(s, { now: this.now, events });   // its delay's answer: it runs
+    const since = performance.now();
+    for (;;) {
+      if (!(await this.asked(s))) break;
+      this.stats.asks++;
+      const kind = s.ctrl[1], body = s.data.subarray(0, s.ctrl[2]);
+      if (kind === Kind.port) {
+        this.stats.portAsks++;
+        const op = body[0];
+        if (op === Op.wait || op === Op.release || op === Op.batch) {
+          this.answer(s, 2, null);
+          continue;
+        }
+        const b = await this.port.raw(op, Buffer.from(body.subarray(1)));
+        this.answer(s, b[0], b.subarray(1));
+        continue;
+      }
+      const req = body.length ? JSON.parse(Buffer.from(body).toString()) : undefined;
+      if (kind === Kind.delay) {
+        s.until = this.now + Math.max(0, Number(req?.ms) || 0);
+        s.order = this.order++;
+        s.state = "sleeping";
+        break;   // answered when its turn comes again
+      }
+      if (kind === Kind.exit) {
+        this.answerJson(s, undefined);
+        await s.gone;
+        break;
+      }
+      if (kind === Kind.log) {
+        this.log(String(req.line));
+        this.answerJson(s, undefined);
+      } else if (kind === Kind.load) {
+        const t = this.start(String(req.file), req.args ?? []);
+        this.answerJson(s, { id: t.id });
+      } else if (kind === Kind.scripts) {
+        this.answerJson(s, this.scripts.filter((x) => x.state !== "done").map((x) => ({ id: x.id, file: x.file, running: true })));
+      } else if (kind === Kind.post) {
+        // An event for other scripts (to: an id, a file's name, or all but the sender).
+        let n = 0;
+        for (const t of this.scripts) {
+          if (t.state === "done") continue;
+          const hit = req.to === "all" ? t !== s || req.self : typeof req.to === "number" ? t.id === req.to : t.file.toLowerCase() === String(req.to).toLowerCase();
+          if (hit) {
+            t.events.push(req.event as ScriptEvent);
+            n++;
+          }
+        }
+        this.answerJson(s, { n });
+      } else if (kind === Kind.stop) {
+        for (const t of this.scripts) {
+          if (t.state !== "done" && t !== s && (req.id === "all" || t.id === req.id)) {
+            await t.worker.terminate();
+            t.state = "done";
+          }
+        }
+        this.answerJson(s, undefined);
+      } else {
+        this.answerJson(s, `no such asking: ${kind}`, 1);
+      }
+    }
+    this.stats.scriptMs += performance.now() - since;
+  }
+
+  /** Runs the scripts until none is left (or stop()). */
+  async run() {
+    while (!this.stopping) {
+      const alive = this.scripts.filter((s) => s.state !== "done");
+      this.scripts = alive;
+      if (!alive.length) break;
+      // Every script is in a delay here (a new one before its first line).
+      let next: Script | null = null;
+      for (const s of alive) {
+        if (!(await this.asked(s))) continue;
+        if (s.until <= this.now && (!next || s.order < next.order)) next = s;
+      }
+      if (next) {
+        await this.serve(next);
+        continue;
+      }
+      const sleepers = this.scripts.filter((s) => s.state !== "done");
+      if (!sleepers.length) break;
+      const until = Math.min(...sleepers.map((s) => s.until));
+      this.stats.waits++;
+      this.now = await this.port.wait(Math.max(1, until - this.now));
+      Atomics.add(this.worldWords, 0, 1);
+      if (this.opt.tick?.(this.now) === false) break;
+    }
+    for (const s of this.scripts) if (s.state !== "done") await s.worker.terminate();
+  }
+}

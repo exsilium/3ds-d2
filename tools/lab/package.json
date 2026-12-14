@@ -1,0 +1,11 @@
+{
+  "name": "3ds-d2-lab",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The bot's controller and the experiment dashboard (issue #189)",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "smoke": "node src/smoke.ts"
+  }
+}

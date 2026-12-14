@@ -1,0 +1,29 @@
+// A script's thread and the broker (the controller's main thread) talk through shared memory: the
+// script asks and blocks (kolbot's scripts are synchronous, as D2BS's interface is), the broker
+// answers from its event loop.
+export const Kind = { port: 1, delay: 2, log: 3, load: 4, post: 5, exit: 6, scripts: 7, stop: 8 } as const;
+
+export const CTRL_WORDS = 8;            // Int32: [0] state (0 idle, 1 asked, 2 answered), [1] kind, [2] length, [3] status
+export const DATA_AT = CTRL_WORDS * 4;
+export const DATA_SIZE = 4 << 20;
+
+// The world, shared by every script: [0] epoch (moves whenever the game's memory may have changed
+// under a script: the game ran, or another script called or wrote), [1] 1 when events wait for the
+// script that reads it.
+export const WORLD_WORDS = 8;
+
+export interface ScriptInit {
+  id: number;
+  file: string;          // as the script names it: "default.dbj", "threads/ToolsThread.js"
+  sab: SharedArrayBuffer;
+  world: SharedArrayBuffer;
+  roots: string[];       // the layers of the script tree, the first written to
+  info: { scratch: number; scratchSize: number; exeBase: number; now: number };
+  profile: string;
+  args: unknown[];
+}
+
+export interface ScriptEvent {
+  name: string;          // "scriptmsg", "gamepacket", ...
+  args: unknown[];
+}

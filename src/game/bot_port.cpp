@@ -1,0 +1,352 @@
+// The bot port: bot_port.h.
+#include "game/bot_port.h"
+
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <vector>
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "runtime/rt_host.h"
+
+namespace game {
+
+namespace {
+
+constexpr uint32_t kVersion = 1, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
+constexpr int kSilentMs = 30000;
+
+int g_listen = -1, g_client = -1;
+bool g_held = false;          // the controller has the word: the pump serves it and nothing else
+bool g_waiting = false;       // a wait is owed its answer
+uint64_t g_wait_until = 0;
+uint32_t g_scratch = 0;
+BotPortStats g_stats;
+std::vector<uint8_t> g_in, g_out;
+
+uint64_t host_ms()
+{
+    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void drop(const char *why)
+{
+    if (g_client >= 0) {
+        ::close(g_client);
+        rt::logf("bot port: the controller is gone (%s)", why);
+    }
+    g_client = -1;
+    g_held = g_waiting = false;
+}
+
+bool send_all(const uint8_t *p, size_t n)
+{
+    while (n) {
+        const ssize_t k = ::send(g_client, p, n, 0);
+        if (k <= 0) {
+            if (k < 0 && (errno == EINTR || errno == EAGAIN))
+                continue;
+            return false;
+        }
+        p += k, n -= (size_t)k;
+    }
+    return true;
+}
+
+// n bytes, waiting up to kSilentMs of host time for them.
+bool recv_all(uint8_t *p, size_t n)
+{
+    while (n) {
+        pollfd pf{g_client, POLLIN, 0};
+        const int r = ::poll(&pf, 1, kSilentMs);
+        if (r == 0)
+            return false;
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        const ssize_t k = ::recv(g_client, p, n, 0);
+        if (k <= 0) {
+            if (k < 0 && (errno == EINTR || errno == EAGAIN))
+                continue;
+            return false;
+        }
+        p += k, n -= (size_t)k;
+    }
+    return true;
+}
+
+struct Reader {
+    const uint8_t *p, *end;
+    bool ok = true;
+    uint32_t u32()
+    {
+        if (end - p < 4)
+            return ok = false, 0;
+        uint32_t v;
+        std::memcpy(&v, p, 4);
+        p += 4;
+        return v;
+    }
+};
+
+void put32(std::vector<uint8_t> &o, uint32_t v)
+{
+    const size_t at = o.size();
+    o.resize(at + 4);
+    std::memcpy(&o[at], &v, 4);
+}
+void put64(std::vector<uint8_t> &o, uint64_t v)
+{
+    put32(o, (uint32_t)v);
+    put32(o, (uint32_t)(v >> 32));
+}
+
+uint32_t call_game(d2rt::Cpu &c, uint32_t va, uint32_t mask, const uint32_t regs[6], const std::vector<uint32_t> &args,
+                   uint32_t &edx)
+{
+    // guest_call keeps the caller's registers; the ones a fastcall or a register-argument function
+    // of the game's wants are put in first, and the pump's own are back afterwards.
+    static const int kReg[6] = {d2rt::R_EAX, d2rt::R_ECX, d2rt::R_EDX, d2rt::R_EBX, d2rt::R_ESI, d2rt::R_EDI};
+    uint32_t before[6];
+    for (int i = 0; i < 6; i++) {
+        before[i] = c.reg(kReg[i]);
+        if (mask >> i & 1)
+            c.set_reg(kReg[i], regs[i]);
+    }
+    const uint32_t eax = rt::guest_call_regs(c, va, args.data(), (uint32_t)args.size(), &edx);
+    for (int i = 0; i < 6; i++)
+        c.set_reg(kReg[i], before[i]);
+    g_stats.calls++;
+    return eax;
+}
+
+// One request (op and words in [p, end)) answered into `o` as status and words. False: the
+// connection's framing is lost. `hold` is cleared by a wait or a release.
+bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top)
+{
+    const size_t status_at = o.size();
+    o.push_back(0);
+    const auto fail = [&](uint8_t code) {
+        o.resize(status_at + 1);
+        o[status_at] = code;
+        return true;
+    };
+    g_stats.requests++;
+    switch (op) {
+    case 1: {
+        if (!g_scratch)
+            g_scratch = rt::va_alloc(kScratch, 0x00b07);
+        put32(o, kVersion);
+        put64(o, rt::now_ms());
+        put32(o, g_scratch);
+        put32(o, g_scratch ? kScratch : 0);
+        put32(o, rt::exe_base());
+        return true;
+    }
+    case 2: {
+        const uint32_t va = r.u32(), n = r.u32();
+        if (!r.ok || n > kMostRead)
+            return fail(2);
+        const size_t at = o.size();
+        o.resize(at + n);
+        if (n && !c.read(va, &o[at], n))
+            return fail(1);
+        return true;
+    }
+    case 3: {
+        const uint32_t va = r.u32();
+        if (!r.ok)
+            return fail(2);
+        const uint32_t n = (uint32_t)(r.end - r.p);
+        if (n && !c.write(va, r.p, n))
+            return fail(1);
+        return true;
+    }
+    case 4: {
+        const uint32_t va = r.u32(), mask = r.u32();
+        uint32_t regs[6] = {};
+        for (int i = 0; i < 6; i++)
+            if (mask >> i & 1)
+                regs[i] = r.u32();
+        const uint32_t nargs = r.u32();
+        if (!r.ok || nargs > 32 || !c.mapped(va))
+            return fail(2);
+        std::vector<uint32_t> args(nargs);
+        for (auto &a : args)
+            a = r.u32();
+        if (!r.ok)
+            return fail(2);
+        uint32_t edx = 0;
+        const uint32_t eax = call_game(c, va, mask, regs, args, edx);
+        put32(o, eax);
+        put32(o, edx);
+        return true;
+    }
+    case 5: {
+        const uint32_t ms = r.u32();
+        if (!r.ok || !top)
+            return fail(2);
+        g_wait_until = rt::now_ms() + ms;
+        g_waiting = true;
+        g_held = false;
+        o.resize(status_at);   // answered when the clock has moved
+        return true;
+    }
+    case 6:
+        if (!top)
+            return fail(2);
+        g_held = false;
+        return true;
+    case 7: {
+        uint32_t count = r.u32();
+        if (!r.ok || !top)
+            return fail(2);
+        put32(o, count);
+        while (count--) {
+            const uint32_t len = r.u32();
+            if (!r.ok || len < 1 || len > (uint32_t)(r.end - r.p))
+                return fail(2);
+            const size_t len_at = o.size();
+            put32(o, 0);
+            serve(c, r.p[0], Reader{r.p + 1, r.p + len}, o, false);
+            const uint32_t n = (uint32_t)(o.size() - len_at - 4);
+            std::memcpy(&o[len_at], &n, 4);
+            r.p += len;
+        }
+        return true;
+    }
+    case 8: {
+        const uint32_t kind = r.u32(), a = r.u32(), b = r.u32();
+        if (!r.ok)
+            return fail(2);
+        switch (kind) {
+        case 0: rt::input_key((uint8_t)a, true); break;
+        case 1: rt::input_key((uint8_t)a, false); break;
+        case 2: rt::input_char(a); break;
+        case 3: rt::input_mouse_move((int)a, (int)b); break;
+        case 4: rt::input_button(a != 0, b != 0); break;
+        default: return fail(2);
+        }
+        return true;
+    }
+    default:
+        return fail(3);
+    }
+}
+
+bool answer(const std::vector<uint8_t> &body)
+{
+    uint8_t len[4];
+    const uint32_t n = (uint32_t)body.size();
+    std::memcpy(len, &n, 4);
+    return send_all(len, 4) && send_all(body.data(), body.size());
+}
+
+}  // namespace
+
+bool bot_port_listen(uint16_t port)
+{
+    if (!port || g_listen >= 0)
+        return g_listen >= 0;
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return false;
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons(port);
+    if (::bind(fd, (sockaddr *)&a, sizeof a) < 0 || ::listen(fd, 1) < 0) {
+        rt::logf("bot port: no listening on %u (errno %d)", port, errno);
+        ::close(fd);
+        return false;
+    }
+    ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    g_listen = fd;
+    rt::logf("bot port: listening on %u (a development setting: anyone who connects plays)", port);
+    return true;
+}
+
+void bot_port_pump(d2rt::Cpu &c)
+{
+    if (g_listen < 0)
+        return;
+    if (g_client < 0) {
+        const int fd = ::accept(g_listen, nullptr, nullptr);
+        if (fd < 0)
+            return;
+        int one = 1;
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
+        g_client = fd;
+        g_held = true;
+        g_waiting = false;
+        g_stats.connected = true;
+        rt::logf("bot port: a controller connected; the game is held between its waits");
+    }
+    if (g_waiting) {
+        const uint64_t now = rt::now_ms();
+        if (now < g_wait_until)
+            return;
+        g_waiting = false;
+        g_held = true;
+        g_out.clear();
+        g_out.push_back(0);
+        put64(g_out, now);
+        if (!answer(g_out))
+            return drop("its wait's answer could not be sent");
+    }
+    if (!g_held) {   // released: a request is taken when one is there
+        pollfd pf{g_client, POLLIN, 0};
+        if (::poll(&pf, 1, 0) <= 0)
+            return;
+        g_held = true;
+    }
+    const uint64_t since = host_ms();
+    while (g_held && g_client >= 0) {
+        uint8_t head[5];
+        if (!recv_all(head, 5)) {
+            drop("silent, or closed");
+            break;
+        }
+        uint32_t len;
+        std::memcpy(&len, head, 4);
+        if (len < 1 || len > kMostRequest) {
+            drop("a request's length");
+            break;
+        }
+        g_in.resize(len - 1);
+        if (len > 1 && !recv_all(g_in.data(), len - 1)) {
+            drop("a request cut short");
+            break;
+        }
+        g_out.clear();
+        serve(c, head[4], Reader{g_in.data(), g_in.data() + g_in.size()}, g_out, true);
+        if (!g_out.empty() && !answer(g_out)) {
+            drop("an answer could not be sent");
+            break;
+        }
+    }
+    g_stats.held_ms += (uint32_t)(host_ms() - since);
+}
+
+BotPortStats bot_port_take_stats()
+{
+    BotPortStats s = g_stats;
+    s.connected = g_client >= 0;
+    g_stats = BotPortStats{};
+    return s;
+}
+
+}  // namespace game

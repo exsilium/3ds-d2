@@ -1,0 +1,194 @@
+// The game's memory and functions as a script's thread sees them: synchronous, through the broker.
+// Reads come a page at a time and are kept until the world's epoch moves (the game ran, or
+// somebody called or wrote): the game is held while scripts run, so what was read stays true.
+import { CTRL_WORDS, DATA_AT, Kind } from "./rpc.ts";
+import { Op, encodeCall, type Regs } from "../port.ts";
+
+const PAGE = 4096;
+
+export class GameError extends Error {}
+
+export class Rpc {
+  ctrl: Int32Array;
+  data: Uint8Array;
+  world: Int32Array;
+  constructor(sab: SharedArrayBuffer, world: SharedArrayBuffer) {
+    this.ctrl = new Int32Array(sab, 0, CTRL_WORDS);
+    this.data = new Uint8Array(sab, DATA_AT);
+    this.world = new Int32Array(world);
+  }
+  /** Asks the broker and blocks for its answer: the status and the answer's bytes (a view: copy to keep). */
+  ask(kind: number, body: Uint8Array | null): { status: number; bytes: Uint8Array } {
+    const n = body ? body.length : 0;
+    if (n) this.data.set(body!, 0);
+    this.ctrl[1] = kind;
+    this.ctrl[2] = n;
+    Atomics.store(this.ctrl, 0, 1);
+    Atomics.notify(this.ctrl, 0);
+    while (Atomics.load(this.ctrl, 0) !== 2) Atomics.wait(this.ctrl, 0, 1);
+    const status = this.ctrl[3], len = this.ctrl[2];
+    Atomics.store(this.ctrl, 0, 0);
+    return { status, bytes: this.data.subarray(0, len) };
+  }
+  askJson(kind: number, value: unknown): any {
+    const { status, bytes } = this.ask(kind, Buffer.from(JSON.stringify(value)));
+    const text = Buffer.from(bytes).toString();
+    if (status !== 0) throw new GameError(text || `the broker refused (${status})`);
+    return text ? JSON.parse(text) : undefined;
+  }
+}
+
+export class Mem {
+  private pages = new Map<number, Buffer | null>();
+  private epoch = -1;
+  reads = 0;
+  calls = 0;
+  private rpc: Rpc;
+  constructor(rpc: Rpc) {
+    this.rpc = rpc;
+  }
+
+  private fresh() {
+    const e = Atomics.load(this.rpc.world, 0);
+    if (e !== this.epoch) {
+      this.pages.clear();
+      this.epoch = e;
+    }
+  }
+  private port(op: number, words: Buffer): Buffer {
+    const req = Buffer.alloc(1 + words.length);
+    req[0] = op;
+    words.copy(req, 1);
+    const { status, bytes } = this.rpc.ask(Kind.port, req);
+    if (status !== 0) throw new GameError(`bot port: op ${op} failed (${status})`);
+    return Buffer.from(bytes);   // a copy: the next ask overwrites the view
+  }
+  private page(no: number): Buffer | null {
+    this.fresh();
+    let p = this.pages.get(no);
+    if (p === undefined) {
+      const w = Buffer.alloc(8);
+      w.writeUInt32LE((no * PAGE) >>> 0, 0);
+      w.writeUInt32LE(PAGE, 4);
+      this.reads++;
+      try {
+        p = this.port(Op.read, w);
+      } catch {
+        p = null;   // not the game's memory
+      }
+      this.pages.set(no, p);
+    }
+    return p;
+  }
+
+  bytes(va: number, n: number): Buffer {
+    va >>>= 0;
+    const out = Buffer.alloc(n);
+    let done = 0;
+    while (done < n) {
+      const at = va + done, no = Math.floor(at / PAGE), off = at % PAGE;
+      const p = this.page(no);
+      if (!p) throw new GameError(`read of ${at.toString(16)}: not the game's memory`);
+      const k = Math.min(n - done, PAGE - off);
+      p.copy(out, done, off, off + k);
+      done += k;
+    }
+    return out;
+  }
+  /** Whether `va` can be read (a pointer the game left dangling reads as not). */
+  ok(va: number): boolean {
+    return va >>> 0 >= 0x10000 && this.page(Math.floor((va >>> 0) / PAGE)) !== null;
+  }
+  u8(va: number): number {
+    va >>>= 0;
+    const p = this.page(Math.floor(va / PAGE));
+    if (!p) throw new GameError(`read of ${va.toString(16)}: not the game's memory`);
+    return p[va % PAGE];
+  }
+  u16(va: number): number {
+    const off = (va >>> 0) % PAGE;
+    if (off <= PAGE - 2) {
+      const p = this.page(Math.floor((va >>> 0) / PAGE));
+      if (!p) throw new GameError(`read of ${(va >>> 0).toString(16)}: not the game's memory`);
+      return p.readUInt16LE(off);
+    }
+    return this.bytes(va, 2).readUInt16LE(0);
+  }
+  u32(va: number): number {
+    const off = (va >>> 0) % PAGE;
+    if (off <= PAGE - 4) {
+      const p = this.page(Math.floor((va >>> 0) / PAGE));
+      if (!p) throw new GameError(`read of ${(va >>> 0).toString(16)}: not the game's memory`);
+      return p.readUInt32LE(off);
+    }
+    return this.bytes(va, 4).readUInt32LE(0);
+  }
+  i32(va: number): number {
+    return this.u32(va) | 0;
+  }
+  i16(va: number): number {
+    return (this.u16(va) << 16) >> 16;
+  }
+  i8(va: number): number {
+    return (this.u8(va) << 24) >> 24;
+  }
+  /** A NUL-ended string of bytes (the game's code page as Latin-1). */
+  cstr(va: number, most = 256): string {
+    if (!va) return "";
+    let s = "";
+    for (let i = 0; i < most; i++) {
+      const c = this.u8(va + i);
+      if (!c) break;
+      s += String.fromCharCode(c);
+    }
+    return s;
+  }
+  /** A NUL-ended string of 16-bit characters. */
+  wstr(va: number, most = 512): string {
+    if (!va) return "";
+    let s = "";
+    for (let i = 0; i < most; i++) {
+      const c = this.u16(va + 2 * i);
+      if (!c) break;
+      s += String.fromCharCode(c);
+    }
+    return s;
+  }
+
+  private changed() {
+    Atomics.add(this.rpc.world, 0, 1);   // every script's pages are stale
+  }
+  write(va: number, bytes: Buffer) {
+    const w = Buffer.alloc(4 + bytes.length);
+    w.writeUInt32LE(va >>> 0, 0);
+    bytes.copy(w, 4);
+    this.port(Op.write, w);
+    this.changed();
+  }
+  w32(va: number, v: number) {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(v >>> 0, 0);
+    this.write(va, b);
+  }
+  /** The game's function at `va`: registers as given, `args` on the stack; eax and edx afterwards. */
+  call(va: number, regs: Regs = {}, args: number[] = []): { eax: number; edx: number } {
+    this.calls++;
+    const b = this.port(Op.call, encodeCall(va >>> 0, regs, args.map((a) => a >>> 0)));
+    this.changed();
+    return { eax: b.readUInt32LE(0), edx: b.readUInt32LE(4) };
+  }
+  stdcall(va: number, ...args: number[]): number {
+    return this.call(va, {}, args).eax;
+  }
+  /** __fastcall: the first two arguments in ecx and edx, the rest on the stack. */
+  fastcall(va: number, ...args: number[]): number {
+    return this.call(va, { ecx: args[0] ?? 0, edx: args[1] ?? 0 }, args.slice(2)).eax;
+  }
+  input(kind: number, a: number, b = 0) {
+    const w = Buffer.alloc(12);
+    w.writeUInt32LE(kind, 0);
+    w.writeUInt32LE(a >>> 0, 4);
+    w.writeUInt32LE(b >>> 0, 8);
+    this.port(Op.input, w);
+  }
+}

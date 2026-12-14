@@ -358,7 +358,7 @@ test)
         if [ -n "${AOT_RUNS:-}" ]; then
             # By name alone: menu-exit (its end is an exit), and PlugY's stash (issue #175: with the save, and
             # AOT_CPU=aot and AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1 M4_BOTTOM=map"; the second enters the game from the first's write folder).
-            all=("${runs[@]}" "act5-load 130000" "chat-commands 80000" "coldplains 150000" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-autosave 450000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000" "net-points 105000" "net-stash 125000" "net-gold 100000" "net-items 125000" "net-stash-pages 110000"); runs=()
+            all=("${runs[@]}" "bot ${BOT_MS:-3600000}" "act5-load 130000" "chat-commands 80000" "coldplains 150000" "menu-exit 45000" "plugy-stash-move 115000" "plugy-stash-autosave 450000" "plugy-stash-load 100000" "plugy-stash-pages 100000" "plugy-points 80000" "plugy-extras 60000" "plugy-pages 75000" "net-host 130000" "net-host-exit 150000" "net-points 105000" "net-stash 125000" "net-gold 100000" "net-items 125000" "net-stash-pages 110000"); runs=()
             for r in "${all[@]}"; do [[ " $AOT_RUNS " == *" ${r% *} "* ]] && runs+=("$r"); done
         fi
         # AOT_OUT=<dir under build/>: this run's folders and logs there (build/m4-aot); AOT_BIN=<dir>: the
@@ -390,11 +390,20 @@ test)
             act2-east|chat-commands|coldplains|plugy-stash-move|plugy-stash-autosave|plugy-points|plugy-extras|plugy-pages|net-host|net-host-exit|net-points|net-stash|net-gold|net-items) cp -R "$save/." "$ROOT/$dir/write/" ;;
             act4-river) cp -R "$save4/." "$ROOT/$dir/write/" ;;
             act5-load) cp -R "$save5/." "$ROOT/$dir/write/" ;;
+            bot) cp -R "${BOT_SAVE:-$(dirname "$(dirname "$save")")/DuringCh5Mid/save}/." "$ROOT/$dir/write/" ;;   # issue #189
             plugy-stash-load|plugy-stash-pages|net-stash-pages) cp -R "$ROOT/$out/plugy-stash-move/write/." "$ROOT/$dir/write/" ;;   # what the first saved
             esac
             local RUN_EXTRA=(-v "$game_mount:/game:ro" -e "D2_AOT=${AOT_MODE:-5}" -e "D2_AOT_FNS=${D2_AOT_FNS:-}" -e M4_VIRTUAL_CLOCK=1 -e WX86_FAKETSC=1
                        -e "M4_SCRIPT=$(cat "$ROOT/tests/m4/scripts/$name.txt")")
             for v in ${AOT_ENV:-}; do RUN_EXTRA+=(-e "$v"); done   # AOT_ENV="M4_ASYNCIO=1 D2_DCC=2": the console's ways
+            # The bot's run (issue #189, AOT_RUNS=bot): the game enters the save's game and its bot port
+            # listens on BOT_PORT (4777), published to this machine alone, for the controller (tools/lab).
+            local RUN_NETWORK="${RUN_NETWORK:-}"
+            if [ "$name" = bot ]; then
+                RUN_NETWORK=bridge
+                RUN_EXTRA+=(-p "127.0.0.1:${BOT_PORT:-4777}:${BOT_PORT:-4777}" -e "D2_BOT_PORT=${BOT_PORT:-4777}")
+            fi
+            [ -n "$RUN_NETWORK" ] || unset RUN_NETWORK
             run_in "$HOSTTEST_IMAGE" make -C tests/m4 run-built MS="$ms" OUT="/work/$dir" BIN_OUT="/work/$bin" TIMEOUT="${AOT_TIMEOUT:-3600}" \
                 "${AOT_MAKE[@]}" ${AOT_SPLIT:+AOT_SPLIT=1} > "$ROOT/$out/$name-make.txt" 2>&1 < /dev/null || true
             cp "$ROOT/$dir/err.txt" "$ROOT/$out/$name.txt" 2>/dev/null || : > "$ROOT/$out/$name.txt"

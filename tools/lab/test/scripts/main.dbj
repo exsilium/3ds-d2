@@ -1,0 +1,17 @@
+include("helper.js");
+addEventListener("scriptmsg", function (a, b) { print("main got " + a + " " + b + " at " + getTickCount()); });
+function main() {
+  print("main starts at " + getTickCount() + ", helper says " + helper(2));
+  load("threads/second.js", 7);
+  delay(150);
+  var s = getScript("threads/second.js");
+  print("second is " + (s ? s.name + " #" + s.threadid : "gone"));
+  var e = new Error("x");
+  print("stack line: " + String(e.stack).split("\n")[0] + " file " + e.fileName + ":" + e.lineNumber);
+  FileTools.writeText("data/t.txt", "one\n");
+  FileTools.appendText("data/t.txt", "two\n");
+  print("file: " + FileTools.readText("data/t.txt").split("\n").join("|") + " files " + dopen("libs").getFiles().join(","));
+  print("array is this world's: " + ([1, 2] instanceof Array) + " " + (dopen("libs").getFiles() instanceof Array));
+  delay(650);
+  print("main ends at " + getTickCount());
+}

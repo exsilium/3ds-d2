@@ -56,6 +56,7 @@
 #include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
+#include "game/bot_port.h"
 #include "game/d2_units.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
@@ -248,6 +249,7 @@ int main(int argc, char **argv)
     // switch, so faster menu code changes the moment the game is created and
     // with it the map seed; installed late, both runs share the same world.
     static d2rt::Cpu *g_cpu = nullptr;
+    static d2rt::Cpu *g_bot_cpu = nullptr;   // the bot port's (issue #189)
     static const bool native_late = std::getenv("M4_NATIVE") && std::string(std::getenv("M4_NATIVE")) == "late";
     static const bool native_now = !native_late && (!std::getenv("M4_NATIVE") || std::string(std::getenv("M4_NATIVE")) != "0");
     static const bool video = std::getenv("M4_VIDEO") && std::string(std::getenv("M4_VIDEO")) != "0";
@@ -327,6 +329,9 @@ int main(int argc, char **argv)
         }
         if (native_late)
             g_cpu = &c;
+        g_bot_cpu = &c;
+        if (const char *port = std::getenv("D2_BOT_PORT"))   // issue #189: a controller plays the game
+            game::bot_port_listen((uint16_t)std::atoi(port));
         if (native_now)
             game::install_d2_native(c);
         if (video)
@@ -672,6 +677,8 @@ int main(int argc, char **argv)
             reset_done = true;
             std::fprintf(stderr, "[rt] hotprof: counting from here (in game)\n");
         }
+        if (g_bot_cpu)
+            game::bot_port_pump(*g_bot_cpu);   // issue #189: D2_BOT_PORT
         game::Pad pad = autoplay.step(now, controls, shot, gs);
         if (shot)
             shot_now = true;

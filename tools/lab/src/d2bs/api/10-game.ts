@@ -31,6 +31,7 @@ declare const __d2: any;
   // game's or build something are not among them.
   const notPure: Record<string, boolean> = { GetItemName: true, GetUnitName_I: true, GetLevel: true, GetQuestInfo: true, GetMercUnit: true, GetGlobalMessage: true };
   const pureAt: Record<number, boolean> = {};
+  const unitNameAt = H.ptrs.D2CLIENT_GetUnitName_I ? (base + H.ptrs.D2CLIENT_GetUnitName_I.off) >>> 0 : 0;
   for (const name of Object.keys(H.ptrs)) {
     const m = /^D2[A-Z]+_((?:Get|Check|Test|Find)\w*)$/.exec(name);
     if (m && !notPure[m[1]] && H.ptrs[name].kind !== "var") pureAt[(base + H.ptrs[name].off) >>> 0] = true;
@@ -39,6 +40,13 @@ declare const __d2: any;
     const r = regs || {};
     const n = (x: any) => (x === undefined || x === null ? null : x >>> 0);
     va >>>= 0;
+    if (va === unitNameAt) {
+      // A unit's name comes in a buffer of the game's own that each call fills again: only that
+      // buffer's pages are read anew.
+      const at = d2.call(va, n(r.eax), n(r.ecx), n(r.edx), n(r.ebx), n(r.esi), n(r.edi), "[]", true);
+      if (at) d2.forget(at, 512);
+      return at;
+    }
     return d2.call(va, n(r.eax), n(r.ecx), n(r.edx), n(r.ebx), n(r.esi), n(r.edi), JSON.stringify((args || []).map((a) => a >>> 0)), pureAt[va] === true);
   };
   // D2CLIENT_GetUnitX/Y, the most called of all, are a look at the unit's path: done here as reads.

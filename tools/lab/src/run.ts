@@ -74,7 +74,20 @@ function writeConfig(profileFile: string, charName: string) {
 }
 const roots = [runDir, path.join(repo, "tools/lab/kolbot"), setupLayer(), path.join(repo, "third_party/kolbot/d2bs/kolbot")];
 const logFile = fs.createWriteStream(path.join(runDir, "lab.log"), { flags: "w" });
+// What the lab's own thread says of the game (kolbot/threads/LabTelemetry.js), a line of JSON each
+// second of the game's clock, beside the game's log for the dashboard.
+const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: "w" });
+let clock = 0;
 const log = (line: string) => {
+  const at = line.indexOf("@lab {");
+  if (at >= 0) {
+    try {
+      events.write(JSON.stringify({ t: clock, ...JSON.parse(line.slice(at + 5)) }) + "\n");
+    } catch {
+      /* not a whole line */
+    }
+    return;
+  }
   const clean = line.replace(/ÿc./g, "");   // the game's colour codes
   console.log(clean);
   logFile.write(clean + "\n");
@@ -95,6 +108,7 @@ let first = 0, last = 0;
 const lab = new Broker(p, {
   roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
   tick: (now) => {
+    clock = now;
     if (!first) first = now;
     if (now - last >= 30000) {
       last = now;
@@ -108,7 +122,9 @@ const lab = new Broker(p, {
 await lab.init();
 log(`[lab] the game's clock is at ${lab.now} ms; starting ${entry}`);
 lab.start(entry);
+lab.start("threads/LabTelemetry.js");
 await lab.run();
+events.end();
 log(`[lab] no script left (or the time is up); ${lab.stats.asks} askings, ${lab.stats.waits} waits`);
 try {
   await p.release();

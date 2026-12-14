@@ -1,0 +1,170 @@
+// One session: what it ran on, its headline figures, its ten-second windows as charts over one
+// time axis with the events marked on it, and the label, notes and tags a person gives it.
+import { api, h, num, mss, when, kib, bytes, sourceChip } from "../lib.ts";
+import type { SessionDetail, Columns, LabEvent } from "../lib.ts";
+import { TimeGroup, timeChart, eventLanes, kindRank } from "../charts.ts";
+import type { ChartOpts, Series } from "../charts.ts";
+
+const MiB = (v: number) => num(v / 1024, v >= 10240 * 10 ? 0 : 1);
+
+// The charts, top to bottom. Each has one unit and one axis; a pair of measures in different units
+// is two charts. A chart whose columns the log did not have is left out.
+function charts(w: Columns): ChartOpts[] {
+  const c = (k: string) => w[k] as (number | null)[] | undefined;
+  const line = (name: string, key: string, color: string, more: Partial<Series> = {}): Series | null =>
+    c(key) ? { name, color, values: c(key)!, ...more } : null;
+  const limit = (name: string, key: string): Series | null => line(name, key, "var(--ink2)", { style: "step", dashed: true });
+  const some = (...s: (Series | null)[]) => s.filter((x): x is Series => x != null);
+  const out: (ChartOpts | null)[] = [
+    { title: "Frames", unit: "per 10 s", t: w.t, height: 150, series: some(line("frames", "frames", "var(--s1)")) },
+    c("f50") ? {
+      title: "Frame times", unit: "frames per 10 s, by how long each took", t: w.t, stacked: true, height: 150,
+      series: some(line("≤ 50 ms", "f50", "var(--o1)"), line("≤ 100 ms", "f100", "var(--o2)"), line("≤ 250 ms", "f250", "var(--o3)"), line("> 250 ms", "fbig", "var(--o4)")),
+    } : null,
+    { title: "Longest frame", unit: "ms", t: w.t, height: 104, series: some(line("longest", "longest_ms", "var(--s1)")) },
+    { title: "Sprite cache", unit: "MiB", t: w.t, fmt: MiB, series: some(line("in use", "cache_use", "var(--s1)"), limit("limit", "cache_cap")) },
+    { title: "Sprites in and out of the cache", unit: "per 10 s", t: w.t, height: 110, series: some(line("in", "sprites_in", "var(--s1)"), line("out", "sprites_out", "var(--s2)")) },
+    { title: "Decoding and waiting on files", unit: "ms per 10 s", t: w.t,
+      series: some(line("sprite decode", "decode_ms", "var(--s1)"), line("frame thread waiting on files", "file_wait_ft_ms", "var(--s2)")) },
+    { title: "Sound loads", unit: "per 10 s", t: w.t, height: 110, series: some(line("for a play", "snd_loads", "var(--s1)"), line("over 250 ms", "snd_over250", "var(--s2)")) },
+    { title: "Sound memory", unit: "MiB", t: w.t, height: 96, fmt: MiB, series: some(line("held at most", "snd_held_kib", "var(--s1)"), limit("limit", "snd_cap_kib")) },
+    { title: "Memory free", unit: "MiB", t: w.t, height: 150, fmt: MiB,
+      series: some(line("pool", "pool_free", "var(--s1)"), line("linear", "sys_linear", "var(--s2)"), line("system", "sys_sys", "var(--s3)"), line("heap room", "heap_room", "var(--s4)")) },
+  ];
+  return out.filter((o): o is ChartOpts => o != null && o.series.length > 0);
+}
+
+export async function sessionPage(id: number): Promise<HTMLElement> {
+  const d = await api<SessionDetail>(`/api/sessions/${id}`);
+  const { session: s, summary: m, windows: w, events } = d;
+
+  // ---- what it ran on ----
+  const fact = (k: string, v: Node | string | null | undefined, title?: string) =>
+    v == null || v === "" ? null : h("div", null, h("dt", null, k), h("dd", { title: title ?? (typeof v === "string" ? v : undefined) }, v));
+  const facts = h("dl", { class: "card facts", style: "margin:0" },
+    fact("Build", s.build_id ?? "no build id"),
+    fact("Source", s.source_id),
+    fact("Compiled game", s.aot_id ? `aot ${s.aot_id}` : s.build_id ? "none (x86)" : null),
+    fact("Version", s.version),
+    fact("CPU", s.cpu),
+    fact("Environment", s.environment),
+    fact("Started", when(s.started_at)),
+    fact("Length", `${mss(s.duration_s)}  (${mss(m.play_s)} played)`, "The game's clock at the last block, and the time in windows with frame statistics"),
+    fact("Ended", s.outcome),
+    fact("Layout", s.layout),
+    fact("Heap", s.heap_kib == null ? null : kib(s.heap_kib)),
+    fact("Linear memory", s.linear_kib == null ? null : kib(s.linear_kib)),
+    fact("App memory", s.app_memory_kib == null ? null : kib(s.app_memory_kib)),
+    fact("Beyond the arena", s.beyond_arena_kib == null ? null : kib(s.beyond_arena_kib)),
+    fact("Sprite cache", s.sprite_cache_kib == null ? null : kib(s.sprite_cache_kib)),
+    fact("Sound memory", s.sound_memory_kib == null ? null : kib(s.sound_memory_kib)),
+    fact("Log", `${s.file_path}`, `${s.file_path}\n${bytes(s.file_size)}, sha256 ${s.file_hash}`),
+    fact("Ingested", `${when(s.ingested_at)}, ${bytes(s.file_size)}`));
+
+  // ---- headline figures ----
+  const tile = (k: string, v: string, unit: string, sub?: string) =>
+    h("div", { class: "card tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v, unit ? h("span", null, unit) : null), sub ? h("div", { class: "s" }, sub) : null);
+  const has = m.windows > 0;
+  const tiles = h("div", { class: "tiles" },
+    tile("Played", mss(m.play_s), "m:ss", `${num(m.windows)} windows of ${num(m.blocks)}`),
+    has ? tile("Frames per 10 s", num(m.frames_median, 0), "median", `p10 ${num(m.frames_p10, 0)} · least ${num(m.frames_min)}`) : null,
+    has ? tile("Frames within 50 ms", num(m.share50, 1), "%", `of ${num(m.frames_total)} frames`) : null,
+    has ? tile("Frames over 250 ms", num(m.over250_total), "", `${num(m.over100_total)} over 100 ms · longest ${num(m.longest_ms)} ms`) : null,
+    has ? tile("Sprites in / out", `${num(m.sprites_in)}`, `/ ${num(m.sprites_out)}`, `decode ${num(m.decode_s, 1)} s in all`) : null,
+    has ? tile("Frame thread on files", num(m.file_wait_ft_s, 1), "s", "waiting, in all") : null,
+    m.snd_loads_per10 != null ? tile("Sound loads", num(m.snd_loads_per10, 1), "per 10 s", `${num(m.snd_late)} over 250 ms · ${num(m.snd_over1s)} over 1 s`) : null,
+    tile("Pool free", num(m.pool_free_median), "KiB median", `least ${num(m.pool_free_min)} KiB`),
+    m.linear_free_min != null ? tile("Linear free, least", num(m.linear_free_min), "KiB", m.heap_room_min != null ? `heap room least ${num(m.heap_room_min)} KiB` : undefined) : null);
+
+  // ---- the charts ----
+  const group = new TimeGroup(w.t.length ? Math.min(w.t[0], ...events.map((e) => e.t)) : 0, w.t.length ? w.t[w.t.length - 1] : 10);
+  group.events = events;
+  // The game is away between a HOME event and the next block: that stretch is shaded in every chart.
+  for (const e of events) {
+    if (e.kind !== "home") continue;
+    const next = w.t.find((t) => t > e.t);
+    if (next !== undefined) group.bands.push([e.t, next]);
+  }
+  const kinds = [...new Set(events.map((e) => e.kind))].sort((a, b) => kindRank(a) - kindRank(b) || a.localeCompare(b));
+  // (The cache's limit moves a hundred times a session and the chart of the cache shows it: its
+  // lane starts hidden so the rarer kinds are seen.)
+  const shown = new Set(kinds.filter((k) => k !== "cache-limit" || kinds.length <= 2));
+
+  const at = h("span", { class: "t" }, "");
+  const reset = h("button", { hidden: true, onclick: () => group.reset() }, "Whole session");
+  group.onCursor = (t) => { at.textContent = t == null ? "" : mss(t); };
+  group.onZoom = () => { reset.hidden = !group.zoomed; span.textContent = `${mss(group.domain[0])} – ${mss(group.domain[1])}`; };
+  const span = h("span", { class: "mono" }, `${mss(group.domain[0])} – ${mss(group.domain[1])}`);
+
+  const list = h("tbody");
+  const fillEvents = () => {
+    const rows = events.filter((e) => shown.has(e.kind));
+    list.replaceChildren(...rows.map((e: LabEvent) => h("tr", null,
+      h("td", { class: "n" }, h("a", { href: `#/session/${id}`, title: "Show the two minutes either side", onclick: (ev: Event) => { ev.preventDefault(); group.zoom(e.t - 120, e.t + 120); stack.scrollIntoView({ block: "start" }); } }, mss(e.t))),
+      h("td", null, h("span", { class: "chip" }, e.kind)),
+      h("td", { class: "wrap mono" }, e.text))));
+    if (!rows.length) list.append(h("tr", null, h("td", { class: "empty", colSpan: 3 }, events.length ? "Every kind is hidden." : "The log has no events.")));
+  };
+  const lanes = eventLanes(group, events, () => shown);
+  const chips = h("div", { class: "bar" }, kinds.map((k) => {
+    const b = h("button", { class: `chip${shown.has(k) ? " on" : ""}`, "aria-pressed": String(shown.has(k)), onclick: () => {
+      if (shown.has(k)) shown.delete(k); else shown.add(k);
+      b.classList.toggle("on", shown.has(k));
+      b.setAttribute("aria-pressed", String(shown.has(k)));
+      fillEvents();
+      group.zoom(...group.domain);
+    } }, `${k} ${events.filter((e) => e.kind === k).length}`);
+    return b;
+  }));
+  fillEvents();
+
+  const stack = h("div", { class: "stack" }, events.length ? lanes : null, charts(w).map((o) => timeChart(group, o)));
+
+  // ---- label, notes, tags ----
+  const labelIn = h("input", { type: "text", value: s.label });
+  const tagsIn = h("input", { type: "text", value: s.tags.join(", "), placeholder: "comma, separated" });
+  const notesIn = h("textarea", { value: s.notes, placeholder: "What this run was for, and what it showed." });
+  const saved = h("span", { class: "said" }, "");
+  const title = h("h1", null, s.label);
+  const save = h("button", { class: "primary", onclick: async () => {
+    save.disabled = true;
+    try {
+      const r = await api<SessionDetail>(`/api/sessions/${id}`, { label: labelIn.value, notes: notesIn.value, tags: tagsIn.value.split(",").map((t) => t.trim()).filter(Boolean) });
+      title.textContent = r.session.label;
+      labelIn.value = r.session.label;
+      tagsIn.value = r.session.tags.join(", ");
+      saved.className = "said";
+      saved.textContent = "Saved.";
+    } catch (e) {
+      saved.className = "error";
+      saved.textContent = (e as Error).message;
+    }
+    save.disabled = false;
+  } }, "Save");
+  const edit = h("div", { class: "card edit" },
+    h("div", null, h("label", null, "Label"), labelIn),
+    h("div", null, h("label", null, "Tags"), tagsIn),
+    h("div", { class: "full" }, h("label", null, "Notes"), notesIn),
+    h("div", { class: "full row" }, save, saved));
+
+  const settings = Object.entries(s.settings ?? {});
+  return h("div", null,
+    h("div", { class: "head" }, title, sourceChip(s.source), h("span", { class: "sub mono" }, s.build_id ?? "no build id"),
+      h("span", { class: "sub" }, when(s.started_at)), h("span", { class: "spacer" }), h("a", { href: "#/sessions" }, "← all sessions")),
+    tiles,
+    h("h2", null, "Ran on"), facts,
+    h("h2", null, "Over the session"),
+    w.t.length ? [
+      h("div", { class: "cursorbar" }, span, at, h("span", { class: "spacer" }), h("span", null, "drag across a chart to zoom, double-click for the whole session"), reset),
+      stack,
+    ] : h("div", { class: "card empty" }, "The log has no blocks of statistics."),
+    h("h2", null, `Events (${num(events.length)})`),
+    events.length ? [chips, h("div", { class: "card scroll", style: "max-height:420px; overflow-y:auto" }, h("table", null,
+      h("thead", null, h("tr", null, h("th", { class: "n" }, "At", h("small", null, "m:ss, to ten seconds")), h("th", null, "Kind"), h("th", null, "What the log said"))), list))]
+      : h("div", { class: "card empty" }, "The log has no events."),
+    h("h2", null, "Label, notes and tags"), edit,
+    settings.length ? [h("h2", null, "Settings"), h("details", { class: "card" },
+      h("summary", null, `What the game said at its start (${settings.length} lines)`),
+      h("div", { class: "scroll" }, h("table", null, h("tbody", null, settings.map(([k, v]) =>
+        h("tr", null, h("td", { class: "dim" }, k), h("td", { class: "wrap mono" }, Array.isArray(v) ? v.map((x) => h("div", null, x)) : v)))))))] : null);
+}

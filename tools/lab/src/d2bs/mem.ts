@@ -155,6 +155,10 @@ export class Mem {
     return s;
   }
 
+  /** Forgets what was read around `va` (a buffer of the game's that a function just filled). */
+  forget(va: number, n = 1) {
+    for (let no = Math.floor((va >>> 0) / PAGE); no <= Math.floor(((va >>> 0) + n - 1) / PAGE); no++) this.pages.delete(no);
+  }
   private changed() {
     Atomics.add(this.rpc.world, 0, 1);   // every script's pages are stale
   }

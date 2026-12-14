@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>3ds-d2 lab</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/sessions">3ds-d2 <b>lab</b></a>
+    <nav id="nav">
+      <a href="#/sessions" data-route="sessions">Sessions</a>
+      <a href="#/compare" data-route="compare">Compare</a>
+      <a href="#/builds" data-route="builds">Builds</a>
+      <!-- Starting and watching runs: to come, on an endpoint the server does not have yet. -->
+      <span class="soon" aria-disabled="true" title="Starting and watching runs comes later">Experiments <i>later</i></span>
+    </nav>
+    <span class="where" id="where"></span>
+  </header>
+  <main id="page"><p class="dim">Loading…</p></main>
+  <script type="module" src="app.ts"></script>
+</body>
+</html>

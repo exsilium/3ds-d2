@@ -6,6 +6,8 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
-    "smoke": "node src/smoke.ts"
+    "smoke": "node src/smoke.ts",
+    "dash": "node src/dash/server.ts",
+    "ingest": "node src/dash/ingest.ts"
   }
 }

@@ -52,6 +52,7 @@ const bridge = {
   i16: (va: number) => mem.i16(va),
   i32: (va: number) => mem.i32(va),
   ok: (va: number) => mem.ok(va),
+  forget: (va: number, n?: number) => mem.forget(va, n ?? 1),
   cstr: (va: number, most?: number) => mem.cstr(va, most),
   wstr: (va: number, most?: number) => mem.wstr(va, most),
   hex: (va: number, n: number) => mem.bytes(va, n).toString("hex"),

@@ -38,7 +38,9 @@ export class Broker {
   private world = new SharedArrayBuffer(WORLD_WORDS * 4);
   private worldWords = new Int32Array(this.world);
   private stopping = false;
-  stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0 };
+  stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0 };
+  /** How often each of the game's functions was called (by address), for finding what costs. */
+  callsBy = new Map<number, number>();
 
   port: Port;
   private opt: LabOptions;
@@ -124,6 +126,13 @@ export class Broker {
         if (op === Op.wait || op === Op.release || op === Op.batch) {
           this.answer(s, 2, null);
           continue;
+        }
+        if (op === Op.read) this.stats.reads++;
+        else if (op === Op.write) this.stats.writes++;
+        else if (op === Op.call) {
+          this.stats.calls++;
+          const va = Buffer.from(body.subarray(1, 5)).readUInt32LE(0);
+          this.callsBy.set(va, (this.callsBy.get(va) ?? 0) + 1);
         }
         const b = await this.port.raw(op, Buffer.from(body.subarray(1)));
         this.answer(s, b[0], b.subarray(1));

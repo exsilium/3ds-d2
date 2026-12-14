@@ -51,6 +51,9 @@ export class Port {
       try {
         const p = new Port();
         await p.open(host, port);
+        // (A published port of a container answers before the game listens, and then closes: the
+        // game is there once it has answered.)
+        await p.info();
         return p;
       } catch (e) {
         last = e as Error;

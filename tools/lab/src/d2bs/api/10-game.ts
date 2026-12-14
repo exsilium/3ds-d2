@@ -25,13 +25,45 @@ declare const __d2: any;
   d2.var32 = function (name: string): number { return d2.u32(d2.va(name)); };
   d2.setVar32 = function (name: string, v: number) { d2.w32(d2.va(name), v); };
   /** The game's function at an address: registers ({ecx, edx, eax, ebx, esi, edi}) and stack arguments. eax. */
+  // The game's functions that only look: they change none of the game's memory, so what a script
+  // has read stays true across them (every other call drops it: ten pages read again for each call
+  // of a town's first minute, before this). By D2BS's names; the ones that fill a buffer of the
+  // game's or build something are not among them.
+  const notPure: Record<string, boolean> = { GetItemName: true, GetUnitName_I: true, GetLevel: true, GetQuestInfo: true, GetMercUnit: true, GetGlobalMessage: true };
+  const pureAt: Record<number, boolean> = {};
+  for (const name of Object.keys(H.ptrs)) {
+    const m = /^D2[A-Z]+_((?:Get|Check|Test|Find)\w*)$/.exec(name);
+    if (m && !notPure[m[1]] && H.ptrs[name].kind !== "var") pureAt[(base + H.ptrs[name].off) >>> 0] = true;
+  }
   d2.callAt = function (va: number, regs: any, args: number[]): number {
     const r = regs || {};
     const n = (x: any) => (x === undefined || x === null ? null : x >>> 0);
-    return d2.call(va >>> 0, n(r.eax), n(r.ecx), n(r.edx), n(r.ebx), n(r.esi), n(r.edi), JSON.stringify((args || []).map((a) => a >>> 0)));
+    va >>>= 0;
+    return d2.call(va, n(r.eax), n(r.ecx), n(r.edx), n(r.ebx), n(r.esi), n(r.edi), JSON.stringify((args || []).map((a) => a >>> 0)), pureAt[va] === true);
+  };
+  // D2CLIENT_GetUnitX/Y, the most called of all, are a look at the unit's path: done here as reads.
+  const unitXY = function (unit: number, y: boolean): number {
+    const u = d2.view("UnitAny", unit);
+    if (!u || !u.pPath) return 0;
+    if (u.dwType === 0 || u.dwType === 1 || u.dwType === 3) return d2.u16(u.pPath + (y ? 6 : 2));
+    return d2.u32(u.pPath + (y ? 0x10 : 0x0c));
   };
   /** A function D2BS names, called by the convention its declaration has. */
+  const itemText = new Map<number, number>();
   d2.fn = function (name: string, ...args: any[]): number {
+    if (name === "D2CLIENT_GetUnitX") return unitXY(Number(args[0]) || 0, false);
+    if (name === "D2CLIENT_GetUnitY") return unitXY(Number(args[0]) || 0, true);
+    if (name === "D2COMMON_GetItemText") {   // a row of the game's item table: where it is does not change
+      const no = Number(args[0]) || 0;
+      let row = itemText.get(no);
+      if (row === undefined) itemText.set(no, (row = d2.callAt((base + ptr(name).off) >>> 0, null, [no])));
+      return row;
+    }
+    if (name === "D2COMMON_GetNextItemFromInventory") {   // the next of an inventory's items: the item's own link
+      const item = d2.view("UnitAny", Number(args[0]) || 0);
+      const data = item && item.dwType === 4 ? d2.view("ItemData", item.pItemData) : null;
+      return data ? data.pNextInvItem : 0;
+    }
     const p = ptr(name);
     const a = args.map((x) => (typeof x === "boolean" ? (x ? 1 : 0) : (Number(x) || 0)));
     const va = (base + p.off) >>> 0;

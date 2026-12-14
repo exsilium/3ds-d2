@@ -67,7 +67,7 @@ const bridge = {
   writeWstr: (va: number, s: string) => mem.write(va, Buffer.concat([Buffer.from(s, "utf16le"), Buffer.from([0, 0])])),
   // call(va, "eax=..,ecx=.." as six numbers or null, args): eax; edx in lastEdx
   lastEdx: 0,
-  call(va: number, eax: number | null, ecx: number | null, edx: number | null, ebx: number | null, esi: number | null, edi: number | null, argsJson: string): number {
+  call(va: number, eax: number | null, ecx: number | null, edx: number | null, ebx: number | null, esi: number | null, edi: number | null, argsJson: string, pure?: boolean): number {
     const regs: Record<string, number> = {};
     if (eax !== null) regs.eax = eax;
     if (ecx !== null) regs.ecx = ecx;
@@ -75,7 +75,7 @@ const bridge = {
     if (ebx !== null) regs.ebx = ebx;
     if (esi !== null) regs.esi = esi;
     if (edi !== null) regs.edi = edi;
-    const r = mem.call(va, regs, JSON.parse(argsJson));
+    const r = mem.call(va, regs, JSON.parse(argsJson), pure === true);
     bridge.lastEdx = r.edx;
     return r.eax;
   },

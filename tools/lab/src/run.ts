@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Port } from "./port.ts";
 import { Broker } from "./d2bs/broker.ts";
+import { loadHeaders } from "./d2bs/headers.ts";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const repo = path.resolve(here, "../../..");
@@ -86,6 +87,8 @@ if (experiment) {
   log(`[lab] ${path.basename(file)}: ${c.prof.about ?? ""}`);
   log(`[lab] the character's config: ${path.relative(repo, c.out)}${c.appended.length ? " (added at its end: " + c.appended.join(", ") + ")" : ""}`);
 }
+const names = new Map<number, string>();   // the game's functions by address, as D2BS names them
+for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party/d2bs")).ptrs)) names.set(0x400000 + p2.off, name);
 log(`[lab] connecting to the bot port at ${host}:${port}`);
 const p = await Port.connect(host, port, 1800, 1000);
 let first = 0, last = 0;
@@ -95,7 +98,9 @@ const lab = new Broker(p, {
     if (!first) first = now;
     if (now - last >= 30000) {
       last = now;
-      log(`[lab] game clock ${(now / 1000).toFixed(1)} s; ${lab.stats.asks} askings (${lab.stats.portAsks} to the game), ${lab.stats.waits} waits, scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
+      const top = [...lab.callsBy.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([va, n]) => `${names.get(va) ?? va.toString(16)} ${n}`).join(", ");
+      log(`[lab] game clock ${(now / 1000).toFixed(1)} s; to the game: ${lab.stats.reads} reads, ${lab.stats.calls} calls, ${lab.stats.writes} writes; ${lab.stats.waits} waits; scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
+      if (top) log(`[lab]   most called: ${top}`);
     }
     return !(most && now - first >= most);
   },

@@ -171,10 +171,10 @@ export class Mem {
     this.write(va, b);
   }
   /** The game's function at `va`: registers as given, `args` on the stack; eax and edx afterwards. */
-  call(va: number, regs: Regs = {}, args: number[] = []): { eax: number; edx: number } {
+  call(va: number, regs: Regs = {}, args: number[] = [], pure = false): { eax: number; edx: number } {
     this.calls++;
     const b = this.port(Op.call, encodeCall(va >>> 0, regs, args.map((a) => a >>> 0)));
-    this.changed();
+    if (!pure) this.changed();   // (a function that only looks leaves what was read true)
     return { eax: b.readUInt32LE(0), edx: b.readUInt32LE(4) };
   }
   stdcall(va: number, ...args: number[]): number {

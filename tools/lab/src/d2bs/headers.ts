@@ -109,9 +109,10 @@ export function parseStructs(src: string): { structs: Record<string, Struct>; no
       if (semi < 0) break;
       const decl = rest.slice(0, semi).trim();
       i += semi + 1;
-      if (!decl || /^(public|private|protected)\s*:/.test(decl) || decl.includes("(")) continue;   // (function pointers: below)
-      const fp = /\(\s*[\w\s]*\*\s*(\w+)\s*\)/.exec(rest.slice(0, semi));
-      if (fp) { fields[fp[1]] = { off: place(4, 4) + base, size: 4, type: "fnptr", count: 1 }; continue; }
+      if (!decl || /^(public|private|protected)\s*:/.test(decl)) continue;
+      const fp = /\(\s*[\w\s]*\*\s*(\w+)\s*\)\s*\(/.exec(decl);   // a pointer to a function
+      if (fp) { bits = null; fields[fp[1]] = { off: place(4, 4) + base, size: 4, type: "ptr", count: 1 }; continue; }
+      if (decl.includes("(")) continue;   // a member function's declaration
       // "TYPE a, *b, c[4]"
       const m = /^(.*?)((?:\*\s*)*\b\w+\s*(?:\[[^\]]*\]\s*)*(?::\s*\d+)?\s*(?:,[\s\S]*)?)$/.exec(decl);
       if (!m) { notes.push(`${owner}: not understood: ${decl}`); continue; }

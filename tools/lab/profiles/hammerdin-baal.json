@@ -1,0 +1,23 @@
+{
+  "about": "The DuringCh5Mid save's paladin with Blessed Hammer: kolbot's Baal script, from the Worldstone Keep Level 2 waypoint to Baal.",
+  "class": "Paladin",
+  "entry": "default.dbj",
+  "config": {
+    "Scripts.UserAddon": false,
+    "Scripts.Baal": true,
+    "Config.Baal.KillBaal": true,
+    "Config.AttackSkill[0]": -1,
+    "Config.AttackSkill[1]": 112,
+    "Config.AttackSkill[2]": 113,
+    "Config.AttackSkill[3]": 112,
+    "Config.AttackSkill[4]": 113,
+    "Config.AttackSkill[5]": 97,
+    "Config.AttackSkill[6]": 122,
+    "Config.LifeChicken": 0,
+    "Config.MinGameTime": 0,
+    "Config.OpenChests.Enabled": false,
+    "Config.PacketCasting": 0,
+    "Config.PacketShopping": false,
+    "Config.FastPick": false
+  }
+}

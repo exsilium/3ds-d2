@@ -92,7 +92,17 @@ declare const __d2: any;
   };
 
   // --- D2Helpers.cpp's first few: the player, the client's state, where a unit is
-  d2.playerUnit = function (): number { return d2.fn("D2CLIENT_GetPlayerUnit"); };
+  // (D2CLIENT_GetPlayerUnit returns this variable; read, it costs no call and keeps what was read)
+  d2.playerUnit = function (): number { return d2.var32("D2CLIENT_PlayerUnit"); };
+  // --- packets to the game's server, as D2BS sends them
+  const packetAt = function (bytes: number[]): number {
+    const va = d2.tmp(bytes.length);
+    d2.writeHex(va, bytes.map((b) => (b & 0xff).toString(16).padStart(2, "0")).join(""));
+    return va;
+  };
+  d2.sendNetPacket = function (bytes: number[]): number { return d2.fn("D2NET_SendPacket", bytes.length, 1, packetAt(bytes)); };
+  /** D2CLIENT_SendGamePacket_ASM: the length in edi, the packet on the stack. */
+  d2.sendGamePacket = function (bytes: number[]): number { return d2.callAt(d2.va("D2CLIENT_SendGamePacket_I"), { edi: bytes.length }, [packetAt(bytes)]); };
   d2.clientState = function (): string {
     const player = d2.view("UnitAny", d2.playerUnit());
     const firstControl = d2.var32("D2WIN_FirstControl");

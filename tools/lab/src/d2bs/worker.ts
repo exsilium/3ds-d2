@@ -131,6 +131,11 @@ const bridge = {
     const h = loadHeaders(init.d2bsDir);
     return JSON.stringify({ structs: h.structs, ptrs: h.ptrs });
   })(),
+  /** A file of D2BS's source (its tables of skills and of the game's text tables are read where they stand). */
+  d2bsSource: (name: string): string | null => {
+    const f = path.join(init.d2bsDir, path.basename(name));
+    return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null;
+  },
   memStats: () => JSON.stringify({ reads: mem.reads, calls: mem.calls }),
 };
 sandbox.__d2 = bridge;

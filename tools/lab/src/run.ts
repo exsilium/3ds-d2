@@ -1,0 +1,114 @@
+// Runs kolbot against a game: the game's bot port on one side, kolbot's scripts (third_party/kolbot,
+// unchanged) on the other.
+//   node src/run.ts [--host 127.0.0.1] [--port 4777] [--profile lab] [--entry default.dbj] [--ms <game ms>]
+// The script tree kolbot sees is layers: what a run writes (build/lab/run/<profile>), the lab's own
+// files for it (tools/lab/kolbot: the character's config), kolbot's setup files where its setup
+// script would have copied them, and kolbot itself.
+import fs from "node:fs";
+import path from "node:path";
+import { Port } from "./port.ts";
+import { Broker } from "./d2bs/broker.ts";
+
+const here = path.dirname(new URL(import.meta.url).pathname);
+const repo = path.resolve(here, "../../..");
+const arg = (name: string, dflt: string) => {
+  const i = process.argv.indexOf("--" + name);
+  return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
+};
+const host = arg("host", "127.0.0.1"), port = Number(arg("port", "4777")), profile = arg("profile", "lab");
+const most = Number(arg("ms", "0")), charName = arg("char", "Exile");
+const experiment = arg("experiment", "");   // a file of profiles/: the character's settings for kolbot
+let entry = arg("entry", "default.dbj");
+
+/** kolbot's +setup files, where its setup.ps1 puts them (a copy under build/, made again each run). */
+function setupLayer(): string {
+  const from = path.join(repo, "third_party/kolbot/+setup");
+  const to = path.join(repo, "build/lab/setup");
+  fs.rmSync(to, { recursive: true, force: true });
+  const put = (src: string, dst: string) => {
+    const s = path.join(from, src);
+    if (!fs.existsSync(s)) return;
+    fs.mkdirSync(path.dirname(path.join(to, dst)), { recursive: true });
+    fs.copyFileSync(s, path.join(to, dst));
+  };
+  for (const dir of fs.readdirSync(from, { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    for (const f of fs.readdirSync(path.join(from, dir.name))) {
+      const src = `${dir.name}/${f}`;
+      if (dir.name === "config" || dir.name === "starter") put(src, `libs/${dir.name}/${f}`);
+      else if (dir.name === "automule") put(src, `libs/systems/automule/config/${f}`);
+      else if (dir.name !== "data" && dir.name !== "logs") put(src, `libs/systems/${dir.name}/${f}`);
+    }
+  }
+  return to;
+}
+
+const runDir = path.join(repo, "build/lab/run", profile);
+fs.mkdirSync(runDir, { recursive: true });
+
+/**
+ * The character's config file as kolbot wants it (libs/config/<Class>.<name>.js): kolbot's own
+ * template for the class with the profile's settings put in, written into the run's folder.
+ * A setting is a line of the template ("Scripts.Baal = false;"): its value is replaced.
+ */
+function writeConfig(profileFile: string, charName: string) {
+  const prof = JSON.parse(fs.readFileSync(profileFile, "utf8"));
+  let text = fs.readFileSync(path.join(repo, "third_party/kolbot/d2bs/kolbot/libs/config", prof.class + ".js"), "utf8");
+  const missing: string[] = [];
+  for (const [key, value] of Object.entries(prof.config ?? {})) {
+    const re = new RegExp("^(\\s*" + key.replace(/[.[\]]/g, "\\$&") + "\\s*=\\s*)[^;]*;", "m");
+    if (!re.test(text)) missing.push(key);
+    else text = text.replace(re, (_m, head) => `${head}${JSON.stringify(value)};`);
+  }
+  // Settings the template has no line for go in at the end of LoadConfig.
+  if (missing.length) {
+    const extra = missing.map((k) => `  ${k} = ${JSON.stringify(prof.config[k])};`).join("\n");
+    const at = text.lastIndexOf("}");
+    text = text.slice(0, at) + extra + "\n" + text.slice(at);
+  }
+  const out = path.join(runDir, "libs/config", `${prof.class}.${charName}.js`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, text);
+  return { prof, out, appended: missing };
+}
+const roots = [runDir, path.join(repo, "tools/lab/kolbot"), setupLayer(), path.join(repo, "third_party/kolbot/d2bs/kolbot")];
+const logFile = fs.createWriteStream(path.join(runDir, "lab.log"), { flags: "w" });
+const log = (line: string) => {
+  const clean = line.replace(/ÿc./g, "");   // the game's colour codes
+  console.log(clean);
+  logFile.write(clean + "\n");
+};
+
+if (experiment) {
+  const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
+  const c = writeConfig(file, charName);
+  entry = arg("entry", c.prof.entry ?? "default.dbj");
+  log(`[lab] ${path.basename(file)}: ${c.prof.about ?? ""}`);
+  log(`[lab] the character's config: ${path.relative(repo, c.out)}${c.appended.length ? " (added at its end: " + c.appended.join(", ") + ")" : ""}`);
+}
+log(`[lab] connecting to the bot port at ${host}:${port}`);
+const p = await Port.connect(host, port, 1800, 1000);
+let first = 0, last = 0;
+const lab = new Broker(p, {
+  roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
+  tick: (now) => {
+    if (!first) first = now;
+    if (now - last >= 30000) {
+      last = now;
+      log(`[lab] game clock ${(now / 1000).toFixed(1)} s; ${lab.stats.asks} askings (${lab.stats.portAsks} to the game), ${lab.stats.waits} waits, scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
+    }
+    return !(most && now - first >= most);
+  },
+});
+await lab.init();
+log(`[lab] the game's clock is at ${lab.now} ms; starting ${entry}`);
+lab.start(entry);
+await lab.run();
+log(`[lab] no script left (or the time is up); ${lab.stats.asks} askings, ${lab.stats.waits} waits`);
+try {
+  await p.release();
+} catch {
+  /* the game is gone */
+}
+p.close();
+logFile.end();

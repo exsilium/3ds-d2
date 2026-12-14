@@ -73,6 +73,7 @@
 #include "runtime/rt_net_link.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include "runtime/rt_host.h"
 #include "ctru_font.h"
@@ -218,6 +219,17 @@ int main(int argc, char **argv)
     {   // The dynarec's knobs, as the console's settings.txt sets them (M4_CALLRET, M4_NOPEND, M4_BUDGETTAIL, M4_FORWARD).
         auto knob = [](const char *n) { const char *v = std::getenv(n); return v ? std::atoi(v) : -1; };
         rt::set_dynarec_knobs(knob("M4_CALLRET"), knob("M4_NOPEND"), knob("M4_BUDGETTAIL"), knob("M4_FORWARD"));
+    }
+    // M4_BEYOND_MB=<MiB>: memory beyond the arena for the sprites' frames, as the console's 178 MB
+    // layout gives the compiled game (issue #187), so that a lane's long run (the bot's, issue #189)
+    // has the released build's room. High in the address space, above where the arena comes.
+    if (const char *mb = std::getenv("M4_BEYOND_MB")) {
+        const size_t n = (size_t)std::atoi(mb) << 20;
+        void *p = n ? mmap((void *)0x70000000, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+        if (p != MAP_FAILED) {
+            opt.ext_host = p;
+            opt.ext_size = (uint32_t)n;
+        }
     }
     if (const char *mb = std::getenv("M4_PHYS_MB"))   // override the RAM the game is told about
         opt.total_phys_mb = (uint32_t)std::atoi(mb);

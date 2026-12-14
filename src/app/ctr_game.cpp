@@ -26,6 +26,7 @@
 // to fit the screen with their aspect ratio; their sound is ctr_audio.cpp's.
 #include "app/ctr_writer.h"
 #include "game/autoplay.h"
+#include "game/bot_port.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
 #include "game/controls.h"
@@ -1214,6 +1215,7 @@ std::atomic<bool> g_lock_on{false};
 // would put them a quarter second apart.
 std::atomic<bool> g_lock_in_game{false};
 bool g_lock_test = false;
+uint32_t g_bot_port = 0;     // botport=<n> in settings.txt: a controller plays the game through that port (issue #189); a measurement's, never kept
 uint32_t g_beyond_mb = ~0u;  // beyondmb=<MiB> in settings.txt: so much linear memory for the guest at the most (0: none), issue #187
 uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
 bool g_draw_miss = true;     // drawmiss=0 in settings.txt: a sprite missing at its draw read there, as the game does (issue #183)
@@ -2021,6 +2023,8 @@ void load_settings()
             game::set_big_room_test(std::atoi(line + 12) != 0);
         else if (std::strncmp(line, "monsterpace=", 12) == 0)   // issue #153: 0 for a run to compare
             g_monster_pace = std::atoi(line + 12) != 0;
+        else if (std::strncmp(line, "botport=", 8) == 0)
+            g_bot_port = (uint32_t)std::atoi(line + 8);
         else if (std::strncmp(line, "beyondmb=", 9) == 0)
             g_beyond_mb = (uint32_t)std::atoi(line + 9);
         else if (std::strncmp(line, "spritemb=", 9) == 0)
@@ -2474,6 +2478,8 @@ void poll()
 {
     if (!apt_service())
         return;
+    if (g_bot_port && g_guest_cpu)
+        game::bot_port_pump(*g_guest_cpu);   // issue #189
     if (!g_input_thread)
         g_pad_history.push(read_pad(), osGetTime());
     static std::vector<game::PadSample> samples;
@@ -3448,6 +3454,13 @@ int main()
             logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
+    // The bot port (issue #189, botport= in settings.txt): the socket service at once, and the port
+    // listening. Nobody is asked who they are: for a test's run on a network that is one's own.
+    if (g_bot_port) {
+        const int r = tls::console_sockets_acquire();
+        if (r || !game::bot_port_listen((uint16_t)g_bot_port))
+            logline("bot port: not listening (the socket service, or the port)");
+    }
     uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
     rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
 #endif

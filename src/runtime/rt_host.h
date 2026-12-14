@@ -210,6 +210,8 @@ uint64_t frame_thread_wait_top(uint32_t &site, uint32_t &owner, uint32_t from[kW
 // Never back. Any thread.
 void advance_guest_clock(uint32_t us);
 uint32_t guest_clock_ahead_us();   // the total so far
+// Time that did not pass for the guest (the bot port's holds, issue #189): taken out of its clock.
+void hold_guest_clock(uint64_t us);
 // Long frames, sampled (the frame trace's stall column). note_present at
 // each present (the scheduler's thread). stall_probe from another host
 // thread every few ms: once the frame thread has gone `min_us` without a

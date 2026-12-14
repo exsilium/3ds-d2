@@ -123,7 +123,7 @@ export class Broker {
       if (kind === Kind.port) {
         this.stats.portAsks++;
         const op = body[0];
-        if (op === Op.batch) this.stats.batches++;
+        if (op === Op.batch || op === Op.readMany) this.stats.batches++;
         if (op === Op.wait || op === Op.release) {
           this.answer(s, 2, null);
           continue;

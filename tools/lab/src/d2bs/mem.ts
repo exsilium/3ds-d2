@@ -59,7 +59,7 @@ export class Mem {
     if (e !== this.epoch) {
       this.pages.clear();
       this.epoch = e;
-      const again = [...this.used].slice(0, 192);
+      const again = [...this.used].slice(0, 160);
       this.used.clear();
       if (again.length > 1) this.prefetch(again);
     }
@@ -72,33 +72,26 @@ export class Mem {
     if (status !== 0) throw new GameError(`bot port: op ${op} failed (${status})`);
     return Buffer.from(bytes);   // a copy: the next ask overwrites the view
   }
-  /** Several pages in one asking (the port's batch of reads). */
+  /** Several pages in one asking (the port's read of many). */
   private prefetch(nos: number[]) {
-    const parts: Buffer[] = [];
-    const head = Buffer.alloc(4);
-    head.writeUInt32LE(nos.length, 0);
-    parts.push(head);
-    for (const no of nos) {
-      const r = Buffer.alloc(13);
-      r.writeUInt32LE(9, 0);
-      r[4] = Op.read;
-      r.writeUInt32LE((no * PAGE) >>> 0, 5);
-      r.writeUInt32LE(PAGE, 9);
-      parts.push(r);
-    }
+    const w = Buffer.alloc(4 + 8 * nos.length);
+    w.writeUInt32LE(nos.length, 0);
+    nos.forEach((no, i) => {
+      w.writeUInt32LE((no * PAGE) >>> 0, 4 + 8 * i);
+      w.writeUInt32LE(PAGE, 8 + 8 * i);
+    });
     let b: Buffer;
     try {
-      b = this.port(Op.batch, Buffer.concat(parts));
+      b = this.port(Op.readMany, w);
     } catch {
       return;   // read one by one, then
     }
     this.prefetches++;
-    let at = 4;
+    let at = 0;
     for (const no of nos) {
-      const len = b.readUInt32LE(at);
-      const status = b[at + 4];
-      this.pages.set(no, status === 0 && len === 1 + PAGE ? b.subarray(at + 5, at + 5 + PAGE) : null);
-      at += 4 + len;
+      const ok = b[at++] === 0;
+      this.pages.set(no, ok ? b.subarray(at, at + PAGE) : null);
+      if (ok) at += PAGE;
     }
   }
   private page(no: number): Buffer | null {
@@ -201,12 +194,16 @@ export class Mem {
   private changed() {
     Atomics.add(this.rpc.world, 0, 1);   // every script's pages are stale
   }
+  /** The port's scratch: memory that is the lab's own, where a write changes nothing of the game's. */
+  scratch = { at: 0, size: 0 };
   write(va: number, bytes: Buffer) {
     const w = Buffer.alloc(4 + bytes.length);
     w.writeUInt32LE(va >>> 0, 0);
     bytes.copy(w, 4);
     this.port(Op.write, w);
-    this.changed();
+    va >>>= 0;
+    if (va >= this.scratch.at && va + bytes.length <= this.scratch.at + this.scratch.size) this.forget(va, bytes.length);   // (an argument written for a call: every other page stays true)
+    else this.changed();
   }
   w32(va: number, v: number) {
     const b = Buffer.alloc(4);

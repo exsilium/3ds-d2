@@ -88,10 +88,11 @@ uint64_t g_t0_ms = 0;   // real clock at run start: guest time starts at 0 in bo
 // grows, so the guest's clock never runs back. 32 bits: a lock at its most
 // (2000 ppm) takes 25 days to wrap it.
 std::atomic<uint32_t> g_clock_ahead_us{0};
+std::atomic<uint64_t> g_clock_held_us{0};
 // The real clock's guest time for a host clock read (wx86_now_us).
 inline uint64_t guest_us_at(uint64_t host_us)
 {
-    return host_us - g_t0_ms * 1000ull + g_clock_ahead_us.load(std::memory_order_relaxed);
+    return host_us - g_t0_ms * 1000ull + g_clock_ahead_us.load(std::memory_order_relaxed) - g_clock_held_us.load(std::memory_order_relaxed);
 }
 // GetTickCount and timeGetTime as the in-line intrinsic serves them (issue
 // #39): on the real clock, the clock at the start of the current slice,
@@ -1435,6 +1436,7 @@ std::atomic<int> g_stall_n{0};
 }  // namespace
 
 void advance_guest_clock(uint32_t us) { g_clock_ahead_us.fetch_add(us, std::memory_order_relaxed); }
+void hold_guest_clock(uint64_t us) { g_clock_held_us.fetch_add(us, std::memory_order_relaxed); }
 uint32_t guest_clock_ahead_us() { return g_clock_ahead_us.load(std::memory_order_relaxed); }
 
 void note_present() { g_present_us.store(wx86_now_us(), std::memory_order_release); }
@@ -1728,6 +1730,7 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
     g_next_beat = g_opt.heartbeat_ms;
     g_t0_ms = wx86_now_ms();
     g_clock_ahead_us.store(0, std::memory_order_relaxed);
+    g_clock_held_us.store(0, std::memory_order_relaxed);
     g_last_service_ms = g_t0_ms;
     struct RunsGuest {
         RunsGuest() { t_runs_guest = true; }

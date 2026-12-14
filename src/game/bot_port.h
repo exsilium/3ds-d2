@@ -19,6 +19,8 @@
 //   7 batch  count, {u32 length, op, words}...  -> count, {u32 length, status, words}...
 //   8 input  kind, a, b            -> ; 0 key down a, 1 key up a, 2 char a, 3 mouse to a,b,
 //                                       4 mouse button (a: right, b: down)
+//   9 read many  count, {va, n}... -> for each: u8 status, then its n bytes if 0 (sent as they are
+//                                     read, with no copy of the whole kept: the console's heap is small)
 //
 // The game is held while the controller has the word: from its connecting, and after each
 // answered wait, the message pump serves requests and nothing else until the next wait (or

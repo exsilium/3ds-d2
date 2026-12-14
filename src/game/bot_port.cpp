@@ -1,6 +1,7 @@
 // The bot port: bot_port.h.
 #include "game/bot_port.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -32,6 +33,14 @@ uint32_t g_scratch = 0;
 BotPortStats g_stats;
 std::vector<uint8_t> g_in, g_out;
 
+uint64_t g_held_us = 0, g_said_ms = 0;
+BotPortStats g_window;
+
+uint64_t host_us()
+{
+    return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 uint64_t host_ms()
 {
     return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -53,8 +62,10 @@ bool send_all(const uint8_t *p, size_t n)
     while (n) {
         const ssize_t k = ::send(g_client, p, n, 0);
         if (k <= 0) {
-            if (k < 0 && (errno == EINTR || errno == EAGAIN))
+            if (k < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+                ::usleep(100);
                 continue;
+            }
             return false;
         }
         p += k, n -= (size_t)k;
@@ -62,26 +73,57 @@ bool send_all(const uint8_t *p, size_t n)
     return true;
 }
 
+// What has come and not been taken yet: a request's length and body are one read of the socket
+// where they came together.
+std::vector<uint8_t> g_have;
+size_t g_have_at = 0;
+
 // n bytes, waiting up to kSilentMs of host time for them.
 bool recv_all(uint8_t *p, size_t n)
 {
+    const uint64_t since = host_ms();
     while (n) {
+        if (g_have_at < g_have.size()) {
+            const size_t k = std::min(n, g_have.size() - g_have_at);
+            std::memcpy(p, g_have.data() + g_have_at, k);
+            g_have_at += k, p += k, n -= k;
+            continue;
+        }
+        g_have.resize(16 << 10);
+        g_have_at = 0;
+#ifdef __3DS__
+        // The console's socket calls that wait cost a frame each in Azahar (a round trip of four of
+        // them took 57 ms): the socket does not wait, and an empty one is asked again shortly.
+        const ssize_t k = ::recv(g_client, g_have.data(), g_have.size(), 0);
+        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            g_have.clear();
+            if (host_ms() - since > (uint64_t)kSilentMs)
+                return false;
+            ::usleep(100);
+            continue;
+        }
+#else
         pollfd pf{g_client, POLLIN, 0};
         const int r = ::poll(&pf, 1, kSilentMs);
-        if (r == 0)
+        if (r == 0 || (r < 0 && errno != EINTR)) {
+            g_have.clear();
             return false;
+        }
         if (r < 0) {
-            if (errno == EINTR)
-                continue;
-            return false;
+            g_have.clear();
+            continue;
         }
-        const ssize_t k = ::recv(g_client, p, n, 0);
+        const ssize_t k = ::recv(g_client, g_have.data(), g_have.size(), 0);
+        if (k < 0 && (errno == EINTR || errno == EAGAIN)) {
+            g_have.clear();
+            continue;
+        }
+#endif
         if (k <= 0) {
-            if (k < 0 && (errno == EINTR || errno == EAGAIN))
-                continue;
+            g_have.clear();
             return false;
         }
-        p += k, n -= (size_t)k;
+        g_have.resize((size_t)k);
     }
     return true;
 }
@@ -128,6 +170,7 @@ uint32_t call_game(d2rt::Cpu &c, uint32_t va, uint32_t mask, const uint32_t regs
     for (int i = 0; i < 6; i++)
         c.set_reg(kReg[i], before[i]);
     g_stats.calls++;
+    g_window.calls++;
     return eax;
 }
 
@@ -143,6 +186,7 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         return true;
     };
     g_stats.requests++;
+    g_window.requests++;
     switch (op) {
     case 1: {
         if (!g_scratch)
@@ -245,12 +289,50 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
     }
 }
 
-bool answer(const std::vector<uint8_t> &body)
+// An answer goes in one send (a length sent alone waits for the other side's acknowledgement
+// before the body goes): the body is built after four bytes kept for its length.
+bool answer(std::vector<uint8_t> &framed)
 {
-    uint8_t len[4];
-    const uint32_t n = (uint32_t)body.size();
-    std::memcpy(len, &n, 4);
-    return send_all(len, 4) && send_all(body.data(), body.size());
+    const uint32_t n = (uint32_t)framed.size() - 4;
+    std::memcpy(framed.data(), &n, 4);
+    return send_all(framed.data(), framed.size());
+}
+
+// Op 9: the answer's length is known before a byte is read, so each piece goes out from the
+// game's own memory.
+bool read_many(d2rt::Cpu &c, Reader r)
+{
+    g_stats.requests++;
+    g_window.requests++;
+    const uint32_t count = r.u32();
+    if (!r.ok || count > 1024 || (size_t)(r.end - r.p) != (size_t)count * 8) {
+        const uint8_t refuse[5] = {1, 0, 0, 0, 2};
+        return send_all(refuse, 5);
+    }
+    struct Piece {
+        uint32_t va, n;
+        const uint8_t *at;
+    };
+    static std::vector<Piece> pieces;
+    pieces.clear();
+    uint32_t total = 1;
+    for (uint32_t i = 0; i < count; i++) {
+        Piece p{r.u32(), r.u32(), nullptr};
+        p.at = p.n && p.n <= kMostRead ? (const uint8_t *)c.hostptr(p.va, p.n) : nullptr;
+        total += 1 + (p.at ? p.n : 0);
+        pieces.push_back(p);
+    }
+    uint8_t head[5];
+    std::memcpy(head, &total, 4);
+    head[4] = 0;
+    if (!send_all(head, 5))
+        return false;
+    for (const Piece &p : pieces) {
+        const uint8_t status = p.at ? 0 : 1;
+        if (!send_all(&status, 1) || (p.at && !send_all(p.at, p.n)))
+            return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -289,7 +371,13 @@ void bot_port_pump(d2rt::Cpu &c)
             return;
         int one = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+#ifdef __3DS__
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+#else
         ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
+#endif
+        g_have.clear();
+        g_have_at = 0;
         g_client = fd;
         g_held = true;
         g_waiting = false;
@@ -302,19 +390,21 @@ void bot_port_pump(d2rt::Cpu &c)
             return;
         g_waiting = false;
         g_held = true;
-        g_out.clear();
+        g_out.assign(4, 0);
         g_out.push_back(0);
         put64(g_out, now);
         if (!answer(g_out))
             return drop("its wait's answer could not be sent");
     }
     if (!g_held) {   // released: a request is taken when one is there
-        pollfd pf{g_client, POLLIN, 0};
-        if (::poll(&pf, 1, 0) <= 0)
-            return;
+        if (g_have_at >= g_have.size()) {
+            pollfd pf{g_client, POLLIN, 0};
+            if (::poll(&pf, 1, 0) <= 0)
+                return;
+        }
         g_held = true;
     }
-    const uint64_t since = host_ms();
+    const uint64_t since = host_us();
     while (g_held && g_client >= 0) {
         uint8_t head[5];
         if (!recv_all(head, 5)) {
@@ -332,14 +422,39 @@ void bot_port_pump(d2rt::Cpu &c)
             drop("a request cut short");
             break;
         }
-        g_out.clear();
+        if (head[4] == 9) {   // read many: sent piece by piece
+            if (!read_many(c, Reader{g_in.data(), g_in.data() + g_in.size()})) {
+                drop("a read of many could not be answered");
+                break;
+            }
+            continue;
+        }
+        g_out.assign(4, 0);
         serve(c, head[4], Reader{g_in.data(), g_in.data() + g_in.size()}, g_out, true);
-        if (!g_out.empty() && !answer(g_out)) {
+        if (g_out.size() > 4 && !answer(g_out)) {
             drop("an answer could not be sent");
             break;
         }
+        if (g_out.capacity() > (256u << 10)) {   // a large answer's memory is not kept (the console's heap)
+            std::vector<uint8_t>().swap(g_out);
+            std::vector<uint8_t>().swap(g_in);
+        }
     }
-    g_stats.held_ms += (uint32_t)(host_ms() - since);
+    // The time the game was held did not pass for it: out of its clock, and said in the log so that a
+    // session's frame times can be read without it.
+    const uint64_t held = host_us() - since;
+    if (rt::real_clock())
+        rt::hold_guest_clock(held);
+    g_stats.held_ms += (uint32_t)(held / 1000);
+    g_held_us += held;
+    const uint64_t t = rt::now_ms();
+    if (t - g_said_ms >= 10000) {
+        rt::logf("bot port: %u requests, %u calls of the game, held %u ms of the last %u", g_window.requests, g_window.calls,
+                 (unsigned)(g_held_us / 1000), (unsigned)(t - g_said_ms));
+        g_said_ms = t;
+        g_held_us = 0;
+        g_window = BotPortStats{};
+    }
 }
 
 BotPortStats bot_port_take_stats()

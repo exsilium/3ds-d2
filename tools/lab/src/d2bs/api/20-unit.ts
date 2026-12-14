@@ -93,14 +93,23 @@ declare const __d2: any;
   const NOT_READY = false;
 
   // --- D2Helpers.cpp: names
+  const monsterNames = new Map<string, string>();
   /** GetUnitName. */
   const unitName = (p: number): string => {
     const u = d2.view("UnitAny", p);
     if (!u) return "Unknown";
     if (u.dwType === UNIT_MONSTER) {
       // D2CLIENT_GetUnitName_STUB: the unit in ecx, jmp D2CLIENT_GetUnitName_I
-      const w = d2.callAt(d2.va("D2CLIENT_GetUnitName_I"), { ecx: p }, []);
-      return d2.wstr(w, 127);
+      // (A monster's name does not change while it is that monster: asked of the game once. kolbot
+      // reads names at every turn, 15,000 calls in four minutes of a fight.)
+      const key = p + ":" + u.dwUnitId + ":" + u.dwTxtFileNo;
+      let name = monsterNames.get(key);
+      if (name === undefined) {
+        if (monsterNames.size > 4096) monsterNames.clear();
+        const w = d2.callAt(d2.va("D2CLIENT_GetUnitName_I"), { ecx: p }, []);
+        monsterNames.set(key, (name = d2.wstr(w, 127)));
+      }
+      return name;
     }
     if (u.dwType === UNIT_PLAYER && u.pPlayerData) return d2.view("PlayerData", u.pPlayerData).szName;
     if (u.dwType === UNIT_ITEM) {

@@ -16,6 +16,7 @@ import { loadHeaders } from "./headers.ts";
 const init = workerData as ScriptInit;
 const rpc = new Rpc(init.sab, init.world);
 const mem = new Mem(rpc);
+mem.scratch = { at: init.info.scratch, size: init.info.scratchSize };
 const vfs = new Vfs(init.roots);
 const started = Date.now();
 

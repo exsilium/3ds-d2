@@ -82,6 +82,8 @@ size_t g_have_at = 0;
 bool recv_all(uint8_t *p, size_t n)
 {
     const uint64_t since = host_ms();
+    const uint64_t spin_since = host_us();
+    (void)spin_since;
     while (n) {
         if (g_have_at < g_have.size()) {
             const size_t k = std::min(n, g_have.size() - g_have_at);
@@ -99,7 +101,11 @@ bool recv_all(uint8_t *p, size_t n)
             g_have.clear();
             if (host_ms() - since > (uint64_t)kSilentMs)
                 return false;
-            ::usleep(100);
+            // The controller's next asking is a fraction of a millisecond away while a script runs:
+            // asked for again at once for 3 ms (a sleep, however short, costs a millisecond or two in
+            // Azahar, and a round trip took 1.8 ms whatever it carried), and only then with a sleep.
+            if (host_us() - spin_since > 3000)
+                ::usleep(200);
             continue;
         }
 #else

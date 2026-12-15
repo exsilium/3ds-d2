@@ -46,6 +46,9 @@ export class Mem {
   // these are all read again in one asking and not one by one (a round trip to the lane's game is
   // half a millisecond; a run's 400,000 page reads were most of its time).
   private used = new Set<number>();
+  // ... and the ones of the stretch before that: a call that changes the game comes between two
+  // looks at the same units, and the pages of before it are wanted after it.
+  private usedBefore = new Set<number>();
   prefetches = 0;
   reads = 0;
   calls = 0;
@@ -59,8 +62,9 @@ export class Mem {
     if (e !== this.epoch) {
       this.pages.clear();
       this.epoch = e;
-      const again = [...this.used].slice(0, 160);
-      this.used.clear();
+      const again = [...new Set([...this.used, ...this.usedBefore])].slice(0, 160);
+      this.usedBefore = this.used;
+      this.used = new Set<number>();
       if (again.length > 1) this.prefetch(again);
     }
   }

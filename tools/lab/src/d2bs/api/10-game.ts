@@ -31,6 +31,7 @@ declare const __d2: any;
   // game's or build something are not among them.
   const notPure: Record<string, boolean> = { GetItemName: true, GetUnitName_I: true, GetLevel: true, GetQuestInfo: true, GetMercUnit: true, GetGlobalMessage: true };
   const pureAt: Record<number, boolean> = {};
+  const uiVarAt = H.ptrs.D2CLIENT_GetUiVar_I ? (base + H.ptrs.D2CLIENT_GetUiVar_I.off) >>> 0 : 0;
   const unitNameAt = H.ptrs.D2CLIENT_GetUnitName_I ? (base + H.ptrs.D2CLIENT_GetUnitName_I.off) >>> 0 : 0;
   for (const name of Object.keys(H.ptrs)) {
     const m = /^D2[A-Z]+_((?:Get|Check|Test|Find)\w*)$/.exec(name);
@@ -40,6 +41,8 @@ declare const __d2: any;
     const r = regs || {};
     const n = (x: any) => (x === undefined || x === null ? null : x >>> 0);
     va >>>= 0;
+    // D2CLIENT_GetUiVar_I (0x4538d0): a word of the client's table of what is open, for a number under 0x26.
+    if (va === uiVarAt && r.ecx !== undefined && r.ecx !== null && (r.ecx >>> 0) < 0x26) return d2.u32(0x7a27c0 + 4 * (r.ecx >>> 0));
     if (va === unitNameAt) {
       // A unit's name comes in a buffer of the game's own that each call fills again: only that
       // buffer's pages are read anew.
@@ -115,6 +118,26 @@ declare const __d2: any;
         return game;
       }
       return statFast ? mine : d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
+    }
+    if (name === "D2CLIENT_GetMonsterOwner" || name === "D2CLIENT_GetUnitHPPercent") {
+      // 0x479150 and 0x479080: the client's list of the party's pets and hirelings, looked through
+      // for a unit's id: its owner's id (or -1), its life in a hundred (or 0).
+      const id = (Number(args[0]) || 0) >>> 0;
+      for (let node = d2.u32(0x7bb5bc), i = 0; node && i < 4096; node = d2.u32(node + 0x30), i++) {
+        if (d2.u32(node + 8) === id) return d2.u32(node + (name === "D2CLIENT_GetMonsterOwner" ? 0x0c : 0x1c));
+      }
+      return name === "D2CLIENT_GetMonsterOwner" ? 0xffffffff : 0;
+    }
+    if (name === "D2COMMON_GetUnitState") {
+      // 0x639df0 and 0x625b70: a bit of the unit's states, for a player, a monster or a missile.
+      const unit = Number(args[0]) || 0, state = Number(args[1]) | 0;
+      if (!unit) return 0;
+      const type = d2.i32(unit);
+      if (type < 0 || (type > 1 && type !== 3)) return 0;
+      if (state < 0 || state >= d2.i32(d2.u32(0x744304) + 0xc4)) return 0;
+      const list = d2.u32(unit + 0x5c);
+      if (!list || !(d2.u32(list + 0x10) & 0x80000000)) return 0;
+      return (d2.u32(d2.u32(list + 0x58) + 4 * (state >> 5)) & d2.u32(0x6ce268 + 4 * (state & 31))) >>> 0;
     }
     if (name === "D2COMMON_GetNextItemFromInventory") {   // the next of an inventory's items: the item's own link
       const item = d2.view("UnitAny", Number(args[0]) || 0);

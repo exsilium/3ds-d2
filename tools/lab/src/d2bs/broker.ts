@@ -191,7 +191,8 @@ export class Broker {
     while (!this.stopping) {
       const alive = this.scripts.filter((s) => s.state !== "done");
       this.scripts = alive;
-      if (!alive.length) break;
+      // (The lab's own threads, threads/Lab*.js, watch for as long as there is something to watch.)
+      if (!alive.some((s) => !/(^|\/)Lab[A-Za-z]*\.js$/.test(s.file))) break;
       // Every script is in a delay here (a new one before its first line).
       let next: Script | null = null;
       for (const s of alive) {
@@ -211,5 +212,7 @@ export class Broker {
       if (this.opt.tick?.(this.now) === false) break;
     }
     for (const s of this.scripts) if (s.state !== "done") await s.worker.terminate();
+    this.scripts = [];
+    this.stopping = false;
   }
 }

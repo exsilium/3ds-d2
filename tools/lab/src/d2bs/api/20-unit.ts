@@ -76,7 +76,20 @@ declare const __d2: any;
       const player = d2.playerUnit();
       rec.id = player ? d2.u32(player + oId) : 0;
     }
-    return findUnit(rec.id, rec.type);
+    const p = findUnit(rec.id, rec.type);
+    // (For finding why a script meets a unit that is gone: said when one found earlier in the same
+    // turn of the script, with the game held, is no longer found.)
+    const turn = global.getTickCount();
+    if (p) {
+      (rec as any).seen = turn;
+      (rec as any).cls = d2.u32(p + 4);
+      (rec as any).mode = d2.u32(p + 0x10);
+    } else if ((rec as any).seen !== undefined && !(rec as any).said) {
+      (rec as any).said = true;
+      d2.log("[lab] a unit is gone: type " + rec.type + " id " + rec.id + " class " + (rec as any).cls + ", last mode " + (rec as any).mode + ", last found " + (turn - (rec as any).seen) + " ms of the game ago < "
+        + String(new Error().stack).split("\n").slice(2, 7).map((l) => l.replace(/^.*kolbot\\\\?/, "")).join(" < "));
+    }
+    return p;
   };
 
   /** WaitForGameReady: true in game, false at the menu; while the game is busy (loading), waits for it. */

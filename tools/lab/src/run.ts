@@ -112,7 +112,7 @@ const names = new Map<number, string>();   // the game's functions by address, a
 for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party/d2bs")).ptrs)) names.set(0x400000 + p2.off, name);
 log(`[lab] connecting to the bot port at ${host}:${port}`);
 const p = await Port.connect(host, port, 1800, 1000);
-let first = 0, last = 0;
+let first = 0, last = 0, timeUp = false;
 const lab = new Broker(p, {
   roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
   tick: (now) => {
@@ -124,14 +124,60 @@ const lab = new Broker(p, {
       log(`[lab] game clock ${(now / 1000).toFixed(1)} s; to the game: ${lab.stats.reads} reads, ${lab.stats.batches} reads of many, ${lab.stats.calls} calls, ${lab.stats.writes} writes; ${lab.stats.waits} waits; scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
       if (top) log(`[lab]   most called: ${top}`);
     }
-    return !(most && now - first >= most);
+    if (most && now - first >= most) timeUp = true;
+    return !timeUp;
   },
 });
 await lab.init();
 log(`[lab] the game's clock is at ${lab.now} ms; starting ${entry}`);
-lab.start(entry);
-lab.start("threads/LabTelemetry.js");
-await lab.run();
+// Run after run (--runs N, 1 unless said): when kolbot's scripts have ended (a run done, the
+// character dead and the game quit, or an error), the game is left and the save entered again, as
+// D2Bot# starts kolbot's next game: the monsters are there again, the character is in town.
+const ptrs = loadHeaders(path.join(repo, "third_party/d2bs")).ptrs;
+const at = (name: string) => 0x400000 + ptrs[name].off;
+const player = async () => (await p.read(at("D2CLIENT_PlayerUnit"), 4)).readUInt32LE(0);
+const click = async (x: number, y: number) => {
+  await p.input(3, x, y);
+  await p.wait(120);
+  await p.input(4, 0, 1);
+  await p.wait(120);
+  await p.input(4, 0, 0);
+};
+async function newGame(): Promise<boolean> {
+  if (await player()) {
+    await p.call(at("D2CLIENT_ExitGame"), { ecx: 0, edx: 0 });
+    for (let i = 0; i < 40 && (await player()); i++) lab.now = await p.wait(500);
+  }
+  if (await player()) return false;
+  // The menus, by the places of their buttons (tests/m4/scripts/bot.txt): single player, then the
+  // character's OK, until the character stands in a game.
+  for (let i = 0; i < 40; i++) {
+    lab.now = await p.wait(1500);
+    if (await player()) {
+      lab.now = await p.wait(4000);   // the act loading
+      return true;
+    }
+    await click(400, 307);
+    lab.now = await p.wait(1500);
+    if (await player()) continue;
+    await click(690, 555);
+  }
+  return false;
+}
+const runs = Number(arg("runs", "1"));
+for (let n = 1; n <= runs; n++) {
+  events.write(JSON.stringify({ t: lab.now, kind: "run", text: `run ${n} of ${runs} begins`, run: n }) + "\n");
+  lab.start(entry);
+  lab.start("threads/LabTelemetry.js");
+  await lab.run();
+  events.write(JSON.stringify({ t: lab.now, kind: "run", text: `run ${n} ended`, run: n }) + "\n");
+  if (n === runs || timeUp) break;
+  log(`[lab] run ${n} ended at ${(lab.now / 1000).toFixed(1)} s of the game's clock; a new game`);
+  if (!(await newGame())) {
+    log("[lab] no new game: the menus did not lead back into one");
+    break;
+  }
+}
 events.end();
 log(`[lab] no script left (or the time is up); ${lab.stats.asks} askings, ${lab.stats.waits} waits`);
 try {

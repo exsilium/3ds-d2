@@ -1,6 +1,6 @@
 // One session: what it ran on, its headline figures, its ten-second windows as charts over one
 // time axis with the events marked on it, and the label, notes and tags a person gives it.
-import { api, h, num, mss, when, kib, bytes, sourceChip } from "../lib.ts";
+import { api, h, num, mss, when, kib, bytes, sourceChip, orb } from "../lib.ts";
 import type { SessionDetail, Columns, LabEvent } from "../lib.ts";
 import { TimeGroup, timeChart, eventLanes, kindRank } from "../charts.ts";
 import type { ChartOpts, Series } from "../charts.ts";
@@ -106,6 +106,13 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
     tile("Pool free", num(m.pool_free_median), "KiB median", `least ${num(m.pool_free_min)} KiB`),
     m.linear_free_min != null ? tile("Linear free, least", num(m.linear_free_min), "KiB", m.heap_room_min != null ? `heap room least ${num(m.heap_room_min)} KiB` : undefined) : null);
 
+  const mid = (a: (number | null)[] | undefined) => {
+    const v = (a ?? []).filter((x): x is number => x != null).sort((x, y) => x - y);
+    return v.length ? v[v.length >> 1] : null;
+  };
+  const poolFree = mid(w.pool_free), poolSize = mid(w.pool_size);
+  const poolShare = poolFree != null && poolSize ? poolFree / poolSize : null;
+
   // ---- the charts ----
   const played = playedAxis(w.t);
   // The events at their places on the charts' axis; the list below keeps the clock's times.
@@ -179,7 +186,12 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
   return h("div", null,
     h("div", { class: "head" }, title, sourceChip(s.source), h("span", { class: "sub mono" }, s.build_id ?? "no build id"),
       h("span", { class: "sub" }, when(s.started_at)), h("span", { class: "spacer" }), h("a", { href: "#/sessions" }, "← all sessions")),
-    tiles,
+    // The figures between two orbs: how much of the session's frames came in time, and how much of
+    // the game's pool stood free.
+    h("div", { class: "hud" },
+      orb("life", has && m.share50 != null ? m.share50 / 100 : null, "Frames in time", has && m.share50 != null ? `${num(m.share50, 1)}%` : "no frames"),
+      tiles,
+      orb("mana", poolShare, "Pool free", poolShare == null ? "unknown" : `${num(100 * poolShare, 0)}%`)),
     h("h2", null, "Ran on"), facts,
     h("h2", null, "Over the session"),
     w.t.length ? [

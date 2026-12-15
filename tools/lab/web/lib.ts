@@ -143,6 +143,33 @@ export function signed(v: number, digits?: number): string {
 export const SLOTS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)", "var(--s8)"];
 export const LETTERS = "ABCDEFGH";
 
+let orbs = 0;
+/**
+ * An orb filled to a share (0 to 1; null: empty and dim), as a figure's picture: glass in a
+ * bronze ring, drawn here.
+ */
+export function orb(kind: "life" | "mana", share: number | null, label: string, value: string): HTMLElement {
+  const id = `orb${++orbs}`;
+  const f = share == null || !isFinite(share) ? 0 : Math.max(0, Math.min(1, share));
+  const [hi, mid, lo] = kind === "life" ? ["#ff7a5c", "#c4261a", "#4d0b07"] : ["#8fb4ff", "#2c4fd0", "#0a1550"];
+  const top = 8 + (1 - f) * 84;   // the liquid's surface, in a ball from y 8 to 92
+  const el = svg("svg", { viewBox: "0 0 100 100", role: "img", "aria-label": `${label}: ${value}` },
+    svg("defs", null,
+      svg("radialGradient", { id: `${id}g`, cx: "38%", cy: "30%", r: "75%" },
+        svg("stop", { offset: "0", "stop-color": hi }), svg("stop", { offset: "0.45", "stop-color": mid }), svg("stop", { offset: "1", "stop-color": lo })),
+      svg("linearGradient", { id: `${id}r`, x1: "0", y1: "0", x2: "0", y2: "1" },
+        svg("stop", { offset: "0", "stop-color": "var(--orb-ring1)" }), svg("stop", { offset: "1", "stop-color": "var(--orb-ring2)" })),
+      svg("clipPath", { id: `${id}c` }, svg("circle", { cx: 50, cy: 50, r: 42 }))),
+    svg("circle", { cx: 50, cy: 50, r: 47, fill: `url(#${id}r)` }),
+    svg("circle", { cx: 50, cy: 50, r: 42, fill: "#0a0807" }),
+    svg("g", { "clip-path": `url(#${id}c)`, opacity: share == null ? 0.25 : 1 },
+      svg("rect", { x: 0, y: top, width: 100, height: 100, fill: `url(#${id}g)` }),
+      svg("ellipse", { cx: 50, cy: top, rx: 44, ry: 3.2, fill: hi, opacity: 0.55 })),
+    svg("ellipse", { cx: 36, cy: 28, rx: 15, ry: 9, fill: "#fff", opacity: 0.16, transform: "rotate(-28 36 28)" }),
+    svg("circle", { cx: 50, cy: 50, r: 42, fill: "none", stroke: "#000", "stroke-opacity": 0.5, "stroke-width": 1.5 }));
+  return h("div", { class: "orb", title: `${label}: ${value}` }, el as unknown as HTMLElement, h("div", { class: "k" }, label), h("div", { class: "v" }, value));
+}
+
 export function sourceChip(source: string): HTMLElement {
   return h("span", { class: `chip src-${source}` }, source);
 }

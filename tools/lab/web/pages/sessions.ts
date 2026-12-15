@@ -17,7 +17,7 @@ interface Col {
 const COLS: Col[] = [
   { key: "label", label: "Session", value: (s) => s.label.toLowerCase(),
     cell: (s) => h("span", null, h("a", { class: "name", href: `#/session/${s.id}` }, s.label),
-      s.outcome && s.outcome !== "closed" ? h("span", { class: "chip", style: "margin-left:6px", title: "how the run ended" }, s.outcome) : null,
+      s.outcome && s.outcome !== "closed" ? h("span", { class: "chip end " + (s.outcome === "out of memory" ? "end-oom" : s.outcome === "crash" ? "end-crash" : "end-fatal"), style: "margin-left:6px", title: "how the run ended" }, s.outcome) : null,
       s.tags.map((t) => h("span", { class: "chip tag", style: "margin-left:4px" }, t))) },
   { key: "source", label: "Source", value: (s) => s.source, cell: (s) => sourceChip(s.source) },
   { key: "build", label: "Build", value: (s) => s.build_id ?? "", cell: (s) => buildName(s) },

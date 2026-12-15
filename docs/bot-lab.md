@@ -28,6 +28,13 @@ kolbot, unchanged, run by the lab (`tools/lab`, TypeScript on Node 24, no depend
 
 ## Running
 
+kolbot and D2BS are submodules of about 160 and 65 MB that only the lab reads, so an ordinary clone
+and the cloud's builds leave them out (`update = none` in `.gitmodules`). For the lab:
+
+```sh
+git submodule update --init --checkout third_party/kolbot third_party/d2bs
+```
+
 The lane (the compiled game on Linux, its clock virtual: a run is the same each time):
 
 ```sh

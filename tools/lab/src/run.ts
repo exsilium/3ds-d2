@@ -44,6 +44,14 @@ function setupLayer(): string {
   return to;
 }
 
+// kolbot and D2BS are submodules that an ordinary clone and the cloud's builds leave out (.gitmodules:
+// update = none): the lab alone reads them.
+for (const need of ["third_party/kolbot/d2bs/kolbot/default.dbj", "third_party/d2bs/D2Ptrs.h"]) {
+  if (!fs.existsSync(path.join(repo, need))) {
+    console.error(`the lab needs ${need.split("/").slice(0, 2).join("/")}: git submodule update --init --checkout third_party/kolbot third_party/d2bs`);
+    process.exit(2);
+  }
+}
 const runDir = path.join(repo, "build/lab/run", profile);
 fs.mkdirSync(runDir, { recursive: true });
 

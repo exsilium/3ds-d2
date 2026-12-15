@@ -47,7 +47,8 @@ export interface Dash {
   close: () => Promise<void>;
 }
 
-export function startServer(opts: { port?: number; db?: string } = {}): Promise<Dash> {
+export function startServer(opts: { port?: number; db?: string; host?: string } = {}): Promise<Dash> {
+  const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
   const dbFile = opts.db ?? DEFAULT_DB;
   const db: DatabaseSync = openDb(dbFile);
 
@@ -161,6 +162,8 @@ export function startServer(opts: { port?: number; db?: string } = {}): Promise<
       return compare(ids);
     }
     if (p === "/api/builds" && get) return builds();
+    // (Reading a path of this machine's is for this machine alone: not for a network's visitors.)
+    if (p === "/api/ingest" && post && open) throw new HttpError(403, "ingest from the machine itself");
     if (p === "/api/ingest" && post) {
       const b = await body(req);
       if (typeof b.path !== "string" || !b.path) throw new HttpError(400, "path: a log file or a directory");
@@ -204,7 +207,7 @@ export function startServer(opts: { port?: number; db?: string } = {}): Promise<
     try {
       // (A name that resolves to 127.0.0.1 is not us: a page under such a name must not read the API.)
       const host = (req.headers.host ?? "").replace(/:\d+$/, "");
-      if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "ask for 127.0.0.1");
+      if (!open && !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "ask for 127.0.0.1");
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname.startsWith("/api/")) {
         const out = await api(req, url);
@@ -222,7 +225,7 @@ export function startServer(opts: { port?: number; db?: string } = {}): Promise<
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(opts.port ?? 4780, "127.0.0.1", () => {
+    server.listen(opts.port ?? 4780, opts.host ?? "127.0.0.1", () => {
       resolve({
         server,
         port: (server.address() as AddressInfo).port,
@@ -238,8 +241,10 @@ export function startServer(opts: { port?: number; db?: string } = {}): Promise<
 if (import.meta.main) {
   const { opts } = parseArgs(process.argv.slice(2));
   const port = opts.port ? Number(opts.port) : 4780;
-  startServer({ port, db: opts.db }).then(
-    (d) => console.log(`lab dashboard: http://127.0.0.1:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`),
+  // --host 0.0.0.0: for the networks this machine is on (nobody is asked who they are: sessions can be
+  // read, and their labels, notes and tags changed, by whoever reaches the port).
+  startServer({ port, db: opts.db, host: opts.host }).then(
+    (d) => console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`),
     (e) => { console.error(`lab dashboard: ${e.message}`); process.exit(1); },
   );
 }

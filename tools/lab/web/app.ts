@@ -41,3 +41,33 @@ api<{ db: string; schema: number }>("/api/meta").then(
   (m) => { document.getElementById("where")!.textContent = `${m.db} · schema ${m.schema}`; },
   () => {},
 );
+
+// ---- the look: light or dark (the system's unless one is chosen), and the theme ----
+// A theme is a stylesheet over style.css, listed in index.html as <link id="theme-NAME"> and in
+// the select there; "plain" is style.css alone. The choice is kept in this browser.
+const SCHEMES = ["system", "light", "dark"] as const;
+const schemeButton = document.getElementById("scheme") as HTMLButtonElement;
+const themeSelect = document.getElementById("theme") as HTMLSelectElement;
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function applyLook(redraw: boolean) {
+  const scheme = localStorage.getItem("lab.scheme") ?? "system";
+  const dark = scheme === "dark" || (scheme === "system" && systemDark.matches);
+  document.documentElement.dataset.scheme = dark ? "dark" : "light";
+  schemeButton.textContent = scheme === "system" ? `System (${dark ? "dark" : "light"})` : scheme === "dark" ? "Dark" : "Light";
+  const theme = localStorage.getItem("lab.theme") ?? "sanctuary";
+  document.documentElement.dataset.theme = theme;
+  for (const link of document.querySelectorAll<HTMLLinkElement>('link[id^="theme-"]')) link.disabled = link.id !== `theme-${theme}`;
+  themeSelect.value = theme;
+  if (redraw) route();   // charts take their colours when drawn
+}
+schemeButton.addEventListener("click", () => {
+  const now = localStorage.getItem("lab.scheme") ?? "system";
+  localStorage.setItem("lab.scheme", SCHEMES[(SCHEMES.indexOf(now as (typeof SCHEMES)[number]) + 1) % SCHEMES.length]);
+  applyLook(true);
+});
+themeSelect.addEventListener("change", () => {
+  localStorage.setItem("lab.theme", themeSelect.value);
+  applyLook(true);
+});
+systemDark.addEventListener("change", () => applyLook(true));
+applyLook(false);

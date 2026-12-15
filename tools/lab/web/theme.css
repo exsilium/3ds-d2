@@ -1,4 +1,8 @@
-/* The lab's look: a dark fantasy tool's (issue #189). Drawn here; nothing of the game's art is used.
+/* The "Sanctuary" theme. A theme is a file like this one over style.css: it sets the colours for
+   both schemes (:root and :root[data-scheme="dark"]) and adds what ornaments it likes. To add one:
+   a new file, a <link id="theme-NAME"> and an <option> in index.html.
+
+   The lab's look: a dark fantasy tool's (issue #189). Drawn here; nothing of the game's art is used.
    It sets the colours and faces over style.css and adds the ornaments: the header's emblem, the
    section rules, the orbs of a session's page, and the chips' colours (an item's rarity colours for
    how a run ended and where it ran). */
@@ -25,29 +29,28 @@
   --serif: "Cinzel", "Trajan Pro", "Palatino Linotype", Palatino, "Book Antiqua", "Iowan Old Style", Georgia, serif;
   --unique: #8a6410; --set: #2f7a1c; --rare: #9a7b00; --magic: #3a55c4; --crafted: #b0560c;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --plane: #0b0908;
-    --surface: #15110e;
-    --ink: #e9dfcc;
-    --ink2: #9c8d78;
-    --grid: #2a231c;
-    --axis: #4a3e30;
-    --border: rgba(214, 170, 96, 0.16);
-    --wash: rgba(214, 170, 96, 0.06);
-    --accent: #c9a253;
-    --accent-ink: #e2c07a;
-    --s1: #d2aa58; --s2: #d8502f; --s3: #2fae96; --s4: #7c8cf0;
-    --s5: #d06aa0; --s6: #6cbf45; --s7: #a493f5; --s8: #ef6a5c;
-    --o1: #6b1a10; --o2: #b04a1c; --o3: #d6953a; --o4: #f1d999;
-    --good: #7fcf5a;
-    --bad: #ef6a5c;
-    --gold: #c9a253;
-    --ember: #d8502f;
-    --stone1: #1b1612; --stone2: #100d0b;
-    --orb-ring1: #8f7440; --orb-ring2: #2b2010;
-    --unique: #c9a253; --set: #58c93f; --rare: #e6d35a; --magic: #7f95ff; --crafted: #e79a45;
-  }
+/* (The scheme is set on the root by the page: the system's, or the one chosen in the top bar.) */
+:root[data-scheme="dark"] {
+  --plane: #0b0908;
+  --surface: #15110e;
+  --ink: #e9dfcc;
+  --ink2: #9c8d78;
+  --grid: #2a231c;
+  --axis: #4a3e30;
+  --border: rgba(214, 170, 96, 0.16);
+  --wash: rgba(214, 170, 96, 0.06);
+  --accent: #c9a253;
+  --accent-ink: #e2c07a;
+  --s1: #d2aa58; --s2: #d8502f; --s3: #2fae96; --s4: #7c8cf0;
+  --s5: #d06aa0; --s6: #6cbf45; --s7: #a493f5; --s8: #ef6a5c;
+  --o1: #6b1a10; --o2: #b04a1c; --o3: #d6953a; --o4: #f1d999;
+  --good: #7fcf5a;
+  --bad: #ef6a5c;
+  --gold: #c9a253;
+  --ember: #d8502f;
+  --stone1: #1b1612; --stone2: #100d0b;
+  --orb-ring1: #8f7440; --orb-ring2: #2b2010;
+  --unique: #c9a253; --set: #58c93f; --rare: #e6d35a; --magic: #7f95ff; --crafted: #e79a45;
 }
 
 body { background: radial-gradient(1200px 600px at 50% -200px, var(--stone1), var(--plane) 70%) fixed, var(--plane); }

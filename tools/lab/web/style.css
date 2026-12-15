@@ -22,25 +22,24 @@
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --plane: #0b0b0b;
-    --surface: #191919;
-    --ink: #efefef;
-    --ink2: #9c9c9c;
-    --grid: #303030;
-    --axis: #474747;
-    --border: rgba(255, 255, 255, 0.10);
-    --wash: rgba(255, 255, 255, 0.05);
-    --accent: #338ced;
-    --accent-ink: #6aabf1;
-    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
-    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
-    --o1: #1757ac; --o2: #257de0; --o3: #6aabf1; --o4: #b6d5f8;
-    --good: #53c556;
-    --bad: #f07b7b;
-  }
+/* (The scheme is set on the root by the page: the system's, or the one chosen in the top bar.) */
+:root[data-scheme="dark"] {
+  color-scheme: dark;
+  --plane: #0b0b0b;
+  --surface: #191919;
+  --ink: #efefef;
+  --ink2: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+  --border: rgba(255, 255, 255, 0.10);
+  --wash: rgba(255, 255, 255, 0.05);
+  --accent: #338ced;
+  --accent-ink: #6aabf1;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --o1: #1757ac; --o2: #257de0; --o3: #6aabf1; --o4: #b6d5f8;
+  --good: #53c556;
+  --bad: #f07b7b;
 }
 
 * { box-sizing: border-box; }
@@ -200,3 +199,8 @@ td.first, th.first { border-left: 1px solid var(--grid); }
   .edit { grid-template-columns: 1fr; }
   .legend { margin-left: 0; }
 }
+
+/* ---- the top bar's choices: the scheme and the theme ---- */
+.looks { display: flex; align-items: center; gap: 6px; margin-left: 14px; flex: none; }
+.looks button, .looks select { font-size: 0.8rem; padding: 2px 8px; height: 24px; }
+.where { margin-left: auto; }

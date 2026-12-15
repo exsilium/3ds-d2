@@ -6,7 +6,20 @@
   <meta name="color-scheme" content="light dark">
   <title>3ds-d2 lab</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="theme.css" id="theme-sanctuary">
+  <script>
+    // The look, before the page is drawn: the scheme (the system's unless one was chosen) and the
+    // theme (a stylesheet over the plain one; another theme is another file listed here and in app.ts).
+    (function () {
+      var scheme = localStorage.getItem("lab.scheme") || "system";
+      var dark = scheme === "dark" || (scheme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.scheme = dark ? "dark" : "light";
+      var theme = localStorage.getItem("lab.theme") || "sanctuary";
+      document.documentElement.dataset.theme = theme;
+      var links = document.querySelectorAll('link[id^="theme-"]');
+      for (var i = 0; i < links.length; i++) links[i].disabled = links[i].id !== "theme-" + theme;
+    })();
+  </script>
 </head>
 <body>
   <header class="top">
@@ -27,6 +40,13 @@
       <span class="soon" aria-disabled="true" title="Starting and watching runs comes later">Experiments <i>later</i></span>
     </nav>
     <span class="where" id="where"></span>
+    <span class="looks">
+      <button id="scheme" type="button" title="Light or dark: the system's, or one of them"></button>
+      <select id="theme" title="The dashboard's theme">
+        <option value="sanctuary">Sanctuary</option>
+        <option value="plain">Plain</option>
+      </select>
+    </span>
   </header>
   <main id="page"><p class="dim">Loading…</p></main>
   <script type="module" src="app.ts"></script>

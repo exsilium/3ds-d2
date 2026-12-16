@@ -86,7 +86,9 @@ const logFile = fs.createWriteStream(path.join(runDir, "lab.log"), { flags: "w" 
 // second of the game's clock, beside the game's log for the dashboard.
 const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: "w" });
 let clock = 0;
+let quitAsked = false;   // a script of the run in hand has called quit()
 const log = (line: string) => {
+  if (line.includes("[lab] quit() from")) quitAsked = true;
   const at = line.indexOf("@lab {");
   if (at >= 0) {
     try {
@@ -121,6 +123,7 @@ if (free) {
 }
 const lab = new Broker(p, {
   playerAt: 0x400000 + names0.D2CLIENT_PlayerUnit.off,
+  controlsAt: 0x400000 + names0.D2WIN_FirstControl.off,
   free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
   tick: (now) => {
     clock = now;
@@ -142,7 +145,10 @@ log(`[lab] the game's clock is at ${lab.now} ms; starting ${entry}`);
 // D2Bot# starts kolbot's next game: the monsters are there again, the character is in town.
 const ptrs = loadHeaders(path.join(repo, "third_party/d2bs")).ptrs;
 const at = (name: string) => 0x400000 + ptrs[name].off;
-const player = async () => (await p.read(at("D2CLIENT_PlayerUnit"), 4)).readUInt32LE(0);
+// In a game: the player's unit is there and no menu's controls are (D2BS's ClientState). The unit's
+// pointer alone is not it: on the screen that follows a character's first Baal it is still set.
+const player = async () =>
+  (await p.read(at("D2CLIENT_PlayerUnit"), 4)).readUInt32LE(0) !== 0 && (await p.read(at("D2WIN_FirstControl"), 4)).readUInt32LE(0) === 0 ? 1 : 0;
 const click = async (x: number, y: number) => {
   await p.input(3, x, y);
   await p.wait(120);
@@ -163,8 +169,22 @@ async function buttons(): Promise<{ x: number; y: number }[]> {
 }
 async function newGame(): Promise<boolean> {
   if (await player()) {
-    await p.call(at("D2CLIENT_ExitGame"), { ecx: 0, edx: 0 });
+    // Asked once: the game's leaving, asked for again while it is on its way out, never ends (kolbot
+    // quits its own game at a run's end).
+    // (Whether a script of this run has asked is known from its quit()'s line in the log: the game's
+    // own mark of it stays set from one game to the next.)
+    if (!quitAsked) await p.call(at("D2CLIENT_ExitGame"), { ecx: 0, edx: 0 });
+    const since = lab.now;
     for (let i = 0; i < 40 && (await player()); i++) lab.now = await p.wait(500);
+    // Still "in a game" after 20 s: the screen that follows a character's first Baal ("Congratulations!
+    // ... will henceforth be known as Slayer ...") has the player's unit still and no menu's controls,
+    // so nothing tells it from a game but the time. Its OK is at 400,505; in a game a click there is
+    // on the belt's frame and does nothing.
+    for (let i = 0; i < 30 && (await player()); i++) {
+      await click(400, 505);
+      lab.now = await p.wait(2000);
+    }
+    log(`[lab] the game ${(await player()) ? "was not left" : "was left"} ${((lab.now - since) / 1000).toFixed(1)} s after it was asked to`);
   }
   if (await player()) return false;
   // The menus, by the places of their buttons (tests/m4/scripts/bot.txt): single player, then the
@@ -178,8 +198,17 @@ async function newGame(): Promise<boolean> {
     // A screen with one button is a notice to acknowledge (the title a character earns by its first
     // Baal: "Congratulations! ... will henceforth be known as Slayer ..."): that button.
     const bs = await buttons();
+    if (i < 12) log(`[lab] the menu has ${bs.length} buttons${bs.length ? " (" + bs.slice(0, 10).map((b) => `${b.x},${b.y}`).join(" ") + ")" : ""}`);
     if (bs.length === 1) {
       await click(bs[0].x, bs[0].y);
+      continue;
+    }
+    // A character that has finished the game is asked which difficulty to play: the first of the
+    // three (Normal, at 400,280), where the save's waypoints are. (Left to the clicks below, the
+    // second was hit: a Nightmare game, begun in the Rogue Encampment.)
+    const normal = bs.find((b) => Math.abs(b.x - 400) <= 6 && Math.abs(b.y - 280) <= 8);
+    if (normal) {
+      await click(normal.x, normal.y);
       continue;
     }
     await click(400, 307);
@@ -192,6 +221,7 @@ async function newGame(): Promise<boolean> {
 const runs = Number(arg("runs", "1"));
 for (let n = 1; n <= runs; n++) {
   events.write(JSON.stringify({ t: lab.now, kind: "run", text: `run ${n} of ${runs} begins`, run: n }) + "\n");
+  quitAsked = false;
   lab.start(entry);
   lab.start("threads/LabTelemetry.js");
   await lab.run();

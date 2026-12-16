@@ -23,6 +23,8 @@ interface Script {
 export interface LabOptions {
   /** The address of the game's pointer to the player's unit: a run ends when the game is left. */
   playerAt?: number;
+  /** The address of the game's pointer to a menu's first control: at a menu, the game is left. */
+  controlsAt?: number;
   /** The port's free way (bot_port.h): the game is not held for a script's reads. */
   free?: boolean;
   roots: string[];
@@ -237,7 +239,8 @@ export class Broker {
       // scripts still wait for: the player's unit gone for three seconds of the game's clock.
       if (this.opt.playerAt && this.now - this.lookedAt >= 1000) {
         this.lookedAt = this.now;
-        const there = (await this.port.read(this.opt.playerAt, 4)).readUInt32LE(0) !== 0;
+        const there = (await this.port.read(this.opt.playerAt, 4)).readUInt32LE(0) !== 0
+          && !(this.opt.controlsAt && (await this.port.read(this.opt.controlsAt, 4)).readUInt32LE(0) !== 0);
         if (there) this.wasThere = true, this.goneSince = 0;
         else if (this.wasThere) {
           this.goneSince ||= this.now;

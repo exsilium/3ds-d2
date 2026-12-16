@@ -450,6 +450,19 @@ bool bot_port_listen(uint16_t port)
     return true;
 }
 
+void bot_port_stop()
+{
+    if (g_listen < 0)
+        return;
+    g_mode.store(0);   // (the port's own thread, if it has the socket, ends at its next look)
+    g_job.store(0);
+    drop("turned off");
+    ::close(g_listen);
+    g_listen = -1;
+    rt::logf("bot port: off");
+}
+bool bot_port_listening() { return g_listen >= 0; }
+
 void bot_port_pump(d2rt::Cpu &c)
 {
     if (g_listen < 0)

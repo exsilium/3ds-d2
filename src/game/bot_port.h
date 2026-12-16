@@ -44,6 +44,9 @@ namespace game {
 // Listens on `port` (0: nothing). False when the socket could not be had. The sockets themselves
 // are the caller's to have brought up (the console's service).
 bool bot_port_listen(uint16_t port);
+// No more listening, and a controller that is there is let go (the GAMEPLAY page's row turned off).
+void bot_port_stop();
+bool bot_port_listening();
 // From the message pump, on the game's own thread, where the game's code can be called.
 void bot_port_pump(d2rt::Cpu &c);
 // The other way, for a game on the real clock (Azahar, the console): "free". Asked for by the

@@ -499,6 +499,17 @@ void SecondScreen::set_play_numbers(const PlayNumbers &numbers)
     dirty_ = true;
 }
 
+void SecondScreen::set_play_note(uint32_t bit, const char *note)
+{
+    char next[sizeof play_note_] = {};
+    std::snprintf(next, sizeof next, "%s", note ? note : "");
+    if (bit == play_note_bit_ && std::strcmp(next, play_note_) == 0)
+        return;
+    play_note_bit_ = next[0] ? bit : 0;
+    std::memcpy(play_note_, next, sizeof play_note_);
+    dirty_ = true;
+}
+
 void SecondScreen::set_play_options(uint32_t bits)
 {
     bits &= kPlayAll;
@@ -1033,6 +1044,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.gameplay = options_ && gameplay_;
             v.play_page = play_page_;
             v.play = play_;
+            v.play_note_bit = play_note_bit_;
+            std::memcpy(v.play_note, play_note_, sizeof v.play_note);
             v.play_numbers = play_numbers_;
             const int rows = (kAreaH - kMapBtnH) / 8 - (int)stats_.size();
             const uint32_t n = log_head_ < (uint32_t)kLogLines ? log_head_ : (uint32_t)kLogLines;
@@ -1340,7 +1353,8 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 cv.fill(8, y, 14, 14, ink);
                 cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? (idle ? kHint : kGold) : kBg);
                 cv.text(32, y + 3, o.label, ink);
-                cv.text(32, y + 15, idle ? needs : o.note, kHint);
+                cv.text(32, y + 15, idle ? needs : (o.bit == v.play_note_bit && v.play_note[0]) ? v.play_note : o.note,
+                        o.bit == v.play_note_bit && v.play_note[0] ? kGold : kHint);
             }
         } else if (v.options) {
             // The port's options: a box, its name, and under it what it

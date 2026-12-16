@@ -595,7 +595,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
             aot_tag="$(printf %s "$AOT_OPT" | tr -cd 'A-Za-z0-9')"; ctr_out="$ctr_out-$aot_tag"; ctr_cpu+=("AOT_TAG=$aot_tag")
         fi
         [ "$aot_build_asked" = keep ] || D2_AOT_BUILD=1   # keep: the C the last run wrote, if it was the whole list's
-        D2_AOT_SET="${CIA_AOT_SET:-whole}"   # CIA_AOT_SET=bot: with the functions the bot's controller calls (issue #189; a test's CIA)
+        D2_AOT_SET=whole
     fi
     if [ "${D2_AOT_BUILD:-}" = 1 ] || [ "${D2_AOT_BUILD:-}" = keep ]; then   # the AOT spike (issue #113): needs the user's Game.exe (keep: the C the last run wrote)
         [ -n "$art" ] || die "D2_AOT_BUILD=$D2_AOT_BUILD package-cia <game-dir>: the recompiler reads its Game.exe"

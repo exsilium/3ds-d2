@@ -1,8 +1,0 @@
-# The bot's lane (issue #189): d2d's whole function list, as whole.args, and the game's functions that
-# the lab's D2BS interface calls and the list does not have (the game reaches them some other way
-# than a call the recompiler follows): D2CLIENT's CloseInteract, PerformGoldDialogAction, Transmute,
-# ClearScreen and TradeOK, at D2BS's addresses (third_party/d2bs/D2Ptrs.h). Not the released build's
-# set: nothing in the game calls these from outside.
---all
---modes sig
---compile 0x44c6b0,0x454080,0x48a0d0,0x4b4620,0x4b8a30

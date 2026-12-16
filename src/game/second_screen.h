@@ -103,6 +103,8 @@ struct BottomView {
     uint32_t play = 0;                // its ticks
     PlayNumbers play_numbers;
     int play_page = 0;                // which of its pages (SecondScreen::kPlayPageRows rows each)
+    uint32_t play_note_bit = 0;       // a row whose note is the app's to say for now (the bot port's address) ...
+    char play_note[40] = {};          // ... and what it says
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -215,6 +217,8 @@ public:
     static constexpr int kChoiceRows = 6, kChoiceRowH = 22, kChoiceTop = 20;
     static int choice_y(int rows) { return kBarH + (kAreaH - (kChoiceTop + rows * kChoiceRowH + 16)) / 2; }
     void set_play_options(uint32_t bits);
+    // A row's note said by the app in place of its own (the bot port's row: where it listens). Empty: its own.
+    void set_play_note(uint32_t bit, const char *note);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
     // (both showing the map, not HELP). Not while the keyboard is open.
@@ -293,6 +297,8 @@ private:
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     int play_page_ = 0;
+    uint32_t play_note_bit_ = 0;
+    char play_note_[40] = {};
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
     std::vector<std::string> notice_;

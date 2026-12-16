@@ -41,23 +41,23 @@ git submodule update --init --checkout third_party/kolbot third_party/d2bs
 The lane (the compiled game on Linux, its clock virtual: a run is the same each time):
 
 ```sh
-# once, and whenever the game's code set changes: the game compiled with the bot's set
-AOT_CPU=aot D2_AOT_SET=bot AOT_MODE=1 D2_AOT_BUILD=1 AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot \
+# once, and whenever the game's code changes: the whole game compiled
+AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=1 AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot \
     AOT_ENV="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1" \
     scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save
 # then, while that run's game is up (its port is published on 127.0.0.1:4777):
 cd tools/lab && node src/run.ts --experiment hammerdin-baal --ms 600000
 ```
 
-`D2_AOT_SET=bot` (`tools/aot/bot.args`) is the whole list and the game's functions the interface
-calls that nothing in the game calls in a way the recompiler follows. The lane needs
-`M4_BEYOND_MB`: without the sprites' memory of the 178 MB layout the game runs out of memory in
-the Throne of Destruction.
+The compiled game's set (`tools/aot/whole.args`) has five functions of the game's that the
+interface calls and that nothing in the game calls in a way the recompiler follows; a call of a
+function that was not compiled stops the game. The lane needs `M4_BEYOND_MB`: without the sprites'
+memory of the 178 MB layout the game runs out of memory in the Throne of Destruction.
 
 Azahar (the console build; its clock is real):
 
 ```sh
-CIA_AOT_SET=bot D2_CIA_CPU=aot D2_AOT_BUILD=keep scripts/docker.sh package-cia dist/game
+D2_CIA_CPU=aot D2_AOT_BUILD=1 scripts/docker.sh package-cia dist/game
 scripts/measure-smoothness.sh --cia <that CIA> --save DuringCh5Mid --script tests/m4/scripts/bot.txt \
     --seconds 600 --setting play=stash --setting botport=4777 &
 cd tools/lab && node src/run.ts --experiment hammerdin-baal --profile azahar --ms 480000

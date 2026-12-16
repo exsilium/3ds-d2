@@ -71,6 +71,10 @@ enum PlayOption : uint32_t {
     // Game makes the network, Join Game with 10.255.0.1 enters the one
     // found. Read when the TCP/IP menu is entered.
     kPlayWireless = 1u << 25,
+    // The bot port (bot_port.h, issue #189): a controller on the network plays the game, for tests
+    // and their telemetry. For the session it is turned on in: never saved, never read from
+    // settings.txt, so a game started again has it off (kPlaySessionOnly).
+    kPlayBotPort = 1u << 26,
 };
 
 struct PlayOptionInfo {
@@ -109,6 +113,7 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayPlugyCommands, "commands", "PlugY: chat commands", "/save /renamepage /swappage ..."},
     {kPlayPlugyUberQuest, "uber", "PlugY: Uber Quest", "Hell's Pandemonium portals, bosses"},
     {kPlayPlugyNoBattleNet, "nobnet", "PlugY: Battle.net button off", "the main menu's button does nothing"},
+    {kPlayBotPort, "botport", "test: bot port, this session only", "TCP 4777: whoever connects plays"},
 };
 inline constexpr int kPlayOptionCount = sizeof kPlayOptions / sizeof kPlayOptions[0];
 constexpr bool play_options_fit(int i = 0)
@@ -134,7 +139,10 @@ inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayI
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
                                      kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
                                      kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages | kPlayPlugyBigStash |
-                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne | kPlayWireless;
+                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne | kPlayWireless |
+                                     kPlayBotPort;
+// The rows that are a session's alone: not written to settings.txt and not taken from it.
+inline constexpr uint32_t kPlaySessionOnly = kPlayBotPort;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.

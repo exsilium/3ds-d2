@@ -51,7 +51,7 @@ trap 'kill_lane; kill_azahar; exit 130' INT TERM
 case "$target" in
 lane)
   kill_lane
-  ( AOT_CPU=aot D2_AOT_SET=bot AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
+  ( AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
       AOT_ENV="${LANE_ENV:-M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1}" \
       scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save > "$out/lane.txt" 2>&1 || true ) &
   id=""

@@ -43,6 +43,7 @@ const bridge = {
   id: init.id,
   file: init.file,
   profile: init.profile,
+  free: init.free,
   args: JSON.stringify(init.args ?? []),
   scratch: init.info.scratch,
   scratchSize: init.info.scratchSize,

@@ -99,10 +99,12 @@ Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.
   `--runs 3`: 6 min 11 s, 5 min 45 s and 6 min 24 s, no death, the game left and the save entered
   again between them (the screen a character's first Baal brings is acknowledged, and Normal chosen
   when the difficulty is asked).
-- **Azahar, free:** kolbot reaches the Throne of Destruction and fights its waves (300 to 370
-  kills), then dies there: its portal to town is not made in time ("Failed to use tp tool"), which
-  the held way does a dozen times a run. Not understood yet. `profiles/hammerdin-baal-free.json`
-  drinks and falls back sooner; it did not change that.
+- **Azahar, free:** with `profiles/hammerdin-baal-free.json` kolbot plays for as long as it is let
+  (16 minutes: the Worldstone Keep and the Throne of Destruction's waves, 364 kills, two trips to
+  town, no death) at the game's own speed. It is slower than held: the Throne after 13 minutes.
+  The profile tells kolbot the line is slow (its ping delay 250 ms where a game played alone has
+  25): kolbot waits that long for what it did to show, and at 25 ms its town portal's scroll was
+  not seen used in time, so it made no portal and died in the waves.
 - A click on the ground has to be on the ground whatever the game's cursor is over: before that was
   seen to, a monster under the cursor took kolbot's walking clicks and the character stood still
   (the "stairs not found" and "failed move" ends of earlier runs).

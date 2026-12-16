@@ -497,7 +497,9 @@ declare const __d2: any;
       case "ME_REALMSHORT": { const b = bnData(); vp = b ? b.szRealmName2 : undefined; break; }
       case "OOG_SCREENSIZE": vp = d2.fn("D2GFX_GetScreenSize") | 0; break;
       case "OOG_WINDOWTITLE": vp = Vars.szWindowTitle; break;   // (GetWindowTextW: there is no window here)
-      case "ME_PING": vp = d2.var32("D2CLIENT_Ping") | 0; break;
+      // (In the port's free way a script is as far from the game as over a slow line: a read is 2 ms
+      // and an action waits for the game's next turn. kolbot allows for a line's delay by its ping.)
+      case "ME_PING": vp = Math.max(d2.var32("D2CLIENT_Ping") | 0, d2.free ? 250 : 0); break;
       case "ME_FPS": vp = d2.var32("D2CLIENT_FPS") | 0; break;
       case "ME_LOCALE": vp = d2.var32("D2CLIENT_Lang") | 0; break;   // Vars.dwLocale, which D2BS reads here once
       case "OOG_INGAME": vp = d2.clientState() !== "menu"; break;

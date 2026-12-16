@@ -69,9 +69,10 @@ function writeConfig(profileFile: string, charName: string) {
     if (!re.test(text)) missing.push(key);
     else text = text.replace(re, (_m, head) => `${head}${JSON.stringify(value)};`);
   }
-  // Settings the template has no line for go in at the end of LoadConfig.
-  if (missing.length) {
-    const extra = missing.map((k) => `  ${k} = ${JSON.stringify(prof.config[k])};`).join("\n");
+  // Settings the template has no line for go in at the end of LoadConfig, and after them the
+  // profile's own lines ("append": statements of the script's language, run where the config is).
+  if (missing.length || (prof.append ?? []).length) {
+    const extra = missing.map((k) => `  ${k} = ${JSON.stringify(prof.config[k])};`).concat((prof.append ?? []).map((l: string) => "  " + l)).join("\n");
     const at = text.lastIndexOf("}");
     text = text.slice(0, at) + extra + "\n" + text.slice(at);
   }

@@ -121,6 +121,7 @@ declare const __d2: any;
   };
   global.addEventListener = function (name: string, fn: Function) {
     if (typeof fn !== "function") return false;
+    if (!listeners[name] || !listeners[name].length) d2.listen(String(name));
     (listeners[name] = listeners[name] || []).push(fn);
     return true;
   };

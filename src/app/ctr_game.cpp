@@ -3370,6 +3370,7 @@ int main()
         game::install_sound_defer(c, g_sound_defer);
         game::install_monster_pace(c, g_monster_pace);
         game::install_draw_miss(c, g_draw_miss);
+        game::install_bot_packets(c);   // issue #189: what the client receives, for the bot port's controller
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
 #ifdef D2RT_CPU_AOT

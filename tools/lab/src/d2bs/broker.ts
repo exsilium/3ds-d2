@@ -4,6 +4,7 @@
 // D2BS's do inside its loop, and a run is the same each time on the lane's virtual clock.
 import { Worker } from "node:worker_threads";
 import { Port, Op, type Info } from "../port.ts";
+import { packetEvents, PACKET_EVENTS } from "./events.ts";
 import { CTRL_WORDS, DATA_AT, DATA_SIZE, Kind, WORLD_WORDS, type ScriptEvent, type ScriptInit } from "./rpc.ts";
 
 interface Script {
@@ -16,6 +17,7 @@ interface Script {
   until: number;           // the game's clock at which its delay ends
   order: number;           // among those due at once: the longest waiting first
   events: ScriptEvent[];
+  listens: Set<string>;
   gone: Promise<void>;
   exitCode: number | null;
 }
@@ -44,6 +46,8 @@ export class Broker {
   private world = new SharedArrayBuffer(WORLD_WORDS * 4);
   private worldWords = new Int32Array(this.world);
   private stopping = false;
+  private packetsOk = true;
+  private life = { life: -1, mana: -1 };
   private first: Script | null = null;
   private firstGoneAt = 0;
   private lookedAt = 0;
@@ -80,7 +84,7 @@ export class Broker {
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: init, stdout: false, stderr: false });
     const s: Script = {
       id, file, worker, ctrl: new Int32Array(sab, 0, CTRL_WORDS), data: new Uint8Array(sab, DATA_AT),
-      state: "sleeping", until: this.now, order: this.order++, events: [], exitCode: null,
+      state: "sleeping", until: this.now, order: this.order++, events: [], listens: new Set<string>(), exitCode: null,
       gone: new Promise<void>((resolve) => {
         worker.once("exit", (code) => {
           s.exitCode = code;
@@ -174,6 +178,9 @@ export class Broker {
       } else if (kind === Kind.load) {
         const t = this.start(String(req.file), req.args ?? []);
         this.answerJson(s, { id: t.id });
+      } else if (kind === Kind.listen) {
+        s.listens.add(String(req.name));
+        this.answerJson(s, undefined);
       } else if (kind === Kind.scripts) {
         this.answerJson(s, this.scripts.filter((x) => x.state !== "done").map((x) => ({ id: x.id, file: x.file, running: true })));
       } else if (kind === Kind.post) {
@@ -235,6 +242,22 @@ export class Broker {
       this.stats.waits++;
       this.now = await this.port.wait(Math.max(1, until - this.now));
       Atomics.add(this.worldWords, 0, 1);
+      // The game's events for the scripts that listen for them (D2BS raises them from the packets the
+      // client receives): asked of the port only while somebody listens.
+      if (this.packetsOk && this.scripts.some((x) => x.state !== "done" && PACKET_EVENTS.some((n) => x.listens.has(n)))) {
+        let packets: Buffer[] = [];
+        try {
+          packets = await this.port.packets();
+        } catch {
+          this.packetsOk = false;   // a game without the packets' site: no events, said once
+          this.log("[lab] the game does not say what packets it receives: scripts get no gamepacket, chatmsg, gameevent or itemaction");
+        }
+        for (const pk of packets) {
+          for (const ev of packetEvents(pk, this.life)) {
+            for (const t of this.scripts) if (t.state !== "done" && t.listens.has(ev.name)) t.events.push(ev);
+          }
+        }
+      }
       // A game that was left (kolbot quits one when it cannot go on) is a run's end, whatever its
       // scripts still wait for: the player's unit gone for three seconds of the game's clock.
       if (this.opt.playerAt && this.now - this.lookedAt >= 1000) {

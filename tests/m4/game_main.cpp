@@ -299,6 +299,7 @@ int main(int argc, char **argv)
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
         // A sprite missing at its draw asked for in the background (issue #183; D2_DRAW_MISS=0: read there, as the game does).
         game::install_draw_miss(c, !std::getenv("D2_DRAW_MISS") || std::string(std::getenv("D2_DRAW_MISS")) != "0");
+        game::install_bot_packets(c);   // issue #189
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.

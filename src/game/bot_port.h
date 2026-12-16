@@ -19,6 +19,8 @@
 //   7 batch  count, {u32 length, op, words}...  -> count, {u32 length, status, words}...
 //   8 input  kind, a, b            -> ; 0 key down a, 1 key up a, 2 char a, 3 mouse to a,b,
 //                                       4 mouse button (a: right, b: down)
+//  13 packets                      -> count, {u16 length, bytes}...: what the game's client has received
+//                                     since the last asking (the last 512 are kept; none while nobody is connected)
 //  10 mode   0 held, 1 free        -> ; see "free" below
 //  11 hold   ms                    -> ; free: the game waits while what belongs together is done
 //  12 unhold                       -> ;
@@ -44,6 +46,9 @@ namespace game {
 // Listens on `port` (0: nothing). False when the socket could not be had. The sockets themselves
 // are the caller's to have brought up (the console's service).
 bool bot_port_listen(uint16_t port);
+// The site that shows the port the packets the game's client receives (native_sites_table.h,
+// bot_packets). False when the game's bytes there are not the ones expected.
+bool install_bot_packets(d2rt::Cpu &c);
 // No more listening, and a controller that is there is let go (the GAMEPLAY page's row turned off).
 void bot_port_stop();
 bool bot_port_listening();

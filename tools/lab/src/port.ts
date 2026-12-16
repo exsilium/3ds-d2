@@ -2,7 +2,7 @@
 // game's memory, calls of its functions, and waits on its clock, over TCP.
 import net from "node:net";
 
-export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12 } as const;
+export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13 } as const;
 
 export interface Info {
   version: number;
@@ -153,6 +153,18 @@ export class Port {
   /** Free (true): the port's own thread answers reads beside the running game. Held: the game waits. */
   async mode(free: boolean): Promise<void> {
     await this.request(Op.mode, u32(free ? 1 : 0));
+  }
+  /** The packets the game's client has received since the last asking (the game keeps the last few hundred). */
+  async packets(): Promise<Buffer[]> {
+    const b = await this.request(Op.packets);
+    const out: Buffer[] = [];
+    let at = 4;
+    for (let n = b.readUInt32LE(0); n > 0 && at + 2 <= b.length; n--) {
+      const len = b.readUInt16LE(at);
+      out.push(b.subarray(at + 2, at + 2 + len));
+      at += 2 + len;
+    }
+    return out;
   }
   async release(): Promise<void> {
     await this.request(Op.release);

@@ -84,6 +84,15 @@ SITE(draw_miss, 0x00600445, "39 5d 0c 0f 85 7b ff ff ff", "e9 {=0x600781} 90 90 
 SITE(draw_miss, 0x00600781, "cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc", "e8 {SpriteMiss} e9 {=0x600951} cc cc cc cc cc")
 SITE(draw_miss, 0x00600951, "cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc", "85 c0 0f 84 {=0x60044e} e9 {=0x6003c9} cc cc")
 
+// bot_port.cpp (issue #189): the packets the game's client receives, for the bot port's controller
+// (a script's gamepacket, chatmsg, gameevent and itemaction events are made of them). The client's
+// call of its receive (0x45f802: ecx the packet, edx its length; D2BS's own hook is there) goes by a
+// pad where the port's native looks at the two and the call goes on.
+NATIVE(BotPacket, 0)
+GROUP(bot_packets, 1)
+SITE(bot_packets, 0x0045f802, "e8 19 c1 0c 00", "e8 {=0x45f111}")
+SITE(bot_packets, 0x0045f111, "cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc", "e8 {BotPacket} e9 {=0x52b920} cc cc cc cc cc")
+
 NATIVE(PoolBlockAlloc, 4)
 GROUP(pool_block_rescue, 1)
 SITE(pool_block_rescue, 0x00409681, "ff 15 1c c2 6c 00", "e8 {PoolBlockAlloc} 90")

@@ -1,7 +1,7 @@
 // A script's thread and the broker (the controller's main thread) talk through shared memory: the
 // script asks and blocks (kolbot's scripts are synchronous, as D2BS's interface is), the broker
 // answers from its event loop.
-export const Kind = { port: 1, delay: 2, log: 3, load: 4, post: 5, exit: 6, scripts: 7, stop: 8 } as const;
+export const Kind = { port: 1, delay: 2, log: 3, load: 4, post: 5, exit: 6, scripts: 7, stop: 8, listen: 9 } as const;
 
 export const CTRL_WORDS = 8;            // Int32: [0] state (0 idle, 1 asked, 2 answered), [1] kind, [2] length, [3] status
 export const DATA_AT = CTRL_WORDS * 4;

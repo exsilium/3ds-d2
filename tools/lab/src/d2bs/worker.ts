@@ -95,6 +95,8 @@ const bridge = {
   load: (file: string, argsJson: string): number => rpc.askJson(Kind.load, { file, args: JSON.parse(argsJson) }).id,
   scripts: (): string => JSON.stringify(rpc.askJson(Kind.scripts, {})),
   post: (toJson: string, eventJson: string, self: boolean): number => rpc.askJson(Kind.post, { to: JSON.parse(toJson), event: JSON.parse(eventJson), self }).n,
+  /** The script listens for an event of the game's from here on (the broker sends only what is listened for). */
+  listen: (name: string) => void rpc.askJson(Kind.listen, { name }),
   stop: (id: number | "all") => void rpc.askJson(Kind.stop, { id }),
   exit: (): never => {
     rpc.ask(Kind.exit, null);

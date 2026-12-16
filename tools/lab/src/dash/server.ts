@@ -55,6 +55,8 @@ export interface DashOpts {
   host?: string;
   /** Experiments may be started and cancelled by whoever reaches the port, though it listens beyond this machine. */
   allowRemoteControl?: boolean;
+  /** Whether a request from the machine itself may always start and cancel (true unless said: a test's way of being "elsewhere"). */
+  localControl?: boolean;
   /** The experiments' runner in place of tools/lab/scripts/session.sh (LAB_SESSION_CMD says the same). */
   sessionCmd?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
@@ -68,9 +70,14 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root });
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
-  const control = !open || !!opts.allowRemoteControl;
-  const controlled = () => {
-    if (!control) throw new HttpError(403, "experiments are started and cancelled from the machine itself: this server listens beyond it (--host), and was not started with --allow-remote-control");
+  // (Asked from the machine itself, they are always taken, whatever the server listens on.)
+  const fromHere = (req: http.IncomingMessage) => {
+    const a = req.socket.remoteAddress ?? "";
+    return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+  };
+  const mayControl = (req: http.IncomingMessage) => !open || !!opts.allowRemoteControl || (opts.localControl !== false && fromHere(req));
+  const controlled = (req: http.IncomingMessage) => {
+    if (!mayControl(req)) throw new HttpError(403, "experiments are started and cancelled from the machine itself: this server listens beyond it (--host), and was not started with --allow-remote-control");
   };
 
   // A session's windows do not change once it is in: its summary is worked out once, and again
@@ -169,7 +176,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     let m: RegExpExecArray | null;
 
     if (p === "/api/meta" && get)
-      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control };
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req) };
     if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
     if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
       const id = Number(m[1]);
@@ -204,11 +211,11 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if (p === "/api/profiles" && get) return experiments.profiles();
     if (p === "/api/experiments" && get) return experiments.list();
     if (p === "/api/experiments" && post) {
-      controlled();
+      controlled(req);
       return experiments.create(await body(req));
     }
     if ((m = /^\/api\/experiments\/(\d+)\/cancel$/.exec(p)) && post) {
-      controlled();
+      controlled(req);
       await body(req);   // (nothing is in it; the reading is what refuses another site's page)
       return experiments.cancel(Number(m[1]));
     }

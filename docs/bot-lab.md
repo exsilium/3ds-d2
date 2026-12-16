@@ -18,6 +18,13 @@ kolbot, unchanged, run by the lab (`tools/lab`, TypeScript on Node 24, no depend
 - **D2BS's interface** (`tools/lab/src/d2bs/api`): what kolbot's scripts expect, written again
   from D2BS's C++ over the port. D2BS's own headers give the game's structures and addresses
   (`third_party/d2bs`: they are 1.14d's `Game.exe`'s), read where they stand.
+- **The game's events** for scripts (`gamepacket`, `chatmsg`, `gameevent`, `itemaction`,
+  `melife`, `memana`): D2BS makes them of the packets the client receives, and so does the lab
+  (`tools/lab/src/d2bs/events.ts`). The game shows the port those packets at the client's call of
+  its receive, where D2BS has its own hook (`native_sites_table.h`, `bot_packets`); the controller
+  asks for them after each of the game's steps, while a script listens. A listener cannot hold a
+  packet back, as it can in D2BS: the game has had it by then. The lab's own record counts what it
+  hears (`heard` in `events.jsonl`: item actions, notices, life told).
 - **The engine** (`tools/lab/src/d2bs`): a thread and a JavaScript world for each script kolbot
   loads, one running at a time; the game moves on only when all are in a `delay`.
 - **kolbot** (`third_party/kolbot`): untouched. Its setup files and the character's config are
@@ -79,7 +86,7 @@ when it ends. A dashboard that listens beyond the machine only watches, unless i
 `--allow-remote-control`.
 
 Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.ts`,
-`test/api-syntax.ts`, `test/dash.ts`.
+`test/api-syntax.ts`, `test/events.ts`, `test/dash.ts`.
 
 ## Two ways of holding the game
 
@@ -118,6 +125,8 @@ Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.
 - A click on the ground has to be on the ground whatever the game's cursor is over: before that was
   seen to, a monster under the cursor took kolbot's walking clicks and the character stood still
   (the "stairs not found" and "failed move" ends of earlier runs).
-- Scripts get none of the game's events yet (packets, chat, items dropped).
+- Of D2BS's events scripts get the ones made of received packets. Not yet: packets sent
+  (`gamepacketsent`), keys and the mouse (`keyup`, `keydown`, `mouseclick`), whispers, and
+  `copydata` from a manager (there is none: kolbot's messages to D2Bot# go nowhere).
 - Entering a game's function in its middle, as D2BS does for a waypoint and for chat, is not
   possible in compiled code: the waypoint is the game's own packet, chat the game's own steps.

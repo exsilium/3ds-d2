@@ -54,11 +54,14 @@ lane)
   ( AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
       AOT_ENV="${LANE_ENV:-M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1}" \
       scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save > "$out/lane.txt" 2>&1 || true ) &
+  lane_pid=$!
+  # The lane's own start: at once when the game is built, an hour and more when its code has to be
+  # compiled again first. Waited for as long as the lane's command lives.
   id=""
-  for _ in $(seq 1 900); do
+  while kill -0 "$lane_pid" 2>/dev/null; do
     id="$(docker ps --no-trunc --format '{{.ID}} {{.Command}}' | grep "run-built" | cut -d' ' -f1 | head -1 || true)"
     [ -n "$id" ] && break
-    sleep 1
+    sleep 2
   done
   [ -n "$id" ] || { echo "session.sh: the lane did not start (see $out/lane.txt)" >&2; exit 1; }
   if [ -x build/lab/node/bin/node ]; then

@@ -378,7 +378,7 @@ try {
     // ---- a server that listens beyond this machine ----
     // (Told so by its host; the address is still this machine's own, so the test opens nothing.)
     for (const allow of [false, true]) {
-      const far = await startServer({ port: 0, db: path.join(tmp, `far-${allow}.db`), host: "::ffff:127.0.0.1", allowRemoteControl: allow, sessionCmd: fake, root: path.join(tmp, `far-${allow}`) });
+      const far = await startServer({ port: 0, db: path.join(tmp, `far-${allow}.db`), host: "::ffff:127.0.0.1", allowRemoteControl: allow, localControl: false, sessionCmd: fake, root: path.join(tmp, `far-${allow}`) });
       const there = `http://127.0.0.1:${far.port}`;
       const send = async (p: string, body: unknown) => {
         const r = await fetch(there + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

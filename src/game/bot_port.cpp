@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "game/native_sites.h"
 #include "runtime/cpu.h"
 #include "runtime/rt_host.h"
 
@@ -47,6 +49,10 @@ std::vector<uint8_t> g_job_in, g_job_out;
 d2rt::Cpu *g_cpu = nullptr;
 uint64_t g_held_us = 0, g_said_ms = 0;
 BotPortStats g_window;
+// The packets the client received, the last of them (bot_packets' site): kept while a controller is
+// there, on the game's own thread, and handed over by op 13 on the same.
+std::deque<std::vector<uint8_t>> g_packets;
+constexpr size_t kMostPackets = 512, kMostPacket = 1024;
 
 uint64_t host_us()
 {
@@ -66,6 +72,7 @@ void drop(const char *why)
         rt::logf("bot port: the controller is gone (%s)", why);
     }
     g_client = -1;
+    g_packets.clear();
     g_held = g_waiting = false;
 }
 
@@ -288,6 +295,17 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         }
         return true;
     }
+    case 13: {
+        put32(o, (uint32_t)g_packets.size());
+        for (const auto &p : g_packets) {
+            const uint16_t n = (uint16_t)p.size();
+            o.push_back((uint8_t)n);
+            o.push_back((uint8_t)(n >> 8));
+            o.insert(o.end(), p.begin(), p.end());
+        }
+        g_packets.clear();
+        return true;
+    }
     case 11: {   // hold: in the free way, the game waits (for so many ms at the most) while what belongs together is done
         const uint32_t ms = r.u32();
         if (!r.ok)
@@ -447,6 +465,29 @@ bool bot_port_listen(uint16_t port)
     ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
     g_listen = fd;
     rt::logf("bot port: listening on %u (a development setting: anyone who connects plays)", port);
+    return true;
+}
+
+bool install_bot_packets(d2rt::Cpu &c)
+{
+    const uint32_t native = rt::native_entry("BotPacket", 0, [](d2rt::Cpu &c) -> uint32_t {
+        if (g_client >= 0) {   // (nothing kept, and next to nothing done, with no controller)
+            const uint32_t at = c.reg(d2rt::R_ECX), n = c.reg(d2rt::R_EDX);
+            if (n && n <= kMostPacket) {
+                std::vector<uint8_t> p(n);
+                if (c.read(at, p.data(), n)) {
+                    if (g_packets.size() >= kMostPackets)
+                        g_packets.pop_front();
+                    g_packets.push_back(std::move(p));
+                }
+            }
+        }
+        return c.reg(d2rt::R_EAX);   // (the game's eax, as it was)
+    });
+    if (!native || !apply_sites(c, "bot_packets", {{"BotPacket", native}})) {
+        rt::logf("bot port: the client's receive is not the game's bytes: no packets for the controller");
+        return false;
+    }
     return true;
 }
 

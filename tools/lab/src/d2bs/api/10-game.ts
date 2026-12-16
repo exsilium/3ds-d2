@@ -106,10 +106,17 @@ declare const __d2: any;
       // it does (0x625480 and 0x624f60 of 1.14d) is a search of the unit's list of stats, done
       // here on what is read. The first few hundred answers are checked against the game's own.
       const unit = Number(args[0]) || 0, stat = Number(args[1]) | 0, layer = Number(args[2]) || 0;
-      const mine = unitStat(unit, stat, layer);
       if (statChecks < 400) {
         statChecks++;
-        const game = d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
+        // (Both looks with the game waiting: beside a running game the two would see different moments.)
+        d2.hold();
+        let mine = 0, game = 0;
+        try {
+          mine = unitStat(unit, stat, layer);
+          game = d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
+        } finally {
+          d2.unhold();
+        }
         if (game !== mine) {
           statChecks = 1e9;
           statFast = false;
@@ -117,7 +124,7 @@ declare const __d2: any;
         }
         return game;
       }
-      return statFast ? mine : d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
+      return statFast ? unitStat(unit, stat, layer) : d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
     }
     if (name === "D2CLIENT_GetMonsterOwner" || name === "D2CLIENT_GetUnitHPPercent") {
       // 0x479150 and 0x479080: the client's list of the party's pets and hirelings, looked through
@@ -201,6 +208,18 @@ declare const __d2: any;
     if (!va) return null;
     const C = viewClass(struct);
     return new C(va);
+  };
+
+  /** What belongs together, done with the game waiting (the port's free way; otherwise it waits anyway). */
+  d2.atomic = function (fn: Function): Function {
+    return function (this: any) {
+      d2.hold();
+      try {
+        return fn.apply(this, arguments);
+      } finally {
+        d2.unhold();
+      }
+    };
   };
 
   // --- D2Helpers.cpp's first few: the player, the client's state, where a unit is

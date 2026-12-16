@@ -71,19 +71,37 @@ node src/dash/server.ts      # http://127.0.0.1:4780/
 Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.ts`,
 `test/api-syntax.ts`, `test/dash.ts`.
 
+## Two ways of holding the game
+
+- **Held** (the default, and the lane's): the game waits while a script has its turn and runs only
+  in the scripts' delays. A script sees one moment of the game for as long as it looks, a run on
+  the lane's virtual clock goes the same way each time, and kolbot is at its most reliable. On a
+  real clock the waiting shows: in Azahar the game was held 35% of the time.
+- **Free** (`--mode free`, for Azahar and the console): a thread of the port's own answers reads
+  beside the running game, as D2BS's scripts read beside it. Calls, writes and input wait for the
+  game's own thread; what acts on the game in several steps (a click, a shop's action, a look at
+  rooms that are loaded for it) holds the game for those steps and no longer. In Azahar the game is
+  held 10 to 16% of the time and runs at its own speed (a median of 244 to 251 frames in 10 s, the
+  slowest tenth 191 to 219). The price: a read costs 2 ms there while the game moves on, so kolbot
+  reacts late and is less sure of itself. It shops, takes waypoints and fights, slower than held;
+  one run ended with its portal to town failing.
+
 ## What a bot's session is good for
 
 - **Memory, the sprite cache, sounds, crashes:** yes, in the lane and in Azahar.
-- **Frame times:** not yet. In Azahar the bot holds the game about 7 s for every 10 s of the
-  game's clock (a round trip there is 2 ms); the log says how much, each ten seconds.
+- **Frame times:** in the free way, with the held share beside them (the log says it every ten
+  seconds: `bot port: … held M ms of the last …`). Not in the held way.
 - **The console:** the port is in the console build, over Wi-Fi; not tried.
 
 ## Known
 
-- kolbot's Baal script reaches the Throne of Destruction and fights its waves; Baal is not yet
-  killed. A run can end on an error in kolbot's attack where a monster's unit is gone between two
-  looks.
-- No new game after a run: one run a start.
+- kolbot's Baal script kills Baal in the lane (7 min 35 s, 379 kills, no death), not every time:
+  a run can spend a quarter of an hour in the Throne's waves, or end where kolbot does not find the
+  stairs' tile of the Worldstone Keep Level 3 after failing to walk to it, or on an error in its
+  attack where a monster's unit is gone between two looks. A unit that is gone is said in the log
+  with who asked.
+- `--runs N`: a new game after a run (the game left, the save entered again by the menus). Tried
+  with a short script, not yet over whole runs.
 - Scripts get none of the game's events yet (packets, chat, items dropped).
 - Entering a game's function in its middle, as D2BS does for a waypoint and for chat, is not
   possible in compiled code: the waypoint is the game's own packet, chat the game's own steps.

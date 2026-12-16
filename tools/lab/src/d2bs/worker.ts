@@ -17,6 +17,7 @@ const init = workerData as ScriptInit;
 const rpc = new Rpc(init.sab, init.world);
 const mem = new Mem(rpc);
 mem.scratch = { at: init.info.scratch, size: init.info.scratchSize };
+mem.maxAgeMs = init.free ? 25 : 0;
 const vfs = new Vfs(init.roots);
 const started = Date.now();
 
@@ -54,6 +55,8 @@ const bridge = {
   i32: (va: number) => mem.i32(va),
   ok: (va: number) => mem.ok(va),
   forget: (va: number, n?: number) => mem.forget(va, n ?? 1),
+  hold: () => mem.hold(),
+  unhold: () => mem.unhold(),
   cstr: (va: number, most?: number) => mem.cstr(va, most),
   wstr: (va: number, most?: number) => mem.wstr(va, most),
   hex: (va: number, n: number) => mem.bytes(va, n).toString("hex"),

@@ -2,6 +2,7 @@
 #include "game/bot_port.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -33,6 +34,17 @@ uint32_t g_scratch = 0;
 BotPortStats g_stats;
 std::vector<uint8_t> g_in, g_out;
 
+// The other way (bot_port.h, "free"): a thread of the port's own answers the controller, and only
+// what needs the game's own thread waits for the pump, one job at a time.
+BotPortThreadStart g_start = nullptr;
+std::atomic<int> g_mode{0};          // 0: the game held; 1: free
+std::atomic<int> g_job{0};           // 0 none, 1 asked of the pump, 2 answered
+std::atomic<bool> g_free_ended{false};
+bool g_want_free = false;
+uint64_t g_hold_until = 0;           // host us: the pump stays with the port till then (op 11)
+uint8_t g_job_op = 0;
+std::vector<uint8_t> g_job_in, g_job_out;
+d2rt::Cpu *g_cpu = nullptr;
 uint64_t g_held_us = 0, g_said_ms = 0;
 BotPortStats g_window;
 
@@ -276,6 +288,23 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         }
         return true;
     }
+    case 11: {   // hold: in the free way, the game waits (for so many ms at the most) while what belongs together is done
+        const uint32_t ms = r.u32();
+        if (!r.ok)
+            return fail(2);
+        g_hold_until = host_us() + (uint64_t)std::min<uint32_t>(ms, 250) * 1000;
+        return true;
+    }
+    case 12:
+        g_hold_until = 0;
+        return true;
+    case 10: {
+        const uint32_t mode = r.u32();
+        if (!r.ok || mode > 1 || !top || (mode == 1 && !g_start))
+            return fail(2);
+        g_want_free = mode == 1;
+        return true;
+    }
     case 8: {
         const uint32_t kind = r.u32(), a = r.u32(), b = r.u32();
         if (!r.ok)
@@ -341,7 +370,61 @@ bool read_many(d2rt::Cpu &c, Reader r)
     return true;
 }
 
+// The port's own thread, while the mode is free: reads, and waits on the game's clock, are its own
+// to answer; the rest is a job for the pump.
+void free_main()
+{
+    static std::vector<uint8_t> in, out;
+    while (g_mode.load() == 1 && g_client >= 0 && g_cpu) {
+        uint8_t head[5];
+        if (!recv_all(head, 5))
+            break;
+        uint32_t len;
+        std::memcpy(&len, head, 4);
+        if (len < 1 || len > kMostRequest)
+            break;
+        in.resize(len - 1);
+        if (len > 1 && !recv_all(in.data(), len - 1))
+            break;
+        const uint8_t op = head[4];
+        if (op == 9) {
+            if (!read_many(*g_cpu, Reader{in.data(), in.data() + in.size()}))
+                break;
+            continue;
+        }
+        out.assign(4, 0);
+        if (op == 1 || op == 2) {
+            serve(*g_cpu, op, Reader{in.data(), in.data() + in.size()}, out, false);
+        } else if (op == 5) {
+            Reader r{in.data(), in.data() + in.size()};
+            const uint64_t until = rt::now_ms() + r.u32();
+            while (rt::now_ms() < until && g_mode.load() == 1)
+                ::usleep(500);
+            out.push_back(0);
+            put64(out, rt::now_ms());
+        } else {
+            g_job_op = op;
+            g_job_in = in;
+            g_job.store(1);
+            const uint64_t since = host_ms();
+            while (g_job.load() != 2 && host_ms() - since < (uint64_t)kSilentMs)
+                ::usleep(100);
+            if (g_job.load() != 2)
+                break;
+            out = g_job_out;
+            g_job.store(0);
+        }
+        if (!answer(out))
+            break;
+        if (out.capacity() > (256u << 10))
+            std::vector<uint8_t>().swap(out);
+    }
+    g_free_ended.store(true);
+}
+
 }  // namespace
+
+void bot_port_set_thread_start(BotPortThreadStart start) { g_start = start; }
 
 bool bot_port_listen(uint16_t port)
 {
@@ -371,6 +454,50 @@ void bot_port_pump(d2rt::Cpu &c)
 {
     if (g_listen < 0)
         return;
+    g_cpu = &c;
+    if (!g_scratch)
+        g_scratch = rt::va_alloc(kScratch, 0x00b07);   // (here: the port's own thread may not ask for it)
+    if (g_mode.load() == 1) {
+        if (g_free_ended.load()) {
+            g_mode.store(0);
+            g_job.store(0);
+            drop("silent, or closed");
+            return;
+        }
+        // The jobs the port's thread has for the game's own: one, and the game held for 6 ms after
+        // each for the next. What a script does to the game comes as a few writes and calls that
+        // belong together (a click is the target written, then the game's click called): with the game
+        // running between them the first is undone before the second (kolbot could not talk to an
+        // NPC nor take a waypoint), and a script's reads between two of them take 2 ms each.
+        const uint64_t since = host_us();
+        uint64_t linger = 0;
+        bool served = false;
+        for (;;) {
+            if (g_job.load() == 1) {
+                g_job_out.assign(4, 0);
+                serve(c, g_job_op, Reader{g_job_in.data(), g_job_in.data() + g_job_in.size()}, g_job_out, false);
+                g_job.store(2);
+                served = true;
+                linger = host_us() + 6000;
+                continue;
+            }
+            if (host_us() >= linger && host_us() >= g_hold_until)
+                break;
+        }
+        const uint64_t held = served ? host_us() - since : 0;
+        if (held && rt::real_clock())
+            rt::hold_guest_clock(held);
+        g_held_us += held;
+        const uint64_t t = rt::now_ms();
+        if (t - g_said_ms >= 10000) {
+            rt::logf("bot port: %u requests, %u calls of the game, held %u ms of the last %u (free: reads beside the game)",
+                     g_window.requests, g_window.calls, (unsigned)(g_held_us / 1000), (unsigned)(t - g_said_ms));
+            g_said_ms = t;
+            g_held_us = 0;
+            g_window = BotPortStats{};
+        }
+        return;
+    }
     if (g_client < 0) {
         const int fd = ::accept(g_listen, nullptr, nullptr);
         if (fd < 0)
@@ -444,6 +571,21 @@ void bot_port_pump(d2rt::Cpu &c)
         if (g_out.capacity() > (256u << 10)) {   // a large answer's memory is not kept (the console's heap)
             std::vector<uint8_t>().swap(g_out);
             std::vector<uint8_t>().swap(g_in);
+        }
+        if (g_want_free) {   // answered: from here the port's own thread has the socket
+            g_want_free = false;
+            g_held = false;
+            g_waiting = false;
+            g_free_ended.store(false);
+            g_job.store(0);
+            g_mode.store(1);
+            if (!g_start(free_main)) {
+                g_mode.store(0);
+                drop("no thread for the port");
+            } else {
+                rt::logf("bot port: free: the port's own thread answers reads beside the game");
+            }
+            break;
         }
     }
     // The time the game was held did not pass for it: out of its clock, and said in the log so that a

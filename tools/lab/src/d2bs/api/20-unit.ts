@@ -1254,6 +1254,11 @@ declare const __d2: any;
     },
   };
 
+  // What acts on the game in several steps is done with the game waiting (10-game.ts, atomic).
+  for (const name of ["cancel", "repair", "useMenu", "interact", "shop", "setSkill", "move", "revive"]) {
+    if (methods[name]) methods[name] = d2.atomic(methods[name]);
+  }
+
   // unit_methods' own order; a function a script may replace, and that for..in does not list
   const METHODS = ["getNext", "cancel", "repair", "useMenu", "interact", "getItem", "getItems", "getMerc", "getMercHP", "getSkill", "getParent", "overhead", "revive",
     "getFlags", "getFlag", "getStat", "getState", "getEnchant", "shop", "setSkill", "move", "getQuest", "getMinionCount", "getRepairCost", "getItemCost"];

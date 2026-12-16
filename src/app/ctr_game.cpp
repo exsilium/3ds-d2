@@ -3457,6 +3457,18 @@ int main()
     // The bot port (issue #189, botport= in settings.txt): the socket service at once, and the port
     // listening. Nobody is asked who they are: for a test's run on a network that is one's own.
     if (g_bot_port) {
+        // The port's own thread, for its free way: under the game's threads in priority, on core 2
+        // (a New 3DS's, the application's) or the system's core.
+        game::bot_port_set_thread_start([](void (*main)()) {
+            static void (*entry)() = nullptr;
+            entry = main;
+            s32 prio = 0x30;
+            svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+            for (int core : {2, 1})
+                if (threadCreate([](void *) { entry(); }, nullptr, 32 * 1024, prio + 2, core, true))
+                    return true;
+            return false;
+        });
         const int r = tls::console_sockets_acquire();
         if (r || !game::bot_port_listen((uint16_t)g_bot_port))
             logline("bot port: not listening (the socket service, or the port)");

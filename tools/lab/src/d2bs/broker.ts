@@ -21,6 +21,8 @@ interface Script {
 }
 
 export interface LabOptions {
+  /** The port's free way (bot_port.h): the game is not held for a script's reads. */
+  free?: boolean;
   roots: string[];
   d2bsDir: string;
   profile: string;
@@ -63,7 +65,7 @@ export class Broker {
     const sab = new SharedArrayBuffer(DATA_AT + DATA_SIZE);
     const id = this.nextId++;
     const init: ScriptInit = {
-      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, profile: this.opt.profile, args,
+      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, free: this.opt.free === true, profile: this.opt.profile, args,
       info: { scratch: this.info.scratch, scratchSize: this.info.scratchSize, exeBase: this.info.exeBase, now: this.now },
     };
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: init, stdout: false, stderr: false });

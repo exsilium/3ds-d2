@@ -113,8 +113,13 @@ for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party
 log(`[lab] connecting to the bot port at ${host}:${port}`);
 const p = await Port.connect(host, port, 1800, 1000);
 let first = 0, last = 0, timeUp = false;
+const free = arg("mode", "held") === "free";
+if (free) {
+  await p.mode(true);
+  log("[lab] free: the game runs beside the scripts (their reads do not hold it)");
+}
 const lab = new Broker(p, {
-  roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
+  free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
   tick: (now) => {
     clock = now;
     if (!first) first = now;

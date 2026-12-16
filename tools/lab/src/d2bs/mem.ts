@@ -57,9 +57,14 @@ export class Mem {
     this.rpc = rpc;
   }
 
+  /** With the game running beside the script (the port's free way), what was read is kept this long, ms; 0: until the epoch moves. */
+  maxAgeMs = 0;
+  private readAt = 0;
   private fresh() {
     const e = Atomics.load(this.rpc.world, 0);
-    if (e !== this.epoch) {
+    const old = this.maxAgeMs > 0 && performance.now() - this.readAt > this.maxAgeMs;
+    if (e !== this.epoch || old) {
+      this.readAt = performance.now();
       this.pages.clear();
       this.epoch = e;
       const again = [...new Set([...this.used, ...this.usedBefore])].slice(0, 160);
@@ -227,6 +232,20 @@ export class Mem {
   /** __fastcall: the first two arguments in ecx and edx, the rest on the stack. */
   fastcall(va: number, ...args: number[]): number {
     return this.call(va, { ecx: args[0] ?? 0, edx: args[1] ?? 0 }, args.slice(2)).eax;
+  }
+  // In the port's free way: the game waits while a script does what belongs together (a target
+  // written, then the game's click called). Nested: the outermost holds and lets go.
+  private holds = 0;
+  hold() {
+    if (this.maxAgeMs <= 0 || this.holds++ > 0) return;
+    const w = Buffer.alloc(4);
+    w.writeUInt32LE(200, 0);
+    this.port(Op.hold, w);
+  }
+  unhold() {
+    if (this.maxAgeMs <= 0 || --this.holds > 0) return;
+    this.holds = 0;
+    this.port(Op.unhold, Buffer.alloc(0));
   }
   input(kind: number, a: number, b = 0) {
     const w = Buffer.alloc(12);

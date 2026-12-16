@@ -19,6 +19,9 @@
 //   7 batch  count, {u32 length, op, words}...  -> count, {u32 length, status, words}...
 //   8 input  kind, a, b            -> ; 0 key down a, 1 key up a, 2 char a, 3 mouse to a,b,
 //                                       4 mouse button (a: right, b: down)
+//  10 mode   0 held, 1 free        -> ; see "free" below
+//  11 hold   ms                    -> ; free: the game waits while what belongs together is done
+//  12 unhold                       -> ;
 //   9 read many  count, {va, n}... -> for each: u8 status, then its n bytes if 0 (sent as they are
 //                                     read, with no copy of the whole kept: the console's heap is small)
 //
@@ -43,6 +46,14 @@ namespace game {
 bool bot_port_listen(uint16_t port);
 // From the message pump, on the game's own thread, where the game's code can be called.
 void bot_port_pump(d2rt::Cpu &c);
+// The other way, for a game on the real clock (Azahar, the console): "free". Asked for by the
+// controller (op 10, mode 1). A thread of the port's own then answers reads, and waits on the
+// game's clock, beside the running game, as D2BS's scripts read beside it; calls, writes and input
+// wait for the pump, which the game is held for and no longer. A script then reads memory that
+// moves under it, and a run is not the same twice: the lane keeps the first way.
+// The thread is the app's to start (its cores and priorities are the app's to know).
+using BotPortThreadStart = bool (*)(void (*main)());
+void bot_port_set_thread_start(BotPortThreadStart start);
 // For the heartbeat: what the port did since the last asking (empty: nothing).
 struct BotPortStats {
     uint32_t requests = 0, calls = 0, held_ms = 0;

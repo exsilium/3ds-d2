@@ -342,8 +342,10 @@ int main(int argc, char **argv)
         if (native_late)
             g_cpu = &c;
         g_bot_cpu = &c;
-        if (const char *port = std::getenv("D2_BOT_PORT"))   // issue #189: a controller plays the game
+        if (const char *port = std::getenv("D2_BOT_PORT")) {   // issue #189: a controller plays the game
+            game::bot_port_set_thread_start([](void (*main)()) { std::thread(main).detach(); return true; });
             game::bot_port_listen((uint16_t)std::atoi(port));
+        }
         if (native_now)
             game::install_d2_native(c);
         if (video)

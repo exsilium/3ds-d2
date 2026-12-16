@@ -16,6 +16,12 @@ declare const __d2: any;
     "focusCharacter", "createGame", "joinGame", "addProfile", "getLocation", "submitItem", "copyUnit", "clickMap", "acceptTrade", "tradeOk", "clickItem",
     "getDistance", "gold", "checkCollision", "quit", "quitGame", "say", "clickParty", "weaponSwitch", "transmute", "useStatPoint", "useSkillPoint",
     "moveNPC", "getPacket", "sendPacket", "sendClick", "sendKey", "revealLevel"];
+  // What acts on the game in several steps, or loads rooms to look at them and lets them go again,
+  // is done with the game waiting (10-game.ts, atomic).
+  for (const n of ["clickMap", "clickItem", "submitItem", "say", "transmute", "weaponSwitch", "useStatPoint", "useSkillPoint", "clickParty", "moveNPC", "gold",
+    "getPath", "getCollision", "getPresetUnit", "getPresetUnits", "getArea", "getRoom", "revealLevel"]) {
+    if (typeof global[n] === "function") global[n] = d2.atomic(global[n]);
+  }
   for (const n of names) {
     if (typeof global[n] === "undefined") global[n] = function () { d2.missing(n + "()"); return undefined; };
   }

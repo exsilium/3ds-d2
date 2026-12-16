@@ -5,7 +5,7 @@
  */
 function main() {
   var last = { area: -1, dead: false };
-  var kills = 0, seen = {};
+  var kills = 0, seen = {}, stood = 0;
   while (true) {
     delay(1000);
     if (!me.gameReady) continue;
@@ -27,6 +27,20 @@ function main() {
     var line = { kind: "bot", area: me.area, x: me.x, y: me.y, hp: me.hp, hpmax: me.hpmax, mp: me.mp, mpmax: me.mpmax, near: near, champions: champions, kills: kills, dead: dead };
     if (me.area !== last.area) line.entered = me.area;
     if (dead && !last.dead) line.died = true;
+    // Standing in one place outside town for six seconds and more, alive: what the character's
+    // hands, the game's panels and the game's own notion of what is selected say then (for finding
+    // why a walk does nothing).
+    if (!me.inTown && !dead && me.x === last.x && me.y === last.y) stood++; else stood = 0;
+    last.x = me.x;
+    last.y = me.y;
+    if (stood === 6 || stood === 20) {
+      var ui = [];
+      for (var f = 0; f < 0x26; f++) if (getUIFlag(f)) ui.push(f);
+      var sel = __d2.va("D2CLIENT_PlayerUnit");
+      line.stuck = { secs: stood, mode: me.mode, left: me.getSkill(2), right: me.getSkill(3), ui: ui, runwalk: me.runwalk,
+        sel: [__d2.u32(sel + 0x08), __d2.u32(sel + 0x1c), __d2.u32(sel + 0x24), __d2.u32(sel + 0x28)],
+        coll: getCollision(me.area, me.x, me.y), stamina: me.stamina, states: [1, 2, 9, 11, 21, 55, 60, 62].filter(function (st) { return me.getState(st); }) };
+    }
     last.area = me.area;
     last.dead = dead;
     print("@lab " + JSON.stringify(line));

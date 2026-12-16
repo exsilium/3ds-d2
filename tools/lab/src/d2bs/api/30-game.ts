@@ -179,7 +179,16 @@ declare const __d2: any;
         d2.w32(sel + SEL_ID, was.id); d2.w32(sel + SEL_TYPE, was.type); d2.w32(sel + SEL_SET, was.set);
       }
     } else {
+      // A click on the ground is on the ground whatever the game's own cursor hovers over: D2BS's
+      // patch answers "nothing selected" to the game's click while it runs. Here the game's
+      // selection is taken away for the call. (Left set, a monster under the cursor made every
+      // such click a click on that monster: with Charge on the hand and the monster dead or out of
+      // reach the character stood where it was, and kolbot's walk failed.)
+      const sel = d2.va("D2CLIENT_PlayerUnit");
+      const was = d2.u32(sel + SEL_SET);
+      if (was) d2.w32(sel + SEL_SET, 0);
       clickMapAt(clickType, x, y, shift);
+      if (was && !d2.u32(sel + SEL_SET)) d2.w32(sel + SEL_SET, was);
     }
     d2.setVar32("D2CLIENT_MouseX", oldX);
     d2.setVar32("D2CLIENT_MouseY", oldY);
@@ -532,7 +541,9 @@ declare const __d2: any;
   };
   global.quit = function () {
     d2.quitting = true;                                     // Vars.bQuitting, for whoever reads it
-    if (d2.clientState() !== "menu") d2.fn("D2CLIENT_ExitGame");
+    const state = d2.clientState();
+    d2.log("[lab] quit() from " + d2.file + ": the game is " + state);
+    if (state !== "menu") d2.fn("D2CLIENT_ExitGame");
     return false;
   };
   global.quitGame = function () {

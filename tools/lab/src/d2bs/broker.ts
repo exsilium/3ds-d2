@@ -21,6 +21,8 @@ interface Script {
 }
 
 export interface LabOptions {
+  /** The address of the game's pointer to the player's unit: a run ends when the game is left. */
+  playerAt?: number;
   /** The port's free way (bot_port.h): the game is not held for a script's reads. */
   free?: boolean;
   roots: string[];
@@ -40,6 +42,11 @@ export class Broker {
   private world = new SharedArrayBuffer(WORLD_WORDS * 4);
   private worldWords = new Int32Array(this.world);
   private stopping = false;
+  private first: Script | null = null;
+  private firstGoneAt = 0;
+  private lookedAt = 0;
+  private wasThere = false;
+  private goneSince = 0;
   stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0, batches: 0 };
   /** How often each of the game's functions was called (by address), for finding what costs. */
   callsBy = new Map<number, number>();
@@ -82,6 +89,12 @@ export class Broker {
       }),
     };
     this.scripts.push(s);
+    if (!this.first || this.first.state === "done") {
+      if (!this.scripts.some((x) => x !== s && x.state !== "done")) {
+        this.first = s;
+        this.firstGoneAt = 0;
+      }
+    }
     return s;
   }
 
@@ -195,6 +208,15 @@ export class Broker {
       this.scripts = alive;
       // (The lab's own threads, threads/Lab*.js, watch for as long as there is something to watch.)
       if (!alive.some((s) => !/(^|\/)Lab[A-Za-z]*\.js$/.test(s.file))) break;
+      // A run is its first script's (kolbot's default.dbj): five seconds of the game's clock after it
+      // has ended, what is left (kolbot's heartbeat goes on for ever) is ended with it.
+      if (this.first && this.first.state === "done") {
+        this.firstGoneAt ||= this.now;
+        if (this.now - this.firstGoneAt >= 5000) {
+          this.log(`[lab] ${this.first.file} has ended: the run ends`);
+          break;
+        }
+      }
       // Every script is in a delay here (a new one before its first line).
       let next: Script | null = null;
       for (const s of alive) {
@@ -211,10 +233,28 @@ export class Broker {
       this.stats.waits++;
       this.now = await this.port.wait(Math.max(1, until - this.now));
       Atomics.add(this.worldWords, 0, 1);
+      // A game that was left (kolbot quits one when it cannot go on) is a run's end, whatever its
+      // scripts still wait for: the player's unit gone for three seconds of the game's clock.
+      if (this.opt.playerAt && this.now - this.lookedAt >= 1000) {
+        this.lookedAt = this.now;
+        const there = (await this.port.read(this.opt.playerAt, 4)).readUInt32LE(0) !== 0;
+        if (there) this.wasThere = true, this.goneSince = 0;
+        else if (this.wasThere) {
+          this.goneSince ||= this.now;
+          if (this.now - this.goneSince >= 3000) {
+            this.log("[lab] the game was left: the run ends");
+            this.wasThere = false;
+            this.goneSince = 0;
+            break;
+          }
+        }
+      }
       if (this.opt.tick?.(this.now) === false) break;
     }
     for (const s of this.scripts) if (s.state !== "done") await s.worker.terminate();
     this.scripts = [];
+    this.first = null;
+    this.firstGoneAt = 0;
     this.stopping = false;
   }
 }

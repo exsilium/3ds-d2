@@ -108,6 +108,7 @@ if (experiment) {
   log(`[lab] ${path.basename(file)}: ${c.prof.about ?? ""}`);
   log(`[lab] the character's config: ${path.relative(repo, c.out)}${c.appended.length ? " (added at its end: " + c.appended.join(", ") + ")" : ""}`);
 }
+const names0 = loadHeaders(path.join(repo, "third_party/d2bs")).ptrs;
 const names = new Map<number, string>();   // the game's functions by address, as D2BS names them
 for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party/d2bs")).ptrs)) names.set(0x400000 + p2.off, name);
 log(`[lab] connecting to the bot port at ${host}:${port}`);
@@ -119,6 +120,7 @@ if (free) {
   log("[lab] free: the game runs beside the scripts (their reads do not hold it)");
 }
 const lab = new Broker(p, {
+  playerAt: 0x400000 + names0.D2CLIENT_PlayerUnit.off,
   free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
   tick: (now) => {
     clock = now;
@@ -148,6 +150,17 @@ const click = async (x: number, y: number) => {
   await p.wait(120);
   await p.input(4, 0, 0);
 };
+/** The buttons on the game's menu screen (D2BS's Control list; a button is type 6): their middles. */
+async function buttons(): Promise<{ x: number; y: number }[]> {
+  const out: { x: number; y: number }[] = [];
+  let c = (await p.read(at("D2WIN_FirstControl"), 4)).readUInt32LE(0);
+  for (let i = 0; c && i < 64; i++) {
+    const b = await p.read(c, 0x40);
+    if (b.readUInt32LE(0) === 6) out.push({ x: b.readUInt32LE(0x0c) + (b.readUInt32LE(0x14) >> 1), y: b.readUInt32LE(0x10) - (b.readUInt32LE(0x18) >> 1) });
+    c = b.readUInt32LE(0x3c);
+  }
+  return out;
+}
 async function newGame(): Promise<boolean> {
   if (await player()) {
     await p.call(at("D2CLIENT_ExitGame"), { ecx: 0, edx: 0 });
@@ -161,6 +174,13 @@ async function newGame(): Promise<boolean> {
     if (await player()) {
       lab.now = await p.wait(4000);   // the act loading
       return true;
+    }
+    // A screen with one button is a notice to acknowledge (the title a character earns by its first
+    // Baal: "Congratulations! ... will henceforth be known as Slayer ..."): that button.
+    const bs = await buttons();
+    if (bs.length === 1) {
+      await click(bs[0].x, bs[0].y);
+      continue;
     }
     await click(400, 307);
     lab.now = await p.wait(1500);

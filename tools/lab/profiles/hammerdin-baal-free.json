@@ -1,0 +1,37 @@
+{
+  "about": "As hammerdin-baal, for the port's free way (the game runs while the scripts read): kolbot reacts later there, so it drinks and falls back to town sooner.",
+  "class": "Paladin",
+  "entry": "default.dbj",
+  "config": {
+    "Scripts.UserAddon": false,
+    "Scripts.Baal": true,
+    "Config.Baal.KillBaal": true,
+    "Config.AttackSkill[0]": -1,
+    "Config.AttackSkill[1]": 112,
+    "Config.AttackSkill[2]": 113,
+    "Config.AttackSkill[3]": 112,
+    "Config.AttackSkill[4]": 113,
+    "Config.AttackSkill[5]": 97,
+    "Config.AttackSkill[6]": 122,
+    "Config.LifeChicken": 0,
+    "Config.MinGameTime": 0,
+    "Config.OpenChests.Enabled": false,
+    "Config.PacketCasting": 0,
+    "Config.PacketShopping": false,
+    "Config.FastPick": false,
+    "Config.TownCheck": true,
+    "Config.MercWatch": true,
+    "Config.TownHP": 55,
+    "Config.UseHP": 85,
+    "Config.UseRejuvHP": 60,
+    "Config.UseMP": 40,
+    "Config.HPBuffer": 8,
+    "Config.MPBuffer": 8,
+    "Config.LowManaSkill[0]": 0,
+    "Config.LowManaSkill[1]": 113,
+    "Config.Redemption": [
+      0,
+      0
+    ]
+  }
+}

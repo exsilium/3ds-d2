@@ -81,10 +81,10 @@ Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.
   beside the running game, as D2BS's scripts read beside it. Calls, writes and input wait for the
   game's own thread; what acts on the game in several steps (a click, a shop's action, a look at
   rooms that are loaded for it) holds the game for those steps and no longer. In Azahar the game is
-  held 10 to 16% of the time and runs at its own speed (a median of 244 to 251 frames in 10 s, the
+  held 10 to 17% of the time and runs at its own speed (a median of 244 to 251 frames in 10 s, the
   slowest tenth 191 to 219). The price: a read costs 2 ms there while the game moves on, so kolbot
-  reacts late and is less sure of itself. It shops, takes waypoints and fights, slower than held;
-  one run ended with its portal to town failing.
+  reacts late. It shops, takes waypoints, walks and fights to the Throne of Destruction; it does
+  not yet get its portal to town made there, and dies in the waves.
 
 ## What a bot's session is good for
 
@@ -95,13 +95,17 @@ Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.
 
 ## Known
 
-- kolbot's Baal script kills Baal in the lane (7 min 35 s, 379 kills, no death), not every time:
-  a run can spend a quarter of an hour in the Throne's waves, or end where kolbot does not find the
-  stairs' tile of the Worldstone Keep Level 3 after failing to walk to it, or on an error in its
-  attack where a monster's unit is gone between two looks. A unit that is gone is said in the log
-  with who asked.
-- `--runs N`: a new game after a run (the game left, the save entered again by the menus). Tried
-  with a short script, not yet over whole runs.
+- **The lane, held:** kolbot's Baal script kills Baal run after run. Three games in a row with
+  `--runs 3`: 6 min 11 s, 5 min 45 s and 6 min 24 s, no death, the game left and the save entered
+  again between them (the screen a character's first Baal brings is acknowledged, and Normal chosen
+  when the difficulty is asked).
+- **Azahar, free:** kolbot reaches the Throne of Destruction and fights its waves (300 to 370
+  kills), then dies there: its portal to town is not made in time ("Failed to use tp tool"), which
+  the held way does a dozen times a run. Not understood yet. `profiles/hammerdin-baal-free.json`
+  drinks and falls back sooner; it did not change that.
+- A click on the ground has to be on the ground whatever the game's cursor is over: before that was
+  seen to, a monster under the cursor took kolbot's walking clicks and the character stood still
+  (the "stairs not found" and "failed move" ends of earlier runs).
 - Scripts get none of the game's events yet (packets, chat, items dropped).
 - Entering a game's function in its middle, as D2BS does for a waypoint and for chat, is not
   possible in compiled code: the waypoint is the game's own packet, chat the game's own steps.

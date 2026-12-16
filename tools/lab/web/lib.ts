@@ -34,14 +34,34 @@ export interface MetricRow {
   per: Stats[]; diff: (Verdict | null)[]; hist: { edges: number[]; counts: number[][] } | null;
 }
 export interface Comparison { sessions: SessionSummary[]; metrics: MetricRow[] }
+// An experiment: a bot session asked for from the page (the server's experiments.ts).
+export interface BotState {
+  t: number; area: number | null; x: number | null; y: number | null; hp: number | null; hpmax: number | null;
+  mp: number | null; mpmax: number | null; near: number | null; champions: number | null; kills: number | null; dead: boolean;
+}
+export interface Experiment {
+  id: number; created: number; label: string; target: string; profile: string; mode: string; seconds: number; runs: number;
+  entry: string | null; cia: string | null; status: "queued" | "running" | "done" | "failed" | "cancelled";
+  started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
+  session_id: number | null; session_there: boolean; error: string | null;
+  progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number };
+}
+export interface BotRecord {
+  lines: number; latest: BotState | null; run: number | null; deaths: number;
+  series: { t: number[]; area: (number | null)[]; hp: (number | null)[]; mp: (number | null)[]; near: (number | null)[]; kills: (number | null)[] };
+  areas: { t: number; area: number }[];
+}
+export interface ExperimentDetail { experiment: Experiment; log: string[]; record: BotRecord }
+export interface Profile { name: string; about: string; class: string | null; entry: string | null; config: Record<string, unknown>; append: string[] }
+
 export interface Build {
   build_id: string; source_id: string | null; aot_id: string | null; version: string | null; cpu: string | null;
   sessions: SessionSummary[]; summary: Summary; first_started: number | null; last_started: number | null;
 }
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
-  const r = await fetch(path, body === undefined ? undefined : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+export async function api<T>(path: string, body?: unknown, method?: string): Promise<T> {
+  const r = await fetch(path, body === undefined ? (method ? { method } : undefined) : {
+    method: method ?? "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({ error: `${r.status} ${r.statusText}` }));
   if (!r.ok) throw new Error(j.error ?? `${r.status} ${r.statusText}`);
@@ -168,6 +188,21 @@ export function orb(kind: "life" | "mana", share: number | null, label: string, 
     svg("ellipse", { cx: 36, cy: 28, rx: 15, ry: 9, fill: "#fff", opacity: 0.16, transform: "rotate(-28 36 28)" }),
     svg("circle", { cx: 50, cy: 50, r: 42, fill: "none", stroke: "#000", "stroke-opacity": 0.5, "stroke-width": 1.5 }));
   return h("div", { class: "orb", title: `${label}: ${value}` }, el as unknown as HTMLElement, h("div", { class: "k" }, label), h("div", { class: "v" }, value));
+}
+
+// ---- the game's areas -----------------------------------------------------------------------
+
+// The game's level numbers the bot's record carries, with their names: Act V, where the bot's
+// runs go, and the towns. Another number is shown as it is.
+const AREAS: Record<number, string> = {
+  1: "Rogue Encampment", 40: "Lut Gholein", 75: "Kurast Docks", 103: "Pandemonium Fortress",
+  109: "Harrogath", 110: "Bloody Foothills", 111: "Frigid Highlands", 112: "Arreat Plateau", 113: "Crystalline Passage",
+  115: "Glacial Trail", 117: "Frozen Tundra", 118: "The Ancients' Way", 120: "Arreat Summit",
+  128: "Worldstone Keep Level 1", 129: "Worldstone Keep Level 2", 130: "Worldstone Keep Level 3",
+  131: "Throne of Destruction", 132: "The Worldstone Chamber",
+};
+export function areaName(area: number | null | undefined): string {
+  return area == null ? DASH : AREAS[area] ?? `area ${area}`;
 }
 
 export function sourceChip(source: string): HTMLElement {

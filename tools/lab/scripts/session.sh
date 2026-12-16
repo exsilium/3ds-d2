@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# One session of the bot (issue #189, docs/bot-lab.md): the game started, kolbot run against it by
+# the lab, and what both wrote gathered in one folder for the dashboard.
+#
+#   tools/lab/scripts/session.sh --target lane|azahar --out <dir> [--experiment hammerdin-baal]
+#       [--seconds 600] [--runs 1] [--mode held|free] [--entry default.dbj] [--cia <file>]
+#
+# In <dir> afterwards: game.log (the game's), lab.log (the controller's and kolbot's),
+# events.jsonl (the bot's record), session.json (what was asked, and how it ended).
+#
+# lane: the compiled game on Linux (scripts/docker.sh test aot, AOT_RUNS=bot), already built with
+#   the bot's set (docs/bot-lab.md, "Running"); the controller runs in the lane's container when
+#   build/lab/node holds Node for Linux (a round trip is shorter there), else here through the
+#   container's published port.
+# azahar: the newest CIA under dist/cia (or --cia), its bot port turned on by botport= in
+#   settings.txt; the controller runs here.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$ROOT"
+
+target="" out="" experiment="hammerdin-baal" seconds=600 runs=1 mode="" entry="" cia=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --target) target="$2"; shift 2 ;;
+    --out) out="$2"; shift 2 ;;
+    --experiment) experiment="$2"; shift 2 ;;
+    --seconds) seconds="$2"; shift 2 ;;
+    --runs) runs="$2"; shift 2 ;;
+    --mode) mode="$2"; shift 2 ;;
+    --entry) entry="$2"; shift 2 ;;
+    --cia) cia="$2"; shift 2 ;;
+    *) echo "session.sh: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$target" ] && [ -n "$out" ] || { echo "session.sh --target lane|azahar --out <dir> [...]" >&2; exit 2; }
+[ -n "$mode" ] || { [ "$target" = azahar ] && mode=free || mode=held; }
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+profile="session-$(basename "$out")"
+lab_args=(--experiment "$experiment" --profile "$profile" --mode "$mode" --ms "$((seconds * 1000))" --runs "$runs")
+[ -z "$entry" ] || lab_args+=(--entry "$entry")
+started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+status=0
+
+kill_lane() { docker ps -q --filter ancestor=3ds-d2/hosttest:local | xargs -r docker kill >/dev/null 2>&1 || true; }
+kill_azahar() { ps axo pid,comm | grep 'MacOS/[a]zahar\|[a]zahar.AppImage' | awk '{print $1}' | xargs -r kill -9 2>/dev/null || true; }
+
+# Cancelled (the dashboard's Cancel, Ctrl-C): the game is ended with the session.
+trap 'kill_lane; kill_azahar; exit 130' INT TERM
+
+case "$target" in
+lane)
+  kill_lane
+  ( AOT_CPU=aot D2_AOT_SET=bot AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
+      AOT_ENV="${LANE_ENV:-M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1}" \
+      scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save > "$out/lane.txt" 2>&1 || true ) &
+  id=""
+  for _ in $(seq 1 900); do
+    id="$(docker ps --no-trunc --format '{{.ID}} {{.Command}}' | grep "run-built" | cut -d' ' -f1 | head -1 || true)"
+    [ -n "$id" ] && break
+    sleep 1
+  done
+  [ -n "$id" ] || { echo "session.sh: the lane did not start (see $out/lane.txt)" >&2; exit 1; }
+  if [ -x build/lab/node/bin/node ]; then
+    docker exec -u "$(id -u):$(id -g)" -e HOME=/tmp -w /work/tools/lab "$id" /work/build/lab/node/bin/node src/run.ts "${lab_args[@]}" > "$out/lab.log" 2>&1 || status=$?
+  else
+    ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
+  fi
+  cp build/m4-bot/bot/err.txt "$out/game.log" 2>/dev/null || true
+  kill_lane
+  wait || true
+  ;;
+azahar)
+  [ -n "$cia" ] || cia="$(ls -t dist/cia/*aot*.cia | head -1)"
+  kill_azahar
+  scripts/measure-smoothness.sh --cia "$cia" --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
+      --seconds "$((seconds + 120))" --setting maphelp=0 --setting play=stash --setting botport=4777 > "$out/azahar.txt" 2>&1 &
+  ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
+  wait || true
+  kill_azahar
+  cp "$out/azahar/game.log" "$out/game.log" 2>/dev/null || true
+  ;;
+*) echo "session.sh: --target lane or azahar" >&2; exit 2 ;;
+esac
+
+cp "build/lab/run/$profile/events.jsonl" "$out/events.jsonl" 2>/dev/null || true
+cat > "$out/session.json" <<JSON
+{"target": "$target", "experiment": "$experiment", "mode": "$mode", "seconds": $seconds, "runs": $runs,
+ "started": "$started", "ended": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "status": $status, "cia": "$(basename "${cia:-}")"}
+JSON
+echo "session.sh: $out (controller's exit $status)"
+exit "$status"

@@ -1,9 +1,10 @@
 // One session: what it ran on, its headline figures, its ten-second windows as charts over one
-// time axis with the events marked on it, and the label, notes and tags a person gives it.
-import { api, h, num, mss, when, kib, bytes, sourceChip, orb } from "../lib.ts";
+// time axis with the events marked on it, a bot's record under them where a bot played, and the
+// label, notes and tags a person gives it.
+import { api, h, num, mss, when, kib, bytes, sourceChip, orb, areaName } from "../lib.ts";
 import type { SessionDetail, Columns, LabEvent } from "../lib.ts";
-import { TimeGroup, timeChart, eventLanes, kindRank } from "../charts.ts";
-import type { ChartOpts, Series } from "../charts.ts";
+import { TimeGroup, timeChart, eventLanes, spanLane, kindRank } from "../charts.ts";
+import type { ChartOpts, Series, Span } from "../charts.ts";
 
 const MiB = (v: number) => num(v, v >= 100 ? 0 : 1);
 
@@ -64,9 +65,51 @@ function charts(w: Columns, t: number[]): ChartOpts[] {
   return out.filter((o): o is ChartOpts => o != null && o.series.length > 0);
 }
 
+// The bot's record is among the session's events: a line a second of kind "bot" with no words,
+// its figures in the data (area, hp, hpmax, mp, mpmax, near, kills, dead). Those are charts, not
+// events; what a line says happened (an area entered, a death, standing still) is an event.
+const isRecord = (e: LabEvent) => e.kind === "bot" && !e.text && typeof e.data?.hp === "number";
+function happened(e: LabEvent): string | null {
+  const d = e.data ?? {};
+  const parts: string[] = [];
+  if (typeof d.entered === "number") parts.push(`entered ${areaName(d.entered)}`);
+  if (d.died === true) parts.push("died");
+  if (d.stuck && typeof d.stuck === "object") parts.push(`stood still for ${num((d.stuck as { secs?: number }).secs ?? null)} s`);
+  return parts.length ? parts.join("; ") : null;
+}
+
+// The record as charts on the session's axis: life and mana as shares of their most, the monsters
+// near, the kills; and the areas gone through, which the charts mark with a line at each change.
+function botCharts(record: LabEvent[], at: (t: number) => number): { spans: Span[]; charts: ChartOpts[] } {
+  const t = record.map((e) => at(e.t));
+  const col = (k: string) => record.map((e) => (typeof e.data?.[k] === "number" ? (e.data[k] as number) : null));
+  const share = (v: (number | null)[], max: (number | null)[]) => v.map((x, i) => (x == null || !max[i] ? null : (100 * x) / (max[i] as number)));
+  const spans: Span[] = [];
+  let last: number | null = null;
+  col("area").forEach((a, i) => {
+    if (a == null || a === last) return;
+    last = a;
+    spans.push({ t: t[i], name: areaName(a) });
+  });
+  const marks = spans.slice(1).map((x) => x.t);
+  const pct = (v: number) => `${num(v, 0)}%`;
+  return { spans, charts: [
+    { title: "Bot: life and mana", unit: "% of the most", t, marks, height: 120, fmt: pct,
+      series: [{ name: "life", color: "var(--life)", values: share(col("hp"), col("hpmax")) }, { name: "mana", color: "var(--mana)", values: share(col("mp"), col("mpmax")) }] },
+    { title: "Bot: monsters near", unit: "count", t, marks, height: 96, series: [{ name: "near", color: "var(--s1)", values: col("near") }, { name: "champions", color: "var(--s2)", values: col("champions") }] },
+    { title: "Bot: kills", unit: "in all", t, marks, height: 96, series: [{ name: "kills", color: "var(--s3)", values: col("kills") }] },
+  ] };
+}
+
 export async function sessionPage(id: number): Promise<HTMLElement> {
   const d = await api<SessionDetail>(`/api/sessions/${id}`);
-  const { session: s, summary: m, windows: w, events } = d;
+  const { session: s, summary: m, windows: w } = d;
+  const record = d.events.filter(isRecord);
+  const events = d.events.flatMap((e): LabEvent[] => {
+    if (!isRecord(e)) return [e];
+    const text = happened(e);
+    return text ? [{ ...e, text }] : [];
+  });
 
   // ---- what it ran on ----
   const fact = (k: string, v: Node | string | null | undefined, title?: string) =>
@@ -153,7 +196,9 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
   }));
   fillEvents();
 
-  const stack = h("div", { class: "stack" }, events.length ? lanes : null, charts(w, played.axis).map((o) => timeChart(group, o)));
+  const bot = record.length ? botCharts(record, played.at) : null;
+  const stack = h("div", { class: "stack" }, events.length ? lanes : null, charts(w, played.axis).map((o) => timeChart(group, o)),
+    bot ? [spanLane(group, "Bot: area", () => bot.spans), bot.charts.map((o) => timeChart(group, o))] : null);
 
   // ---- label, notes, tags ----
   const labelIn = h("input", { type: "text", value: s.label });

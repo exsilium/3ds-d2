@@ -6,8 +6,11 @@ kolbot, unchanged, run by the lab (`tools/lab`, TypeScript on Node 24, no depend
 
 ## The parts
 
-- **The bot port** (`src/game/bot_port.h`): in the game, off unless a port number is given
-  (`D2_BOT_PORT` in the lane, `botport=` in `settings.txt` on the console build). A controller
+- **The bot port** (`src/game/bot_port.h`): in the game, off unless turned on: the GAMEPLAY
+  page's last row, "test: bot port, this session only", on the console build (TCP 4777; the row's
+  note says the address it listens on; it is never saved, so the game's next start has it off),
+  `D2_BOT_PORT` in the lane, or `botport=<n>` in `settings.txt` for a measurement's run (the row on
+  from the start, with that port). A controller
   reads and writes the game's memory, calls its functions and waits on its clock, over TCP. The
   game is held while the controller has the word; held time is taken out of the game's clock and
   said in the log every ten seconds (`bot port: N requests, … held M ms of the last …`). Nobody is
@@ -67,6 +70,13 @@ cd tools/lab
 node src/dash/ingest.ts <game.log or a folder of them> [--events events.jsonl] [--label …] [--source console|azahar|lane]
 node src/dash/server.ts      # http://127.0.0.1:4780/
 ```
+
+Experiments from the dashboard's page: a profile, the lane or Azahar, held or free, how long and
+how many runs, queued and run one at a time by `tools/lab/scripts/session.sh` (which is also the one
+command for a session by hand: `--target lane|azahar --out <dir> ...`). The running one is shown as
+it goes (the bot's state, its life and what is near, the controller's log) and becomes a session
+when it ends. A dashboard that listens beyond the machine only watches, unless it was started with
+`--allow-remote-control`.
 
 Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.ts`,
 `test/api-syntax.ts`, `test/dash.ts`.

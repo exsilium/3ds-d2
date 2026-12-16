@@ -1,6 +1,7 @@
 // The dashboard's server: a JSON API over the database, and the files of web/.
-//   node src/dash/server.ts [--port 4780] [--db file]
-// It listens on 127.0.0.1 only: it reads any log path it is given and has no notion of a user.
+//   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--session-cmd file]
+// It listens on 127.0.0.1 unless told otherwise: it reads any log path it is given, starts bot
+// sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +15,7 @@ import type { Window } from "./parse.ts";
 import { METRICS, histogram, judge, played, publicMetrics, stats, summarize } from "./metrics.ts";
 import type { Summary } from "./metrics.ts";
 import { describe, ingestPath } from "./ingest.ts";
+import { Refused, startExperiments } from "./experiments.ts";
 
 const WEB = path.resolve(import.meta.dirname, "../../web");
 
@@ -47,10 +49,29 @@ export interface Dash {
   close: () => Promise<void>;
 }
 
-export function startServer(opts: { port?: number; db?: string; host?: string } = {}): Promise<Dash> {
+export interface DashOpts {
+  port?: number;
+  db?: string;
+  host?: string;
+  /** Experiments may be started and cancelled by whoever reaches the port, though it listens beyond this machine. */
+  allowRemoteControl?: boolean;
+  /** The experiments' runner in place of tools/lab/scripts/session.sh (LAB_SESSION_CMD says the same). */
+  sessionCmd?: string;
+  /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
+  root?: string;
+}
+
+export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
   const dbFile = opts.db ?? DEFAULT_DB;
   const db: DatabaseSync = openDb(dbFile);
+  const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root });
+  // Starting a session takes the machine's emulator or its container for up to hours: not for a
+  // network's visitors, unless the one who started the server said so.
+  const control = !open || !!opts.allowRemoteControl;
+  const controlled = () => {
+    if (!control) throw new HttpError(403, "experiments are started and cancelled from the machine itself: this server listens beyond it (--host), and was not started with --allow-remote-control");
+  };
 
   // A session's windows do not change once it is in: its summary is worked out once, and again
   // only if the session is ingested again.
@@ -116,11 +137,15 @@ export function startServer(opts: { port?: number; db?: string; host?: string } 
     });
   }
 
-  async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-    // A page of another site, open in the same browser, can post here: only our own page may,
-    // and only as JSON, which such a page cannot send without asking first.
+  // A page of another site, open in the same browser, can post here: only our own page may,
+  // and only as JSON, which such a page cannot send without asking first.
+  function sameSite(req: http.IncomingMessage): void {
     const origin = req.headers.origin;
     if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, "not from this page");
+  }
+
+  async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+    sameSite(req);
     if (!/^application\/json/.test(req.headers["content-type"] ?? "")) throw new HttpError(415, "send JSON");
     const chunks: Buffer[] = [];
     let size = 0;
@@ -140,11 +165,11 @@ export function startServer(opts: { port?: number; db?: string; host?: string } 
 
   async function api(req: http.IncomingMessage, url: URL): Promise<unknown> {
     const p = url.pathname.replace(/\/+$/, "");
-    const get = req.method === "GET", post = req.method === "POST";
+    const get = req.method === "GET", post = req.method === "POST", del = req.method === "DELETE";
     let m: RegExpExecArray | null;
 
     if (p === "/api/meta" && get)
-      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"] };
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control };
     if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
     if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
       const id = Number(m[1]);
@@ -175,6 +200,28 @@ export function startServer(opts: { port?: number; db?: string; host?: string } 
       } catch (e) {
         throw new HttpError(400, (e as Error).message);
       }
+    }
+    if (p === "/api/profiles" && get) return experiments.profiles();
+    if (p === "/api/experiments" && get) return experiments.list();
+    if (p === "/api/experiments" && post) {
+      controlled();
+      return experiments.create(await body(req));
+    }
+    if ((m = /^\/api\/experiments\/(\d+)\/cancel$/.exec(p)) && post) {
+      controlled();
+      await body(req);   // (nothing is in it; the reading is what refuses another site's page)
+      return experiments.cancel(Number(m[1]));
+    }
+    if ((m = /^\/api\/experiments\/(\d+)$/.exec(p))) {
+      const id = Number(m[1]);
+      if (del) {
+        sameSite(req);
+        return experiments.remove(id);
+      }
+      if (!get) throw new HttpError(405, "GET or DELETE");
+      const tail = Number(url.searchParams.get("tail") ?? 200);
+      if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
+      return experiments.detail(id, tail);
     }
     throw new HttpError(404, `no such route: ${req.method} ${p}`);
   }
@@ -216,7 +263,7 @@ export function startServer(opts: { port?: number; db?: string; host?: string } 
       } else if (req.method === "GET" || req.method === "HEAD") file(res, url.pathname);
       else throw new HttpError(405, "GET");
     } catch (e) {
-      const status = e instanceof HttpError ? e.status : 500;
+      const status = e instanceof HttpError || e instanceof Refused ? e.status : 500;
       if (status === 500) console.error(e);
       if (!res.headersSent) res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: (e as Error).message }));
@@ -226,25 +273,32 @@ export function startServer(opts: { port?: number; db?: string; host?: string } 
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(opts.port ?? 4780, opts.host ?? "127.0.0.1", () => {
+      experiments.begin();
       resolve({
         server,
         port: (server.address() as AddressInfo).port,
-        close: () => new Promise<void>((done) => {
+        // (The experiment running is ended first: its end is written to the database.)
+        close: () => experiments.stop().then(() => new Promise<void>((done) => {
           server.close(() => { db.close(); done(); });
           server.closeAllConnections();
-        }),
+        })),
       });
     });
   });
 }
 
 if (import.meta.main) {
-  const { opts } = parseArgs(process.argv.slice(2));
+  const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control"]);
   const port = opts.port ? Number(opts.port) : 4780;
   // --host 0.0.0.0: for the networks this machine is on (nobody is asked who they are: sessions can be
-  // read, and their labels, notes and tags changed, by whoever reaches the port).
-  startServer({ port, db: opts.db, host: opts.host }).then(
-    (d) => console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`),
+  // read, and their labels, notes and tags changed, by whoever reaches the port). Experiments are
+  // then started and cancelled only with --allow-remote-control as well.
+  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], sessionCmd: opts["session-cmd"] }).then(
+    (d) => {
+      console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`);
+      // Stopped by hand: the experiment running is not left without anyone waiting for it.
+      for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { d.close().then(() => process.exit(0)); });
+    },
     (e) => { console.error(`lab dashboard: ${e.message}`); process.exit(1); },
   );
 }

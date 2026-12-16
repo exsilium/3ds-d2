@@ -1,9 +1,11 @@
-// The dashboard's pages, by the address after the #: sessions, session/<id>, compare/<ids>, builds.
+// The dashboard's pages, by the address after the #: sessions, session/<id>, compare/<ids>, builds,
+// experiments (experiments/<id> for one of them).
 import { api, h } from "./lib.ts";
 import { sessionsPage } from "./pages/sessions.ts";
 import { sessionPage } from "./pages/session.ts";
 import { comparePage, lastCompared } from "./pages/compare.ts";
 import { buildsPage } from "./pages/builds.ts";
+import { experimentsPage } from "./pages/experiments.ts";
 
 const page = document.getElementById("page")!;
 let turn = 0;
@@ -21,6 +23,7 @@ async function route(): Promise<void> {
   if (name === "session") made = sessionPage(Number(arg));
   else if (name === "compare") made = comparePage(arg);
   else if (name === "builds") made = buildsPage();
+  else if (name === "experiments") made = experimentsPage(arg);
   else made = sessionsPage();
   try {
     const el = await made;

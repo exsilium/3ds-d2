@@ -76,6 +76,33 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
         FROM sessions GROUP BY coalesce(build_id, '');
     `);
   },
+  // The experiments: bot sessions asked for from the page, run one at a time (experiments.ts).
+  // (AUTOINCREMENT: a number is never given twice, so a removed row's folder is never another's.
+  // session_id is no reference: a session ingested again is taken out and put back under its id.)
+  (db) => {
+    db.exec(`
+      CREATE TABLE experiments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created INTEGER NOT NULL,                 -- unix seconds, as started and ended
+        label TEXT NOT NULL,
+        target TEXT NOT NULL,                     -- lane | azahar
+        profile TEXT NOT NULL,                    -- a file of tools/lab/profiles, without .json
+        mode TEXT NOT NULL,                       -- held | free
+        seconds INTEGER NOT NULL,
+        runs INTEGER NOT NULL,
+        entry TEXT,                               -- kolbot's entry script, if not the profile's
+        cia TEXT,                                 -- azahar: the CIA, if not the newest
+        status TEXT NOT NULL DEFAULT 'queued',    -- queued | running | done | failed | cancelled
+        started INTEGER,
+        ended INTEGER,
+        exit_status INTEGER,                      -- the runner's
+        out_dir TEXT,
+        session_id INTEGER,                       -- the session it became, once ingested
+        error TEXT
+      );
+      CREATE INDEX experiments_status ON experiments (status);
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

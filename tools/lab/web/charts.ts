@@ -24,6 +24,7 @@ export interface ChartOpts {
   stacked?: boolean;             // the series as areas, one on another
   height?: number;
   fmt?: (v: number) => string;   // a value in the readout and on the axis
+  marks?: number[];              // times marked by a line down the plot (a change of area)
 }
 
 /** Round steps for an axis from zero to `max`: about `count` of them. */
@@ -94,6 +95,17 @@ export class TimeGroup {
     this.onZoom();
   }
   reset(): void { this.zoom(...this.full); }
+  /**
+   * The span has grown (a session still running): the charts follow it, unless the reader has
+   * zoomed in on a part. The charts' own arrays are the caller's to have filled before.
+   */
+  extend(from: number, to: number): void {
+    const followed = !this.zoomed;
+    this.full = [from, Math.max(to, from + 10)];
+    if (followed) this.domain = [...this.full];
+    for (const m of this.members) m.draw();
+    this.onZoom();
+  }
   get zoomed(): boolean { return this.domain[0] !== this.full[0] || this.domain[1] !== this.full[1]; }
 }
 
@@ -206,8 +218,9 @@ let chartNo = 0;
 export function timeChart(group: TimeGroup, o: ChartOpts): HTMLElement {
   const id = `clip${++chartNo}`;
   const fmt = o.fmt ?? auto;
-  const gap = gapOf(o.t);
-  const n = o.t.length;
+  // (Measured again at each drawing: a running session's chart is given more windows as they come.)
+  let gap = gapOf(o.t);
+  let n = o.t.length;
 
   const readouts = o.series.map(() => h("span", { class: "val" }, ""));
   // A legend's key mirrors the mark: a block for an area, a stroke for a line.
@@ -219,21 +232,30 @@ export function timeChart(group: TimeGroup, o: ChartOpts): HTMLElement {
     h("header", null, h("h3", null, o.title, h("span", { class: "unit" }, o.unit)), o.note ? h("span", { class: "note" }, o.note) : null, legend));
 
   // For a stack, each series' top at each window; a window with any hole in it is a hole in all.
-  const tops: (number | null)[][] = o.series.map(() => new Array(n).fill(null));
-  if (o.stacked) {
+  let tops: (number | null)[][] = [];
+  const measure = () => {
+    gap = gapOf(o.t);
+    n = o.t.length;
+    tops = o.series.map(() => new Array(n).fill(null));
+    if (!o.stacked) return;
     for (let i = 0; i < n; i++) {
       if (o.series.some((s) => s.values[i] == null)) continue;
       let sum = 0;
       o.series.forEach((s, k) => { sum += s.values[i] as number; tops[k][i] = sum; });
     }
-  }
+  };
 
   let plot: Plot;
   let y = (_v: number) => 0;
 
   const draw = () => {
+    measure();
     const [a, b] = group.domain;
     const data = plot.frame(id);
+    for (const t of o.marks ?? []) {
+      if (t < a || t > b) continue;
+      data.append(svg("line", { class: "mark", x1: plot.x(t), x2: plot.x(t), y1: TOP, y2: plot.bottom }));
+    }
     // The windows in view, and one each side so a line runs to the plot's edge.
     let i0 = 0, i1 = n - 1;
     while (i0 < n - 1 && o.t[i0 + 1] < a) i0++;
@@ -357,6 +379,46 @@ export function eventLanes(group: TimeGroup, events: LabEvent[], shown: () => Se
     const reach = Math.max(10, (group.domain[1] - group.domain[0]) / 150);
     const near = events.filter((e) => shown().has(e.kind) && Math.abs(e.t - t) <= reach).sort((p, q) => Math.abs(p.t - t) - Math.abs(q.t - t));
     said.textContent = near.length ? `${mss(near[0].t)}  ${near[0].kind}: ${near[0].text}${near.length > 1 ? `  (+${near.length - 1} more)` : ""}` : "";
+  };
+  plot = new Plot(group, root, TOP + ROW + BOTTOM, draw);
+  group.members.push({ draw, cursor });
+  return root;
+}
+
+/** A stretch of the time axis with a name: the area the bot was in from `t` until the next one's. */
+export interface Span { t: number; name: string }
+
+/**
+ * The areas the bot went through, on the group's time axis: a band for each stay with the area's
+ * name in it where it fits, and the name by the cursor always. `spans` is asked at each drawing,
+ * so a running session's lane grows.
+ */
+export function spanLane(group: TimeGroup, title: string, spans: () => Span[]): HTMLElement {
+  const id = `clip${++chartNo}`;
+  const said = h("span", { class: "note said" }, "");
+  const root = h("section", { class: "chart lanes" }, h("header", null, h("h3", null, title), said));
+  const ROW = 18;
+  let plot: Plot;
+  const draw = () => {
+    const data = plot.frame(id);
+    const all = spans();
+    all.forEach((s, i) => {
+      const x0 = plot.x(s.t), x1 = plot.x(i + 1 < all.length ? all[i + 1].t : group.full[1]);
+      if (x1 < LEFT || x0 > plot.width - RIGHT) return;
+      data.append(svg("rect", { class: `span${i % 2 ? " alt" : ""}`, x: x0, y: TOP, width: Math.max(1, x1 - x0 - 1), height: ROW }));
+      // The name where its band has the room, from the band's start or the plot's edge.
+      const from = Math.max(x0, LEFT), room = Math.min(x1, plot.width - RIGHT) - from;
+      if (room > s.name.length * 6.2 + 8) data.append(svg("text", { class: "axis strong", x: from + 4, y: TOP + ROW / 2 + 3.5 }, s.name));
+    });
+    if (!all.length) plot.box.append(svg("text", { class: "axis", x: LEFT + 6, y: TOP + 12 }, "nothing yet"));
+    plot.pointer();
+  };
+  const cursor = (t: number | null) => {
+    plot.cursorLine(t);
+    const all = spans();
+    let at: Span | null = null;
+    if (t != null) for (const s of all) if (s.t <= t) at = s;
+    said.textContent = at ? `${at.name}, from ${mss(at.t)}` : "";
   };
   plot = new Plot(group, root, TOP + ROW + BOTTOM, draw);
   group.members.push({ draw, cursor });

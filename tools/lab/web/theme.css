@@ -28,6 +28,7 @@
   --orb-ring1: #cdb078; --orb-ring2: #6f5524;
   --serif: "Cinzel", "Trajan Pro", "Palatino Linotype", Palatino, "Book Antiqua", "Iowan Old Style", Georgia, serif;
   --unique: #8a6410; --set: #2f7a1c; --rare: #9a7b00; --magic: #3a55c4; --crafted: #b0560c;
+  --life: #b3261a; --mana: #3a55c4;
 }
 /* (The scheme is set on the root by the page: the system's, or the one chosen in the top bar.) */
 :root[data-scheme="dark"] {
@@ -51,6 +52,7 @@
   --stone1: #1b1612; --stone2: #100d0b;
   --orb-ring1: #8f7440; --orb-ring2: #2b2010;
   --unique: #c9a253; --set: #58c93f; --rare: #e6d35a; --magic: #7f95ff; --crafted: #e79a45;
+  --life: #d8402f; --mana: #6f86ff;
 }
 
 body { background: radial-gradient(1200px 600px at 50% -200px, var(--stone1), var(--plane) 70%) fixed, var(--plane); }
@@ -66,7 +68,7 @@ h2::after { flex: 1; }
 .brand { font-family: var(--serif); letter-spacing: 0.16em; text-transform: uppercase; font-size: 0.95rem; display: flex; align-items: center; gap: 9px; }
 .brand b { color: var(--gold); font-weight: 600; }
 .brand svg { width: 22px; height: 22px; flex: none; }
-nav a, nav .soon { font-family: var(--serif); letter-spacing: 0.1em; text-transform: uppercase; font-size: 0.82rem; }
+nav a { font-family: var(--serif); letter-spacing: 0.1em; text-transform: uppercase; font-size: 0.82rem; }
 nav a.on { color: var(--accent-ink); border-bottom-color: var(--gold); text-shadow: 0 0 12px rgba(201, 162, 83, 0.35); }
 
 /* cards and tables: a thin bronze edge, a warm wash under the pointer */
@@ -89,6 +91,19 @@ input[type="checkbox"] { accent-color: var(--ember); }
 .chip.end { font-family: var(--serif); letter-spacing: 0.04em; }
 .chip.end-oom { color: var(--crafted); border-color: color-mix(in srgb, var(--crafted) 55%, transparent); }
 .chip.end-fatal, .chip.end-crash { color: var(--ember); border-color: color-mix(in srgb, var(--ember) 60%, transparent); }
+
+/* an experiment's standing, in an item's colours as well; the bars of life and mana as glass */
+.chip.st { font-family: var(--serif); letter-spacing: 0.04em; }
+.chip.st-running { color: var(--unique); border-color: color-mix(in srgb, var(--unique) 60%, transparent); }
+.chip.st-done { color: var(--set); border-color: color-mix(in srgb, var(--set) 50%, transparent); }
+.chip.st-failed { color: var(--ember); border-color: color-mix(in srgb, var(--ember) 60%, transparent); }
+.chip.st-cancelled { color: var(--crafted); border-color: color-mix(in srgb, var(--crafted) 50%, transparent); }
+.live .fig { font-family: var(--serif); letter-spacing: 0.06em; font-size: 0.85rem; }
+.live .fig b { font-family: var(--mono); letter-spacing: 0; font-size: 1rem; }
+.meter { border-color: var(--orb-ring2); background: #0a0807; box-shadow: 0 0 0 1px var(--border); }
+.meter i { box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.28), inset 0 -2px 2px rgba(0, 0, 0, 0.4); }
+.notice { border-left-color: var(--ember); }
+.logbox { background: color-mix(in srgb, var(--plane) 60%, transparent); }
 
 /* a session's page: its figures between two orbs */
 .hud { display: flex; align-items: stretch; gap: 14px; }

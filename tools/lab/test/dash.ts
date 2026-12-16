@@ -1,4 +1,5 @@
-// The dashboard, end to end: a log parsed, ingested into a database of its own, and served.
+// The dashboard, end to end: a log parsed, ingested into a database of its own, and served; and
+// experiments queued, run by a stand-in for the game's session (test/fake-session.mjs), ingested.
 //   node test/dash.ts
 // The real logs under build/ are used where they are there (they are not in the repository); a
 // small log written here is used always, so the test says something on any machine.
@@ -153,6 +154,7 @@ db.close();
 const web = path.join(REPO_ROOT, "tools/lab/web");
 const webFiles = (fs.readdirSync(web, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
 check("web/ has TypeScript", webFiles.length >= 5, webFiles);
+check("web/pages/experiments.ts is among them", webFiles.some((f) => f.replace(/\\/g, "/") === "pages/experiments.ts"), webFiles);
 for (const f of webFiles) {
   try {
     const js = path.join(tmp, f.replace(/[\\/]/g, "_").replace(/\.ts$/, ".mjs"));
@@ -165,8 +167,23 @@ for (const f of webFiles) {
 }
 
 // ---- the server ----
-const dash = await startServer({ port: 0, db: dbFile });
-const base = `http://127.0.0.1:${dash.port}`;
+// (The experiments' runner is the stand-in, and their folders are under the test's own: nothing
+// here starts the game or writes under build/.)
+const fake = path.join(REPO_ROOT, "tools/lab/test/fake-session.mjs");
+let dash = await startServer({ port: 0, db: dbFile, sessionCmd: fake, root: tmp });
+let base = `http://127.0.0.1:${dash.port}`;
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Asks again until `f` gives something, for `ms` at most. */
+async function until<T>(what: string, f: () => Promise<T | null | undefined | false>, ms = 10000): Promise<T | null> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) { check(`${what}, within ${ms} ms`, false); return null; }
+    await sleep(50);
+  }
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const get = async (p: string) => {
   const r = await fetch(base + p);
   const text = await r.text();
@@ -230,6 +247,160 @@ try {
   eq("GET a file that is not there", (await get("/nothing.js")).status, 404);
   const out = (await get("/..%2f..%2fpackage.json")).status;
   check("GET outside web/ is refused", out === 403 || out === 404, out);
+  check("GET /pages/experiments.ts", (await get("/pages/experiments.ts")).text.includes("export async function experimentsPage("));
+  check("the page's nav has Experiments as a link", index.text.includes('href="#/experiments"') && !index.text.includes('class="soon"'));
+
+  // ---- experiments: queued, run by the stand-in, ingested ----
+  {
+    eq("meta: experiments may be started from this machine", meta.json.control, true);
+    const profs = await get("/api/profiles");
+    const prof = profs.json?.find((x: any) => x.name === "hammerdin-baal");
+    check("GET /api/profiles", profs.status === 200 && !!prof && prof.about.includes("Baal") && prof.class === "Paladin" && prof.config["Scripts.Baal"] === true && Array.isArray(prof.append), profs.json?.map((x: any) => x.name));
+    eq("no experiments yet", (await get("/api/experiments")).json, []);
+
+    const ok = { profile: "hammerdin-baal", target: "lane" };
+    const refusals: [string, Record<string, unknown>][] = [
+      ["no target", { profile: "hammerdin-baal" }], ["a target that is none", { ...ok, target: "moon" }],
+      ["no profile", { target: "lane" }], ["a profile that is not there", { ...ok, profile: "nobody" }], ["a profile that is a path", { ...ok, profile: "../profiles/hammerdin-baal" }],
+      ["a mode that is none", { ...ok, mode: "wild" }], ["too few seconds", { ...ok, seconds: 29 }], ["too many seconds", { ...ok, seconds: 14401 }],
+      ["seconds as text", { ...ok, seconds: "600" }], ["half a second", { ...ok, seconds: 60.5 }], ["no runs", { ...ok, runs: 0 }], ["too many runs", { ...ok, runs: 51 }],
+      ["an entry with a folder", { ...ok, entry: "../default.dbj" }], ["an entry that is an option", { ...ok, entry: "--out" }],
+      ["a CIA for the lane", { ...ok, cia: madeLog }], ["a CIA that is not there", { ...ok, target: "azahar", cia: path.join(tmp, "no.cia") }],
+      ["a CIA that is not one", { ...ok, target: "azahar", cia: madeLog }], ["a label that is no text", { ...ok, label: 5 }], ["a label too long", { ...ok, label: "x".repeat(201) }],
+    ];
+    for (const [what, b] of refusals) {
+      const r = await post("/api/experiments", b);
+      check(`POST /api/experiments refuses ${what}`, r.status === 400 && typeof r.json.error === "string", [r.status, r.json]);
+    }
+    eq("POST /api/experiments from another site's page", (await post("/api/experiments", ok, { origin: "http://example.invalid" })).status, 403);
+    eq("nothing was queued by any of them", (await get("/api/experiments")).json.length, 0);
+
+    // A runs for two seconds; B (ten runs: twenty seconds) waits behind it, and C behind B.
+    const a = await post("/api/experiments", { profile: "hammerdin-baal", target: "azahar", seconds: 60, label: "fake one" });
+    check("POST /api/experiments", a.status === 200 && a.json.id > 0 && a.json.label === "fake one" && a.json.mode === "free" && a.json.seconds === 60 && a.json.runs === 1 && ["queued", "running"].includes(a.json.status), a.json);
+    const b = await post("/api/experiments", { ...ok, runs: 10 });
+    eq("a second one waits, its mode and label made for it", [b.status, b.json.status, b.json.mode, b.json.seconds, b.json.label], [200, "queued", "held", 600, "hammerdin-baal · lane held · 10 min · 10 runs"]);
+    const c = await post("/api/experiments", { ...ok, mode: "free", entry: "default.dbj" });
+    eq("a third, its mode asked for", [c.json.status, c.json.mode, c.json.entry], ["queued", "free", "default.dbj"]);
+    eq("GET /api/experiments, the newest first", (await get("/api/experiments")).json.map((e: any) => e.id), [c.json.id, b.json.id, a.json.id]);
+
+    const live = await until("A runs and the bot's record is read as it grows", async () => {
+      const d = (await get(`/api/experiments/${a.json.id}`)).json;
+      return d.experiment.status === "running" && d.record.latest && d.log.length > 1 ? d : null;
+    });
+    if (live) {
+      check("the running one: its row", live.experiment.started > 0 && live.experiment.out_dir === path.join(tmp, "build/lab/experiments", String(a.json.id)) && live.experiment.progress.elapsed_s >= 0, live.experiment);
+      check("the running one: lab.log's last lines", live.log[0].startsWith("[lab] hammerdin-baal") && /step \d+ of 10/.test(live.log[live.log.length - 1]), live.log);
+      check("the running one: the bot's latest line and the record so far", live.record.latest.area === 109 && live.record.latest.hpmax === 457 && live.record.run === 1 &&
+        live.record.series.t.length === live.record.lines && live.record.series.hp[0] === 100 && live.record.areas[0].area === 109, live.record);
+      const row = (await get("/api/experiments")).json.find((e: any) => e.id === a.json.id);
+      check("the list has the running one's progress, and one runs at a time", row.progress?.latest?.area === 109 && row.progress.run === 1 &&
+        (await get("/api/experiments")).json.filter((e: any) => e.status === "running").length === 1, row);
+      eq("DELETE of one that runs is refused", (await fetch(`${base}/api/experiments/${a.json.id}`, { method: "DELETE" })).status, 409);
+    }
+    const gone = await post(`/api/experiments/${c.json.id}/cancel`, {});
+    eq("cancelling one that waits takes it out of the queue", [gone.status, gone.json.removed, (await get(`/api/experiments/${c.json.id}`)).status], [200, true, 404]);
+
+    const done = await until("A is done", async () => {
+      const d = (await get(`/api/experiments/${a.json.id}?tail=2`)).json;
+      return d.experiment.status !== "running" && d.experiment.status !== "queued" ? d : null;
+    });
+    if (done) {
+      const e = done.experiment;
+      check("A: done and ingested", e.status === "done" && e.exit_status === 0 && e.session_id > 0 && e.session_there === true && e.ended >= e.started && e.error === null, e);
+      eq("A: the log's tail, as long as asked", done.log, ["[default.dbj] step 10 of 10", "[lab] the fake session is over"]);
+      eq("A: the whole record: its areas, its run", [done.record.lines, done.record.areas.map((x: any) => x.area), done.record.run, done.record.deaths, done.record.latest.kills], [5, [109, 129, 130], 1, 0, 6]);
+      for (const f of ["game.log", "lab.log", "events.jsonl", "session.json", "runner.log"]) check(`A: ${f} is in its folder`, fs.existsSync(path.join(e.out_dir, f)));
+      const s = (await get(`/api/sessions/${e.session_id}`)).json;
+      check("A: its session", s.session.label === "fake one" && s.session.source === "azahar" && ["bot", "hammerdin-baal", "free"].every((t) => s.session.tags.includes(t)) &&
+        s.session.file_path === path.join(e.out_dir, "game.log"), s.session);
+      check("A: the bot's record is among its session's events", s.events.filter((x: any) => x.kind === "bot" && x.data?.hpmax === 457).length === 5 && s.events.filter((x: any) => x.kind === "run").length === 2,
+        s.events.filter((x: any) => x.kind === "bot" || x.kind === "run").length);
+      eq("GET /api/experiments/:id, a tail that is none", (await get(`/api/experiments/${e.id}?tail=many`)).status, 400);
+    }
+
+    // B started when A ended; cancelled, its process is gone.
+    const second = await until("B runs once A is over", async () => {
+      const d = (await get(`/api/experiments/${b.json.id}`)).json;
+      return d.experiment.status === "running" && fs.existsSync(path.join(d.experiment.out_dir, "pid")) ? d.experiment : null;
+    });
+    if (second) {
+      const pid = Number(fs.readFileSync(path.join(second.out_dir, "pid"), "utf8"));
+      check("B: its runner is a process", alive(pid), pid);
+      eq("cancelling from another site's page", (await post(`/api/experiments/${b.json.id}/cancel`, {}, { origin: "http://example.invalid" })).status, 403);
+      const x = await post(`/api/experiments/${b.json.id}/cancel`, {});
+      eq("POST /api/experiments/:id/cancel", [x.status, x.json.removed, x.json.experiment?.status], [200, false, "cancelled"]);
+      await until("B: its runner is gone", async () => !alive(pid), 4000);
+      const after = (await get(`/api/experiments/${b.json.id}`)).json.experiment;
+      eq("B: cancelled, and no session made of it", [after.status, after.session_id, fs.existsSync(path.join(after.out_dir, "session.json"))], ["cancelled", null, false]);
+      eq("cancelling it again", (await post(`/api/experiments/${b.json.id}/cancel`, {})).status, 409);
+    }
+    eq("cancelling one that is not there", (await post("/api/experiments/99999/cancel", {})).status, 404);
+
+    // A runner that ends badly and leaves no log.
+    const d = await post("/api/experiments", { ...ok, entry: "fail.dbj" });
+    const bad = await until("the failing one has ended", async () => {
+      const e = (await get(`/api/experiments/${d.json.id}`)).json.experiment;
+      return e.status !== "running" && e.status !== "queued" ? e : null;
+    });
+    if (bad) check("a runner's bad end is said", bad.status === "failed" && bad.exit_status === 3 && /status 3: fake-session: asked to fail; no game\.log/.test(bad.error) && bad.session_id === null, bad);
+    eq("DELETE /api/experiments/:id", [(await fetch(`${base}/api/experiments/${d.json.id}`, { method: "DELETE" })).status, (await get(`/api/experiments/${d.json.id}`)).status], [200, 404]);
+    eq("DELETE from another site's page", (await fetch(`${base}/api/experiments/${a.json.id}`, { method: "DELETE", headers: { origin: "http://example.invalid" } })).status, 403);
+    if (done) {
+      eq("a done one's row is removed", (await fetch(`${base}/api/experiments/${a.json.id}`, { method: "DELETE" })).status, 200);
+      eq("and its session stays", (await get(`/api/sessions/${done.experiment.session_id}`)).status, 200);
+    }
+
+    // ---- the server's end and its next start ----
+    const f = await post("/api/experiments", { ...ok, runs: 10, label: "left running" });
+    const g = await post("/api/experiments", { ...ok, runs: 10, label: "left waiting" });
+    const left = await until("another runs", async () => {
+      const e = (await get(`/api/experiments/${f.json.id}`)).json.experiment;
+      return e.status === "running" && fs.existsSync(path.join(e.out_dir, "pid")) ? e : null;
+    });
+    await dash.close();
+    if (left) check("the server's end ends its runner", !alive(Number(fs.readFileSync(path.join(left.out_dir, "pid"), "utf8"))));
+    {
+      const db2 = openDb(dbFile);
+      const rows = db2.prepare("SELECT id, status, error FROM experiments ORDER BY id").all() as { id: number; status: string; error: string | null }[];
+      eq("the one running at the server's end is said to have failed; the one waiting waits", rows.map((r) => [r.status, r.error]), [["cancelled", null], ["failed", "the server stopped"], ["queued", null]]);
+      // (As a server that was killed leaves it: still "running", nobody waiting for it.)
+      db2.prepare("UPDATE experiments SET status = 'running', error = NULL, ended = NULL WHERE id = ?").run(f.json.id);
+      db2.close();
+    }
+    dash = await startServer({ port: 0, db: dbFile, sessionCmd: fake, root: tmp });
+    base = `http://127.0.0.1:${dash.port}`;
+    const back = (await get("/api/experiments")).json;
+    eq("the next server: the one left running has failed, the queue goes on", back.map((e: any) => [e.id, e.status, e.error]),
+      [[g.json.id, "running", null], [f.json.id, "failed", "the server stopped"], [b.json.id, "cancelled", null]]);
+    eq("and it is cancelled", (await post(`/api/experiments/${g.json.id}/cancel`, {})).json.experiment?.status, "cancelled");
+
+    // ---- a server that listens beyond this machine ----
+    // (Told so by its host; the address is still this machine's own, so the test opens nothing.)
+    for (const allow of [false, true]) {
+      const far = await startServer({ port: 0, db: path.join(tmp, `far-${allow}.db`), host: "::ffff:127.0.0.1", allowRemoteControl: allow, sessionCmd: fake, root: path.join(tmp, `far-${allow}`) });
+      const there = `http://127.0.0.1:${far.port}`;
+      const send = async (p: string, body: unknown) => {
+        const r = await fetch(there + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        return { status: r.status, json: (await r.json()) as any };
+      };
+      try {
+        const m = await (await fetch(`${there}/api/meta`)).json() as any;
+        eq(`beyond this machine${allow ? ", control allowed" : ""}: meta says so`, m.control, allow);
+        const q = await send("/api/experiments", { ...ok, runs: 10 });
+        if (!allow) {
+          check("beyond this machine: starting one is refused, and why", q.status === 403 && q.json.error.includes("--allow-remote-control"), q);
+          eq("beyond this machine: cancelling is refused", (await send("/api/experiments/1/cancel", {})).status, 403);
+          eq("beyond this machine: the queue can be read", [(await fetch(`${there}/api/experiments`)).status, (await fetch(`${there}/api/profiles`)).status], [200, 200]);
+        } else {
+          eq("with --allow-remote-control: one is started", [q.status, q.json.label], [200, "hammerdin-baal · lane held · 10 min · 10 runs"]);
+          eq("with --allow-remote-control: and cancelled or taken out", (await send(`/api/experiments/${q.json.id}/cancel`, {})).status, 200);
+        }
+      } finally {
+        await far.close();
+      }
+    }
+  }
 } catch (e) {
   failed++;
   console.log(`FAIL the server's checks threw: ${(e as Error).stack}`);

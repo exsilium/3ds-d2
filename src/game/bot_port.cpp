@@ -61,6 +61,13 @@ struct Shown {
     int32_t stride = 0;
     uint8_t rgb[768] = {};
 } g_shown;
+// In the free way the picture is asked for while the game draws its next one into the same
+// memory: read there it is a frame half drawn (the floor and no walls or characters, the globes in
+// part: a run's pictures in Azahar). It is copied at a present, where it is whole, when one was
+// asked for, and sent from the copy, which is then let go (the console's heap).
+std::atomic<int> g_copy_state{0};   // 0 none, 1 asked for, 2 there
+std::vector<uint8_t> g_copy;
+Shown g_copied;
 
 uint64_t host_us()
 {
@@ -402,7 +409,20 @@ bool send_frame()
 {
     g_stats.requests++;
     g_window.requests++;
-    const Shown f = g_shown;   // (a present meanwhile changes the next asking's, not this one's)
+    Shown f = g_shown;   // (a present meanwhile changes the next asking's, not this one's)
+    bool copied = false;
+    if (g_mode.load() == 1 && f.pixels) {
+        g_copy_state.store(1);
+        const uint64_t since = host_ms();
+        while (g_copy_state.load() != 2 && host_ms() - since < 1000)   // (a present comes 25 times a second)
+            ::usleep(1000);
+        if (g_copy_state.load() == 2) {
+            f = g_copied;
+            copied = true;
+        } else {
+            g_copy_state.store(0);   // no present in a second (a menu, a load): the picture as it stands
+        }
+    }
     const bool there = f.pixels && f.width && f.height && f.width <= 1024 && f.height <= 1024;
     const uint32_t w = there ? f.width : 0, h = there ? f.height : 0;
     uint8_t head[4 + 1 + 8];
@@ -413,12 +433,17 @@ bool send_frame()
     std::memcpy(head + 9, &h, 4);
     if (!send_all(head, sizeof head) || !send_all(f.rgb, 768))
         return false;
+    bool ok = true;
     if (f.stride == (int32_t)w)
-        return !w || send_all(f.pixels, (size_t)w * h);
-    for (uint32_t y = 0; y < h; y++)
-        if (!send_all(f.pixels + (ptrdiff_t)y * f.stride, w))
-            return false;
-    return true;
+        ok = !w || send_all(f.pixels, (size_t)w * h);
+    else
+        for (uint32_t y = 0; ok && y < h; y++)
+            ok = send_all(f.pixels + (ptrdiff_t)y * f.stride, w);
+    if (copied) {
+        std::vector<uint8_t>().swap(g_copy);
+        g_copy_state.store(0);
+    }
+    return ok;
 }
 
 // The port's own thread, while the mode is free: reads, and waits on the game's clock, are its own
@@ -543,6 +568,15 @@ void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int3
             g_shown.rgb[3 * i + 1] = (uint8_t)(palette[i] >> 8);
             g_shown.rgb[3 * i + 2] = (uint8_t)palette[i];
         }
+    if (g_copy_state.load() == 1 && width && height && width <= 1024 && height <= 1024) {   // asked for: this frame, whole
+        g_copy.resize((size_t)width * height);
+        for (uint32_t y = 0; y < height; y++)
+            std::memcpy(&g_copy[(size_t)y * width], pixels + (ptrdiff_t)y * stride, width);
+        g_copied = g_shown;
+        g_copied.pixels = g_copy.data();
+        g_copied.stride = (int32_t)width;
+        g_copy_state.store(2);
+    }
 }
 
 void bot_port_stop()

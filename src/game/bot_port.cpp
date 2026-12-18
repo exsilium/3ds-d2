@@ -6,6 +6,7 @@
 #include <deque>
 #include <cerrno>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -53,6 +54,13 @@ BotPortStats g_window;
 // there, on the game's own thread, and handed over by op 13 on the same.
 std::deque<std::vector<uint8_t>> g_packets;
 constexpr size_t kMostPackets = 512, kMostPacket = 1024;
+// The picture last shown (bot_port_frame).
+struct Shown {
+    const uint8_t *pixels = nullptr;
+    uint32_t width = 0, height = 0;
+    int32_t stride = 0;
+    uint8_t rgb[768] = {};
+} g_shown;
 
 uint64_t host_us()
 {
@@ -72,6 +80,7 @@ void drop(const char *why)
         rt::logf("bot port: the controller is gone (%s)", why);
     }
     g_client = -1;
+    g_shown = Shown{};
     g_packets.clear();
     g_held = g_waiting = false;
 }
@@ -388,6 +397,30 @@ bool read_many(d2rt::Cpu &c, Reader r)
     return true;
 }
 
+// Op 14: the picture's rows go out from where the game keeps them.
+bool send_frame()
+{
+    g_stats.requests++;
+    g_window.requests++;
+    const Shown f = g_shown;   // (a present meanwhile changes the next asking's, not this one's)
+    const bool there = f.pixels && f.width && f.height && f.width <= 1024 && f.height <= 1024;
+    const uint32_t w = there ? f.width : 0, h = there ? f.height : 0;
+    uint8_t head[4 + 1 + 8];
+    const uint32_t total = 1 + 8 + 768 + w * h;
+    std::memcpy(head, &total, 4);
+    head[4] = 0;
+    std::memcpy(head + 5, &w, 4);
+    std::memcpy(head + 9, &h, 4);
+    if (!send_all(head, sizeof head) || !send_all(f.rgb, 768))
+        return false;
+    if (f.stride == (int32_t)w)
+        return !w || send_all(f.pixels, (size_t)w * h);
+    for (uint32_t y = 0; y < h; y++)
+        if (!send_all(f.pixels + (ptrdiff_t)y * f.stride, w))
+            return false;
+    return true;
+}
+
 // The port's own thread, while the mode is free: reads, and waits on the game's clock, are its own
 // to answer; the rest is a job for the pump.
 void free_main()
@@ -407,6 +440,11 @@ void free_main()
         const uint8_t op = head[4];
         if (op == 9) {
             if (!read_many(*g_cpu, Reader{in.data(), in.data() + in.size()}))
+                break;
+            continue;
+        }
+        if (op == 14) {
+            if (!send_frame())
                 break;
             continue;
         }
@@ -489,6 +527,22 @@ bool install_bot_packets(d2rt::Cpu &c)
         return false;
     }
     return true;
+}
+
+void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t stride, const uint32_t *palette)
+{
+    if (g_client < 0 || !pixels)
+        return;
+    g_shown.pixels = pixels;
+    g_shown.width = width;
+    g_shown.height = height;
+    g_shown.stride = stride;
+    if (palette)
+        for (int i = 0; i < 256; i++) {
+            g_shown.rgb[3 * i] = (uint8_t)(palette[i] >> 16);
+            g_shown.rgb[3 * i + 1] = (uint8_t)(palette[i] >> 8);
+            g_shown.rgb[3 * i + 2] = (uint8_t)palette[i];
+        }
 }
 
 void bot_port_stop()
@@ -608,6 +662,13 @@ void bot_port_pump(d2rt::Cpu &c)
         if (len > 1 && !recv_all(g_in.data(), len - 1)) {
             drop("a request cut short");
             break;
+        }
+        if (head[4] == 14) {   // the picture: sent row by row
+            if (!send_frame()) {
+                drop("a picture could not be sent");
+                break;
+            }
+            continue;
         }
         if (head[4] == 9) {   // read many: sent piece by piece
             if (!read_many(c, Reader{g_in.data(), g_in.data() + g_in.size()})) {

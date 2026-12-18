@@ -21,11 +21,17 @@ export interface Session {
   notes: string; tags: string[];
   settings?: Record<string, string | string[]>;
 }
-export interface SessionSummary extends Session { summary: Summary; spark: number[] }
+/** `shots`: the pictures a bot's run left of it, and `clips`: those of them that are clips. */
+export interface SessionSummary extends Session { summary: Summary; spark: number[]; shots: number; clips: number }
 
 export interface LabEvent { id: number; t: number; kind: string; text: string; data: Record<string, unknown> | null }
 export type Columns = Record<string, (number | null)[]> & { t: number[] };
-export interface SessionDetail { session: Session; summary: Summary; windows: Columns; events: LabEvent[] }
+// A picture of the game's a bot's run took (the server's shots.ts): `t` on the game's clock as the
+// events', `why` the reason in the run's words, `file` its name, `url` where it is served. A clip
+// is an animated PNG, which an <img> plays.
+export interface Shot { t: number; why: string; file: string; clip: boolean; frames: number | null; width: number | null; height: number | null; url: string }
+/** (The pictures are not among the events: the server lists them apart.) */
+export interface SessionDetail { session: Session; summary: Summary; windows: Columns; events: LabEvent[]; shots: Shot[] }
 
 export interface Stats { n: number; median: number | null; p10: number | null; p90: number | null; min: number | null; max: number | null; mean: number | null }
 export interface Verdict { diff: number | null; pct: number | null; verdict: "better" | "worse" | "same" | null }
@@ -51,7 +57,8 @@ export interface BotRecord {
   series: { t: number[]; area: (number | null)[]; hp: (number | null)[]; mp: (number | null)[]; near: (number | null)[]; kills: (number | null)[] };
   areas: { t: number; area: number }[];
 }
-export interface ExperimentDetail { experiment: Experiment; log: string[]; record: BotRecord }
+/** `shot`: the last picture that is no clip (what the bot sees); `shots`: the last few of any kind, the oldest first. */
+export interface ExperimentDetail { experiment: Experiment; log: string[]; record: BotRecord; shot: Shot | null; shots: Shot[] }
 export interface Profile { name: string; about: string; class: string | null; entry: string | null; config: Record<string, unknown>; append: string[] }
 
 export interface Build {

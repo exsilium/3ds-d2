@@ -425,6 +425,97 @@ export function spanLane(group: TimeGroup, title: string, spans: () => Span[]): 
   return root;
 }
 
+/**
+ * Something with a picture of its own at a moment (a run's picture of the game): `el` is shown
+ * under its tick where there is room, and `rank` says which of two that would overlap is.
+ */
+export interface Pin { t: number; rank: number; said: string; strong?: boolean; el: HTMLElement }
+
+/**
+ * Pictures on the group's time axis: a tick for each at its moment, and under the axis as many of
+ * them as fit side by side, each under its own tick (at the plot's edge, beside it). Zooming in
+ * makes room for more. The cursor names the picture nearest to it and marks it; the pointer on a
+ * picture moves the cursor of every chart to its moment; a click on a tick picks it. `pins` is
+ * asked at each drawing (a filter changes them); `size` is one picture's, in pixels.
+ */
+export function pinLane(group: TimeGroup, title: string, pins: () => Pin[], size: { width: number; height: number }, pick: (p: Pin) => void): HTMLElement {
+  const id = `clip${++chartNo}`;
+  const said = h("span", { class: "note said" }, "");
+  const root = h("section", { class: "chart lanes" }, h("header", null, h("h3", null, title), said));
+  const row = h("div", { class: "pinrow", style: `height:${size.height}px` });
+  const ROW = 16, GAP = 4;
+  let plot: Plot;
+  let seen: Pin[] = [];
+  let at: Pin | null = null;
+  const placed = new Map<HTMLElement, Pin>();
+
+  const draw = () => {
+    const data = plot.frame(id);
+    const [a, b] = group.domain;
+    seen = pins().filter((p) => p.t >= a && p.t <= b);
+    // The rarer moments take their places first, then the others where room is left.
+    const lo = LEFT, hi = plot.width - RIGHT - size.width;
+    const taken: number[] = [];
+    placed.clear();
+    for (const p of [...seen].sort((p, q) => q.rank - p.rank || p.t - q.t)) {
+      if (hi < lo) break;
+      const x = Math.round(Math.max(lo, Math.min(hi, plot.x(p.t) - size.width / 2)));
+      if (taken.some((x0) => Math.abs(x - x0) < size.width + GAP)) continue;
+      taken.push(x);
+      p.el.style.left = `${x}px`;
+      p.el.style.width = `${size.width}px`;
+      placed.set(p.el, p);
+    }
+    const shown = new Set(placed.values());
+    for (const p of seen) {
+      const on = shown.has(p);
+      data.append(svg("rect", { class: `pin${on ? " on" : ""}${p.strong ? " strong" : ""}`, x: plot.x(p.t) - 1, y: on ? TOP : TOP + 5, width: 2, height: on ? ROW : ROW - 5, rx: 1 }));
+    }
+    if (!seen.length) plot.box.append(svg("text", { class: "axis", x: LEFT + 6, y: TOP + 11 }, "no pictures here"));
+    // (In time's order, which is the order the Tab key goes through them. One that stays keeps its
+    // place in the document, and with it its picture.)
+    const els = [...placed.keys()].sort((p, q) => placed.get(p)!.t - placed.get(q)!.t);
+    for (const el of [...row.children]) if (!placed.has(el as HTMLElement)) el.remove();
+    els.forEach((el, i) => { if (row.children[i] !== el) row.insertBefore(el, row.children[i] ?? null); });
+    plot.pointer();
+  };
+  const cursor = (t: number | null) => {
+    plot.cursorLine(t);
+    // The picture by the cursor: within the width of a few pixels, at least a window's ten seconds.
+    const reach = Math.max(10, (group.domain[1] - group.domain[0]) / 150);
+    let best: Pin | null = null;
+    if (t != null) for (const p of seen) if (Math.abs(p.t - t) <= reach && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p;
+    if (best !== at) {
+      at?.el.classList.remove("at");
+      best?.el.classList.add("at");
+      at = best;
+    }
+    said.textContent = best ? best.said : "";
+  };
+  plot = new Plot(group, root, TOP + ROW + BOTTOM, draw);
+  root.append(row);
+
+  const under = (e: Event): Pin | undefined => {
+    for (let el = e.target as HTMLElement | null; el && el !== row; el = el.parentElement) if (placed.has(el)) return placed.get(el);
+    return undefined;
+  };
+  row.addEventListener("pointerover", (e) => { const p = under(e); if (p) group.hover(p.t); });
+  row.addEventListener("pointerleave", () => group.hover(null));
+  // A click on the axis that was no drag (a drag is a zoom): the picture whose tick is under it.
+  let down = 0;
+  plot.box.addEventListener("pointerdown", (e) => { down = (e as PointerEvent).clientX; });
+  plot.box.addEventListener("click", (e) => {
+    const cx = (e as MouseEvent).clientX;
+    if (Math.abs(cx - down) > 3) return;
+    const px = cx - plot.box.getBoundingClientRect().left;
+    let best: Pin | null = null;
+    for (const p of seen) if (Math.abs(plot.x(p.t) - px) <= 5 && (!best || Math.abs(plot.x(p.t) - px) < Math.abs(plot.x(best.t) - px))) best = p;
+    if (best) pick(best);
+  });
+  group.members.push({ draw, cursor });
+  return root;
+}
+
 /** A session's frames per ten seconds, small, for a table's row. `max` is the table's, so rows compare. */
 export function sparkline(values: number[], max: number, width = 96, height = 22): SVGElement {
   const box = svg("svg", { class: "spark", width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "frames per 10 s over the session" });

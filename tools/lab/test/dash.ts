@@ -1,10 +1,12 @@
 // The dashboard, end to end: a log parsed, ingested into a database of its own, and served; and
-// experiments queued, run by a stand-in for the game's session (test/fake-session.mjs), ingested.
+// experiments queued, run by a stand-in for the game's session (test/fake-session.mjs), ingested,
+// with the pictures that run leaves served while it goes and after.
 //   node test/dash.ts
 // The real logs under build/ are used where they are there (they are not in the repository); a
 // small log written here is used always, so the test says something on any machine.
 import fs from "node:fs";
 import os from "node:os";
+import http from "node:http";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { stripTypeScriptTypes } from "node:module";
@@ -155,6 +157,7 @@ const web = path.join(REPO_ROOT, "tools/lab/web");
 const webFiles = (fs.readdirSync(web, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
 check("web/ has TypeScript", webFiles.length >= 5, webFiles);
 check("web/pages/experiments.ts is among them", webFiles.some((f) => f.replace(/\\/g, "/") === "pages/experiments.ts"), webFiles);
+check("web/shots.ts (the pictures' part) is among them", webFiles.includes("shots.ts"), webFiles);
 for (const f of webFiles) {
   try {
     const js = path.join(tmp, f.replace(/[\\/]/g, "_").replace(/\.ts$/, ".mjs"));
@@ -191,6 +194,16 @@ const get = async (p: string) => {
   try { json = JSON.parse(text); } catch { /* a page, not JSON */ }
   return { status: r.status, type: r.headers.get("content-type") ?? "", text, json };
 };
+/** A picture asked for: its status, its headers, and whether what came is a PNG. */
+const picture = async (p: string) => {
+  const r = await fetch(base + p);
+  const bytes = Buffer.from(await r.arrayBuffer());
+  return { status: r.status, type: r.headers.get("content-type") ?? "", keep: r.headers.get("cache-control") ?? "", size: bytes.length, png: bytes.subarray(0, 8).toString("latin1") === "\x89PNG\r\n\x1a\n", animated: bytes.includes("acTL") };
+};
+/** The status of a path sent as it is written: fetch would work the `..` out of it before sending. */
+const raw = (p: string) => new Promise<number>((done) => {
+  http.get({ host: "127.0.0.1", port: dash.port, path: p }, (r) => { r.resume(); done(r.statusCode ?? 0); }).on("error", () => done(0));
+});
 const post = async (p: string, body: unknown, headers: Record<string, string> = {}) => {
   const r = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   return { status: r.status, json: (await r.json()) as any };
@@ -207,6 +220,9 @@ try {
   const one = await get(`/api/sessions/${madeId}`);
   check("GET /api/sessions/:id", one.status === 200 && one.json.windows.t.length === 5 && one.json.windows.frames[1] === 240 && one.json.events.length === 10 && one.json.session.settings["frame drawing"] === "core 2", one.json?.summary);
   check("a column the log never had is left out", !("level" in one.json.windows));
+  eq("a session without pictures: none listed, none counted", [one.json.shots, list.json.find((s: any) => s.id === madeId).shots, list.json.find((s: any) => s.id === madeId).clips], [[], 0, 0]);
+  eq("GET a picture of a session that has none", (await picture(`/api/sessions/${madeId}/media/nothing.png`)).status, 404);
+  eq("GET a picture of a session that is not there", (await picture("/api/sessions/99999/media/0000150-area-109.png")).status, 404);
   eq("GET a session that is not there", (await get("/api/sessions/99999")).status, 404);
 
   if (longId) {
@@ -286,9 +302,16 @@ try {
 
     const live = await until("A runs and the bot's record is read as it grows", async () => {
       const d = (await get(`/api/experiments/${a.json.id}`)).json;
-      return d.experiment.status === "running" && d.record.latest && d.log.length > 1 ? d : null;
+      return d.experiment.status === "running" && d.record.latest && d.log.length > 1 && d.shot ? d : null;
     });
     if (live) {
+      // (The stand-in's first picture is taken before the bot's first line; its second is a clip.)
+      check("the running one: the last picture that is no clip, with its address", live.shot.clip === false && live.shot.why.length > 0 && live.shot.width === 64 && live.shot.height === 48 &&
+        live.shot.url === `/api/experiments/${a.json.id}/media/${live.shot.file}` && live.shots.some((x: any) => x.url === live.shot.url) && live.shots.length <= 8, [live.shot, live.shots]);
+      const now = await picture(live.shot.url);
+      check("the running one: that picture is served from the controller's folder, and not to be kept", now.status === 200 && now.type === "image/png" && now.png && now.keep === "no-store" &&
+        fs.existsSync(path.join(tmp, "build/lab/run", `session-${a.json.id}`, "shots", live.shot.file)), now);
+      eq("the running one: a name that is none of its pictures", [(await picture(`/api/experiments/${a.json.id}/media/nothing.png`)).status, (await picture(`/api/experiments/${a.json.id}/media/..%2Fevents.jsonl`)).status], [404, 404]);
       check("the running one: its row", live.experiment.started > 0 && live.experiment.out_dir === path.join(tmp, "build/lab/experiments", String(a.json.id)) && live.experiment.progress.elapsed_s >= 0, live.experiment);
       check("the running one: lab.log's last lines", live.log[0].startsWith("[lab] hammerdin-baal") && /step \d+ of 10/.test(live.log[live.log.length - 1]), live.log);
       check("the running one: the bot's latest line and the record so far", live.record.latest.area === 109 && live.record.latest.hpmax === 457 && live.record.run === 1 &&
@@ -317,6 +340,36 @@ try {
       check("A: the bot's record is among its session's events", s.events.filter((x: any) => x.kind === "bot" && x.data?.hpmax === 457).length === 5 && s.events.filter((x: any) => x.kind === "run").length === 2,
         s.events.filter((x: any) => x.kind === "bot" || x.kind === "run").length);
       eq("GET /api/experiments/:id, a tail that is none", (await get(`/api/experiments/${e.id}?tail=many`)).status, 400);
+
+      // ---- the run's pictures: listed by the session, served from shots/ beside its log ----
+      eq("A: its pictures, in time's order, a clip among them", s.shots.map((x: any) => [x.t, x.why, x.clip, x.frames, x.width, x.height]),
+        [[15, "area 109", false, null, 64, 48], [25, "boss", true, 3, 64, 48], [35, "boss killed", false, null, 64, 48], [45, "every 30 s", false, null, 64, 48]]);
+      check("A: each has its name and its address", s.shots.every((x: any) => /^[0-9]{7}-[a-z0-9-]+\.png$/.test(x.file) && x.url.startsWith(`/api/sessions/${e.session_id}/media/${x.file}?v=`)), s.shots.map((x: any) => x.url));
+      check("A: the pictures are not among the events the page is given", !s.events.some((x: any) => x.kind === "shot"));
+      const row = (await get("/api/sessions")).json.find((x: any) => x.id === e.session_id);
+      eq("A: its pictures and its clips counted in the list", [row.shots, row.clips], [4, 1]);
+      for (const x of s.shots) {
+        const got = await picture(x.url);
+        check(`A: ${x.file} is served, a PNG to be kept`, got.status === 200 && got.type === "image/png" && got.png && got.animated === x.clip && /immutable/.test(got.keep) &&
+          got.size === fs.statSync(path.join(e.out_dir, "shots", x.file)).size, got);
+      }
+      const media = `/api/sessions/${e.session_id}/media`, still = s.shots[0].file;
+      eq("A: a picture without the hash in its address is kept for less", (await picture(`${media}/${still}`)).keep, "private, max-age=3600");
+      // (Files that are there, to be sure it is the name that is refused and not the file that is missing.)
+      fs.writeFileSync(path.join(e.out_dir, "beside.png"), "not a picture of the run's");
+      fs.mkdirSync(path.join(e.out_dir, "shots", "deeper"));
+      fs.copyFileSync(path.join(e.out_dir, "shots", still), path.join(e.out_dir, "shots", "deeper", "in.png"));
+      fs.writeFileSync(path.join(e.out_dir, "shots", "words.txt"), "no picture");
+      fs.symlinkSync(path.join(e.out_dir, "game.log"), path.join(e.out_dir, "shots", "link.png"));
+      const refused = ["nothing.png", "words.txt", "..%2Fbeside.png", "%2E%2E%2Fbeside.png", "..%2Fgame.log", "deeper%2Fin.png", "deeper/in.png", "..%5Cbeside.png", "%00.png", ".", "", still.replace(/\.png$/, ""), `${still}%00`, "link.png", "%zz.png"];
+      for (const name of refused) eq(`A: the name ${JSON.stringify(name)} is no picture`, (await picture(`${media}/${name}`)).status, 404);
+      eq("A: a path that climbs out of shots/, sent as written", [await raw(`${media}/../beside.png`), await raw(`${media}/../shots/../beside.png`), await raw(`${media}/..%2f..%2fgame.log`), await raw(`${media}/${still}`)], [404, 404, 404, 200]);
+      eq("A: a picture is read, not written", (await fetch(`${base}${media}/${still}`, { method: "POST" })).status, 405);
+      const after = await picture(`/api/experiments/${e.id}/media/${still}`);
+      check("A: over, its pictures come from its own folder too", after.status === 200 && after.png && after.keep !== "no-store", after);
+      const over = (await get(`/api/experiments/${e.id}`)).json;
+      check("A: over, its last picture and its last few", over.shot?.why === "every 30 s" && over.shots.length === 4 && over.shots[1].clip === true && over.shots[1].frames === 3 && over.shots[1].width === 64, [over.shot, over.shots]);
+      eq("a picture of an experiment that is not there", (await picture(`/api/experiments/99999/media/${still}`)).status, 404);
     }
 
     // B started when A ended; cancelled, its process is gone.
@@ -349,6 +402,8 @@ try {
     if (done) {
       eq("a done one's row is removed", (await fetch(`${base}/api/experiments/${a.json.id}`, { method: "DELETE" })).status, 200);
       eq("and its session stays", (await get(`/api/sessions/${done.experiment.session_id}`)).status, 200);
+      const kept = (await get(`/api/sessions/${done.experiment.session_id}`)).json.shots;
+      check("and its pictures stay, on the disk and served", kept.length === 4 && kept.every((x: any) => fs.existsSync(path.join(done.experiment.out_dir, "shots", x.file))) && (await picture(kept[0].url)).status === 200, kept);
     }
 
     // ---- the server's end and its next start ----

@@ -6,7 +6,8 @@
 #       [--seconds 600] [--runs 1] [--mode held|free] [--entry default.dbj] [--cia <file>]
 #
 # In <dir> afterwards: game.log (the game's), lab.log (the controller's and kolbot's),
-# events.jsonl (the bot's record), session.json (what was asked, and how it ended).
+# events.jsonl (the bot's record), shots/ (the run's pictures and clips, named in events.jsonl),
+# session.json (what was asked, and how it ended).
 #
 # lane: the compiled game on Linux (scripts/docker.sh test aot, AOT_RUNS=bot), already built with
 #   the bot's set (docs/bot-lab.md, "Running"); the controller runs in the lane's container when
@@ -87,6 +88,8 @@ azahar)
 esac
 
 cp "build/lab/run/$profile/events.jsonl" "$out/events.jsonl" 2>/dev/null || true
+rm -rf "$out/shots"
+cp -R "build/lab/run/$profile/shots" "$out/shots" 2>/dev/null || true   # the run's pictures, named in events.jsonl
 cat > "$out/session.json" <<JSON
 {"target": "$target", "experiment": "$experiment", "mode": "$mode", "seconds": $seconds, "runs": $runs,
  "started": "$started", "ended": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "status": $status, "cia": "$(basename "${cia:-}")"}

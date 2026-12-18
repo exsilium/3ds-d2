@@ -9,6 +9,7 @@ import path from "node:path";
 import { Port } from "./port.ts";
 import { Broker } from "./d2bs/broker.ts";
 import { loadHeaders } from "./d2bs/headers.ts";
+import { png, apng, type Picture } from "./png.ts";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const repo = path.resolve(here, "../../..");
@@ -88,12 +89,34 @@ const logFile = fs.createWriteStream(path.join(runDir, "lab.log"), { flags: "w" 
 const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: "w" });
 let clock = 0;
 let quitAsked = false;   // a script of the run in hand has called quit()
+// A run's pictures (--shots off|on, on unless said; --clips off|on): the game's own picture at the
+// moments that matter (an area entered, a death, standing stuck, a boss, a run's end) and every 30 s
+// of the game's clock, as PNGs in the run's shots/ folder with a line each in events.jsonl; and
+// with clips, five seconds at five frames a second from a death or a boss's fight on, as one
+// animated PNG.
+const shotsOn = arg("shots", "on") !== "off", clipsOn = arg("clips", "on") !== "off";
+const shotsDir = path.join(runDir, "shots");
+fs.rmSync(shotsDir, { recursive: true, force: true });
+let shotWanted = "", shotAt = -1e9, shotCount = 0;
+let clip: { why: string; from: number; next: number; frames: Picture[] } | null = null;
+const wantShot = (why: string, withClip = false) => {
+  if (!shotsOn) return;
+  shotWanted ||= why;
+  if (withClip && clipsOn && !clip) clip = { why, from: clock, next: clock, frames: [] };
+};
 const log = (line: string) => {
   if (line.includes("[lab] quit() from")) quitAsked = true;
+  const plain = line.replace(/\u00ffc./g, "");   // (kolbot colours its words: "Kill ::" has a colour's code inside)
+  if (/Kill :: /.test(plain)) wantShot("boss", true);
+  else if (/Killed :: /.test(plain)) wantShot("boss killed");
   const at = line.indexOf("@lab {");
   if (at >= 0) {
     try {
-      events.write(JSON.stringify({ t: clock, ...JSON.parse(line.slice(at + 5)) }) + "\n");
+      const rec = JSON.parse(line.slice(at + 5));
+      events.write(JSON.stringify({ t: clock, ...rec }) + "\n");
+      if (rec.died) wantShot("death", true);
+      else if (rec.entered !== undefined) wantShot(`area ${rec.entered}`);
+      else if (rec.stuck && rec.stuck.secs === 6 && rec.area !== 109) wantShot("stood still");
     } catch {
       /* not a whole line */
     }
@@ -122,7 +145,35 @@ if (free) {
   await p.mode(true);
   log("[lab] free: the game runs beside the scripts (their reads do not hold it)");
 }
+const saveShot = (why: string, name: string, data: Buffer, extra: object = {}) => {
+  fs.mkdirSync(shotsDir, { recursive: true });
+  fs.writeFileSync(path.join(shotsDir, name), data);
+  events.write(JSON.stringify({ t: clock, kind: "shot", text: why, file: `shots/${name}`, ...extra }) + "\n");
+  shotCount++;
+};
+const afterStep = async (now: number) => {
+  if (!shotsOn || shotCount > 2000) return;
+  const stamp = String(Math.round(now / 100)).padStart(7, "0");
+  if (clip && now >= clip.next) {
+    const f = await p.frame();
+    if (f) clip.frames.push(f);
+    clip.next = now + 200;
+    if (clip.frames.length >= 25 || now - clip.from > 8000) {
+      if (clip.frames.length > 1) saveShot(clip.why, `${stamp}-${clip.why.replace(/[^a-z0-9]+/gi, "-")}-clip.png`, apng(clip.frames, 200), { clip: true, frames: clip.frames.length });
+      clip = null;
+    }
+    return;
+  }
+  if (!shotWanted && now - shotAt >= 30000) shotWanted = "every 30 s";
+  if (!shotWanted) return;
+  const f = await p.frame();
+  const why = shotWanted;
+  shotWanted = "";
+  shotAt = now;
+  if (f) saveShot(why, `${stamp}-${why.replace(/[^a-z0-9]+/gi, "-")}.png`, png(f), { width: f.width, height: f.height });
+};
 const lab = new Broker(p, {
+  afterStep,
   playerAt: 0x400000 + names0.D2CLIENT_PlayerUnit.off,
   controlsAt: 0x400000 + names0.D2WIN_FirstControl.off,
   free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,

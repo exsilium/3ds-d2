@@ -113,3 +113,14 @@ input[type="checkbox"] { accent-color: var(--ember); }
 .orb .k { font-family: var(--serif); letter-spacing: 0.1em; text-transform: uppercase; font-size: 0.7rem; color: var(--gold); text-align: center; }
 .orb .v { font-family: var(--mono); font-size: 0.95rem; }
 @media (max-width: 900px) { .orb { display: none; } }
+
+/* a run's pictures: a bronze edge as a card's, gold where one is pointed at; a clip's badge in the title's face */
+.shot { border-color: var(--orb-ring2); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
+.shot:hover:not(:disabled), .shot.at { border-color: var(--gold); }
+.shot.at { box-shadow: 0 0 0 1px var(--gold), 0 0 10px rgba(201, 162, 83, 0.35); }
+.badge { font-family: var(--serif); letter-spacing: 0.08em; text-transform: uppercase; color: #e2c07a; border: 1px solid rgba(201, 162, 83, 0.45); }
+.plot .pin.on { fill: var(--gold); }
+.plot .pin.strong { fill: var(--ember); }
+dialog.viewer { border-color: var(--orb-ring2); box-shadow: 0 0 0 1px var(--border), 0 12px 40px rgba(0, 0, 0, 0.6); }
+.viewer .fig { font-family: var(--serif); letter-spacing: 0.06em; font-size: 0.85rem; }
+.viewer .fig b { font-family: var(--mono); letter-spacing: 0; font-size: 0.95rem; }

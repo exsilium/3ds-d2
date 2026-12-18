@@ -241,3 +241,47 @@ td small.error { color: var(--bad); white-space: normal; max-width: 70ch; }
 .looks { display: flex; align-items: center; gap: 6px; margin-left: 14px; flex: none; }
 .looks button, .looks select { font-size: 0.8rem; padding: 2px 8px; height: 24px; }
 .where { margin-left: auto; }
+
+/* ---- a run's pictures ---- */
+/* The game's picture is dark whatever the scheme: it stands on black, and what is written on it
+   (a clip's badge) is light on dark in both. */
+.glyph { width: 15px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; vertical-align: -1px; }
+.pics { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; color: var(--ink2); font-family: var(--mono); font-size: 0.8rem; white-space: nowrap; vertical-align: baseline; }
+.pics .glyph:not(:first-child) { margin-left: 5px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.shots .empty { grid-column: 1 / -1; }
+.shot { display: block; padding: 0; min-width: 0; text-align: left; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 5px; cursor: zoom-in; }
+.shot:hover:not(:disabled), .shot.at { background: var(--surface); border-color: var(--accent); }
+.shot.at { box-shadow: 0 0 0 1px var(--accent); }
+.shot .pic { display: block; position: relative; aspect-ratio: 4 / 3; background: #0b0b0b; }
+.shot .pic img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.shot .cap { display: block; padding: 2px 6px 3px; font-size: 0.8rem; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shot .cap b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+.badge { position: absolute; left: 4px; top: 4px; display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; border-radius: 3px; font-size: 0.72rem; line-height: 1.5; background: rgba(0, 0, 0, 0.72); color: #f2f2f2; }
+/* on the charts' axis: a tick for each, and those there is room for under their ticks */
+.pinrow { position: relative; margin: 2px 0 6px; overflow: hidden; }
+.pinrow .shot { position: absolute; top: 0; }
+.plot .pin { fill: var(--ink2); opacity: 0.6; }
+.plot .pin.on { fill: var(--accent); opacity: 1; }
+.plot .pin.strong { fill: var(--bad); opacity: 1; }
+/* one of them large, over the page */
+dialog.viewer { padding: 0; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+dialog.viewer:focus { outline: none; }
+dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.78); }
+.viewer .stage { display: flex; justify-content: center; min-width: min(560px, calc(100vw - 18px)); background: #0b0b0b; }
+.viewer .stage img { display: block; max-width: 100%; height: auto; }
+/* (Only a picture shown at a whole multiple of its size keeps its pixels as squares.) */
+.viewer .stage img.up { image-rendering: pixelated; }
+/* (The words take the picture's width and wrap in it; they do not widen the box.) */
+.viewer .said2 { width: 0; min-width: 100%; }
+.viewer .row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 7px 10px; }
+.viewer .row + .row { border-top: 1px solid var(--grid); }
+.viewer .row button { padding: 2px 9px; }
+.viewer .fig { color: var(--ink2); white-space: nowrap; }
+.viewer .fig b { font-weight: 600; color: var(--ink); }
+/* the running experiment: the picture last taken, and the last few beside it */
+.seen { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; padding: 10px 14px; margin-bottom: 8px; }
+.seen .now { flex: 0 1 400px; }
+.seen .side { flex: 1 1 330px; min-width: 0; display: grid; gap: 6px; }
+.seen .few { display: flex; flex-wrap: wrap; gap: 6px; }
+.seen .few .shot { width: 104px; }

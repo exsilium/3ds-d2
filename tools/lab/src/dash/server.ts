@@ -16,6 +16,8 @@ import { METRICS, histogram, judge, played, publicMetrics, stats, summarize } fr
 import type { Summary } from "./metrics.ts";
 import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
+import { mediaFile, shotOf } from "./shots.ts";
+import type { Shot } from "./shots.ts";
 
 const WEB = path.resolve(import.meta.dirname, "../../web");
 
@@ -82,13 +84,16 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
 
   // A session's windows do not change once it is in: its summary is worked out once, and again
   // only if the session is ingested again.
-  const cache = new Map<string, { summary: Summary; spark: number[] }>();
+  // (So are its pictures counted once: the events' lines that name one, and those of them that are clips.)
+  const cache = new Map<string, { summary: Summary; spark: number[]; shots: number; clips: number }>();
   const digest = (s: SessionRow) => {
     const key = `${s.id}:${s.file_hash}`;
     let d = cache.get(key);
     if (!d) {
       const w = getWindows(db, s.id);
-      d = { summary: summarize(w), spark: thin(played(w).map((x) => x.frames as number), 80) };
+      const n = db.prepare("SELECT count(*) AS shots, coalesce(sum(json_extract(data, '$.clip') = 1), 0) AS clips FROM events WHERE session_id = ? AND kind = 'shot'")
+        .get(s.id) as { shots: number; clips: number };
+      d = { summary: summarize(w), spark: thin(played(w).map((x) => x.frames as number), 80), shots: n.shots, clips: n.clips };
       cache.set(key, d);
     }
     return d;
@@ -101,6 +106,22 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     const s = Number.isInteger(id) ? getSession(db, id) : null;
     if (!s) throw new HttpError(404, `no session ${id}`);
     return s;
+  };
+
+  // A session's pictures are in shots/ beside its log. They are taken out of the events the page
+  // is given and listed on their own, each with its address: a picture is looked at, a line read.
+  // (The address carries a part of the session's hash, which is of its events too: the files never
+  // change under one address, so a browser may keep them.)
+  const shotsDir = (s: SessionRow) => path.join(path.dirname(s.file_path), "shots");
+  const apart = (s: SessionRow) => {
+    const dirs = [shotsDir(s)], v = s.file_hash.slice(0, 12);
+    const shots: Shot[] = [];
+    const events = getEvents(db, s.id).filter((e) => {
+      const shot = e.kind === "shot" ? shotOf(e.t, e.text, e.data, (name) => `/api/sessions/${s.id}/media/${name}?v=${v}`, dirs) : null;
+      if (shot) shots.push(shot);
+      return !shot;
+    });
+    return { events, shots };
   };
 
   // Windows go out as columns: a quarter of the bytes of an object a window, and what a chart wants.
@@ -187,7 +208,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       } else if (!get) throw new HttpError(405, "GET or POST");
       const s = need(id);
       const w = getWindows(db, id);
-      return { session: s, summary: summarize(w), windows: columns(w), events: getEvents(db, id) };
+      return { session: s, summary: summarize(w), windows: columns(w), ...apart(s) };
     }
     if (p === "/api/compare" && get) {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
@@ -233,6 +254,30 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     throw new HttpError(404, `no such route: ${req.method} ${p}`);
   }
 
+  // A picture of a session's or of an experiment's, by its name: /api/(sessions|experiments)/<id>/media/<name>.
+  // A name that is not a PNG's directly in the folder, and a file that is not there, are both "not found".
+  function media(req: http.IncomingMessage, res: http.ServerResponse, url: URL, m: RegExpExecArray): void {
+    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");
+    const id = Number(m[2]);
+    let name = "";
+    try { name = decodeURIComponent(m[3]); } catch { /* not a name */ }
+    let f: string | null, keep: string;
+    if (m[1] === "sessions") {
+      f = mediaFile([shotsDir(need(id))], name);
+      // Under an address with the session's hash the file is the same for ever; under a bare one, for an hour.
+      keep = url.searchParams.get("v") ? "private, max-age=31536000, immutable" : "private, max-age=3600";
+    } else {
+      const got = experiments.media(id, name);
+      f = got?.file ?? null;
+      keep = got?.running ? "no-store" : "private, max-age=3600";
+    }
+    if (!f) throw new HttpError(404, `no such picture: ${name.slice(0, 120)}`);
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(f); } catch { throw new HttpError(404, `no such picture: ${name}`); }
+    res.writeHead(200, { "content-type": "image/png", "content-length": bytes.length, "cache-control": keep, "x-content-type-options": "nosniff" });
+    res.end(req.method === "HEAD" ? undefined : bytes);
+  }
+
   // web/'s TypeScript goes to the browser as JavaScript, its types taken out here: no build step,
   // and a file's lines stay where they were (the types become blanks), so an error's line is true.
   const stripped = new Map<string, { mtime: number; js: string }>();
@@ -263,7 +308,9 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const host = (req.headers.host ?? "").replace(/:\d+$/, "");
       if (!open && !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "ask for 127.0.0.1");
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (url.pathname.startsWith("/api/")) {
+      const pic = /^\/api\/(sessions|experiments)\/(\d+)\/media\/(.*)$/.exec(url.pathname);
+      if (pic) media(req, res, url, pic);
+      else if (url.pathname.startsWith("/api/")) {
         const out = await api(req, url);
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         res.end(JSON.stringify(out));

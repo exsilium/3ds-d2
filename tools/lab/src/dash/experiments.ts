@@ -12,6 +12,8 @@ import type { ChildProcess } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import { REPO_ROOT, editSession, getSession } from "./db.ts";
 import { ingestFile } from "./ingest.ts";
+import { mediaFile, readShots, shotOf } from "./shots.ts";
+import type { RawShot, Shot } from "./shots.ts";
 
 const PROFILES = path.resolve(import.meta.dirname, "../../profiles");
 const SESSION_SH = path.resolve(import.meta.dirname, "../../scripts/session.sh");
@@ -216,7 +218,13 @@ export interface Experiments {
   profiles(): Profile[];
   list(): Listed[];
   create(body: Record<string, unknown>): Listed;
-  detail(id: number, tail: number): { experiment: Listed; log: string[]; record: BotRecord };
+  /**
+   * `shot` is the last picture of the bot's record that is not a clip (what the bot sees, while it
+   * runs); `shots` the last few of any kind, the oldest first.
+   */
+  detail(id: number, tail: number): { experiment: Listed; log: string[]; record: BotRecord; shot: Shot | null; shots: Shot[] };
+  /** A picture of the experiment's by its name: the file, and whether the run still goes (its pictures still come). Null: none of that name. */
+  media(id: number, name: string): { file: string; running: boolean } | null;
   cancel(id: number): { removed: boolean; experiment: Listed | null };
   remove(id: number): { removed: boolean };
   /** For the server's end: the one running is stopped and said to have failed. */
@@ -245,31 +253,59 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
 
   // While a session runs the bot's record grows in the controller's own folder, named for the
   // session's; session.sh copies it beside the logs only at the end.
+  const liveDir = (e: Experiment): string | null => {
+    if (!e.out_dir) return null;
+    const dir = path.join(root, "build/lab/run", `session-${path.basename(e.out_dir)}`);
+    try {
+      // (A record there from before this experiment began is another session's.)
+      if (e.started && fs.statSync(path.join(dir, "events.jsonl")).mtimeMs >= e.started * 1000) return dir;
+    } catch { /* not there yet */ }
+    return null;
+  };
   const recordFile = (e: Experiment): string | null => {
     if (!e.out_dir) return null;
     const kept = path.join(e.out_dir, "events.jsonl");
     if (fs.existsSync(kept)) return kept;
-    const live = path.join(root, "build/lab/run", `session-${path.basename(e.out_dir)}`, "events.jsonl");
-    try {
-      // (A file there from before this experiment began is another session's.)
-      if (e.started && fs.statSync(live).mtimeMs >= e.started * 1000) return live;
-    } catch { /* not there yet */ }
-    return null;
+    const live = liveDir(e);
+    return live && path.join(live, "events.jsonl");
+  };
+  // Where its pictures are: the controller's folder while it runs (the record is copied beside
+  // the logs a moment before the pictures are), the copy beside the logs once it is over; the
+  // controller's again for one that ended before anything was copied.
+  const shotDirs = (e: Experiment): string[] => {
+    if (!e.out_dir) return [];
+    const kept = path.join(e.out_dir, "shots"), live = liveDir(e);
+    const there = live ? [path.join(live, "shots")] : [];
+    if (e.status === "running") return [...there, kept];
+    return fs.existsSync(kept) ? [kept] : there;
   };
   // The list and the experiment's own page both ask every two seconds: a file that has not
   // changed is not read twice.
-  let cached: { key: string; record: BotRecord } | null = null;
-  const NONE: BotRecord = readRecord("");
-  const record = (e: Experiment): BotRecord => {
+  let cached: { key: string; record: BotRecord; shots: RawShot[] } | null = null;
+  const NONE: { record: BotRecord; shots: RawShot[] } = { record: readRecord(""), shots: [] };
+  const read = (e: Experiment): { record: BotRecord; shots: RawShot[] } => {
     const f = recordFile(e);
     if (!f) return NONE;
     try {
       const st = fs.statSync(f), key = `${f}:${st.size}:${st.mtimeMs}`;
-      if (cached?.key !== key) cached = { key, record: readRecord(fs.readFileSync(f, "utf8")) };
-      return cached.record;
+      if (cached?.key !== key) {
+        const text = fs.readFileSync(f, "utf8");
+        cached = { key, record: readRecord(text), shots: readShots(text) };
+      }
+      return cached;
     } catch {
       return NONE;
     }
+  };
+  const record = (e: Experiment): BotRecord => read(e).record;
+  // The record's last pictures for the page: the last that is no clip, and the last few of any kind.
+  const LAST = 8;
+  const pictures = (e: Experiment): { shot: Shot | null; shots: Shot[] } => {
+    const raw = read(e).shots, dirs = shotDirs(e);
+    const made = (r: RawShot) => shotOf(r.t, r.why, r.data, (name) => `/api/experiments/${e.id}/media/${name}`, dirs);
+    let shot: Shot | null = null;
+    for (let i = raw.length - 1; i >= 0 && !shot; i--) if (raw[i].data.clip !== true) shot = made(raw[i]);
+    return { shot, shots: raw.slice(-LAST).map(made).filter((s): s is Shot => s != null) };
   };
 
   const listed = (e: Experiment): Listed => {
@@ -396,7 +432,12 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     },
     detail(id, tail) {
       const e = need(id);
-      return { experiment: listed(e), log: e.out_dir ? tailLines(path.join(e.out_dir, "lab.log"), tail) : [], record: record(e) };
+      return { experiment: listed(e), log: e.out_dir ? tailLines(path.join(e.out_dir, "lab.log"), tail) : [], record: record(e), ...pictures(e) };
+    },
+    media(id, name) {
+      const e = need(id);
+      const file = mediaFile(shotDirs(e), name);
+      return file ? { file, running: e.status === "running" } : null;
     },
     cancel(id) {
       const e = need(id);

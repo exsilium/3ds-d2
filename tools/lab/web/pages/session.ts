@@ -1,10 +1,12 @@
 // One session: what it ran on, its headline figures, its ten-second windows as charts over one
-// time axis with the events marked on it, a bot's record under them where a bot played, and the
-// label, notes and tags a person gives it.
+// time axis with the events marked on it, a bot's record under them where a bot played, the run's
+// pictures at their moments on that axis and all of them in a strip, and the label, notes and tags
+// a person gives it.
 import { api, h, num, mss, when, kib, bytes, sourceChip, orb, areaName } from "../lib.ts";
-import type { SessionDetail, Columns, LabEvent } from "../lib.ts";
-import { TimeGroup, timeChart, eventLanes, spanLane, kindRank } from "../charts.ts";
-import type { ChartOpts, Series, Span } from "../charts.ts";
+import type { SessionDetail, Columns, LabEvent, Shot } from "../lib.ts";
+import { TimeGroup, timeChart, eventLanes, spanLane, pinLane, kindRank } from "../charts.ts";
+import type { ChartOpts, Series, Span, Pin } from "../charts.ts";
+import { SORTS, sortOf, rankOf, reason, shortReason, thumb, openViewer } from "../shots.ts";
 
 const MiB = (v: number) => num(v, v >= 100 ? 0 : 1);
 
@@ -196,9 +198,76 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
   }));
   fillEvents();
 
+  // ---- the run's pictures ----
+  // On the charts' axis each has a tick, and as many as fit are shown under it (the lane, last in
+  // the stack); all of them are in a strip under the charts, in time's order. Both show the sorts
+  // the chips leave in, and the large view steps through those.
+  const shots = d.shots ?? [];
+  const sorts = SORTS.filter((k) => shots.some((x) => sortOf(x) === k));
+  const sortsOn = new Set(sorts);
+  const inView = () => shots.filter((x) => sortsOn.has(sortOf(x)));
+  // A picture's time is written as the charts write theirs: the time played.
+  const playedAt = (x: Shot) => (w.t.length ? played.at(x.t) : x.t);
+  // What the bot's record says of that moment: its line nearest to it, if one is within a few seconds.
+  const botAt = (x: Shot): [string, string][] => {
+    let best: LabEvent | null = null;
+    for (const e of record) if (!best || Math.abs(e.t - x.t) < Math.abs(best.t - x.t)) best = e;
+    if (!best || Math.abs(best.t - x.t) > 5) return [];
+    const v = best.data ?? {}, n = (k: string) => (typeof v[k] === "number" ? (v[k] as number) : null);
+    const out: [string, string][] = [["Area", areaName(n("area"))], ["Life", `${num(n("hp"))} / ${num(n("hpmax"))}`], ["Mana", `${num(n("mp"))} / ${num(n("mpmax"))}`],
+      ["Monsters near", `${num(n("near"))}${n("champions") ? ` (${num(n("champions"))} champions)` : ""}`], ["Kills", num(n("kills"))]];
+    if (v.dead === true) out.push(["", "dead"]);
+    return out;
+  };
+  const view = (x: Shot) => {
+    const list = inView();
+    openViewer(list, Math.max(0, list.indexOf(x)), {
+      time: (y) => (Math.abs(playedAt(y) - y.t) < 1 ? mss(y.t) : `played ${mss(playedAt(y))} · clock ${mss(y.t)}`),
+      facts: botAt,
+    });
+  };
+  // (Each picture's two thumbnails are made once: a filter or a zoom moves them, and does not ask for them again.)
+  const pinOf = new Map<Shot, Pin>(), cardOf = new Map<Shot, HTMLElement>();
+  const pin = (x: Shot): Pin => {
+    let p = pinOf.get(x);
+    if (!p) {
+      // (One taken a moment after the last window is still within the charts' span.)
+      p = { t: Math.min(playedAt(x), group.full[1]), rank: rankOf(x), strong: x.why === "death", said: `${mss(playedAt(x))}  ${reason(x.why)}${x.clip ? " (a clip)" : ""}`,
+        el: thumb(x, mss(playedAt(x)), () => view(x), shortReason(x.why)) };
+      pinOf.set(x, p);
+    }
+    return p;
+  };
+  const card = (x: Shot): HTMLElement => {
+    let el = cardOf.get(x);
+    if (!el) cardOf.set(x, el = thumb(x, mss(playedAt(x)), () => view(x)));
+    return el;
+  };
+  const strip = h("div", { class: "shots" });
+  const stripSaid = h("span", { class: "dim" });
+  const fillShots = () => {
+    const list = inView();
+    strip.replaceChildren(...list.map(card));
+    if (!list.length) strip.append(h("div", { class: "card empty" }, "Every sort is hidden."));
+    stripSaid.textContent = list.length === shots.length ? "A click opens one large; the arrow keys step through them." : `${list.length} of ${shots.length} shown.`;
+  };
+  // (The chips are for a session with many pictures of more than one sort; a handful needs no filter.)
+  const shotChips = sorts.length > 1 && shots.length > 6 ? sorts.map((k) => {
+    const b = h("button", { class: "chip on", "aria-pressed": "true", onclick: () => {
+      if (sortsOn.has(k)) sortsOn.delete(k); else sortsOn.add(k);
+      b.classList.toggle("on", sortsOn.has(k));
+      b.setAttribute("aria-pressed", String(sortsOn.has(k)));
+      fillShots();
+      for (const m of group.members) m.draw();
+    } }, `${k} ${shots.filter((x) => sortOf(x) === k).length}`);
+    return b;
+  }) : null;
+  fillShots();
+
   const bot = record.length ? botCharts(record, played.at) : null;
   const stack = h("div", { class: "stack" }, events.length ? lanes : null, charts(w, played.axis).map((o) => timeChart(group, o)),
-    bot ? [spanLane(group, "Bot: area", () => bot.spans), bot.charts.map((o) => timeChart(group, o))] : null);
+    bot ? [spanLane(group, "Bot: area", () => bot.spans), bot.charts.map((o) => timeChart(group, o))] : null,
+    shots.length ? pinLane(group, "Pictures", () => inView().map(pin), { width: 120, height: 114 }, (p) => { for (const [x, q] of pinOf) if (q === p) view(x); }) : null);
 
   // ---- label, notes, tags ----
   const labelIn = h("input", { type: "text", value: s.label });
@@ -243,6 +312,7 @@ export async function sessionPage(id: number): Promise<HTMLElement> {
       h("div", { class: "cursorbar" }, span, at, h("span", { class: "spacer" }), h("span", null, played.pauses.length ? `time played; ${played.pauses.length} pause${played.pauses.length === 1 ? "" : "s"} cut short (shaded) · ` : "time played · ", "drag across a chart to zoom, double-click for the whole session"), reset),
       stack,
     ] : h("div", { class: "card empty" }, "The log has no blocks of statistics."),
+    shots.length ? [h("h2", null, `Pictures (${num(shots.length)})`), h("div", { class: "bar" }, shotChips, stripSaid), strip] : null,
     h("h2", null, `Events (${num(events.length)})`),
     events.length ? [chips, h("div", { class: "card scroll", style: "max-height:420px; overflow-y:auto" }, h("table", null,
       h("thead", null, h("tr", null, h("th", { class: "n" }, "At", h("small", null, "the game's clock, to 10 s")), h("th", null, "Kind"), h("th", null, "What the log said"))), list))]

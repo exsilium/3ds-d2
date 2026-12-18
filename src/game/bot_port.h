@@ -21,6 +21,9 @@
 //                                       4 mouse button (a: right, b: down)
 //  13 packets                      -> count, {u16 length, bytes}...: what the game's client has received
 //                                     since the last asking (the last 512 are kept; none while nobody is connected)
+//  14 frame                        -> width, height, 256 x (r, g, b), then width x height bytes, the top
+//                                     row first: the picture the game last showed (0 x 0: none yet), for
+//                                     a run's screenshots. Sent from the game's own picture, no copy kept.
 //  10 mode   0 held, 1 free        -> ; see "free" below
 //  11 hold   ms                    -> ; free: the game waits while what belongs together is done
 //  12 unhold                       -> ;
@@ -49,6 +52,9 @@ bool bot_port_listen(uint16_t port);
 // The site that shows the port the packets the game's client receives (native_sites_table.h,
 // bot_packets). False when the game's bytes there are not the ones expected.
 bool install_bot_packets(d2rt::Cpu &c);
+// The picture the game shows, at each present (the app's): where it is, for op 14. Its bits are the
+// game's own (a DIB the game keeps); the palette is copied while a controller is there.
+void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t stride, const uint32_t *palette);
 // No more listening, and a controller that is there is let go (the GAMEPLAY page's row turned off).
 void bot_port_stop();
 bool bot_port_listening();

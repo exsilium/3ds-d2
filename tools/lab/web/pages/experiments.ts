@@ -1,9 +1,10 @@
 // Experiments: bot sessions started from here. A form queues one; the server runs them one at a
-// time; the one running is watched as it goes (the bot's state, its record as charts, the
-// controller's log), asked for again every two seconds while this page is open; the queue and what
+// time; the one running is watched as it goes (the bot's state, the game's picture as last taken,
+// its record as charts, the controller's log), asked for again every two seconds while this page is open; the queue and what
 // came of each are in a table under it. #/experiments/<id> shows that one in place of the running one.
 import { api, h, num, mss, when, areaName, sourceChip } from "../lib.ts";
-import type { Experiment, ExperimentDetail, Profile, BotRecord } from "../lib.ts";
+import type { Experiment, ExperimentDetail, Profile, BotRecord, Shot } from "../lib.ts";
+import { reason, shortReason, thumb, openViewer } from "../shots.ts";
 import { TimeGroup, timeChart, spanLane } from "../charts.ts";
 import type { Span } from "../charts.ts";
 
@@ -66,6 +67,40 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
     timeChart(group, { title: "Kills", unit: "in all", t, marks, height: 84, series: [{ name: "kills", color: "var(--s3)", values: killsV }] }));
   const noRecord = h("div", { class: "card empty" }, "The bot has written no record yet: the game is starting.");
 
+  // What the bot sees: the game's picture as last taken, and the last few (clips among them)
+  // beside it. The picture's address changes only when another is taken, and only then is the
+  // <img> given it: one asked for again every two seconds would flicker.
+  let pics: Shot[] = [], nowShot: Shot | null = null, nowUrl = "", fewSig = "";
+  const large = (x: Shot | null) => {
+    if (!x) return;
+    const i = pics.findIndex((y) => y.url === x.url);   // (the last few have scrolled past one taken long ago)
+    openViewer(i < 0 ? [x] : pics, Math.max(0, i), { time: (y) => `game clock ${mss(y.t)}` });
+  };
+  const nowImg = h("img", { alt: "The game's picture, as last taken" });
+  const nowCap = h("div", { class: "cap" });
+  const few = h("div", { class: "few" });
+  const seen = h("div", { class: "card seen", hidden: true },
+    h("button", { type: "button", class: "shot now", title: "Open it large", onclick: () => large(nowShot) }, h("span", { class: "pic" }, nowImg)),
+    h("div", { class: "side" }, h("div", { class: "dim" }, "What the bot sees: the game's picture, as last taken"), nowCap, few));
+  const pictures = (d: ExperimentDetail) => {
+    pics = d.shots ?? [];
+    nowShot = d.shot ?? null;
+    seen.hidden = !nowShot && !pics.length;
+    if (nowShot && nowShot.url !== nowUrl) {
+      nowUrl = nowShot.url;
+      nowImg.src = nowUrl;
+      if (nowShot.width && nowShot.height) (nowImg.parentElement as HTMLElement).style.aspectRatio = `${nowShot.width} / ${nowShot.height}`;
+    }
+    const s = d.record.latest;
+    nowCap.replaceChildren(h("span", null, nowShot ? [h("b", { class: "mono" }, mss(nowShot.t)), ` ${reason(nowShot.why)}`,
+      s && d.experiment.status === "running" ? h("span", { class: "dim" }, ` · ${num(Math.max(0, s.t - nowShot.t))} s before the bot's last line`) : null] : "No picture yet that is not a clip."));
+    const sig = pics.map((x) => x.url).join(" ");
+    if (sig !== fewSig) {
+      fewSig = sig;
+      few.replaceChildren(...pics.map((x) => thumb(x, mss(x.t), () => large(x), shortReason(x.why))));
+    }
+  };
+
   // The log's box stays at its end as lines come, unless the reader has scrolled up to read:
   // then it is left as it is until they ask for the end again.
   const box = h("pre", { class: "logbox mono", tabIndex: 0 });
@@ -92,7 +127,7 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
       h("header", null, chip, label, clock, h("span", { class: "spacer" }), link, cancel),
       h("header", { class: "botstate" }, area.el, life.el, mana.el, near.el, kills.el, deaths.el, run.el, at.el),
       why),
-    charts, noRecord,
+    seen, charts, noRecord,
     h("div", { class: "card", style: "margin-top:8px" },
       h("header", { class: "loghead" }, h("span", { class: "dim" }, "lab.log, its last lines"), h("span", { class: "spacer" }), toEnd),
       box));
@@ -119,6 +154,7 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
     run.b.textContent = d.record.run == null ? "–" : `${d.record.run} of ${e.runs}`;
     at.b.textContent = s ? mss(s.t) : "–";
     record(d.record);
+    pictures(d);
     held = d.log.join("\n");
     if (follow) { box.textContent = held || "(nothing in lab.log yet)"; box.scrollTop = box.scrollHeight; }
     else if (box.textContent !== held) toEnd.hidden = false;

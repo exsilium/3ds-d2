@@ -33,6 +33,8 @@ export interface LabOptions {
   d2bsDir: string;
   profile: string;
   log?: (line: string) => void;
+  /** After each of the game's steps, with the port free for the lab's own askings (a run's pictures). */
+  afterStep?: (now: number) => Promise<void>;
   /** Called with the game's clock each time the game has run. False ends the run. */
   tick?: (now: number) => boolean | void;
 }
@@ -275,6 +277,7 @@ export class Broker {
           }
         }
       }
+      if (this.opt.afterStep) await this.opt.afterStep(this.now);
       if (this.opt.tick?.(this.now) === false) break;
     }
     for (const s of this.scripts) if (s.state !== "done") await s.worker.terminate();

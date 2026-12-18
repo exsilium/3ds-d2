@@ -25,6 +25,15 @@ kolbot, unchanged, run by the lab (`tools/lab`, TypeScript on Node 24, no depend
   asks for them after each of the game's steps, while a script listens. A listener cannot hold a
   packet back, as it can in D2BS: the game has had it by then. The lab's own record counts what it
   hears (`heard` in `events.jsonl`: item actions, notices, life told).
+- **A run's pictures.** The port hands over the picture the game last showed (op 14: its 8-bit
+  rows from the game's own memory and its palette), and the controller keeps it as a PNG at the
+  moments that matter: an area entered, a death, a boss's fight begun and ended, the character
+  standing still, and every 30 s of the game's clock. From a death or a boss's fight on, five
+  seconds at five frames a second are one animated PNG (a clip; a browser plays it). In the run's
+  `shots/`, each named in `events.jsonl` (`kind: "shot"`); `--shots off` and `--clips off` for
+  none. The dashboard shows them on a session's page at their moments, large on a click with what
+  the bot's record says of that moment, and the newest of a running experiment as it plays. The top
+  screen's picture only. A picture is 20 to 200 KiB; a seven-minute run's thirty were 4 MiB.
 - **The engine** (`tools/lab/src/d2bs`): a thread and a JavaScript world for each script kolbot
   loads, one running at a time; the game moves on only when all are in a `delay`.
 - **kolbot** (`third_party/kolbot`): untouched. Its setup files and the character's config are

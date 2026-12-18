@@ -2,7 +2,7 @@
 // game's memory, calls of its functions, and waits on its clock, over TCP.
 import net from "node:net";
 
-export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13 } as const;
+export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14 } as const;
 
 export interface Info {
   version: number;
@@ -165,6 +165,13 @@ export class Port {
       at += 2 + len;
     }
     return out;
+  }
+  /** The picture the game last showed (null: none yet): its size, palette and 8-bit rows. */
+  async frame(): Promise<{ width: number; height: number; rgb: Buffer; pixels: Buffer } | null> {
+    const b = await this.request(Op.frame);
+    const width = b.readUInt32LE(0), height = b.readUInt32LE(4);
+    if (!width || !height) return null;
+    return { width, height, rgb: Buffer.from(b.subarray(8, 8 + 768)), pixels: Buffer.from(b.subarray(8 + 768, 8 + 768 + width * height)) };
   }
   async release(): Promise<void> {
     await this.request(Op.release);

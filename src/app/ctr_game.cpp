@@ -1645,6 +1645,8 @@ void present(const rt::Frame &f)
         game::set_tile_prefetch((g_ss.port_options() & game::kPortTilePrefetch) != 0);
         game::tiles_ahead_scan(*g_guest_cpu);
         game::draw_miss_frame(*g_guest_cpu);   // issue #183: how long a piece asked for in the background is left out
+        if (!f.yuv[0])
+            game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
     }   // issue #89: the tiles the next frames will load
     copy_wait();   // the last frame's copy, should the game not have drawn since
     const uint64_t t0 = host_us();

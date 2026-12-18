@@ -3,14 +3,16 @@
 // Experiments page without the game: the same arguments, the same files in --out, in two seconds.
 //   LAB_SESSION_CMD=test/fake-session.mjs node src/dash/server.ts --db /tmp/lab-try.db
 // While it runs: a line of lab.log every 200 ms, and the bot's record where the controller keeps
-// it (build/lab/run/session-<out's name>/events.jsonl under LAB_ROOT, the repository if not set).
+// it (build/lab/run/session-<out's name>/events.jsonl under LAB_ROOT, the repository if not set),
+// with a few pictures in shots/ beside it, one of them a clip, each named by a line of the record.
 // At the end: game.log (a real sample if one is at hand, else a small one written here),
-// events.jsonl, session.json, exit 0.
+// events.jsonl and shots/ copied beside it, session.json, exit 0.
 //
 // For the test's other cases: each run asked for (--runs) is two seconds more, so a long one is
 // there to cancel; `--entry fail.dbj` ends at once with status 3 and no game.log.
 import fs from "node:fs";
 import path from "node:path";
+import { png, apng } from "../src/png.ts";
 
 const repo = path.resolve(import.meta.dirname, "../../..");
 const argv = process.argv.slice(2);
@@ -53,6 +55,25 @@ const record = (t) => {
   return JSON.stringify(line) + "\n";
 };
 
+// The run's pictures, as src/run.ts leaves them: small ones drawn here (bands of a grey palette,
+// shifted for each so no two are alike), a line of kind "shot" in the record for each.
+const shots = path.join(runDir, "shots");
+fs.rmSync(shots, { recursive: true, force: true });
+fs.mkdirSync(shots);
+const picture = (n) => {
+  const width = 64, height = 48, rgb = Buffer.alloc(768), pixels = Buffer.alloc(width * height);
+  for (let i = 0; i < 256; i++) rgb.fill(i, 3 * i, 3 * i + 3);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels[y * width + x] = (x * 4 + y * 3 + n * 40) & 255;
+  return { width, height, rgb, pixels };
+};
+const shot = (t, why, clip) => {
+  const name = `${String(Math.round(t / 100)).padStart(7, "0")}-${why.replace(/[^a-z0-9]+/gi, "-")}${clip ? "-clip" : ""}.png`;
+  fs.writeFileSync(path.join(shots, name), clip ? apng([picture(1), picture(2), picture(3)], 200) : png(picture(t / 1000)));
+  fs.appendFileSync(live, JSON.stringify({ t, kind: "shot", text: why, file: `shots/${name}`, ...(clip ? { clip: true, frames: 3 } : { width: 64, height: 48 }) }) + "\n");
+};
+// (By the tick they are taken at: the first before the bot's first line, so one is there as soon as a record is.)
+const SHOTS = { 1: ["area 109", false], 3: ["boss", true], 5: ["boss killed", false], 7: ["every 30 s", false] };
+
 let tick = 0;
 const ticks = 10 * runs;   // 200 ms each
 fs.appendFileSync(live, JSON.stringify({ t: 1000, kind: "run", text: `run 1 of ${runs} begins (${path.basename(out)})`, run: 1 }) + "\n");
@@ -60,6 +81,7 @@ const timer = setInterval(() => {
   tick++;
   fs.appendFileSync(lab, `[default.dbj] step ${tick} of ${ticks}\n`);
   // (A second of the game's clock for each line: the game's own log below runs for minutes.)
+  if (SHOTS[tick]) shot(10000 + tick * 5000, ...SHOTS[tick]);
   if (tick % 2 === 0) fs.appendFileSync(live, record(10000 + tick * 5000));
   if (tick < ticks) return;
   clearInterval(timer);
@@ -77,6 +99,8 @@ const timer = setInterval(() => {
   }
   fs.appendFileSync(live, JSON.stringify({ t: 10000 + (ticks + 1) * 5000, kind: "run", text: `run ${runs} ended`, run: runs }) + "\n");
   fs.copyFileSync(live, path.join(out, "events.jsonl"));
+  fs.rmSync(path.join(out, "shots"), { recursive: true, force: true });
+  fs.cpSync(shots, path.join(out, "shots"), { recursive: true });
   fs.appendFileSync(lab, "[lab] the fake session is over\n");
   fs.writeFileSync(path.join(out, "session.json"), JSON.stringify({
     target: a.target, experiment: a.experiment ?? "", mode, seconds, runs,

@@ -564,6 +564,7 @@ int main(int argc, char **argv)
         }
         last_yuv = false;
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
+        game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
         if (guest_cpu)
             game::draw_miss_frame(*guest_cpu);   // issue #183
         if (framehash) {

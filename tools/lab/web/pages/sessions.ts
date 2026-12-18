@@ -3,6 +3,7 @@
 import { api, h, num, mss, when, sourceChip, buildName } from "../lib.ts";
 import type { SessionSummary } from "../lib.ts";
 import { sparkline } from "../charts.ts";
+import { shotCount } from "../shots.ts";
 
 interface Col {
   key: string;
@@ -18,7 +19,9 @@ const COLS: Col[] = [
   { key: "label", label: "Session", value: (s) => s.label.toLowerCase(),
     cell: (s) => h("span", null, h("a", { class: "name", href: `#/session/${s.id}` }, s.label),
       s.outcome && s.outcome !== "closed" ? h("span", { class: "chip end " + (s.outcome === "out of memory" ? "end-oom" : s.outcome === "crash" ? "end-crash" : "end-fatal"), style: "margin-left:6px", title: "how the run ended" }, s.outcome) : null,
-      s.tags.map((t) => h("span", { class: "chip tag", style: "margin-left:4px" }, t))) },
+      s.tags.map((t) => h("span", { class: "chip tag", style: "margin-left:4px" }, t)),
+      // (A bot's run leaves pictures of the game: how many, by the session's name.)
+      shotCount(s.shots ?? 0, s.clips ?? 0)) },
   { key: "source", label: "Source", value: (s) => s.source, cell: (s) => sourceChip(s.source) },
   { key: "build", label: "Build", value: (s) => s.build_id ?? "", cell: (s) => buildName(s) },
   { key: "started", label: "Started", n: true, value: (s) => s.started_at, cell: (s) => when(s.started_at) },

@@ -239,7 +239,9 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     // for a variant, what it sets otherwise than the profile it is a variant of.
     const base = p?.like ? profiles.find((x) => x.name === p.like) : undefined;
     const differs = p && base ? Object.entries(p.config).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(base.config[k])) : [];
-    about.replaceChildren(
+    // (replaceChildren writes a null as the word "null": the parts that do not apply are left out)
+    about.replaceChildren(...[
+
       p ? h("div", null, p.about || "This profile says nothing of itself.") : h("div", { class: "error" }, "There are no profiles in tools/lab/profiles."),
       p && p.mode ? h("div", { class: "made" }, "Made for: ", h("b", null, p.mode), p.mode === form.mode ? " (the way chosen)" : null) : null,
       p && p.mode && p.mode !== form.mode
@@ -251,7 +253,8 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
         h("summary", null, `${p.class ?? "its class"}, ${p.entry ?? "default.dbj"}; ${settings.length} settings${p.append.length ? ` and ${p.append.length} line${p.append.length === 1 ? "" : "s"} of its own` : ""}`),
         h("table", null, h("tbody", null,
           settings.map(([k, v]) => h("tr", null, h("td", { class: "dim mono" }, k), h("td", { class: "mono wrap" }, JSON.stringify(v)))),
-          p.append.map((l) => h("tr", null, h("td", { class: "dim" }, "added"), h("td", { class: "mono wrap" }, l)))))) : null);
+          p.append.map((l) => h("tr", null, h("td", { class: "dim" }, "added"), h("td", { class: "mono wrap" }, l)))))) : null
+    ].filter((x): x is HTMLElement => x !== null));
     if (!form.label) labelIn.value = made();
     const ok = Number.isInteger(form.seconds) && form.seconds >= 30 && form.seconds <= 14400;
     secondsSaid.textContent = ok ? `= ${mss(form.seconds)}` : "30 to 14400";

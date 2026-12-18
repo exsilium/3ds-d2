@@ -46,6 +46,9 @@
 }
 
 * { box-sizing: border-box; }
+/* What is hidden stays hidden whatever its own rule of display says (a card laid out as a row was
+   shown though hidden: an experiment's picture card with no picture in it yet, a broken image). */
+[hidden] { display: none !important; }
 html { font-size: 13px; }
 body { margin: 0; background: var(--plane); color: var(--ink); font-family: var(--sans); line-height: 1.45; -webkit-font-smoothing: antialiased; }
 a { color: var(--accent-ink); text-decoration: none; }

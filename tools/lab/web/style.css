@@ -303,6 +303,8 @@ dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.78); }
 /* the running experiment: the picture last taken, and the last few beside it */
 .seen { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; padding: 10px 14px; margin-bottom: 8px; }
 .seen .now { flex: 0 1 400px; }
+.seen .wait { aspect-ratio: 4 / 3; display: grid; align-content: center; justify-items: center; gap: 6px; padding: 14px; text-align: center; color: var(--ink2); border: 1px dashed var(--axis); border-radius: 4px; background: var(--wash); }
+.seen .wait small { max-width: 34ch; font-size: 0.8rem; }
 .seen .side { flex: 1 1 330px; min-width: 0; display: grid; gap: 6px; }
 .seen .few { display: flex; flex-wrap: wrap; gap: 6px; }
 .seen .few .shot { width: 104px; }

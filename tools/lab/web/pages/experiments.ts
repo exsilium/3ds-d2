@@ -79,13 +79,21 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
   const nowImg = h("img", { alt: "The game's picture, as last taken" });
   const nowCap = h("div", { class: "cap" });
   const few = h("div", { class: "few" });
+  const nowButton = h("button", { type: "button", class: "shot now", hidden: true, title: "Open it large", onclick: () => large(nowShot) }, h("span", { class: "pic" }, nowImg));
+  // Before a run's first picture: a place for it that says so, and no image with nothing in it.
+  const nowWait = h("div", { class: "shot now wait" }, h("span", null, "No picture yet"), h("small", null, "The first comes when the bot is in the game: within a minute of a run's start, more when the game has to be built first."));
   const seen = h("div", { class: "card seen", hidden: true },
-    h("button", { type: "button", class: "shot now", title: "Open it large", onclick: () => large(nowShot) }, h("span", { class: "pic" }, nowImg)),
+    nowButton, nowWait,
     h("div", { class: "side" }, h("div", { class: "dim" }, "What the bot sees: the game's picture, as last taken"), nowCap, few));
   const pictures = (d: ExperimentDetail) => {
     pics = d.shots ?? [];
     nowShot = d.shot ?? null;
-    seen.hidden = !nowShot && !pics.length;
+    // Shown while the run goes (waiting for its first picture, then with the newest), and afterwards
+    // only if it took any.
+    const going = d.experiment.status === "running";
+    seen.hidden = !nowShot && !pics.length && !going;
+    nowButton.hidden = !nowShot;
+    nowWait.hidden = !!nowShot;
     if (nowShot && nowShot.url !== nowUrl) {
       nowUrl = nowShot.url;
       nowImg.src = nowUrl;
@@ -93,7 +101,7 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
     }
     const s = d.record.latest;
     nowCap.replaceChildren(h("span", null, nowShot ? [h("b", { class: "mono" }, mss(nowShot.t)), ` ${reason(nowShot.why)}`,
-      s && d.experiment.status === "running" ? h("span", { class: "dim" }, ` · ${num(Math.max(0, s.t - nowShot.t))} s before the bot's last line`) : null] : "No picture yet that is not a clip."));
+      s && d.experiment.status === "running" ? h("span", { class: "dim" }, ` · ${num(Math.max(0, s.t - nowShot.t))} s before the bot's last line`) : null] : pics.length ? "Clips only so far." : ""));
     const sig = pics.map((x) => x.url).join(" ");
     if (sig !== fewSig) {
       fewSig = sig;

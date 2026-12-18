@@ -74,13 +74,9 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
                max(version) AS version, max(cpu) AS cpu, count(*) AS sessions,
                min(started_at) AS first_started, max(started_at) AS last_started
         FROM sessions GROUP BY coalesce(build_id, '');
-    `);
-  },
-  // The experiments: bot sessions asked for from the page, run one at a time (experiments.ts).
-  // (AUTOINCREMENT: a number is never given twice, so a removed row's folder is never another's.
-  // session_id is no reference: a session ingested again is taken out and put back under its id.)
-  (db) => {
-    db.exec(`
+      -- The experiments: bot sessions asked for from the page, run one at a time (experiments.ts).
+      -- (AUTOINCREMENT: a number is never given twice, so a removed row's folder is never another's.
+      -- session_id is no reference: a session ingested again is taken out and put back under its id.)
       CREATE TABLE experiments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         created INTEGER NOT NULL,                 -- unix seconds, as started and ended

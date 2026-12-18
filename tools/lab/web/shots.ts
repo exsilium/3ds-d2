@@ -69,6 +69,15 @@ export interface ViewerOpts {
   time: (s: Shot) => string;
   /** What else is known of that moment (the bot's area, its life, what was near), as names and values. */
   facts?: (s: Shot) => [string, string][];
+  /** A run that is still going: while its newest picture is the one shown, a newer one takes its place. */
+  live?: boolean;
+}
+
+/** A large view that is open: its pictures can be given anew as a run takes more. */
+export interface Viewer {
+  open: () => boolean;
+  /** The pictures now. The one shown stays shown, unless it was the newest and there is a newer: then that one. */
+  setShots: (list: Shot[]) => void;
 }
 
 let closeOpen: (() => void) | null = null;
@@ -78,12 +87,14 @@ let closeOpen: (() => void) | null = null;
  * arrows step through the others. (A <dialog> shown as modal: the browser keeps the keys and the
  * focus in it and gives the focus back after.)
  */
-export function openViewer(shots: Shot[], start: number, opts: ViewerOpts): void {
-  if (!shots.length) return;
+export function openViewer(first: Shot[], start: number, opts: ViewerOpts): Viewer | null {
+  if (!first.length) return null;
   closeOpen?.();
+  let shots = first;
   let i = Math.max(0, Math.min(shots.length - 1, start));
   const img = h("img", { alt: "" });
   const when = h("b", { class: "mono" }), why = h("span"), badge = h("span"), count = h("span", { class: "dim mono" });
+  const following = h("span", { class: "chip live", hidden: true, title: "The run is still going: a newer picture takes this one's place. Step back with the left arrow to stay on one." }, "newest, following");
   const facts = h("div", { class: "row facts2" });
   const step = (d: number) => { if (shots[i + d]) { i += d; show(); } };
   const prev = h("button", { type: "button", title: "The one before (left arrow)", "aria-label": "The picture before", onclick: () => step(-1) }, "←");
@@ -92,7 +103,7 @@ export function openViewer(shots: Shot[], start: number, opts: ViewerOpts): void
   const dialog = h("dialog", { class: "viewer", tabIndex: -1, "aria-label": "A picture of the run" },
     h("div", { class: "stage" }, img),
     h("div", { class: "said2" },
-      h("div", { class: "row" }, when, why, badge, h("span", { class: "spacer" }), count, prev, next, close),
+      h("div", { class: "row" }, when, why, badge, following, h("span", { class: "spacer" }), count, prev, next, close),
       facts));
 
   // The picture at its own size, or at twice or three times it where the window has the room (whole
@@ -114,6 +125,7 @@ export function openViewer(shots: Shot[], start: number, opts: ViewerOpts): void
     why.textContent = reason(s.why);
     badge.replaceChildren(s.clip ? h("span", { class: "chip" }, s.frames ? `clip, ${s.frames} frames` : "clip") : "");
     count.textContent = `${i + 1} of ${shots.length}`;
+    following.hidden = !(opts.live && i === shots.length - 1);
     prev.disabled = i === 0;
     next.disabled = i === shots.length - 1;
     // (A button that stops answering while it has the focus would take the arrow keys with it.)
@@ -146,4 +158,23 @@ export function openViewer(shots: Shot[], start: number, opts: ViewerOpts): void
   show();
   dialog.showModal();
   dialog.focus();
+  return {
+    open: () => dialog.open,
+    setShots: (list: Shot[]) => {
+      if (!dialog.open || !list.length) return;
+      const shown = shots[i], wasNewest = i === shots.length - 1;
+      // (The page keeps a run's last few: one shown from longer ago stays in the list, before them.)
+      shots = list.some((x) => x.url === shown.url) ? list : [shown, ...list];
+      const at = shots.findIndex((x) => x.url === shown.url);
+      const to = wasNewest ? shots.length - 1 : at;
+      if (to === i && shots[to].url === shown.url) {   // the same picture: only what is said of the list
+        count.textContent = `${i + 1} of ${shots.length}`;
+        next.disabled = i === shots.length - 1;
+        following.hidden = !(opts.live && i === shots.length - 1);
+        return;
+      }
+      i = to;
+      show();
+    },
+  };
 }

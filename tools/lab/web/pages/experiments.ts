@@ -5,6 +5,7 @@
 import { api, h, num, mss, when, areaName, sourceChip } from "../lib.ts";
 import type { Experiment, ExperimentDetail, Profile, BotRecord, Shot } from "../lib.ts";
 import { reason, shortReason, thumb, openViewer } from "../shots.ts";
+import type { Viewer } from "../shots.ts";
 import { TimeGroup, timeChart, spanLane } from "../charts.ts";
 import type { Span } from "../charts.ts";
 
@@ -74,8 +75,10 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
   const large = (x: Shot | null) => {
     if (!x) return;
     const i = pics.findIndex((y) => y.url === x.url);   // (the last few have scrolled past one taken long ago)
-    openViewer(i < 0 ? [x] : pics, Math.max(0, i), { time: (y) => `game clock ${mss(y.t)}` });
+    viewer = openViewer(i < 0 ? [x] : pics, Math.max(0, i), { time: (y) => `game clock ${mss(y.t)}`, live: running });
   };
+  // The large view, while it is open: it follows the run's newest picture as the small one does.
+  let viewer: Viewer | null = null, running = false;
   const nowImg = h("img", { alt: "The game's picture, as last taken" });
   const nowCap = h("div", { class: "cap" });
   const few = h("div", { class: "few" });
@@ -103,8 +106,10 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
     nowCap.replaceChildren(h("span", null, nowShot ? [h("b", { class: "mono" }, mss(nowShot.t)), ` ${reason(nowShot.why)}`,
       s && d.experiment.status === "running" ? h("span", { class: "dim" }, ` · ${num(Math.max(0, s.t - nowShot.t))} s before the bot's last line`) : null] : pics.length ? "Clips only so far." : ""));
     const sig = pics.map((x) => x.url).join(" ");
+    running = d.experiment.status === "running";
     if (sig !== fewSig) {
       fewSig = sig;
+      if (viewer?.open()) viewer.setShots(pics);
       few.replaceChildren(...pics.map((x) => thumb(x, mss(x.t), () => large(x), shortReason(x.why))));
     }
   };

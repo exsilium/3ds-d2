@@ -272,6 +272,7 @@ td small.error { color: var(--bad); white-space: normal; max-width: 70ch; }
 /* one of them large, over the page */
 dialog.viewer { padding: 0; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 dialog.viewer:focus { outline: none; }
+.viewer .chip.live { color: var(--good); border-color: color-mix(in srgb, var(--good) 55%, transparent); margin-left: 8px; }
 /* ---- an explanation opened from a "?" beside a choice ---- */
 button.ask { width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 0.75rem; line-height: 1; vertical-align: 1px; margin-left: 4px; color: var(--accent-ink); border-color: var(--accent); }
 dialog.help { max-width: min(880px, calc(100vw - 24px)); padding: 18px 20px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }

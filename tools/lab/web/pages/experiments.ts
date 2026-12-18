@@ -186,7 +186,25 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     const fit = profiles.find((x) => x.mode === form.mode);
     if (fit && fit.name !== form.profile) { form.profile = fit.name; profileSel.value = fit.name; }
   };
-  const modeSel = h("select", { onchange: () => { form.mode = modeSel.value; follow(); changed(); } }, option("held", "held: the game waits for the scripts", form.mode), option("free", "free: the game runs beside them", form.mode));
+  const modeSel = h("select", { onchange: () => { form.mode = modeSel.value; follow(); changed(); } }, option("held", "held: the game pauses while the bot thinks", form.mode), option("free", "free: the game keeps running while the bot thinks", form.mode));
+  // What the two ways are, for whoever starts a run: a small "?" beside the choice opens it.
+  const row = (what: string, held: string, free: string) => h("tr", null, h("th", null, what), h("td", null, held), h("td", null, free));
+  const modeHelp = h("dialog", { class: "help", onclick: (e: Event) => { if (e.target === modeHelp) modeHelp.close(); } },
+    h("h3", null, "Held or free: what the game does while the bot thinks"),
+    h("p", null, "The bot is a program outside the game. Each time it wants to know something (where a monster is, how much life is left) it asks the game, and each time it acts (a click, a spell) it tells the game. The two ways differ in what the game does meanwhile."),
+    h("table", null,
+      h("thead", null, h("tr", null, h("th", null, ""), h("th", null, "Held"), h("th", null, "Free"))),
+      h("tbody", null,
+        row("The game, while the bot thinks", "Pauses. It moves on only when the bot says it is waiting.", "Keeps running at its own speed, as when a person plays."),
+        row("What the bot sees", "One still moment for as long as it looks, and its actions take effect at once.", "A game that moves on while it looks: it reacts late, like a player on a slow line."),
+        row("How the bot plays", "At its best: Baal in 5 to 7 minutes, hardly ever a death.", "Slower and more careful: the Throne after about 13 minutes."),
+        row("Frame rate and frame times", "Not the game's own: the pauses are in them. Do not judge speed from a held run.", "The game's own (about 250 frames in 10 s when all is well). Use this to judge speed."),
+        row("Memory, sprite cache, sounds, crashes", "Valid.", "Valid."),
+        row("The same run twice", "Nearly the same each time.", "Differs from run to run, as real play does."),
+        row("Use it for", "The lane. Getting far into the game fast; looking for crashes and memory trouble; comparing what the bot can do.", "Azahar and the console. Anything about how fast or smooth the game is."))),
+    h("p", { class: "dim" }, "Each profile is made for one of the two and says which. The lane has no frame times of its own either way."),
+    h("div", { class: "bar" }, h("button", { type: "button", onclick: () => modeHelp.close() }, "Close")));
+  const modeAsk = h("button", { type: "button", class: "ask", title: "What held and free mean", "aria-label": "What held and free mean", onclick: () => modeHelp.showModal() }, "?");
   // (Each target has its way: the lane's clock is virtual and a held game there runs the same each
   // time; the emulator's is real, and a game held there is a slow one.)
   const targetSel = h("select", { onchange: () => { form.target = targetSel.value; form.mode = defaultMode(form.target); modeSel.value = form.mode; follow(); changed(); } },
@@ -247,7 +265,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   const formCard = h("div", { class: "card form" },
     h("div", { class: "full" }, h("label", null, "Profile"), profileSel, about),
     field("Target", targetSel),
-    field("Mode", modeSel),
+    h("div", null, h("label", null, "Mode ", modeAsk), modeSel, modeHelp),
     field("Seconds", h("div", { class: "row" }, secondsIn, secondsSaid), h("div", { class: "row presets" }, presets)),
     field("Runs", runsIn),
     field("Entry script (optional)", entryIn),

@@ -269,6 +269,17 @@ td small.error { color: var(--bad); white-space: normal; max-width: 70ch; }
 /* one of them large, over the page */
 dialog.viewer { padding: 0; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 dialog.viewer:focus { outline: none; }
+/* ---- an explanation opened from a "?" beside a choice ---- */
+button.ask { width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 0.75rem; line-height: 1; vertical-align: 1px; margin-left: 4px; color: var(--accent-ink); border-color: var(--accent); }
+dialog.help { max-width: min(880px, calc(100vw - 24px)); padding: 18px 20px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+dialog.help::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog.help h3 { font-size: 1.1rem; margin-bottom: 8px; }
+dialog.help p { margin: 6px 0 10px; max-width: 90ch; }
+dialog.help table { width: 100%; }
+dialog.help th, dialog.help td { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-top: 1px solid var(--border); }
+dialog.help thead th { border-top: 0; color: var(--accent-ink); }
+dialog.help tbody th { font-weight: 600; width: 24%; color: var(--ink2); }
+dialog.help .bar { justify-content: flex-end; margin-top: 12px; }
 dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.78); }
 .viewer .stage { display: flex; justify-content: center; min-width: min(560px, calc(100vw - 18px)); background: #0b0b0b; }
 .viewer .stage img { display: block; max-width: 100%; height: auto; }

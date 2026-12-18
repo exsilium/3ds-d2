@@ -24,7 +24,10 @@ const COLS: Col[] = [
       shotCount(s.shots ?? 0, s.clips ?? 0)) },
   { key: "source", label: "Source", value: (s) => s.source, cell: (s) => sourceChip(s.source) },
   { key: "build", label: "Build", value: (s) => s.build_id ?? "", cell: (s) => buildName(s) },
-  { key: "started", label: "Started", n: true, value: (s) => s.started_at, cell: (s) => when(s.started_at) },
+  // (The lane's log has no time of its own: a lane's session goes by when it was taken in, shown dim,
+  // so that the newest are first whatever they ran on. Without it they sorted last, as if oldest.)
+  { key: "started", label: "Started", n: true, value: (s) => s.started_at ?? s.ingested_at,
+    cell: (s) => s.started_at ? when(s.started_at) : h("span", { class: "dim", title: "The log has no time of its own: when the session was taken in" }, when(s.ingested_at)) },
   { key: "play", label: "Play", sub: "m:ss", n: true, title: "Time in windows with frame statistics (ten seconds each)", value: (s) => s.summary.play_s, cell: (s) => (s.summary.windows ? mss(s.summary.play_s) : "–") },
   { key: "frames", label: "Frames / 10 s", sub: "median", n: true, value: (s) => s.summary.frames_median, cell: (s) => num(s.summary.frames_median, 0) },
   { key: "p10", label: "", sub: "p10", n: true, title: "One window in ten had fewer frames than this", value: (s) => s.summary.frames_p10, cell: (s) => num(s.summary.frames_p10, 0) },

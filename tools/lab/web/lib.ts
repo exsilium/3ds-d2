@@ -59,7 +59,7 @@ export interface BotRecord {
 }
 /** `shot`: the last picture that is no clip (what the bot sees); `shots`: the last few of any kind, the oldest first. */
 export interface ExperimentDetail { experiment: Experiment; log: string[]; record: BotRecord; shot: Shot | null; shots: Shot[] }
-export interface Profile { name: string; about: string; class: string | null; entry: string | null; config: Record<string, unknown>; append: string[] }
+export interface Profile { name: string; about: string; mode: "held" | "free" | null; otherwise: string; like: string | null; class: string | null; entry: string | null; config: Record<string, unknown>; append: string[] }
 
 export interface Build {
   build_id: string; source_id: string | null; aot_id: string | null; version: string | null; cpu: string | null;

@@ -170,7 +170,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   let list = first;
 
   // ---- the form ----
-  if (!profiles.some((p) => p.name === form.profile)) form.profile = profiles[0]?.name ?? "";
+  if (!profiles.some((p) => p.name === form.profile)) form.profile = (profiles.find((p) => p.mode === form.mode) ?? profiles[0])?.name ?? "";
   const made = () => `${form.profile} · ${form.target} ${form.mode} · ${Math.round(form.seconds / 60)} min${form.runs > 1 ? ` · ${form.runs} runs` : ""}`;
   const option = (value: string, text: string, chosen: string) => h("option", { value, selected: value === chosen }, text);
   const about = h("div", { class: "about" });
@@ -179,12 +179,20 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   const secondsSaid = h("span", { class: "dim mono" });
   const presets = PRESETS.map((min) => h("button", { type: "button", class: "chip", onclick: () => { form.seconds = min * 60; secondsIn.value = String(form.seconds); changed(); } }, `${min} min`));
   const runsIn = h("input", { type: "number", min: 1, max: 50, step: 1, value: String(form.runs), oninput: () => { form.runs = Number(runsIn.value); changed(); } });
-  const modeSel = h("select", { onchange: () => { form.mode = modeSel.value; changed(); } }, option("held", "held: the game waits for the scripts", form.mode), option("free", "free: the game runs beside them", form.mode));
+  // The profile follows the way chosen while the reader has not chosen one of their own.
+  let profileChosen = false;
+  const follow = () => {
+    if (profileChosen) return;
+    const fit = profiles.find((x) => x.mode === form.mode);
+    if (fit && fit.name !== form.profile) { form.profile = fit.name; profileSel.value = fit.name; }
+  };
+  const modeSel = h("select", { onchange: () => { form.mode = modeSel.value; follow(); changed(); } }, option("held", "held: the game waits for the scripts", form.mode), option("free", "free: the game runs beside them", form.mode));
   // (Each target has its way: the lane's clock is virtual and a held game there runs the same each
   // time; the emulator's is real, and a game held there is a slow one.)
-  const targetSel = h("select", { onchange: () => { form.target = targetSel.value; form.mode = defaultMode(form.target); modeSel.value = form.mode; changed(); } },
+  const targetSel = h("select", { onchange: () => { form.target = targetSel.value; form.mode = defaultMode(form.target); modeSel.value = form.mode; follow(); changed(); } },
     option("lane", "lane: the compiled game on Linux", form.target), option("azahar", "azahar: the console build, emulated", form.target));
-  const profileSel = h("select", { onchange: () => { form.profile = profileSel.value; changed(); } }, profiles.map((p) => option(p.name, p.name, form.profile)));
+  const profileSel = h("select", { onchange: () => { form.profile = profileSel.value; profileChosen = true; changed(); } },
+    profiles.map((p) => option(p.name, p.mode ? `${p.name} (for ${p.mode})` : p.name, form.profile)));
   const entryIn = h("input", { type: "text", value: form.entry, placeholder: "the profile's", oninput: () => { form.entry = entryIn.value.trim(); } });
   const ciaIn = h("input", { type: "text", value: form.cia, placeholder: "the newest under dist/cia", oninput: () => { form.cia = ciaIn.value.trim(); } });
   const formSaid = h("span", { class: "said" });
@@ -209,8 +217,18 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   function changed(): void {
     const p = profiles.find((x) => x.name === form.profile);
     const settings = Object.entries(p?.config ?? {});
+    // What the profile is for and, when the way chosen is not its own, what goes wrong then; and
+    // for a variant, what it sets otherwise than the profile it is a variant of.
+    const base = p?.like ? profiles.find((x) => x.name === p.like) : undefined;
+    const differs = p && base ? Object.entries(p.config).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(base.config[k])) : [];
     about.replaceChildren(
       p ? h("div", null, p.about || "This profile says nothing of itself.") : h("div", { class: "error" }, "There are no profiles in tools/lab/profiles."),
+      p && p.mode ? h("div", { class: "made" }, "Made for: ", h("b", null, p.mode), p.mode === form.mode ? " (the way chosen)" : null) : null,
+      p && p.mode && p.mode !== form.mode
+        ? h("div", { class: "warn" }, h("b", null, `This profile is made for ${p.mode}, and ${form.mode} is chosen. `), p.otherwise || "") : null,
+      p && base ? h("div", { class: "made" }, `Otherwise than ${base.name}: `,
+        differs.map(([k, v], i) => h("span", { class: "mono" }, `${i ? ", " : ""}${k.replace(/^Config\./, "")} ${JSON.stringify(v)} (${JSON.stringify(base.config[k])})`)),
+        p.append.length ? h("span", null, `${differs.length ? "; and " : ""}kolbot's wait for what it did: 250 ms (25)`) : null) : null,
       p ? h("details", null,
         h("summary", null, `${p.class ?? "its class"}, ${p.entry ?? "default.dbj"}; ${settings.length} settings${p.append.length ? ` and ${p.append.length} line${p.append.length === 1 ? "" : "s"} of its own` : ""}`),
         h("table", null, h("tbody", null,

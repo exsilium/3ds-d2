@@ -1,5 +1,8 @@
 {
-  "about": "As hammerdin-baal, for the port's free way (the game runs while the scripts read). kolbot waits for what it did to show by a line's delay, 25 ms for a game played alone: with a read at 2 ms and an action waiting for the game's next turn that is too short (its town portal's scroll was not seen used in time), so the delay is said to be 250 ms. It also drinks and falls back to town sooner.",
+  "about": "The same paladin and the same Baal script as hammerdin-baal, for the game running at its own speed while the bot plays (free: Azahar, the console). kolbot is told the line is slow (it waits 250 ms for what it did to show, where a game played alone has 25), and it drinks and falls back to town sooner. It stays alive; it is slower: the Throne after about 13 minutes where the held way takes 3.",
+  "mode": "free",
+  "like": "hammerdin-baal",
+  "otherwise": "In the held way the game waits for the bot, so the slow line's allowance only makes it slower: use hammerdin-baal there.",
   "class": "Paladin",
   "entry": "default.dbj",
   "config": {

@@ -221,6 +221,8 @@ td.first, th.first { border-left: 1px solid var(--grid); }
 .form .presets { margin-top: 5px; gap: 4px; }
 .form .about { margin-top: 6px; color: var(--ink2); max-width: 110ch; }
 .form .about summary { cursor: pointer; margin-top: 4px; }
+.form .about .made { margin-top: 5px; }
+.form .about .warn { margin-top: 6px; padding: 7px 10px; border: 1px solid var(--bad); border-left-width: 3px; border-radius: 4px; color: var(--ink); background: color-mix(in srgb, var(--bad) 9%, transparent); }
 .form .about table { width: auto; margin-top: 4px; }
 .form .about td { padding: 1px 14px 1px 0; border: 0; }
 .live { margin-bottom: 8px; }

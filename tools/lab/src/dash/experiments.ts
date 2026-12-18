@@ -39,6 +39,9 @@ export interface Experiment {
 export interface Profile {
   name: string;
   about: string;
+  mode: "held" | "free" | null;   // the way of holding the game it is made for
+  otherwise: string;              // what happens in the other way, said plainly
+  like: string | null;            // the profile it is a variant of
   class: string | null;
   entry: string | null;
   config: Record<string, unknown>;
@@ -55,6 +58,10 @@ export function listProfiles(dir: string = PROFILES): Profile[] {
       const p = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
       if (!p || typeof p !== "object" || Array.isArray(p)) continue;
       out.push({
+        // (what the profile is made for, what goes wrong the other way, and the profile it is a variant of)
+        mode: p.mode === "held" || p.mode === "free" ? p.mode : null,
+        otherwise: typeof p.otherwise === "string" ? p.otherwise : "",
+        like: typeof p.like === "string" ? p.like : null,
         name: f.replace(/\.json$/, ""), about: typeof p.about === "string" ? p.about : "",
         class: typeof p.class === "string" ? p.class : null, entry: typeof p.entry === "string" ? p.entry : null,
         config: p.config && typeof p.config === "object" ? p.config : {},

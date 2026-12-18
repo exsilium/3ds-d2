@@ -1,5 +1,7 @@
 {
-  "about": "The DuringCh5Mid save's paladin with Blessed Hammer: kolbot's Baal script, from the Worldstone Keep Level 2 waypoint to Baal.",
+  "about": "The Blessed Hammer paladin of the DuringCh5Mid save runs kolbot's Baal script: from Harrogath by the waypoint through the Worldstone Keep to the Throne of Destruction, its waves, and Baal. For the game held while the bot thinks (the lane): the bot sees one moment of the game for as long as it looks, and reacts at once.",
+  "mode": "held",
+  "otherwise": "In the free way the game runs on while the bot reads, and what it does takes a moment to show. kolbot here waits 25 ms for that, as for a game played alone: its town portal's scroll is not seen used in time, so no portal is made when life is low, and the character dies in the Throne's waves after 6 to 8 minutes. Use hammerdin-baal-free for the free way.",
   "class": "Paladin",
   "entry": "default.dbj",
   "config": {

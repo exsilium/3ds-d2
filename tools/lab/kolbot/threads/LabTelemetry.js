@@ -23,11 +23,7 @@ function main() {
     if (unit) {
       do {
         // a monster that can be fought, within two screens
-        // (not a player's own: a mercenary or a summoned thing has a player for its parent; a boss's
-        // pack has the boss, and counts. Left out as "has a parent", the Throne's packs counted as none.)
-        var owner = unit.getParent();
-        var mine = owner && typeof owner === "object" && owner.type === 0;
-        if (unit.hp > 0 && unit.mode !== 0 && unit.mode !== 12 && getDistance(me, unit) < 40 && unit.getStat(172) !== 2 && !mine) {
+        if (unit.hp > 0 && unit.mode !== 0 && unit.mode !== 12 && getDistance(me, unit) < 40 && unit.getStat(172) !== 2 && !unit.getParent()) {
           near++;
           if (unit.spectype & 0x0e) champions++;
           alive[unit.gid] = true;

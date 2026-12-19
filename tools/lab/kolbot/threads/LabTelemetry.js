@@ -18,20 +18,29 @@ function main() {
   while (true) {
     delay(1000);
     if (!me.gameReady) continue;
-    var near = 0, champions = 0, alive = {};
+    // A kill is a monster that was seen near and able to fight and is now seen dead. (One that is
+    // only no longer near, the bot having walked on, was counted too: the count rose with nobody
+    // killed.)
+    var near = 0, champions = 0, there = {};
     var unit = getUnit(1);
     if (unit) {
       do {
+        var gid = unit.gid, isDead = unit.hp <= 0 || unit.mode === 0 || unit.mode === 12;
+        if (isDead) {
+          if (seen[gid]) kills++;
+          continue;   // (not kept: counted once)
+        }
         // a monster that can be fought, within two screens
-        if (unit.hp > 0 && unit.mode !== 0 && unit.mode !== 12 && getDistance(me, unit) < 40 && unit.getStat(172) !== 2 && !unit.getParent()) {
+        if (getDistance(me, unit) < 40 && unit.getStat(172) !== 2 && !unit.getParent()) {
           near++;
           if (unit.spectype & 0x0e) champions++;
-          alive[unit.gid] = true;
+          there[gid] = true;
+        } else if (seen[gid]) {
+          there[gid] = true;   // walked away from, alive still: it may yet be killed
         }
       } while (unit.getNext());
     }
-    for (var id in seen) if (!alive[id]) kills++;   // was near and fightable, is no more
-    seen = alive;
+    seen = there;
     var dead = me.mode === 0 || me.mode === 17;
     var line = { kind: "bot", area: me.area, x: me.x, y: me.y, hp: me.hp, hpmax: me.hpmax, mp: me.mp, mpmax: me.mpmax, near: near, champions: champions, kills: kills, dead: dead };
     if (me.area !== last.area) line.entered = me.area;

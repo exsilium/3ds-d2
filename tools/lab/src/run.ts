@@ -225,8 +225,19 @@ for (let i = 0; i < 9; i++) {
 }
 trips.sort((a, b) => a - b);
 const linkAsked = arg("link", process.env.LAB_LINK ?? "");   // far | near: said, not measured (a test of the far way against a near game)
-const far = linkAsked === "far" || (linkAsked !== "near" && trips[4] > 4);
-log(`[lab] a round trip to the game: ${trips[4].toFixed(1)} ms${far ? ": far away; memory is read in small pieces and what belongs together is asked for in one message" : ""}`);
+// ... and what the line carries: 64 KiB of the game's own image read at once. (A console answered
+// the smallest asking in 2.7 ms and was taken for near, though each of its real askings took 15:
+// it sends about a megabyte a second, and a call waits for the game's pump.)
+let carryMs = 0;
+try {
+  const t0 = performance.now();
+  await p.read(0x401000, 0x10000);
+  carryMs = performance.now() - t0;
+} catch {
+  /* not readable there: the round trip alone decides */
+}
+const far = linkAsked === "far" || (linkAsked !== "near" && (trips[4] > 2 || carryMs > 12));
+log(`[lab] a round trip to the game: ${trips[4].toFixed(1)} ms, 64 KiB in ${carryMs.toFixed(1)} ms${far ? ": far away; memory is read in small pieces and what belongs together is asked for in one message" : ""}`);
 const lab = new Broker(p, {
   afterStep,
   far,

@@ -137,6 +137,19 @@ if (experiment) {
 const names0 = loadHeaders(path.join(repo, "third_party/d2bs")).ptrs;
 const names = new Map<number, string>();   // the game's functions by address, as D2BS names them
 for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party/d2bs")).ptrs)) names.set(0x400000 + p2.off, name);
+// The game gone in the middle of a run (closed, the console off, the network): said in a line, and
+// what was gathered is kept, in place of Node's own account of a broken socket.
+process.on("uncaughtException", (e: NodeJS.ErrnoException) => {
+  if (!["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(e.code ?? "")) throw e;
+  const line = `[lab] the connection to the game at ${host}:${port} was lost (${e.code}): the game was closed, or the network between went; the run ends here`;
+  console.log(line);
+  try {
+    fs.appendFileSync(path.join(runDir, "lab.log"), line + "\n");
+  } catch {
+    /* said on the console at least */
+  }
+  process.exit(4);
+});
 log(`[lab] connecting to the bot port at ${host}:${port}`);
 const p = await Port.connect(host, port, Number(arg("tries", "1800")), 1000);
 // The game's own log, over the port (--gamelog <file>): for a game on another machine (a console,

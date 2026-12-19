@@ -27,7 +27,7 @@ namespace game {
 
 namespace {
 
-constexpr uint32_t kVersion = 2, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
+constexpr uint32_t kVersion = 3, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
 constexpr int kSilentMs = 30000;
 
 int g_listen = -1, g_client = -1;
@@ -419,46 +419,98 @@ bool answer(std::vector<uint8_t> &framed)
     return send_all(framed.data(), framed.size());
 }
 
-// Op 9: the answer's length is known before a byte is read, so each piece goes out from the
-// game's own memory.
-bool read_many(d2rt::Cpu &c, Reader r)
+// What goes out in many small parts is gathered and sent 16 KiB at a time: on the console each
+// send is a call of the socket service's, and a read of 600 pieces was 1,200 of them.
+struct Out {
+    uint8_t buf[16 << 10];
+    size_t n = 0;
+    bool ok = true;
+    void put(const void *p, size_t k)
+    {
+        const uint8_t *b = (const uint8_t *)p;
+        while (ok && k) {
+            if (n == sizeof buf)
+                flush();
+            if (!n && k >= sizeof buf) {   // a large part: from where it is
+                ok = send_all(b, k);
+                return;
+            }
+            const size_t part = std::min(k, sizeof buf - n);
+            std::memcpy(buf + n, b, part);
+            n += part, b += part, k -= part;
+        }
+    }
+    bool flush()
+    {
+        if (ok && n)
+            ok = send_all(buf, n);
+        n = 0;
+        return ok;
+    }
+};
+
+// A piece's sum, as the lab makes it of what it has (tools/lab/src/d2bs/mem.ts, sumOf): FNV-1a over
+// its bytes.
+uint32_t sum_of(const uint8_t *p, uint32_t n)
+{
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < n; i++)
+        h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+// Op 9 (and 16, with a sum for each piece: one whose bytes still have that sum is answered "the
+// same", status 2, with no bytes: what a script reads again and again has mostly not changed,
+// and over Wi-Fi the bytes are what costs). The answer's length is known before a byte is sent,
+// and the pieces go out from the game's own memory.
+bool read_many(d2rt::Cpu &c, Reader r, bool sums)
 {
     g_stats.requests++;
     g_window.requests++;
-    const uint32_t count = r.u32();
-    if (!r.ok || count > 1024 || (size_t)(r.end - r.p) != (size_t)count * 8) {
+    const uint32_t count = r.u32(), each = sums ? 12 : 8;
+    if (!r.ok || count > 1024 || (size_t)(r.end - r.p) != (size_t)count * each) {
         const uint8_t refuse[5] = {1, 0, 0, 0, 2};
         return send_all(refuse, 5);
     }
     struct Piece {
         uint32_t va, n;
         const uint8_t *at;
+        uint8_t status;
     };
     static std::vector<Piece> pieces;
     pieces.clear();
     uint32_t total = 1;
     for (uint32_t i = 0; i < count; i++) {
-        Piece p{r.u32(), r.u32(), nullptr};
+        Piece p{r.u32(), r.u32(), nullptr, 1};
+        const uint32_t sum = sums ? r.u32() : 0;
+        const bool have = sums && (p.n & 0x80000000u);   // the lab has bytes of this piece: its sum is theirs
+        p.n &= 0x7fffffffu;
         p.at = p.n && p.n <= kMostRead ? (const uint8_t *)c.hostptr(p.va, p.n) : nullptr;
-        total += 1 + (p.at ? p.n : 0);
+        p.status = !p.at ? 1 : have && sum_of(p.at, p.n) == sum ? 2 : 0;
+        total += 1 + (p.status == 0 ? p.n : 0);
         pieces.push_back(p);
     }
+    static Out out;
+    out.n = 0, out.ok = true;
     uint8_t head[5];
     std::memcpy(head, &total, 4);
     head[4] = 0;
-    if (!send_all(head, 5))
-        return false;
+    out.put(head, 5);
     for (const Piece &p : pieces) {
-        const uint8_t status = p.at ? 0 : 1;
-        if (!send_all(&status, 1) || (p.at && !send_all(p.at, p.n)))
-            return false;
+        out.put(&p.status, 1);
+        if (p.status == 0)
+            out.put(p.at, p.n);
     }
-    return true;
+    return out.flush();
 }
 
 // Op 14: the picture's rows go out from where the game keeps them.
-bool send_frame()
+// With a word after the op, 2: every second pixel of every second row (a quarter of the bytes: over
+// Wi-Fi a whole picture is a third of a second of the line). Version 3.
+bool send_frame(Reader r)
 {
+    const uint32_t asked = r.p < r.end ? r.u32() : 1;
+    const uint32_t step = asked == 2 ? 2 : 1;
     g_stats.requests++;
     g_window.requests++;
     Shown f = g_shown;   // (a present meanwhile changes the next asking's, not this one's)
@@ -476,7 +528,8 @@ bool send_frame()
         }
     }
     const bool there = f.pixels && f.width && f.height && f.width <= 1024 && f.height <= 1024;
-    const uint32_t w = there ? f.width : 0, h = there ? f.height : 0;
+    const uint32_t fw = there ? f.width : 0, fh = there ? f.height : 0;
+    const uint32_t w = fw / step, h = fh / step;
     uint8_t head[4 + 1 + 8];
     const uint32_t total = 1 + 8 + 768 + w * h;
     std::memcpy(head, &total, 4);
@@ -486,7 +539,18 @@ bool send_frame()
     if (!send_all(head, sizeof head) || !send_all(f.rgb, 768))
         return false;
     bool ok = true;
-    if (f.stride == (int32_t)w)
+    if (step == 2) {
+        static Out out;
+        out.n = 0, out.ok = true;
+        static uint8_t row[512];
+        for (uint32_t y = 0; y < h; y++) {
+            const uint8_t *from = f.pixels + (ptrdiff_t)(y * 2) * f.stride;
+            for (uint32_t x = 0; x < w; x++)
+                row[x] = from[x * 2];
+            out.put(row, w);
+        }
+        ok = out.flush();
+    } else if (f.stride == (int32_t)w)
         ok = !w || send_all(f.pixels, (size_t)w * h);
     else
         for (uint32_t y = 0; ok && y < h; y++)
@@ -515,13 +579,13 @@ void free_main()
         if (len > 1 && !recv_all(in.data(), len - 1))
             break;
         const uint8_t op = head[4];
-        if (op == 9) {
-            if (!read_many(*g_cpu, Reader{in.data(), in.data() + in.size()}))
+        if (op == 9 || op == 16) {
+            if (!read_many(*g_cpu, Reader{in.data(), in.data() + in.size()}, op == 16))
                 break;
             continue;
         }
         if (op == 14) {
-            if (!send_frame())
+            if (!send_frame(Reader{in.data(), in.data() + in.size()}))
                 break;
             continue;
         }
@@ -778,14 +842,14 @@ void bot_port_pump(d2rt::Cpu &c)
             break;
         }
         if (head[4] == 14) {   // the picture: sent row by row
-            if (!send_frame()) {
+            if (!send_frame(Reader{g_in.data(), g_in.data() + g_in.size()})) {
                 drop("a picture could not be sent");
                 break;
             }
             continue;
         }
-        if (head[4] == 9) {   // read many: sent piece by piece
-            if (!read_many(c, Reader{g_in.data(), g_in.data() + g_in.size()})) {
+        if (head[4] == 9 || head[4] == 16) {   // read many: sent piece by piece
+            if (!read_many(c, Reader{g_in.data(), g_in.data() + g_in.size()}, head[4] == 16)) {
                 drop("a read of many could not be answered");
                 break;
             }

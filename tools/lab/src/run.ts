@@ -61,8 +61,9 @@ fs.mkdirSync(runDir, { recursive: true });
  * template for the class with the profile's settings put in, written into the run's folder.
  * A setting is a line of the template ("Scripts.Baal = false;"): its value is replaced.
  */
-function writeConfig(profileFile: string, charName: string) {
+function writeConfig(profileFile: string, charName: string, more: string[] = []) {
   const prof = JSON.parse(fs.readFileSync(profileFile, "utf8"));
+  if (more.length) prof.append = [...(prof.append ?? []), ...more];   // (the lab's own lines, after the profile's: the last said holds)
   let text = fs.readFileSync(path.join(repo, "third_party/kolbot/d2bs/kolbot/libs/config", prof.class + ".js"), "utf8");
   const missing: string[] = [];
   for (const [key, value] of Object.entries(prof.config ?? {})) {
@@ -94,7 +95,14 @@ let quitAsked = false;   // a script of the run in hand has called quit()
 // of the game's clock, as PNGs in the run's shots/ folder with a line each in events.jsonl; and
 // with clips, five seconds at five frames a second from a death or a boss's fight on, as one
 // animated PNG.
-const shotsOn = arg("shots", "on") !== "off", clipsOn = arg("clips", "on") !== "off";
+const shotsOn = arg("shots", "on") !== "off";
+let clipsOn = arg("clips", "on") !== "off";
+// Over a far line the bot's own askings come first: a picture is 308 KiB, a third of a second of a
+// console's line, and a clip twenty-five of them. There: no clips unless asked for by name, a
+// picture every two minutes in place of every thirty seconds (those of a moment that matters are
+// still taken), and the game's log fetched every ten seconds in place of every two.
+let shotEveryMs = 30000, logEveryMs = 2000, halfShots = false;
+let farConfig: string[] = [];
 const shotsDir = path.join(runDir, "shots");
 fs.rmSync(shotsDir, { recursive: true, force: true });
 let shotWanted = "", shotAt = -1e9, shotCount = 0;
@@ -191,14 +199,14 @@ const saveShot = (why: string, name: string, data: Buffer, extra: object = {}) =
   shotCount++;
 };
 const afterStep = async (now: number) => {
-  if (gameLog && now - gameLogAt >= 2000) {
+  if (gameLog && now - gameLogAt >= logEveryMs) {
     gameLogAt = now;
     await pullLog();
   }
   if (!shotsOn || shotCount > 2000) return;
   const stamp = String(Math.round(now / 100)).padStart(7, "0");
   if (clip && now >= clip.next) {
-    const f = await p.frame();
+    const f = await p.frame(halfShots);
     if (f) clip.frames.push(f);
     clip.next = now + 200;
     if (clip.frames.length >= 25 || now - clip.from > 8000) {
@@ -207,9 +215,9 @@ const afterStep = async (now: number) => {
     }
     return;
   }
-  if (!shotWanted && now - shotAt >= 30000) shotWanted = "every 30 s";
+  if (!shotWanted && now - shotAt >= shotEveryMs) shotWanted = `every ${shotEveryMs / 1000} s`;
   if (!shotWanted) return;
-  const f = await p.frame();
+  const f = await p.frame(halfShots);
   const why = shotWanted;
   shotWanted = "";
   shotAt = now;
@@ -238,6 +246,23 @@ try {
 }
 const far = linkAsked === "far" || (linkAsked !== "near" && (trips[4] > 2 || carryMs > 12));
 log(`[lab] a round trip to the game: ${trips[4].toFixed(1)} ms, 64 KiB in ${carryMs.toFixed(1)} ms${far ? ": far away; memory is read in small pieces and what belongs together is asked for in one message" : ""}`);
+if (far && experiment) {
+  // kolbot's own measure of a slow line: how long it waits for what it did to show (a scroll of
+  // town portal used, an item moved). Far away the answer to "has it shown?" is itself a few
+  // round trips late: 600 ms, where the free way's profile says 250. (With 250 the portal to town
+  // was "not made" and the character died beside it.)
+  const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
+  farConfig = ["me.getPingDelay = function () { return 600; };"];
+  const c = writeConfig(file, charName, farConfig);
+  log(`[lab] far: kolbot's ping delay is 600 ms (${path.relative(repo, c.out)})`);
+}
+if (far) {
+  shotEveryMs = 60000;
+  logEveryMs = 10000;
+  halfShots = arg("shots", "") !== "full";   // 320x240, 77 KiB: a quarter of a whole one
+  if (arg("clips", "") !== "on") clipsOn = false;
+  log(`[lab] far: a picture${halfShots ? " at half size" : ""} every ${shotEveryMs / 1000} s and at the moments that matter, ${clipsOn ? "clips as asked for" : "no clips"}, the game's log every ${logEveryMs / 1000} s`);
+}
 const lab = new Broker(p, {
   afterStep,
   far,
@@ -252,6 +277,9 @@ const lab = new Broker(p, {
       const top = [...lab.callsBy.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([va, n]) => `${names.get(va) ?? va.toString(16)} ${n}`).join(", ");
       log(`[lab] game clock ${(now / 1000).toFixed(1)} s; to the game: ${lab.stats.reads} reads, ${lab.stats.batches} reads of many, ${lab.stats.calls} calls, ${lab.stats.writes} writes; ${lab.stats.waits} waits; scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
       if (top) log(`[lab]   most called: ${top}`);
+      // Whose turns the time went to since the last line: turns, their time, askings of the game, the longest turn.
+      log(`[lab]   turns: ${[...lab.share.entries()].map(([f, x]) => `${f.replace(/^threads\//, "")} ${x.turns}x ${Math.round(x.ms)} ms ${x.asks} asks, longest ${Math.round(x.longest)}`).join("; ")}`);
+      lab.share.clear();
     }
     if (most && now - first >= most) timeUp = true;
     return !timeUp;
@@ -361,7 +389,7 @@ if (arg("enter", "off") === "on") {
   log(`[lab] in a game; the character is ${name || "not named"}`);
   if (experiment && /^[A-Za-z_-]{2,15}$/.test(name) && name !== charName) {
     const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
-    const c = writeConfig(file, name);
+    const c = writeConfig(file, name, farConfig);
     log(`[lab] the character's config: ${path.relative(repo, c.out)} (the profile is for a ${c.prof.class}: another class plays by kolbot's own settings for it)`);
   }
 }

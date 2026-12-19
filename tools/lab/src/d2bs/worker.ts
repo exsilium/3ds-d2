@@ -18,7 +18,7 @@ const rpc = new Rpc(init.sab, init.world);
 const mem = new Mem(rpc);
 mem.scratch = { at: init.info.scratch, size: init.info.scratchSize };
 mem.maxAgeMs = init.free ? 25 : 0;
-if (init.far) mem.setLink({ ...FAR, defer: init.batches });
+if (init.far) mem.setLink({ ...FAR, defer: init.batches, sums: init.sums });
 const vfs = new Vfs(init.roots);
 const started = Date.now();
 
@@ -58,6 +58,8 @@ const bridge = {
   ok: (va: number) => mem.ok(va),
   forget: (va: number, n?: number) => mem.forget(va, n ?? 1),
   hold: () => mem.hold(),
+  /** What is read next is read anew (a look that has to be of this moment). */
+  fresh: () => mem.slept(),
   unhold: () => mem.unhold(),
   cstr: (va: number, most?: number) => mem.cstr(va, most),
   wstr: (va: number, most?: number) => mem.wstr(va, most),
@@ -91,7 +93,9 @@ const bridge = {
   delay: (ms: number): string => {
     mem.flush();   // what waited for the next asking goes before the sleep
     const { bytes } = rpc.ask(Kind.delay, Buffer.from(JSON.stringify({ ms })));
-    return Buffer.from(bytes).toString();
+    const answer = Buffer.from(bytes).toString();
+    mem.slept();
+    return answer;
   },
   log: (line: string) => void rpc.askJson(Kind.log, { line }),
   load: (file: string, argsJson: string): number => rpc.askJson(Kind.load, { file, args: JSON.parse(argsJson) }).id,

@@ -2,7 +2,7 @@
 // game's memory, calls of its functions, and waits on its clock, over TCP.
 import net from "node:net";
 
-export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15 } as const;
+export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15, readChanged: 16 } as const;
 
 // A slow line, made up (LAB_LAG_MS, and LAB_LAG_KBS for its kilobytes a second): each answer comes
 // that much later, so that a console over Wi-Fi (a round trip of 10 ms, about 1200 kB/s) can be
@@ -177,8 +177,10 @@ export class Port {
     return out;
   }
   /** The picture the game last showed (null: none yet): its size, palette and 8-bit rows. */
-  async frame(): Promise<{ width: number; height: number; rgb: Buffer; pixels: Buffer } | null> {
-    const b = await this.request(Op.frame);
+  async frame(half = false): Promise<{ width: number; height: number; rgb: Buffer; pixels: Buffer } | null> {
+    // (half: every second pixel of every second row, a quarter of the bytes; a port from before
+    // its version 3 sends the whole picture all the same)
+    const b = await this.request(Op.frame, half ? u32(2) : undefined);
     const width = b.readUInt32LE(0), height = b.readUInt32LE(4);
     if (!width || !height) return null;
     return { width, height, rgb: Buffer.from(b.subarray(8, 8 + 768)), pixels: Buffer.from(b.subarray(8 + 768, 8 + 768 + width * height)) };

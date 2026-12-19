@@ -18,27 +18,34 @@ function main() {
   while (true) {
     delay(1000);
     if (!me.gameReady) continue;
-    // A kill is a monster that was seen near and able to fight and is now seen dead. (One that is
-    // only no longer near, the bot having walked on, was counted too: the count rose with nobody
-    // killed.)
-    var near = 0, champions = 0, there = {};
+    // A kill is a monster that was seen near and able to fight, and is now seen dead, or is gone
+    // from the game's list while the bot still stands near where it last was (the list drops the
+    // dead). One that is no longer there because the bot walked on is not a kill: counted so, the
+    // count rose with nobody killed.
+    var near = 0, champions = 0, there = {}, listed = {};
     var unit = getUnit(1);
     if (unit) {
       do {
-        var gid = unit.gid, isDead = unit.hp <= 0 || unit.mode === 0 || unit.mode === 12;
+        // (what is cheapest to know first: over a far line every further look at a unit is a round trip)
+        var gid = unit.gid, isDead = unit.mode === 0 || unit.mode === 12 || unit.hp <= 0;
+        listed[gid] = true;
         if (isDead) {
           if (seen[gid]) kills++;
           continue;   // (not kept: counted once)
         }
         // a monster that can be fought, within two screens
+        if (!seen[gid] && getDistance(me, unit) >= 40) continue;   // far off and never near: not looked at further
         if (getDistance(me, unit) < 40 && unit.getStat(172) !== 2 && !unit.getParent()) {
           near++;
           if (unit.spectype & 0x0e) champions++;
-          there[gid] = true;
+          there[gid] = { x: unit.x, y: unit.y };
         } else if (seen[gid]) {
-          there[gid] = true;   // walked away from, alive still: it may yet be killed
+          there[gid] = seen[gid];   // walked away from, alive still: it may yet be killed
         }
       } while (unit.getNext());
+    }
+    for (var id in seen) {
+      if (!listed[id] && getDistance(me.x, me.y, seen[id].x, seen[id].y) < 30) kills++;
     }
     seen = there;
     var dead = me.mode === 0 || me.mode === 17;

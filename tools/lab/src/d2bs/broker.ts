@@ -57,6 +57,8 @@ export class Broker {
   private lookedAt = 0;
   private wasThere = false;
   private goneSince = 0;
+  /** Each script's turns: how many, their time in all, what they asked of the game, the longest. */
+  share = new Map<string, { turns: number; ms: number; asks: number; longest: number }>();
   stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0, batches: 0, messages: 0 };
   /** How often each of the game's functions was called (by address), for finding what costs. */
   callsBy = new Map<number, number>();
@@ -82,7 +84,7 @@ export class Broker {
     const sab = new SharedArrayBuffer(DATA_AT + DATA_SIZE);
     const id = this.nextId++;
     const init: ScriptInit = {
-      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, free: this.opt.free === true, far: this.opt.far === true, batches: this.info.version >= 2 && process.env.LAB_DEFER !== "off", profile: this.opt.profile, args,
+      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, free: this.opt.free === true, far: this.opt.far === true, batches: this.info.version >= 2 && process.env.LAB_DEFER !== "off", sums: this.info.version >= 3 && process.env.LAB_SUMS !== "off", profile: this.opt.profile, args,
       info: { scratch: this.info.scratch, scratchSize: this.info.scratchSize, exeBase: this.info.exeBase, now: this.now },
     };
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: init, stdout: false, stderr: false });
@@ -148,7 +150,7 @@ export class Broker {
       if (kind === Kind.port) {
         this.stats.portAsks++;
         const op = body[0];
-        if (op === Op.readMany) this.stats.batches++;
+        if (op === Op.readMany || op === Op.readChanged) this.stats.batches++;
         if (op === Op.batch) {
           // (what a far game is asked in one message: each part counted as what it is)
           this.stats.messages++;
@@ -181,7 +183,8 @@ export class Broker {
       }
       const req = body.length ? JSON.parse(Buffer.from(body).toString()) : undefined;
       if (kind === Kind.delay) {
-        s.until = this.now + Math.max(0, Number(req?.ms) || 0);
+        let ms = Math.max(0, Number(req?.ms) || 0);
+        s.until = this.now + ms;
         s.order = this.order++;
         s.state = "sleeping";
         break;   // answered when its turn comes again
@@ -247,19 +250,58 @@ export class Broker {
       }
       // Every script is in a delay here (a new one before its first line).
       let next: Script | null = null;
+      const helper = (s: Script) => /^threads\//i.test(s.file);
       for (const s of alive) {
         if (!(await this.asked(s))) continue;
-        if (s.until <= this.now && (!next || s.order < next.order)) next = s;
+        if (s.until > this.now) continue;
+        if (!this.opt.far) {
+          if (!next || s.order < next.order) next = s;
+          continue;
+        }
+        // Far away (see below): the main script before kolbot's threads beside it, unless one of
+        // those has waited its turn long enough: a quarter of a second for kolbot's own (the one
+        // that drinks the potions: put behind the main script without end, it came too late and
+        // the character died), a second and a half for the lab's record.
+        const rank = (x: Script) => {
+          if (!helper(x)) return 1;
+          const patience = /(^|\/)Lab[A-Za-z]*\.js$/.test(x.file) ? 1500 : 250;
+          return this.now - x.until >= patience ? 0 : 2;
+        };
+        if (!next || rank(s) < rank(next) || (rank(s) === rank(next) && s.order < next.order)) next = s;
       }
       if (next) {
+        const t0 = performance.now(), asks0 = this.stats.portAsks;
         await this.serve(next);
+        {
+          // Whose turns the time went to (the lab's log says it every half minute).
+          const sh = this.share.get(next.file) ?? { turns: 0, ms: 0, asks: 0, longest: 0 };
+          const dt = performance.now() - t0;
+          sh.turns++;
+          sh.ms += dt;
+          sh.asks += this.stats.portAsks - asks0;
+          sh.longest = Math.max(sh.longest, dt);
+          this.share.set(next.file, sh);
+        }
+        if (this.opt.far && this.opt.free) {
+          // A far game runs on while a script has its turn, and a turn there is long (every look a
+          // round trip): the clock is moved on by what the turn took, so that the others' sleeps
+          // are counted from now and not from before it. And kolbot's threads beside the main
+          // script (life and potions, the lab's own record) sleep at least as long as their turn
+          // took: each may have half the time and no more. (Held to a quarter, the one that drinks
+          // the potions came too late and the character died.) Left to their own sleeps of
+          // 20 ms they had every other turn, and the main script, sleeping 10 ms to see whether
+          // its click made the character walk, woke 1.2 to 2.4 s later: "move retry", every time.
+          const took = performance.now() - t0;
+          this.now += took;
+          if (helper(next) && next.state === "sleeping") next.until = Math.max(next.until, this.now + took);
+        }
         continue;
       }
       const sleepers = this.scripts.filter((s) => s.state !== "done");
       if (!sleepers.length) break;
       const until = Math.min(...sleepers.map((s) => s.until));
       this.stats.waits++;
-      this.now = await this.port.wait(Math.max(1, until - this.now));
+      this.now = Math.max(this.now, await this.port.wait(Math.max(1, until - this.now)));   // (never back: a far game's clock is reckoned on between waits)
       Atomics.add(this.worldWords, 0, 1);
       // The game's events for the scripts that listen for them (D2BS raises them from the packets the
       // client receives): asked of the port only while somebody listens.

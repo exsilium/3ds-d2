@@ -23,7 +23,8 @@ export function sortOf(s: Shot): string {
   if (/^area \d+$/.test(s.why)) return "areas";
   if (s.why === "death") return "deaths";
   if (s.why.startsWith("boss")) return "bosses";
-  return s.why === "stood still" || s.why === "every 30 s" ? s.why : "other";
+  if (/^every \d+ s$/.test(s.why)) return "every 30 s";   // (the timed ones, whatever their spacing: two minutes over a far line)
+  return s.why === "stood still" ? s.why : "other";
 }
 
 /** Which of two pictures is shown where there is room for one: the rarer moment. */

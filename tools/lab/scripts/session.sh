@@ -23,6 +23,9 @@
 #   the character chosen there) or in a game. Its log is on its card: the controller asks for it
 #   over the port and game.log is what came.
 set -euo pipefail
+# (All of it in one function, read whole before any of it runs: bash reads a script as it goes, and
+# one changed on disk during a session lost that session its end.)
+main() {
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 
@@ -104,7 +107,7 @@ azahar)
   ;;
 console)
   # Two minutes of trying to connect, not the half hour a build may take here: the game runs or it does not.
-  ( cd tools/lab && node src/run.ts "${lab_args[@]}" --host "$host" --port "$port" --tries 120 --enter on --gamelog "$out/game.log" ) > "$out/lab.log" 2>&1 || status=$?
+  ( cd tools/lab && node src/run.ts "${lab_args[@]}" --host "$host" --port "$port" --tries 120 --enter on --gamelog "$out/game.log" ${LAB_LINK:+--link "$LAB_LINK"} ) > "$out/lab.log" 2>&1 || status=$?
   ;;
 *) echo "session.sh: --target lane, azahar or console" >&2; exit 2 ;;
 esac
@@ -118,3 +121,5 @@ cat > "$out/session.json" <<JSON
 JSON
 echo "session.sh: $out (controller's exit $status)"
 exit "$status"
+}
+main "$@"

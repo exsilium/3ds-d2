@@ -109,9 +109,13 @@ declare const __d2: any;
       if (statChecks < 400) {
         statChecks++;
         // (Both looks with the game waiting: beside a running game the two would see different moments.)
+        // (... and both of this moment: read from what was kept from before the game was asked to
+        // wait, a mana that had grown by one since made the two differ, and every stat was then
+        // asked of the game for the rest of the run, 3,000 round trips of a far game.)
         d2.hold();
         let mine = 0, game = 0;
         try {
+          d2.fresh();
           mine = unitStat(unit, stat, layer);
           game = d2.callAt((base + ptr(name).off) >>> 0, null, [unit, stat, layer]);
         } finally {

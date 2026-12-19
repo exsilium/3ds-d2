@@ -22,13 +22,17 @@
 //                                       4 mouse button (a: right, b: down)
 //  13 packets                      -> count, {u16 length, bytes}...: what the game's client has received
 //                                     since the last asking (the last 512 are kept; none while nobody is connected)
-//  14 frame                        -> width, height, 256 x (r, g, b), then width x height bytes, the top
+//  14 frame  [2]                   -> (with 2, from version 3: every second pixel of every second row)
+//                                     width, height, 256 x (r, g, b), then width x height bytes, the top
 //                                     row first: the picture the game last showed (0 x 0: none yet), for
 //                                     a run's screenshots. Sent from the game's own picture, no copy kept.
 //  15 log    what                 -> bytes of the game's log: what 0, its beginning (16 KiB at the most:
 //                                     the session's line and the start's); what 1, the lines written since
 //                                     the last asking (the last 128 KiB of them). A console's log is on its
 //                                     card: this is how a run from another machine has the game's figures.
+//  16 read many, the changed  count, {va, n | 0x80000000 if the controller has bytes of it, their sum}...
+//                                  -> for each: u8 status (0 its n bytes follow, 1 not readable, 2 the same
+//                                     as the sum says: no bytes). The sum is FNV-1a of the bytes. Version 3.
 //  10 mode   0 held, 1 free        -> ; see "free" below
 //  11 hold   ms                    -> ; free: the game waits while what belongs together is done
 //  12 unhold                       -> ;

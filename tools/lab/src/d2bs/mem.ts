@@ -12,8 +12,10 @@ export interface Link {
   miss: number;     // pieces read at a miss (the stretch of so many that the one wanted lies in)
   defer: boolean;   // a write, a hold or an input waits for the next asking and goes with it
   minAgeMs: number; // what was read is kept at least this long (beside a running game)
+  sums: boolean;    // pieces read before are asked for with their sums: one that has not changed comes back as a byte
+  keepMs: number;   // 0: what is read again is what the last two stretches used; else: whatever was used in this long
 }
-export const NEAR: Link = { page: 4096, most: 160, targetMs: 40, miss: 1, defer: false, minAgeMs: 0 };
+export const NEAR: Link = { page: 4096, most: 160, targetMs: 40, miss: 1, defer: false, minAgeMs: 0, sums: false, keepMs: 0 };
 // A round trip of 10 ms and a megabyte a second: 4 KiB pieces are 3 ms each and 160 of them half a
 // second; 256-byte ones are what a script reads (a unit, a stat list, a path's node), 600 of them
 // 150 KiB.
@@ -22,9 +24,20 @@ export const NEAR: Link = { page: 4096, most: 160, targetMs: 40, miss: 1, defer:
 // is read again at once (about an eighth of a second of the line), and it is kept a good while:
 // the bot sees the game three or four times a second, as kolbot does on a slow line (its ping's
 // delay, 250 ms in the profile made for this).
-export const FAR: Link = { page: 256, most: 600, targetMs: 150, miss: 16, defer: true, minAgeMs: 150 };
+// And what a script looked at in the last twelve seconds is read again with the rest (a piece that has
+// not changed costs thirteen bytes): a look over every monster takes many stretches of 150 ms
+// there, and remembered for two of them only, each such look began with a hundred round trips for
+// what the one before had read.
+export const FAR: Link = { page: 256, most: 1000, targetMs: 150, miss: 16, defer: true, minAgeMs: 150, sums: true, keepMs: 12000 };
 
 export class GameError extends Error {}
+
+/** A piece's sum as the port makes it (bot_port.cpp, sum_of): FNV-1a over its bytes. */
+export function sumOf(b: Uint8Array): number {
+  let h = 2166136261;
+  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619);
+  return h >>> 0;
+}
 
 export class Rpc {
   ctrl: Int32Array;
@@ -66,6 +79,8 @@ export class Mem {
     this.pages.clear();
     this.used.clear();
     this.usedBefore.clear();
+    this.usedAt.clear();
+    this.known.clear();
   }
   private pages = new Map<number, Buffer | null>();
   private epoch = -1;
@@ -77,6 +92,8 @@ export class Mem {
   // ... and the ones of the stretch before that: a call that changes the game comes between two
   // looks at the same units, and the pages of before it are wanted after it.
   private usedBefore = new Set<number>();
+  // ... or, over a far line, each piece's last use (Link.keepMs).
+  private usedAt = new Map<number, number>();
   prefetches = 0;
   reads = 0;
   calls = 0;
@@ -95,6 +112,16 @@ export class Mem {
   // (the first run against a console). So: as many pages as come in about 40 ms at the rate last
   // seen, the newest used first; and what was read is kept for at least twice as long as reading
   // it took.
+  /**
+   * The script has slept (beside a running game): what it reads next is read anew, however short
+   * a while ago the last reading was. A script sleeps to let the game go on and then looks at what
+   * came of it (kolbot clicks, then looks every 40 ms for half a second whether the character
+   * walks): over a far line, where what was read is kept for a good while, it looked at the same
+   * old reading until its patience was over and said the move had failed.
+   */
+  slept() {
+    if (this.maxAgeMs > 0) this.readAt = -1e9;
+  }
   private budget = 160;
   private rtt = 1e9;
   private age = 0;
@@ -105,7 +132,19 @@ export class Mem {
       const since = performance.now();
       this.pages.clear();
       this.epoch = e;
-      const again = [...new Set([...this.used, ...this.usedBefore])].slice(0, this.budget);
+      let again: number[];
+      if (this.link.keepMs > 0) {
+        for (const no of this.used) this.usedAt.set(no, since);
+        const fresh: [number, number][] = [];
+        for (const [no, t] of this.usedAt) {
+          if (since - t > this.link.keepMs) this.usedAt.delete(no);
+          else fresh.push([no, t]);
+        }
+        fresh.sort((a, b) => b[1] - a[1]);   // the latest used first, should the budget not hold them all
+        again = fresh.slice(0, this.budget).map((x) => x[0]);
+      } else {
+        again = [...new Set([...this.used, ...this.usedBefore])].slice(0, this.budget);
+      }
       this.usedBefore = this.used;
       this.used = new Set<number>();
       if (again.length > 1) {
@@ -178,26 +217,47 @@ export class Mem {
     if (status !== 0) throw new GameError(`bot port: op ${op} failed (${status})`);
     return Buffer.from(bytes);   // a copy: the next ask overwrites the view
   }
+  // What was read of each piece last, with its sum, kept when the pieces go stale: over a far line
+  // a piece is asked for again with that sum, and the port answers "the same" in a byte if its
+  // bytes still have it. Most of what a script reads again has not changed.
+  private known = new Map<number, { sum: number; bytes: Buffer }>();
+  same = 0;
   /** Several pages in one asking (the port's read of many). */
   private prefetch(nos: number[]) {
-    const w = Buffer.alloc(4 + 8 * nos.length);
+    const sums = this.link.sums;
+    const each = sums ? 12 : 8;
+    const w = Buffer.alloc(4 + each * nos.length);
     w.writeUInt32LE(nos.length, 0);
     nos.forEach((no, i) => {
-      w.writeUInt32LE((no * this.PAGE) >>> 0, 4 + 8 * i);
-      w.writeUInt32LE(this.PAGE, 8 + 8 * i);
+      const k = sums ? this.known.get(no) : undefined;
+      w.writeUInt32LE((no * this.PAGE) >>> 0, 4 + each * i);
+      w.writeUInt32LE((this.PAGE | (k ? 0x80000000 : 0)) >>> 0, 8 + each * i);
+      if (sums) w.writeUInt32LE(k ? k.sum : 0, 12 + each * i);
     });
     let b: Buffer;
     try {
-      b = this.port(Op.readMany, w);
+      b = this.port(sums ? Op.readChanged : Op.readMany, w);
     } catch {
       return;   // read one by one, then
     }
     this.prefetches++;
+    if (sums && this.known.size > 16000) this.known.clear();   // (4 MiB of pieces: begun again)
     let at = 0;
     for (const no of nos) {
-      const ok = b[at++] === 0;
-      this.pages.set(no, ok ? b.subarray(at, at + this.PAGE) : null);
+      const status = b[at++];
+      if (status === 2) {
+        this.same++;
+        this.pages.set(no, this.known.get(no)?.bytes ?? null);
+        continue;
+      }
+      const ok = status === 0;
+      const bytes = ok ? b.subarray(at, at + this.PAGE) : null;
+      this.pages.set(no, bytes);
       if (ok) at += this.PAGE;
+      if (sums) {
+        if (bytes) this.known.set(no, { sum: sumOf(bytes), bytes });
+        else this.known.delete(no);
+      }
     }
   }
   private page(no: number): Buffer | null {

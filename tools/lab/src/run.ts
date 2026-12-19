@@ -215,8 +215,21 @@ const afterStep = async (now: number) => {
   shotAt = now;
   if (f) saveShot(why, `${stamp}-${why.replace(/[^a-z0-9]+/gi, "-")}.png`, png(f), { width: f.width, height: f.height });
 };
+// How far the game is: the middle of nine round trips of the smallest asking. A game on this
+// machine answers in a millisecond or two; a console over Wi-Fi in ten.
+const trips: number[] = [];
+for (let i = 0; i < 9; i++) {
+  const t0 = performance.now();
+  await p.info();
+  trips.push(performance.now() - t0);
+}
+trips.sort((a, b) => a - b);
+const linkAsked = arg("link", process.env.LAB_LINK ?? "");   // far | near: said, not measured (a test of the far way against a near game)
+const far = linkAsked === "far" || (linkAsked !== "near" && trips[4] > 4);
+log(`[lab] a round trip to the game: ${trips[4].toFixed(1)} ms${far ? ": far away; memory is read in small pieces and what belongs together is asked for in one message" : ""}`);
 const lab = new Broker(p, {
   afterStep,
+  far,
   playerAt: 0x400000 + names0.D2CLIENT_PlayerUnit.off,
   controlsAt: 0x400000 + names0.D2WIN_FirstControl.off,
   free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,

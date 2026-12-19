@@ -9,7 +9,7 @@ import vm from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 import { workerData } from "node:worker_threads";
 import { Kind, type ScriptInit } from "./rpc.ts";
-import { Mem, Rpc } from "./mem.ts";
+import { FAR, Mem, Rpc } from "./mem.ts";
 import { Vfs } from "./vfs.ts";
 import { loadHeaders } from "./headers.ts";
 
@@ -18,6 +18,7 @@ const rpc = new Rpc(init.sab, init.world);
 const mem = new Mem(rpc);
 mem.scratch = { at: init.info.scratch, size: init.info.scratchSize };
 mem.maxAgeMs = init.free ? 25 : 0;
+if (init.far) mem.setLink({ ...FAR, defer: init.batches });
 const vfs = new Vfs(init.roots);
 const started = Date.now();
 
@@ -88,6 +89,7 @@ const bridge = {
   input: (kind: number, a: number, b?: number) => mem.input(kind, a, b ?? 0),
   /** Sleeps `ms` of the game's clock; the answer's JSON: { now, events }. */
   delay: (ms: number): string => {
+    mem.flush();   // what waited for the next asking goes before the sleep
     const { bytes } = rpc.ask(Kind.delay, Buffer.from(JSON.stringify({ ms })));
     return Buffer.from(bytes).toString();
   },

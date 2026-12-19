@@ -4,6 +4,16 @@ import net from "node:net";
 
 export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15 } as const;
 
+// A slow line, made up (LAB_LAG_MS, and LAB_LAG_KBS for its kilobytes a second): each answer comes
+// that much later, so that a console over Wi-Fi (a round trip of 10 ms, about 1200 kB/s) can be
+// had with the emulator on this machine. Nothing unless asked for.
+const LAG_MS = Number(process.env.LAB_LAG_MS ?? 0) || 0, LAG_KBS = Number(process.env.LAB_LAG_KBS ?? 0) || 0;
+const lagged = (b: Buffer): Buffer | Promise<Buffer> => {
+  if (!LAG_MS && !LAG_KBS) return b;
+  const ms = LAG_MS + (LAG_KBS ? b.length / LAG_KBS : 0);
+  return new Promise<Buffer>((done) => setTimeout(() => done(b), ms));
+};
+
 export interface Info {
   version: number;
   now: number;      // the game's clock, ms
@@ -108,7 +118,7 @@ export class Port {
     head.writeUInt32LE(1 + words.length, 0);
     head[4] = op;
     this.sock.write(words.length ? Buffer.concat([head, words]) : head);
-    return new Promise<Buffer>((resolve, reject) => this.waiters.push({ resolve, reject })).then((b) => {
+    return new Promise<Buffer>((resolve, reject) => this.waiters.push({ resolve, reject })).then(lagged).then((b) => {
       if (b[0] !== 0) throw new PortError(`bot port: op ${op} refused (status ${b[0]})`);
       return b.subarray(1);
     });
@@ -122,7 +132,7 @@ export class Port {
     head.writeUInt32LE(1 + words.length, 0);
     head[4] = op;
     this.sock.write(words.length ? Buffer.concat([head, words]) : head);
-    return new Promise<Buffer>((resolve, reject) => this.waiters.push({ resolve, reject }));
+    return new Promise<Buffer>((resolve, reject) => this.waiters.push({ resolve, reject })).then(lagged);
   }
 
   async info(): Promise<Info> {

@@ -29,6 +29,8 @@ export interface LabOptions {
   controlsAt?: number;
   /** The port's free way (bot_port.h): the game is not held for a script's reads. */
   free?: boolean;
+  /** The game is far away (a round trip of several ms: a console over Wi-Fi). */
+  far?: boolean;
   roots: string[];
   d2bsDir: string;
   profile: string;
@@ -55,7 +57,7 @@ export class Broker {
   private lookedAt = 0;
   private wasThere = false;
   private goneSince = 0;
-  stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0, batches: 0 };
+  stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0, batches: 0, messages: 0 };
   /** How often each of the game's functions was called (by address), for finding what costs. */
   callsBy = new Map<number, number>();
 
@@ -80,7 +82,7 @@ export class Broker {
     const sab = new SharedArrayBuffer(DATA_AT + DATA_SIZE);
     const id = this.nextId++;
     const init: ScriptInit = {
-      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, free: this.opt.free === true, profile: this.opt.profile, args,
+      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, free: this.opt.free === true, far: this.opt.far === true, batches: this.info.version >= 2 && process.env.LAB_DEFER !== "off", profile: this.opt.profile, args,
       info: { scratch: this.info.scratch, scratchSize: this.info.scratchSize, exeBase: this.info.exeBase, now: this.now },
     };
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: init, stdout: false, stderr: false });
@@ -146,7 +148,22 @@ export class Broker {
       if (kind === Kind.port) {
         this.stats.portAsks++;
         const op = body[0];
-        if (op === Op.batch || op === Op.readMany) this.stats.batches++;
+        if (op === Op.readMany) this.stats.batches++;
+        if (op === Op.batch) {
+          // (what a far game is asked in one message: each part counted as what it is)
+          this.stats.messages++;
+          const b = Buffer.from(body);
+          for (let i = 0, n = b.readUInt32LE(1), at = 5; i < n && at + 5 <= b.length; i++) {
+            const len = b.readUInt32LE(at), part = b[at + 4];
+            if (part === Op.write) this.stats.writes++;
+            else if (part === Op.call && len >= 5) {
+              this.stats.calls++;
+              const va = b.readUInt32LE(at + 5);
+              this.callsBy.set(va, (this.callsBy.get(va) ?? 0) + 1);
+            }
+            at += 4 + len;
+          }
+        }
         if (op === Op.wait || op === Op.release) {
           this.answer(s, 2, null);
           continue;

@@ -7,13 +7,9 @@
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <vector>
-#ifdef __3DS__
-#include <3ds.h>
-#else
-#include <mutex>
-#endif
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -31,7 +27,7 @@ namespace game {
 
 namespace {
 
-constexpr uint32_t kVersion = 1, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
+constexpr uint32_t kVersion = 2, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
 constexpr int kSilentMs = 30000;
 
 int g_listen = -1, g_client = -1;
@@ -75,27 +71,22 @@ char g_log_head[16 << 10];
 size_t g_log_head_n = 0;
 bool g_log_head_full = false;   // (a line that did not fit ends it: none after it is put in out of order)
 std::vector<char> g_log_new;
-// A lock that sleeps, not one that spins: the console's threads of one core give way only to a
-// higher priority, and a thread spinning for a lock that a lower one holds never gets it. (A flag
-// spun on froze the game on a console two minutes into a run, with the port's thread inside op 15
-// and a line being written: it had run in the emulator.)
-#ifdef __3DS__
-LightLock g_log_lock;
-bool g_log_lock_made = false;   // (made at the first line, which the main thread writes before any other thread is)
+// Guarded by a flag that nobody waits on in the kernel. The writer of a line (the game's thread,
+// any thread) tries it once and, if the port's thread has it, leaves the line out of the copy (the
+// log itself has it) and counts it; the port's thread, which is the lower one, has it only for a
+// swap of two vectors, and sleeps between its tries. A flag spun on by the writer can stand for
+// ever on the console (a thread spinning for what a lower one holds never gets it), and the
+// kernel's own lock was one of the suspects of a kernel panic there, five minutes into the first
+// run against a console.
+std::atomic_flag g_log_flag = ATOMIC_FLAG_INIT;
+std::atomic<uint32_t> g_log_missed{0};
+bool log_try() { return !g_log_flag.test_and_set(std::memory_order_acquire); }
 void log_lock()
 {
-    if (!g_log_lock_made) {
-        LightLock_Init(&g_log_lock);
-        g_log_lock_made = true;
-    }
-    LightLock_Lock(&g_log_lock);
+    while (!log_try())
+        ::usleep(200);
 }
-void log_unlock() { LightLock_Unlock(&g_log_lock); }
-#else
-std::mutex g_log_lock;
-void log_lock() { g_log_lock.lock(); }
-void log_unlock() { g_log_lock.unlock(); }
-#endif
+void log_unlock() { g_log_flag.clear(std::memory_order_release); }
 constexpr size_t kLogNew = 128 << 10;
 
 // In the free way the picture is asked for while the game draws its next one into the same
@@ -352,14 +343,24 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         const uint32_t what = r.u32();
         if (!r.ok || what > 1)
             return fail(2);
-        log_lock();
         if (what == 0) {
-            o.insert(o.end(), g_log_head, g_log_head + g_log_head_n);
-        } else {
-            o.insert(o.end(), g_log_new.begin(), g_log_new.end());
-            g_log_new.clear();
+            log_lock();
+            const size_t n = g_log_head_n;   // (only ever grows, and what is below n is written)
+            log_unlock();
+            o.insert(o.end(), g_log_head, g_log_head + n);
+            return true;
         }
+        static std::vector<char> taken;
+        taken.clear();
+        log_lock();
+        taken.swap(g_log_new);   // (the flag is held for this and no longer)
         log_unlock();
+        o.insert(o.end(), taken.begin(), taken.end());
+        if (const uint32_t missed = g_log_missed.exchange(0)) {
+            char said[64];
+            const int k = std::snprintf(said, sizeof said, "[rt] bot port: %u lines of the log not in this copy\n", (unsigned)missed);
+            o.insert(o.end(), said, said + k);
+        }
         return true;
     }
     case 13: {
@@ -608,7 +609,10 @@ bool install_bot_packets(d2rt::Cpu &c)
 void bot_port_log(const char *line)
 {
     const size_t n = std::strlen(line);
-    log_lock();
+    if (!log_try()) {
+        g_log_missed.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     if (!g_log_head_full && g_log_head_n + n + 1 <= sizeof g_log_head) {
         std::memcpy(g_log_head + g_log_head_n, line, n);
         g_log_head[g_log_head_n + n] = '\n';
@@ -691,7 +695,9 @@ void bot_port_pump(d2rt::Cpu &c)
         for (;;) {
             if (g_job.load() == 1) {
                 g_job_out.assign(4, 0);
-                serve(c, g_job_op, Reader{g_job_in.data(), g_job_in.data() + g_job_in.size()}, g_job_out, false);
+                // (A batch is a job of the pump's like a call: its parts are done here, at one pump.
+                // Version 2: before it, a batch in the free way was refused.)
+                serve(c, g_job_op, Reader{g_job_in.data(), g_job_in.data() + g_job_in.size()}, g_job_out, g_job_op == 7);
                 g_job.store(2);
                 served = true;
                 linger = host_us() + 6000;

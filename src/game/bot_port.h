@@ -17,6 +17,7 @@
 //   5 wait   ms                    -> the game's clock ms (u64), once it has moved on by ms
 //   6 release                      -> ; the game runs on, and the next request is taken at a pump
 //   7 batch  count, {u32 length, op, words}...  -> count, {u32 length, status, words}...
+//                                     (in the free way too, from version 2: done at one pump of the game's)
 //   8 input  kind, a, b            -> ; 0 key down a, 1 key up a, 2 char a, 3 mouse to a,b,
 //                                       4 mouse button (a: right, b: down)
 //  13 packets                      -> count, {u16 length, bytes}...: what the game's client has received

@@ -81,13 +81,15 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         created INTEGER NOT NULL,                 -- unix seconds, as started and ended
         label TEXT NOT NULL,
-        target TEXT NOT NULL,                     -- lane | azahar
+        target TEXT NOT NULL,                     -- lane | azahar | console
         profile TEXT NOT NULL,                    -- a file of tools/lab/profiles, without .json
         mode TEXT NOT NULL,                       -- held | free
         seconds INTEGER NOT NULL,
         runs INTEGER NOT NULL,
         entry TEXT,                               -- kolbot's entry script, if not the profile's
         cia TEXT,                                 -- azahar: the CIA, if not the newest
+        host TEXT,                                -- console: the address of its bot port
+        port INTEGER,
         status TEXT NOT NULL DEFAULT 'queued',    -- queued | running | done | failed | cancelled
         started INTEGER,
         ended INTEGER,
@@ -119,6 +121,10 @@ export function openDb(file: string = DEFAULT_DB): DatabaseSync {
       throw e;
     }
   }
+  // (A database made before a console was a target: the two columns are added, empty.)
+  const cols = new Set((db.prepare("PRAGMA table_info(experiments)").all() as { name: string }[]).map((c) => c.name));
+  if (!cols.has("host")) db.exec("ALTER TABLE experiments ADD COLUMN host TEXT");
+  if (!cols.has("port")) db.exec("ALTER TABLE experiments ADD COLUMN port INTEGER");
   // A metric the parser has learnt since the table was made: its column is added here, empty for
   // the sessions already in, so a new line of the log costs no migration.
   const have = new Set((db.prepare("PRAGMA table_info(windows)").all() as { name: string }[]).map((r) => r.name));

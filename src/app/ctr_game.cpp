@@ -559,6 +559,7 @@ void log_flush() { app::writer_kick(); }
 
 void logline(const char *s)
 {
+    game::bot_port_log(s);   // issue #189: a controller on another machine reads the log over the port
     if (g_log) {
         std::fprintf(g_log, "%s\n", s);
         app::writer_kick();
@@ -650,6 +651,7 @@ void report_meta_reserve()
 // One of the heartbeat's lines: written with the rest at its end.
 void logline_held(const char *s)
 {
+    game::bot_port_log(s);
     if (g_log)
         std::fprintf(g_log, "%s\n", s);
 }

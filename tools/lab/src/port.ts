@@ -2,7 +2,7 @@
 // game's memory, calls of its functions, and waits on its clock, over TCP.
 import net from "node:net";
 
-export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14 } as const;
+export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15 } as const;
 
 export interface Info {
   version: number;
@@ -172,6 +172,13 @@ export class Port {
     const width = b.readUInt32LE(0), height = b.readUInt32LE(4);
     if (!width || !height) return null;
     return { width, height, rgb: Buffer.from(b.subarray(8, 8 + 768)), pixels: Buffer.from(b.subarray(8 + 768, 8 + 768 + width * height)) };
+  }
+  /**
+   * The game's log (a console's is on its card): its beginning (false), or the lines written since
+   * the last asking (true). A build from before the port had this refuses it.
+   */
+  async gameLog(since: boolean): Promise<Buffer> {
+    return Buffer.from(await this.request(Op.log, u32(since ? 1 : 0)));
   }
   async release(): Promise<void> {
     await this.request(Op.release);

@@ -47,7 +47,7 @@ export interface BotState {
 }
 export interface Experiment {
   id: number; created: number; label: string; target: string; profile: string; mode: string; seconds: number; runs: number;
-  entry: string | null; cia: string | null; status: "queued" | "running" | "done" | "failed" | "cancelled";
+  entry: string | null; cia: string | null; host: string | null; port: number | null; status: "queued" | "running" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
   session_id: number | null; session_there: boolean; error: string | null;
   progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number };

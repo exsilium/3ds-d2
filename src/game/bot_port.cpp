@@ -61,6 +61,18 @@ struct Shown {
     int32_t stride = 0;
     uint8_t rgb[768] = {};
 } g_shown;
+// The game's log for a controller (op 15): a console's log is on its card, and a run from another
+// machine has the game's own figures only if they come over the port. The log's beginning (the
+// session's line, the build, the memory's layout: what a dashboard files a session under) is kept
+// from the start, whether or not anything listens; the lines after it only while a controller is
+// there, the last 128 KiB of them (a controller asks every few seconds).
+char g_log_head[16 << 10];
+size_t g_log_head_n = 0;
+bool g_log_head_full = false;   // (a line that did not fit ends it: none after it is put in out of order)
+std::vector<char> g_log_new;
+std::atomic_flag g_log_lock = ATOMIC_FLAG_INIT;
+constexpr size_t kLogNew = 128 << 10;
+
 // In the free way the picture is asked for while the game draws its next one into the same
 // memory: read there it is a frame half drawn (the floor and no walls or characters, the globes in
 // part: a run's pictures in Azahar). It is copied at a present, where it is whole, when one was
@@ -311,6 +323,21 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         }
         return true;
     }
+    case 15: {   // the game's log: 0 its beginning, 1 the lines since the last asking
+        const uint32_t what = r.u32();
+        if (!r.ok || what > 1)
+            return fail(2);
+        while (g_log_lock.test_and_set(std::memory_order_acquire)) {
+        }
+        if (what == 0) {
+            o.insert(o.end(), g_log_head, g_log_head + g_log_head_n);
+        } else {
+            o.insert(o.end(), g_log_new.begin(), g_log_new.end());
+            g_log_new.clear();
+        }
+        g_log_lock.clear(std::memory_order_release);
+        return true;
+    }
     case 13: {
         put32(o, (uint32_t)g_packets.size());
         for (const auto &p : g_packets) {
@@ -474,7 +501,7 @@ void free_main()
             continue;
         }
         out.assign(4, 0);
-        if (op == 1 || op == 2) {
+        if (op == 1 || op == 2 || op == 15) {
             serve(*g_cpu, op, Reader{in.data(), in.data() + in.size()}, out, false);
         } else if (op == 5) {
             Reader r{in.data(), in.data() + in.size()};
@@ -552,6 +579,30 @@ bool install_bot_packets(d2rt::Cpu &c)
         return false;
     }
     return true;
+}
+
+void bot_port_log(const char *line)
+{
+    const size_t n = std::strlen(line);
+    while (g_log_lock.test_and_set(std::memory_order_acquire)) {
+    }
+    if (!g_log_head_full && g_log_head_n + n + 1 <= sizeof g_log_head) {
+        std::memcpy(g_log_head + g_log_head_n, line, n);
+        g_log_head[g_log_head_n + n] = '\n';
+        g_log_head_n += n + 1;
+    } else {
+        g_log_head_full = true;
+        if (g_client < 0) {
+            if (g_log_new.capacity())
+                std::vector<char>().swap(g_log_new);
+        } else {
+            if (g_log_new.size() + n + 1 > kLogNew)   // nobody asked for long: the older half goes
+                g_log_new.erase(g_log_new.begin(), g_log_new.begin() + g_log_new.size() / 2);
+            g_log_new.insert(g_log_new.end(), line, line + n);
+            g_log_new.push_back('\n');
+        }
+    }
+    g_log_lock.clear(std::memory_order_release);
 }
 
 void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t stride, const uint32_t *palette)

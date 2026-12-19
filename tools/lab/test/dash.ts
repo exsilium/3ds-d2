@@ -283,10 +283,19 @@ try {
       ["an entry with a folder", { ...ok, entry: "../default.dbj" }], ["an entry that is an option", { ...ok, entry: "--out" }],
       ["a CIA for the lane", { ...ok, cia: madeLog }], ["a CIA that is not there", { ...ok, target: "azahar", cia: path.join(tmp, "no.cia") }],
       ["a CIA that is not one", { ...ok, target: "azahar", cia: madeLog }], ["a label that is no text", { ...ok, label: 5 }], ["a label too long", { ...ok, label: "x".repeat(201) }],
+      ["a console with no address", { ...ok, target: "console" }], ["a console's address that is an option", { ...ok, target: "console", host: "--out" }],
+      ["a console's address with a space", { ...ok, target: "console", host: "10.0.0.5 ; id" }], ["a console's port that is none", { ...ok, target: "console", host: "10.0.0.5", port: 70000 }],
+      ["an address for the lane", { ...ok, host: "10.0.0.5" }],
     ];
     for (const [what, b] of refusals) {
       const r = await post("/api/experiments", b);
       check(`POST /api/experiments refuses ${what}`, r.status === 400 && typeof r.json.error === "string", [r.status, r.json]);
+    }
+    {
+      const { checkAsked, listProfiles } = await import("../src/dash/experiments.ts");
+      const con = checkAsked({ profile: "hammerdin-baal-free", target: "console", host: " 192.168.1.20 " }, listProfiles());
+      eq("a console: free unless said, the bot port's own number, its address in the label", [con.mode, con.host, con.port, con.label], ["free", "192.168.1.20", 4777, "hammerdin-baal-free · console 192.168.1.20 free · 10 min"]);
+      eq("a console by name, its port given", (({ host, port }) => [host, port])(checkAsked({ ...ok, target: "console", host: "n3ds.lan", port: 5000 }, listProfiles())), ["n3ds.lan", 5000]);
     }
     eq("POST /api/experiments from another site's page", (await post("/api/experiments", ok, { origin: "http://example.invalid" })).status, 403);
     eq("nothing was queued by any of them", (await get("/api/experiments")).json.length, 0);

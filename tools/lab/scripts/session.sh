@@ -2,8 +2,9 @@
 # One session of the bot (issue #189, docs/bot-lab.md): the game started, kolbot run against it by
 # the lab, and what both wrote gathered in one folder for the dashboard.
 #
-#   tools/lab/scripts/session.sh --target lane|azahar --out <dir> [--experiment hammerdin-baal]
+#   tools/lab/scripts/session.sh --target lane|azahar|console --out <dir> [--experiment hammerdin-baal]
 #       [--seconds 600] [--runs 1] [--mode held|free] [--entry default.dbj] [--cia <file>]
+#       [--host <address> [--port 4777]]
 #
 # In <dir> afterwards: game.log (the game's), lab.log (the controller's and kolbot's),
 # events.jsonl (the bot's record), shots/ (the run's pictures and clips, named in events.jsonl),
@@ -15,11 +16,17 @@
 #   container's published port.
 # azahar: the newest CIA under dist/cia (or --cia), its bot port turned on by botport= in
 #   settings.txt; the controller runs here.
+# console: a game that runs already on another machine, a real console on the network, at --host
+#   and --port: nothing is started here but the controller. On the console the bot port is turned
+#   on in the game's options (GAMEPLAY, "test: bot port": its note then shows the address), for
+#   that session of the game only. The game may stand in its menus (the controller goes in, with
+#   the character chosen there) or in a game. Its log is on its card: the controller asks for it
+#   over the port and game.log is what came.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 
-target="" out="" experiment="hammerdin-baal" seconds=600 runs=1 mode="" entry="" cia=""
+target="" out="" experiment="hammerdin-baal" seconds=600 runs=1 mode="" entry="" cia="" host="" port=4777
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target="$2"; shift 2 ;;
@@ -30,11 +37,18 @@ while [ $# -gt 0 ]; do
     --mode) mode="$2"; shift 2 ;;
     --entry) entry="$2"; shift 2 ;;
     --cia) cia="$2"; shift 2 ;;
+    --host) host="$2"; shift 2 ;;
+    --port) port="$2"; shift 2 ;;
     *) echo "session.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$target" ] && [ -n "$out" ] || { echo "session.sh --target lane|azahar --out <dir> [...]" >&2; exit 2; }
-[ -n "$mode" ] || { [ "$target" = azahar ] && mode=free || mode=held; }
+[ -n "$target" ] && [ -n "$out" ] || { echo "session.sh --target lane|azahar|console --out <dir> [...]" >&2; exit 2; }
+[ -n "$mode" ] || { [ "$target" = lane ] && mode=held || mode=free; }
+if [ "$target" = console ]; then
+  # (An address, and nothing that a command would read as an option of its own.)
+  [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] || { echo "session.sh: --target console needs --host <address>" >&2; exit 2; }
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo "session.sh: --port is 1 to 65535" >&2; exit 2; }
+fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 profile="session-$(basename "$out")"
@@ -47,7 +61,8 @@ kill_lane() { docker ps -q --filter ancestor=3ds-d2/hosttest:local | xargs -r do
 kill_azahar() { ps axo pid,comm | grep 'MacOS/[a]zahar\|[a]zahar.AppImage' | awk '{print $1}' | xargs -r kill -9 2>/dev/null || true; }
 
 # Cancelled (the dashboard's Cancel, Ctrl-C): the game is ended with the session.
-trap 'kill_lane; kill_azahar; exit 130' INT TERM
+# (A console's game is not ours to end: its controller goes, and the game plays on.)
+trap '[ "$target" != lane ] || kill_lane; [ "$target" != azahar ] || kill_azahar; exit 130' INT TERM
 
 case "$target" in
 lane)
@@ -77,14 +92,21 @@ lane)
 azahar)
   [ -n "$cia" ] || cia="$(ls -t dist/cia/*aot*.cia | head -1)"
   kill_azahar
+  # (The emulator is given a quarter more than the run and four minutes: the run is counted on the
+  # game's clock, which stands while the game is held, and the game's start is before it. Given two
+  # minutes more only, a run of twenty lost its game a minute before its end.)
   scripts/measure-smoothness.sh --cia "$cia" --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
-      --seconds "$((seconds + 120))" --setting maphelp=0 --setting play=stash --setting botport=4777 > "$out/azahar.txt" 2>&1 &
+      --seconds "$((seconds + seconds / 4 + 240))" --setting maphelp=0 --setting play=stash --setting botport=4777 > "$out/azahar.txt" 2>&1 &
   ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
   wait || true
   kill_azahar
   cp "$out/azahar/game.log" "$out/game.log" 2>/dev/null || true
   ;;
-*) echo "session.sh: --target lane or azahar" >&2; exit 2 ;;
+console)
+  # Two minutes of trying to connect, not the half hour a build may take here: the game runs or it does not.
+  ( cd tools/lab && node src/run.ts "${lab_args[@]}" --host "$host" --port "$port" --tries 120 --enter on --gamelog "$out/game.log" ) > "$out/lab.log" 2>&1 || status=$?
+  ;;
+*) echo "session.sh: --target lane, azahar or console" >&2; exit 2 ;;
 esac
 
 cp "build/lab/run/$profile/events.jsonl" "$out/events.jsonl" 2>/dev/null || true
@@ -92,7 +114,7 @@ rm -rf "$out/shots"
 cp -R "build/lab/run/$profile/shots" "$out/shots" 2>/dev/null || true   # the run's pictures, named in events.jsonl
 cat > "$out/session.json" <<JSON
 {"target": "$target", "experiment": "$experiment", "mode": "$mode", "seconds": $seconds, "runs": $runs,
- "started": "$started", "ended": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "status": $status, "cia": "$(basename "${cia:-}")"}
+ "started": "$started", "ended": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "status": $status, "cia": "$(basename "${cia:-}")", "host": "$host"}
 JSON
 echo "session.sh: $out (controller's exit $status)"
 exit "$status"

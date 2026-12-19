@@ -79,6 +79,25 @@ scripts/measure-smoothness.sh --cia <that CIA> --save DuringCh5Mid --script test
 cd tools/lab && node src/run.ts --experiment hammerdin-baal --profile azahar --ms 480000
 ```
 
+A real console on the network (nothing is started here but the controller):
+
+```sh
+tools/lab/scripts/session.sh --target console --host 192.168.1.20 [--port 4777] --out build/lab/sessions/n3ds \
+    --experiment hammerdin-baal-free --seconds 600
+```
+
+On the console: a build that has the bot port, the game started, and on the lower screen's GAMEPLAY
+page the row "test: bot port" turned on (its note then says `listening: <address>:4777`; it is on
+for that session of the game only). The game may stand at its main menu (the controller goes in,
+with the character the game's list has chosen) or in a game; the character's config is written
+under the name found there. The controller tries the address for two minutes. The console's log is
+on its card, so the controller asks for it over the port (op 15: the log's first 16 KiB, kept from
+the game's start, then the lines written while it is connected) and `game.log` in the session's
+folder is what came: the lines between the game's start and the controller's connecting are not in
+it. From the dashboard: the Experiments page's target "console", with the address and the port.
+Nothing asks who connects to the port, and with `--allow-remote-control` whoever reaches the
+dashboard can have it connect to an address of their choosing: both are for a network one trusts.
+
 The dashboard:
 
 ```sh
@@ -117,7 +136,8 @@ Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.
 - **Memory, the sprite cache, sounds, crashes:** yes, in the lane and in Azahar.
 - **Frame times:** in the free way, with the held share beside them (the log says it every ten
   seconds: `bot port: … held M ms of the last …`). Not in the held way.
-- **The console:** the port is in the console build, over Wi-Fi; not tried.
+- **The console:** the port is in the console build, over Wi-Fi, and a session against an address
+  is `--target console` (above). Tried against Azahar's port at 127.0.0.1 only; not yet on a console.
 
 ## Known
 

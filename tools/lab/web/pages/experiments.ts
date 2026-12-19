@@ -12,11 +12,11 @@ import type { Span } from "../charts.ts";
 const EVERY_MS = 2000;
 const TAIL = 400;                       // lines of lab.log kept in the box
 const PRESETS = [5, 10, 20, 40];        // minutes
-const defaultMode = (target: string) => (target === "azahar" ? "free" : "held");
+const defaultMode = (target: string) => (target === "lane" ? "held" : "free");
 
 // The form's choices, kept while the dashboard is open: a look at a session and back keeps them.
 // (An empty label is the one made from the choices.)
-const form = { profile: "", target: "lane", mode: "held", seconds: 600, runs: 1, label: "", entry: "", cia: "" };
+const form = { profile: "", target: "lane", mode: "held", seconds: 600, runs: 1, label: "", entry: "", cia: "", host: "", port: 4777 };
 
 export function statusChip(status: string): HTMLElement {
   return h("span", { class: `chip st st-${status}` }, status);
@@ -184,7 +184,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
 
   // ---- the form ----
   if (!profiles.some((p) => p.name === form.profile)) form.profile = (profiles.find((p) => p.mode === form.mode) ?? profiles[0])?.name ?? "";
-  const made = () => `${form.profile} · ${form.target} ${form.mode} · ${Math.round(form.seconds / 60)} min${form.runs > 1 ? ` · ${form.runs} runs` : ""}`;
+  const made = () => `${form.profile} · ${form.target === "console" && form.host ? `console ${form.host}` : form.target} ${form.mode} · ${Math.round(form.seconds / 60)} min${form.runs > 1 ? ` · ${form.runs} runs` : ""}`;
   const option = (value: string, text: string, chosen: string) => h("option", { value, selected: value === chosen }, text);
   const about = h("div", { class: "about" });
   const labelIn = h("input", { type: "text", value: form.label || made(), maxLength: 200, oninput: () => { form.label = labelIn.value.trim() === made() ? "" : labelIn.value; } });
@@ -221,7 +221,23 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   // (Each target has its way: the lane's clock is virtual and a held game there runs the same each
   // time; the emulator's is real, and a game held there is a slow one.)
   const targetSel = h("select", { onchange: () => { form.target = targetSel.value; form.mode = defaultMode(form.target); modeSel.value = form.mode; follow(); changed(); } },
-    option("lane", "lane: the compiled game on Linux", form.target), option("azahar", "azahar: the console build, emulated", form.target));
+    option("lane", "lane: the compiled game on Linux", form.target), option("azahar", "azahar: the console build, emulated", form.target),
+    option("console", "console: a real console on the network", form.target));
+  // A console: where its bot port is, and what has to be done there first.
+  const hostIn = h("input", { type: "text", value: form.host, placeholder: "192.168.1.20", autocomplete: "off", spellcheck: false, oninput: () => { form.host = hostIn.value.trim(); changed(); } });
+  const portIn = h("input", { type: "number", min: 1, max: 65535, step: 1, value: String(form.port), oninput: () => { form.port = Number(portIn.value); changed(); } });
+  const consoleSaid = h("span", { class: "said" });
+  const consoleBox = h("div", { class: "full console", hidden: true },
+    h("div", { class: "row" },
+      h("div", null, h("label", null, "Console's address"), hostIn),
+      h("div", null, h("label", null, "Port"), portIn),
+      consoleSaid),
+    h("ol", { class: "steps" },
+      h("li", null, "Install a build that has the bot port (the newest CIA under dist/cia) and start the game on the console, on the same network as this machine."),
+      h("li", null, "In the game's options on the lower screen, on the GAMEPLAY page, turn on ", h("b", null, "test: bot port"), ". Its note then shows the address to type here (", h("span", { class: "mono" }, "listening: 192.168.1.20:4777"), "). It is on for that session of the game only: the next start has it off."),
+      h("li", null, "Leave the game at its main menu (the lab enters a game with the character the game's list has chosen) or stand in a game with the character. The profiles here are for a hammerdin in Act V with the waypoints open."),
+      h("li", null, "Queue the experiment. The lab tries the address for two minutes; the game's own log comes over the same connection.")),
+    h("div", { class: "dim" }, "Nothing asks who connects to that port: use it on a network you trust, and turn the row off (or leave the game) afterwards."));
   const profileSel = h("select", { onchange: () => { form.profile = profileSel.value; profileChosen = true; changed(); } },
     profiles.map((p) => option(p.name, p.mode ? `${p.name} (for ${p.mode})` : p.name, form.profile)));
   const entryIn = h("input", { type: "text", value: form.entry, placeholder: "the profile's", oninput: () => { form.entry = entryIn.value.trim(); } });
@@ -235,6 +251,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       const e = await api<Experiment>("/api/experiments", {
         profile: form.profile, target: form.target, mode: form.mode, seconds: form.seconds, runs: form.runs,
         label: form.label || made(), entry: form.entry || undefined, cia: form.target === "azahar" && form.cia ? form.cia : undefined,
+        host: form.target === "console" ? form.host : undefined, port: form.target === "console" ? form.port : undefined,
       });
       formSaid.textContent = `Queued as #${e.id}.`;
       await refresh();
@@ -242,7 +259,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       formSaid.className = "error";
       formSaid.textContent = (err as Error).message;
     }
-    queue.disabled = !control;
+    changed();   // (the button again, by what the form holds)
   } }, "Queue");
 
   function changed(): void {
@@ -274,6 +291,12 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     secondsSaid.classList.toggle("error", !ok);
     presets.forEach((b, i) => b.classList.toggle("on", form.seconds === PRESETS[i] * 60));
     ciaIn.disabled = form.target !== "azahar";
+    const con = form.target === "console";
+    consoleBox.hidden = !con;
+    const hostOk = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(form.host), portOk = Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535;
+    consoleSaid.textContent = !con ? "" : !form.host ? "the address the console shows" : !hostOk ? "not an address" : !portOk ? "the port: 1 to 65535" : `the lab will connect to ${form.host}:${form.port}`;
+    consoleSaid.classList.toggle("error", con && !!form.host && (!hostOk || !portOk));
+    queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk));
   }
   changed();
 
@@ -284,6 +307,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     h("div", null, h("label", null, "Mode ", modeAsk), modeSel, modeHelp),
     field("Seconds", h("div", { class: "row" }, secondsIn, secondsSaid), h("div", { class: "row presets" }, presets)),
     field("Runs", runsIn),
+    consoleBox,
     field("Entry script (optional)", entryIn),
     field("CIA, an absolute path (azahar; optional)", ciaIn),
     h("div", { class: "full" }, h("label", null, "Label"), labelIn),
@@ -324,7 +348,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
           h("td", null, statusChip(e.status)),
           h("td", { class: e.error ? "wrap" : "" }, h("a", { class: "name", href: `#/experiments/${e.id}`, title: "Show its record and its log" }, e.label),
             e.error ? h("small", { class: "error" }, e.error) : null),
-          h("td", null, sourceChip(e.target), " ", h("span", { class: "dim" }, e.mode)),
+          h("td", null, sourceChip(e.target), " ", h("span", { class: "dim" }, e.mode), e.host ? h("small", { class: "mono" }, `${e.host}:${e.port ?? 4777}`) : null),
           h("td", { class: "mono" }, e.profile),
           h("td", { class: "n" }, mss(e.seconds), e.runs > 1 ? h("small", null, `${e.runs} runs`) : null),
           h("td", { class: "n" }, when(e.started)),

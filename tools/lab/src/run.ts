@@ -138,7 +138,33 @@ const names0 = loadHeaders(path.join(repo, "third_party/d2bs")).ptrs;
 const names = new Map<number, string>();   // the game's functions by address, as D2BS names them
 for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party/d2bs")).ptrs)) names.set(0x400000 + p2.off, name);
 log(`[lab] connecting to the bot port at ${host}:${port}`);
-const p = await Port.connect(host, port, 1800, 1000);
+const p = await Port.connect(host, port, Number(arg("tries", "1800")), 1000);
+// The game's own log, over the port (--gamelog <file>): for a game on another machine (a console,
+// whose log is on its card), so that the session has the game's figures beside the bot's. Its
+// beginning first, then what is written, every two seconds of the game's clock.
+const gameLogPath = arg("gamelog", "");
+let gameLog: fs.WriteStream | null = null, gameLogAt = 0, gameLogBytes = 0;
+if (gameLogPath) {
+  try {
+    const head = await p.gameLog(false);
+    gameLog = fs.createWriteStream(gameLogPath, { flags: "w" });
+    gameLog.write(head);
+    gameLogBytes = head.length;
+    log(`[lab] the game's log comes over the port (its first ${head.length} bytes are here)`);
+  } catch (e) {
+    log(`[lab] the game's log does not come over the port (${(e as Error).message}): this build has no such request; the session will have the bot's record only`);
+  }
+}
+const pullLog = async () => {
+  if (!gameLog) return;
+  try {
+    const b = await p.gameLog(true);
+    if (b.length) gameLog.write(b);
+    gameLogBytes += b.length;
+  } catch {
+    /* the game is gone: what came is kept */
+  }
+};
 let first = 0, last = 0, timeUp = false;
 const free = arg("mode", "held") === "free";
 if (free) {
@@ -152,6 +178,10 @@ const saveShot = (why: string, name: string, data: Buffer, extra: object = {}) =
   shotCount++;
 };
 const afterStep = async (now: number) => {
+  if (gameLog && now - gameLogAt >= 2000) {
+    gameLogAt = now;
+    await pullLog();
+  }
   if (!shotsOn || shotCount > 2000) return;
   const stamp = String(Math.round(now / 100)).padStart(7, "0");
   if (clip && now >= clip.next) {
@@ -219,30 +249,14 @@ async function buttons(): Promise<{ x: number; y: number }[]> {
   }
   return out;
 }
-async function newGame(): Promise<boolean> {
-  if (await player()) {
-    // Asked once: the game's leaving, asked for again while it is on its way out, never ends (kolbot
-    // quits its own game at a run's end).
-    // (Whether a script of this run has asked is known from its quit()'s line in the log: the game's
-    // own mark of it stays set from one game to the next.)
-    if (!quitAsked) await p.call(at("D2CLIENT_ExitGame"), { ecx: 0, edx: 0 });
-    const since = lab.now;
-    for (let i = 0; i < 40 && (await player()); i++) lab.now = await p.wait(500);
-    // Still "in a game" after 20 s: the screen that follows a character's first Baal ("Congratulations!
-    // ... will henceforth be known as Slayer ...") has the player's unit still and no menu's controls,
-    // so nothing tells it from a game but the time. Its OK is at 400,505; in a game a click there is
-    // on the belt's frame and does nothing.
-    for (let i = 0; i < 30 && (await player()); i++) {
-      await click(400, 505);
-      lab.now = await p.wait(2000);
-    }
-    log(`[lab] the game ${(await player()) ? "was not left" : "was left"} ${((lab.now - since) / 1000).toFixed(1)} s after it was asked to`);
-  }
-  if (await player()) return false;
-  // The menus, by the places of their buttons (tests/m4/scripts/bot.txt): single player, then the
-  // character's OK, until the character stands in a game.
+/**
+ * From the game's menus into a game, by the places of their buttons (tests/m4/scripts/bot.txt):
+ * single player, then the character's OK, until the character stands in a game.
+ */
+async function menus(): Promise<boolean> {
   for (let i = 0; i < 40; i++) {
     lab.now = await p.wait(1500);
+    await pullLog();
     if (await player()) {
       lab.now = await p.wait(4000);   // the act loading
       return true;
@@ -270,6 +284,50 @@ async function newGame(): Promise<boolean> {
   }
   return false;
 }
+async function newGame(): Promise<boolean> {
+  if (await player()) {
+    // Asked once: the game's leaving, asked for again while it is on its way out, never ends (kolbot
+    // quits its own game at a run's end).
+    // (Whether a script of this run has asked is known from its quit()'s line in the log: the game's
+    // own mark of it stays set from one game to the next.)
+    if (!quitAsked) await p.call(at("D2CLIENT_ExitGame"), { ecx: 0, edx: 0 });
+    const since = lab.now;
+    for (let i = 0; i < 40 && (await player()); i++) lab.now = await p.wait(500);
+    // Still "in a game" after 20 s: the screen that follows a character's first Baal ("Congratulations!
+    // ... will henceforth be known as Slayer ...") has the player's unit still and no menu's controls,
+    // so nothing tells it from a game but the time. Its OK is at 400,505; in a game a click there is
+    // on the belt's frame and does nothing.
+    for (let i = 0; i < 30 && (await player()); i++) {
+      await click(400, 505);
+      lab.now = await p.wait(2000);
+    }
+    log(`[lab] the game ${(await player()) ? "was not left" : "was left"} ${((lab.now - since) / 1000).toFixed(1)} s after it was asked to`);
+  }
+  if (await player()) return false;
+  return menus();
+}
+// A game somebody else started (--enter on: a console): it may stand in its menus or in a game, and
+// its character is whoever is there. From the menus the lab goes in itself (the character the
+// game's own list has chosen); the character's config is written under the name found.
+if (arg("enter", "off") === "on") {
+  if (!(await player())) {
+    log("[lab] the game is not in a game: through its menus (single player, the character chosen there)");
+    if (!(await menus())) {
+      log("[lab] the menus did not lead into a game: enter one on the console with the character, and start again");
+      p.close();
+      process.exit(3);
+    }
+  }
+  const unit = (await p.read(at("D2CLIENT_PlayerUnit"), 4)).readUInt32LE(0);
+  const data = unit ? (await p.read(unit + 0x14, 4)).readUInt32LE(0) : 0;
+  const name = data ? (await p.read(data, 16)).toString("latin1").split("\0")[0] : "";
+  log(`[lab] in a game; the character is ${name || "not named"}`);
+  if (experiment && /^[A-Za-z_-]{2,15}$/.test(name) && name !== charName) {
+    const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
+    const c = writeConfig(file, name);
+    log(`[lab] the character's config: ${path.relative(repo, c.out)} (the profile is for a ${c.prof.class}: another class plays by kolbot's own settings for it)`);
+  }
+}
 const runs = Number(arg("runs", "1"));
 for (let n = 1; n <= runs; n++) {
   events.write(JSON.stringify({ t: lab.now, kind: "run", text: `run ${n} of ${runs} begins`, run: n }) + "\n");
@@ -284,6 +342,11 @@ for (let n = 1; n <= runs; n++) {
     log("[lab] no new game: the menus did not lead back into one");
     break;
   }
+}
+await pullLog();
+if (gameLog) {
+  gameLog.end();
+  log(`[lab] the game's log: ${gameLogBytes} bytes over the port`);
 }
 events.end();
 log(`[lab] no script left (or the time is up); ${lab.stats.asks} askings, ${lab.stats.waits} waits`);

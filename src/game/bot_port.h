@@ -24,6 +24,10 @@
 //  14 frame                        -> width, height, 256 x (r, g, b), then width x height bytes, the top
 //                                     row first: the picture the game last showed (0 x 0: none yet), for
 //                                     a run's screenshots. Sent from the game's own picture, no copy kept.
+//  15 log    what                 -> bytes of the game's log: what 0, its beginning (16 KiB at the most:
+//                                     the session's line and the start's); what 1, the lines written since
+//                                     the last asking (the last 128 KiB of them). A console's log is on its
+//                                     card: this is how a run from another machine has the game's figures.
 //  10 mode   0 held, 1 free        -> ; see "free" below
 //  11 hold   ms                    -> ; free: the game waits while what belongs together is done
 //  12 unhold                       -> ;
@@ -55,6 +59,8 @@ bool install_bot_packets(d2rt::Cpu &c);
 // The picture the game shows, at each present (the app's): where it is, for op 14. Its bits are the
 // game's own (a DIB the game keeps); the palette is copied while a controller is there.
 void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t stride, const uint32_t *palette);
+// A line of the game's log, from the app's writer of it (any thread), for op 15.
+void bot_port_log(const char *line);
 // No more listening, and a controller that is there is let go (the GAMEPLAY page's row turned off).
 void bot_port_stop();
 bool bot_port_listening();

@@ -18,7 +18,10 @@ import type { RawShot, Shot } from "./shots.ts";
 const PROFILES = path.resolve(import.meta.dirname, "../../profiles");
 const SESSION_SH = path.resolve(import.meta.dirname, "../../scripts/session.sh");
 
-export const TARGETS = ["lane", "azahar"];
+export const TARGETS = ["lane", "azahar", "console"];
+/** A console's address as a command's word: a name or a number of the network's, never an option. */
+export const HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+export const PORT = [1, 65535], BOT_PORT = 4777;
 export const MODES = ["held", "free"];
 export const SECONDS = [30, 14400], RUNS = [1, 50];
 
@@ -31,6 +34,7 @@ export class Refused extends Error {
 export interface Experiment {
   id: number; created: number; label: string; target: string; profile: string; mode: string;
   seconds: number; runs: number; entry: string | null; cia: string | null;
+  host: string | null; port: number | null;   // console: where its bot port is
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
   session_id: number | null; error: string | null;
@@ -158,7 +162,7 @@ export function tailLines(file: string, n: number): string[] {
 
 // ---- what is asked for ----
 
-interface Asked { label: string; target: string; profile: string; mode: string; seconds: number; runs: number; entry: string | null; cia: string | null }
+interface Asked { label: string; target: string; profile: string; mode: string; seconds: number; runs: number; entry: string | null; cia: string | null; host: string | null; port: number | null }
 
 function whole(b: Record<string, unknown>, key: string, [lo, hi]: number[], otherwise: number): number {
   const v = b[key];
@@ -176,7 +180,8 @@ export function checkAsked(b: Record<string, unknown>, profiles: Profile[]): Ask
   if (!profiles.some((p) => p.name === profile)) throw new Refused(400, `profile: there is no ${profile.slice(0, 80)} (there ${profiles.length === 1 ? "is" : "are"}: ${profiles.map((p) => p.name).join(", ") || "none"})`);
   // The lane's clock is virtual and a held game runs the same each time; the emulator's is real,
   // and a game held there is a slow one (docs/bot-lab.md): each has its own way unless one is asked for.
-  let mode = target === "azahar" ? "free" : "held";
+  // A console is on the real clock as the emulator is, and further away.
+  let mode = target === "lane" ? "held" : "free";
   if (b.mode !== undefined && b.mode !== null && b.mode !== "") {
     if (typeof b.mode !== "string" || !MODES.includes(b.mode)) throw new Refused(400, `mode: one of ${MODES.join(", ")}`);
     mode = b.mode;
@@ -195,13 +200,22 @@ export function checkAsked(b: Record<string, unknown>, profiles: Profile[]): Ask
     if (!fs.existsSync(b.cia) || !fs.statSync(b.cia).isFile()) throw new Refused(400, `cia: no such file: ${b.cia.slice(0, 300)}`);
     cia = b.cia;
   }
-  let label = `${profile} · ${target} ${mode} · ${Math.round(seconds / 60)} min${runs > 1 ? ` · ${runs} runs` : ""}`;
+  // A console: the address its GAMEPLAY page shows beside "test: bot port", and the port (4777 there).
+  let host: string | null = null, port: number | null = null;
+  if (target === "console") {
+    if (typeof b.host !== "string" || !HOST.test(b.host.trim())) throw new Refused(400, "host: the console's address (192.168.1.20, or a name), as its options page shows it beside the bot port");
+    host = b.host.trim();
+    port = whole(b, "port", PORT, BOT_PORT);
+  } else if ((b.host !== undefined && b.host !== null && b.host !== "") || (b.port !== undefined && b.port !== null)) {
+    throw new Refused(400, "host, port: only a console is at an address");
+  }
+  let label = `${profile} · ${target === "console" ? `console ${host}` : target} ${mode} · ${Math.round(seconds / 60)} min${runs > 1 ? ` · ${runs} runs` : ""}`;
   if (b.label !== undefined && b.label !== null) {
     if (typeof b.label !== "string") throw new Refused(400, "label: text");
     if (b.label.length > 200) throw new Refused(400, "label: 200 characters at most");
     if (b.label.trim()) label = b.label.trim();
   }
-  return { label, target, profile, mode, seconds, runs, entry, cia };
+  return { label, target, profile, mode, seconds, runs, entry, cia, host, port };
 }
 
 // ---- the queue and its one runner ----
@@ -348,7 +362,9 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         let problem = how;
         // (A run that ended badly is ingested all the same, if it left a log: a crash is what a
         // session is looked at for.)
-        if (!fs.existsSync(gameLog)) problem = `${how ? how + "; " : ""}no game.log in ${dir}`;
+        // (A console's log comes over the port: none of it came if the game was never reached, or
+        // its build has no such request.)
+        if (!fs.existsSync(gameLog) || !fs.statSync(gameLog).size) problem = `${how ? how + "; " : ""}no game.log in ${dir}${e.target === "console" ? " (the console's log comes over its bot port: was the port reached, and is its build one that sends it?)" : ""}`;
         else {
           try {
             const got = ingestFile(db, gameLog, { label: e.label, source: e.target });
@@ -384,6 +400,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     const args = ["--target", e.target, "--out", dir, "--experiment", e.profile, "--seconds", String(e.seconds), "--runs", String(e.runs), "--mode", e.mode];
     if (e.entry) args.push("--entry", e.entry);
     if (e.cia) args.push("--cia", e.cia);
+    if (e.target === "console" && e.host) args.push("--host", e.host, "--port", String(e.port ?? BOT_PORT));
     let settled = false;
     const over = (code: number | null, signal: string | null, err?: string) => {
       if (settled) return;
@@ -431,8 +448,8 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     list: () => (db.prepare("SELECT * FROM experiments ORDER BY id DESC").all() as unknown as Experiment[]).map(listed),
     create(body) {
       const a = checkAsked(body, listProfiles());
-      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia);
+      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia, host, port) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia, a.host, a.port);
       const id = Number(r.lastInsertRowid);
       pump();
       return listed(need(id));

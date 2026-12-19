@@ -60,17 +60,32 @@ export class Mem {
   /** With the game running beside the script (the port's free way), what was read is kept this long, ms; 0: until the epoch moves. */
   maxAgeMs = 0;
   private readAt = 0;
+  // How much is read again at once is fitted to the line. To a game on this machine a round trip
+  // costs the same whatever it carries, and 160 pages come in two milliseconds; a console over
+  // Wi-Fi sends about a megabyte a second, so 160 pages are half a second, by which time they are
+  // stale again: a script then read nothing but the same pages over and over and never went on
+  // (the first run against a console). So: as many pages as come in about 40 ms at the rate last
+  // seen, the newest used first; and what was read is kept for at least twice as long as reading
+  // it took.
+  private budget = 160;
+  private age = 0;
   private fresh() {
     const e = Atomics.load(this.rpc.world, 0);
-    const old = this.maxAgeMs > 0 && performance.now() - this.readAt > this.maxAgeMs;
+    const old = this.maxAgeMs > 0 && performance.now() - this.readAt > Math.max(this.maxAgeMs, this.age);
     if (e !== this.epoch || old) {
-      this.readAt = performance.now();
+      const since = performance.now();
       this.pages.clear();
       this.epoch = e;
-      const again = [...new Set([...this.used, ...this.usedBefore])].slice(0, 160);
+      const again = [...new Set([...this.used, ...this.usedBefore])].slice(0, this.budget);
       this.usedBefore = this.used;
       this.used = new Set<number>();
-      if (again.length > 1) this.prefetch(again);
+      if (again.length > 1) {
+        this.prefetch(again);
+        const ms = Math.max(0.2, performance.now() - since);
+        this.budget = Math.max(8, Math.min(160, Math.round((again.length / ms) * 40)));
+        this.age = Math.min(400, 2 * ms);
+      }
+      this.readAt = performance.now();   // (from when it was read, not from when it was asked for)
     }
   }
   private port(op: number, words: Buffer): Buffer {

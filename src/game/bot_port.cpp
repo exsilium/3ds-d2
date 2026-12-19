@@ -9,6 +9,11 @@
 #include <cstddef>
 #include <cstring>
 #include <vector>
+#ifdef __3DS__
+#include <3ds.h>
+#else
+#include <mutex>
+#endif
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -70,7 +75,27 @@ char g_log_head[16 << 10];
 size_t g_log_head_n = 0;
 bool g_log_head_full = false;   // (a line that did not fit ends it: none after it is put in out of order)
 std::vector<char> g_log_new;
-std::atomic_flag g_log_lock = ATOMIC_FLAG_INIT;
+// A lock that sleeps, not one that spins: the console's threads of one core give way only to a
+// higher priority, and a thread spinning for a lock that a lower one holds never gets it. (A flag
+// spun on froze the game on a console two minutes into a run, with the port's thread inside op 15
+// and a line being written: it had run in the emulator.)
+#ifdef __3DS__
+LightLock g_log_lock;
+bool g_log_lock_made = false;   // (made at the first line, which the main thread writes before any other thread is)
+void log_lock()
+{
+    if (!g_log_lock_made) {
+        LightLock_Init(&g_log_lock);
+        g_log_lock_made = true;
+    }
+    LightLock_Lock(&g_log_lock);
+}
+void log_unlock() { LightLock_Unlock(&g_log_lock); }
+#else
+std::mutex g_log_lock;
+void log_lock() { g_log_lock.lock(); }
+void log_unlock() { g_log_lock.unlock(); }
+#endif
 constexpr size_t kLogNew = 128 << 10;
 
 // In the free way the picture is asked for while the game draws its next one into the same
@@ -327,15 +352,14 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         const uint32_t what = r.u32();
         if (!r.ok || what > 1)
             return fail(2);
-        while (g_log_lock.test_and_set(std::memory_order_acquire)) {
-        }
+        log_lock();
         if (what == 0) {
             o.insert(o.end(), g_log_head, g_log_head + g_log_head_n);
         } else {
             o.insert(o.end(), g_log_new.begin(), g_log_new.end());
             g_log_new.clear();
         }
-        g_log_lock.clear(std::memory_order_release);
+        log_unlock();
         return true;
     }
     case 13: {
@@ -584,8 +608,7 @@ bool install_bot_packets(d2rt::Cpu &c)
 void bot_port_log(const char *line)
 {
     const size_t n = std::strlen(line);
-    while (g_log_lock.test_and_set(std::memory_order_acquire)) {
-    }
+    log_lock();
     if (!g_log_head_full && g_log_head_n + n + 1 <= sizeof g_log_head) {
         std::memcpy(g_log_head + g_log_head_n, line, n);
         g_log_head[g_log_head_n + n] = '\n';
@@ -602,7 +625,7 @@ void bot_port_log(const char *line)
             g_log_new.push_back('\n');
         }
     }
-    g_log_lock.clear(std::memory_order_release);
+    log_unlock();
 }
 
 void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t stride, const uint32_t *palette)

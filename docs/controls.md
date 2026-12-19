@@ -89,6 +89,13 @@ The panels are found from the UI table at `0x7A27C0` (see [Telling menus from th
 
 On the Linux lane, `M4_BOTTOM=map|help|keys|zoom|info` picks the starting tab. The script event `<ms> touch <x> <y> [ms]` touches the bottom screen, and each `shot` also saves the bottom screen as `b<ms>.png`.
 
+
+### The bot port (OPTIONS, page 2)
+
+The OPTIONS page (INFO → **options**) holds how the port runs, not how the game plays. Its rows are on two pages, seven to a page; the bottom row has three buttons: **gameplay**, **more (1/2)** to the next page and round to the first, and **back to INFO**.
+
+On its second page is **test: bot port, this session only**, for testing ([bot-lab.md](bot-lab.md), issue #189). While it is on the game listens on TCP port 4777 and a controller on the network can read the game's memory and play the character; the row's note shows the address to connect to. Nobody is asked who they are, so turn it on only on a network that is yours. It is never saved: the game's next start has it off.
+
 ## Gameplay options
 
 Changes to how the game plays, for those who want more than the game as it was made. They are apart from the engine's options and **all off unless you switch them on**; with all of them off the game is the vanilla one.
@@ -105,7 +112,6 @@ Changes to how the game plays, for those who want more than the game as it was m
 | **item pickup with Y** | Picks one item out of a heap. Hold **Y** (show items): every label shows, as always. **D-pad left / right** choose an item, nearest first: from then on only the chosen item's label shows, under the cursor. **B** picks it up (B with nothing chosen yet: the nearest). Let go of **Y** to cancel. While Y is held in the game world, D-pad left and right are not belt potions 4 and 2 and B is not the right skill. Stand still while choosing: the circle pad moves the cursor too. |
 | **item list on the map** | The five nearest items as rows on the right of the MAP tab, nearest first, each name in its quality's colour with the distance in steps; a long name takes two lines. Tap a row to pick that item up. **pick nearest** in the bottom row picks the first. The list shows only while items are near; it covers part of the map, which is why it is a row of its own. With both rows on, the row of the item chosen with the D-pad is framed. Gold is left out while **gold pickup** is on. |
 | **gold pickup** | Gold on the ground within three tiles of the character is picked up without walking onto it, five times a second. It goes through the game's own pickup: the limit on carried gold, what is left over and the sound are the game's. A pile behind a wall is left, as the game would make you walk round. Gold you drop yourself from the inventory is left where it falls until you have walked out of its reach and come back. |
-| **test: bot port, this session only** | For testing ([bot-lab.md](bot-lab.md), issue #189), the page's last row. While it is on the game listens on TCP port 4777 and a controller on the network can read the game's memory and play the character; the row's note shows the address to connect to. Nobody is asked who they are, so turn it on only on a network that is yours. It is never saved: the game's next start has it off. |
 
 ### PlugY's rows
 

@@ -18,7 +18,7 @@
 #   settings.txt; the controller runs here.
 # console: a game that runs already on another machine, a real console on the network, at --host
 #   and --port: nothing is started here but the controller. On the console the bot port is turned
-#   on in the game's options (GAMEPLAY, "test: bot port": its note then shows the address), for
+#   on in the game's options (OPTIONS, its second page, "test: bot port": its note then shows the address), for
 #   that session of the game only. The game may stand in its menus (the controller goes in, with
 #   the character chosen there) or in a game. Its log is on its card: the controller asks for it
 #   over the port and game.log is what came.

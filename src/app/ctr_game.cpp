@@ -1217,7 +1217,7 @@ std::atomic<bool> g_lock_on{false};
 // would put them a quarter second apart.
 std::atomic<bool> g_lock_in_game{false};
 bool g_lock_test = false;
-void bot_port_follow(bool want);   // the GAMEPLAY page's row (below)
+void bot_port_follow(bool want);   // the OPTIONS page's row (below)
 uint32_t g_bot_port = 0;     // botport=<n> in settings.txt: a controller plays the game through that port (issue #189); a measurement's, never kept
 uint32_t g_beyond_mb = ~0u;  // beyondmb=<MiB> in settings.txt: so much linear memory for the guest at the most (0: none), issue #187
 uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
@@ -1739,7 +1739,7 @@ void present(const rt::Frame &f)
                 g_net_rows_off.store(true, std::memory_order_relaxed);
             }
         }
-        bot_port_follow((set & game::kPlayBotPort) != 0);
+        bot_port_follow((g_ss.port_options() & game::kPortBotPort) != 0);
         if (play != said || numbers != said_numbers) {
             rt::net_link_wanted((set & game::kPlayWireless) != 0);
             said = play;
@@ -2012,7 +2012,7 @@ void load_settings()
             g_ss.set_port_options(game::port_bits(line + 5));
         else if (std::strncmp(line, "play=", 5) == 0)   // the GAMEPLAY page's (play_options.h)
         {
-            g_ss.set_play_options(game::play_bits(line + 5) & ~game::kPlaySessionOnly);   // (a session's rows start off)
+            g_ss.set_play_options(game::play_bits(line + 5));
             g_ss.set_play_numbers(game::play_numbers(line + 5));
         }
         else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
@@ -2070,7 +2070,7 @@ void save_settings()
                      game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
                      g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
                      game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
-                     game::play_names(g_ss.play_options() & ~game::kPlaySessionOnly, g_ss.play_numbers()).c_str());
+                     game::play_names(g_ss.play_options(), g_ss.play_numbers()).c_str());
         std::fclose(f);
     }
 }
@@ -2480,7 +2480,7 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         g_shot_request = true;
 }
 
-// The GAMEPLAY page's bot port row (play_options.h, kPlayBotPort): the port listens while the row is
+// The OPTIONS page's bot port row (port_options.h, kPortBotPort): the port listens while the row is
 // on, and the row's note says where. Nobody is asked who they are: for a test's run on a network
 // that is one's own, and off again at the game's next start.
 void bot_port_follow(bool want)
@@ -2490,7 +2490,7 @@ void bot_port_follow(bool want)
         return;
     if (!want) {
         game::bot_port_stop();
-        g_ss.set_play_note(game::kPlayBotPort, "");
+        g_ss.set_port_note(game::kPortBotPort, "");
         on = tried = false;
         return;
     }
@@ -2510,7 +2510,7 @@ void bot_port_follow(bool want)
     const uint16_t port = (uint16_t)(g_bot_port ? g_bot_port : 4777);
     if (tls::console_sockets_acquire() || !game::bot_port_listen(port)) {
         logline("bot port: not listening (the socket service, or the port)");
-        g_ss.set_play_note(game::kPlayBotPort, "no network: not listening");
+        g_ss.set_port_note(game::kPortBotPort, "no network: not listening");
         return;
     }
     on = true;
@@ -2518,8 +2518,8 @@ void bot_port_follow(bool want)
     char note[40];
     std::snprintf(note, sizeof note, "listening: %u.%u.%u.%u:%u", (unsigned)(ip & 255), (unsigned)(ip >> 8 & 255),
                   (unsigned)(ip >> 16 & 255), (unsigned)(ip >> 24), (unsigned)port);
-    g_ss.set_play_note(game::kPlayBotPort, note);
-    logline((std::string("bot port: ") + note + " (the GAMEPLAY page's row; this session only)").c_str());
+    g_ss.set_port_note(game::kPortBotPort, note);
+    logline((std::string("bot port: ") + note + " (the OPTIONS page's row; this session only)").c_str());
 }
 
 void poll()
@@ -3503,11 +3503,11 @@ int main()
             logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
-    // The bot port (issue #189): the GAMEPLAY page's row, on for the session it is turned on in
+    // The bot port (issue #189): the OPTIONS page's row, on for the session it is turned on in
     // (bot_port_follow, at each change of the rows). botport=<n> in settings.txt, a measurement's
     // line, turns the row on at the start with that port.
     if (g_bot_port)
-        g_ss.set_play_options(g_ss.play_options() | game::kPlayBotPort);
+        g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
     uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
     rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
 #endif

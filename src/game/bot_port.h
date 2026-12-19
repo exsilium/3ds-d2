@@ -61,7 +61,7 @@ bool install_bot_packets(d2rt::Cpu &c);
 void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t stride, const uint32_t *palette);
 // A line of the game's log, from the app's writer of it (any thread), for op 15.
 void bot_port_log(const char *line);
-// No more listening, and a controller that is there is let go (the GAMEPLAY page's row turned off).
+// No more listening, and a controller that is there is let go (the OPTIONS page's row turned off).
 void bot_port_stop();
 bool bot_port_listening();
 // From the message pump, on the game's own thread, where the game's code can be called.

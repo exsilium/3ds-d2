@@ -6,8 +6,8 @@ kolbot, unchanged, run by the lab (`tools/lab`, TypeScript on Node 24, no depend
 
 ## The parts
 
-- **The bot port** (`src/game/bot_port.h`): in the game, off unless turned on: the GAMEPLAY
-  page's last row, "test: bot port, this session only", on the console build (TCP 4777; the row's
+- **The bot port** (`src/game/bot_port.h`): in the game, off unless turned on: the OPTIONS
+  page's row "test: bot port, this session only" (its second page), on the console build (TCP 4777; the row's
   note says the address it listens on; it is never saved, so the game's next start has it off),
   `D2_BOT_PORT` in the lane, or `botport=<n>` in `settings.txt` for a measurement's run (the row on
   from the start, with that port). A controller
@@ -86,8 +86,8 @@ tools/lab/scripts/session.sh --target console --host 192.168.1.20 [--port 4777] 
     --experiment hammerdin-baal-free --seconds 600
 ```
 
-On the console: a build that has the bot port, the game started, and on the lower screen's GAMEPLAY
-page the row "test: bot port" turned on (its note then says `listening: <address>:4777`; it is on
+On the console: a build that has the bot port, the game started, and on the lower screen's OPTIONS
+page (INFO, options, more) the row "test: bot port" turned on (its note then says `listening: <address>:4777`; it is on
 for that session of the game only). The game may stand at its main menu (the controller goes in,
 with the character the game's list has chosen) or in a game; the character's config is written
 under the name found there. The controller tries the address for two minutes. The console's log is

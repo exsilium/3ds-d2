@@ -200,7 +200,7 @@ export function checkAsked(b: Record<string, unknown>, profiles: Profile[]): Ask
     if (!fs.existsSync(b.cia) || !fs.statSync(b.cia).isFile()) throw new Refused(400, `cia: no such file: ${b.cia.slice(0, 300)}`);
     cia = b.cia;
   }
-  // A console: the address its GAMEPLAY page shows beside "test: bot port", and the port (4777 there).
+  // A console: the address its OPTIONS page shows beside "test: bot port", and the port (4777 there).
   let host: string | null = null, port: number | null = null;
   if (target === "console") {
     if (typeof b.host !== "string" || !HOST.test(b.host.trim())) throw new Refused(400, "host: the console's address (192.168.1.20, or a name), as its options page shows it beside the bot port");

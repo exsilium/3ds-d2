@@ -57,6 +57,11 @@ enum PortOption : uint32_t {
     // 800, so every column of a 640 or 800 wide frame reaches the screen.
     // 240 rows as before. ctr_game.cpp's draw_stretched_wide.
     kPortWide = 1u << 8,
+    // The bot port (issue #189, bot_port.h): a controller on the network plays the game through TCP
+    // 4777, for tests and their telemetry. Nobody is asked who they are, so it lasts for the session
+    // it is turned on in and is never written to settings.txt: a game started again has it off
+    // (kPortSessionOnly).
+    kPortBotPort = 1u << 9,
 };
 
 struct PortOptionInfo {
@@ -82,6 +87,7 @@ inline constexpr PortOptionInfo kPortOptions[] = {
     {kPortNativeDcc, "dcc", "native sprite decoder", "new sprites decoded off core 0"},
     {kPortTilePrefetch, "tiles", "read tiles ahead", "tiles near the player read on core 2"},
     {kPortSoundLimit, "limiter", "sound limiter", "loud mixes turned down, not clipped"},
+    {kPortBotPort, "botport", "test: bot port, this session only", "TCP 4777: whoever connects plays"},
 };
 inline constexpr int kPortOptionCount = sizeof kPortOptions / sizeof kPortOptions[0];
 
@@ -97,7 +103,10 @@ constexpr bool port_options_fit(int i = 0)
 static_assert(port_options_fit(), "an OPTIONS label or note is longer than the 36 characters the page shows");
 inline constexpr uint32_t kPortDefault = kPortCore2Draw | kPortScreen50 | kPortNativeDcc | kPortTilePrefetch | kPortSoundLimit;
 inline constexpr uint32_t kPortAll = kPortCore2Draw | kPortScreen50 | kPortNativeDcc | kPortFrameLock |
-                                     kPortTilePrefetch | kPortAotBench | kPortSoundLimit | kPortAot | kPortWide;
+                                     kPortTilePrefetch | kPortAotBench | kPortSoundLimit | kPortAot | kPortWide |
+                                     kPortBotPort;
+// On for the session they are turned on in: not written to settings.txt, and not read from it.
+inline constexpr uint32_t kPortSessionOnly = kPortBotPort;
 // The options of the first "port=" lines, which named only those on.
 inline constexpr uint32_t kPortFirst = kPortCore2Draw;
 
@@ -127,13 +136,15 @@ inline uint32_t port_bits(const char *names)
         names += n;
         names += *names ? 1 : 0;
     }
-    return bits;
+    return bits & ~kPortSessionOnly;
 }
 
 inline std::string port_names(uint32_t bits)
 {
     std::string s;
     for (const PortOptionInfo &o : kPortOptions) {
+        if (o.bit & kPortSessionOnly)
+            continue;
         if (!s.empty())
             s += ',';
         if (!(bits & o.bit))

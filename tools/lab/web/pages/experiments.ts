@@ -234,7 +234,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       consoleSaid),
     h("ol", { class: "steps" },
       h("li", null, "Install a build that has the bot port (the newest CIA under dist/cia) and start the game on the console, on the same network as this machine."),
-      h("li", null, "In the game's options on the lower screen, on the GAMEPLAY page, turn on ", h("b", null, "test: bot port"), ". Its note then shows the address to type here (", h("span", { class: "mono" }, "listening: 192.168.1.20:4777"), "). It is on for that session of the game only: the next start has it off."),
+      h("li", null, "On the console's lower screen: INFO, then options, then more (the second page), and turn on ", h("b", null, "test: bot port"), ". Its note then shows the address to type here (", h("span", { class: "mono" }, "listening: 192.168.1.20:4777"), "). It is on for that session of the game only: the next start has it off."),
       h("li", null, "Leave the game at its main menu (the lab enters a game with the character the game's list has chosen) or stand in a game with the character. The profiles here are for a hammerdin in Act V with the waypoints open."),
       h("li", null, "Queue the experiment. The lab tries the address for two minutes; the game's own log comes over the same connection.")),
     h("div", { class: "dim" }, "Nothing asks who connects to that port: use it on a network you trust, and turn the row off (or leave the game) afterwards."));

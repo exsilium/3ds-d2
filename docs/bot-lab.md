@@ -131,16 +131,77 @@ Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.
   reacts late. It shops, takes waypoints, walks and fights to the Throne of Destruction; it does
   not yet get its portal to town made there, and dies in the waves.
 
+## A game far away
+
+A console over Wi-Fi answers the smallest asking in 3 ms, sends about a megabyte a second, and a
+call waits for the game's own thread: a round trip of 10 to 15 ms where the emulator on this
+machine has 2. The first runs against one stood in town: ten to twenty thousand askings for the
+town's chores, the game held half the time, and kolbot's walk "retried" for ever. The lab measures
+the line at the start (nine small askings and 64 KiB read at once: far over 2 ms or 12 ms; `--link
+far|near` says it instead) and then:
+
+- reads memory in 256-byte pieces, up to a thousand again at once: whatever a script looked at in
+  the last twelve seconds, sized by what the line carries. With each piece it has, it sends the
+  sum of its bytes, and the port answers one that has not changed in a byte (op 16); what goes out
+  in parts is sent 16 KiB at a time. A piece not there is read with the 4 KiB around it.
+- keeps what was read at least 150 ms, and reads anew after a script has slept (kolbot clicks,
+  sleeps 10 ms, and looks whether the character walks).
+- sends a write, a hold and an input with the asking that follows, as one batch done at one pump
+  of the game's (the port's version 2).
+- gives the main script its turn before kolbot's threads beside it, which wait a quarter second at
+  the most (the lab's record a second and a half) and sleep as long as their turn took. One script
+  runs at a time, and there a turn is long: before this a sleep of 10 ms in the main script lasted
+  1.2 to 2.4 s, which is what the walk's retries were.
+- sets kolbot's ping delay to 600 ms, takes a picture at half size every minute (op 14 with 2)
+  and no clips, and fetches the game's log every ten seconds.
+
+A slow line can be made up against the emulator, which is how this was worked on: `LAB_LAG_MS=3
+LAB_LAG_KBS=1200` (each answer that much later, and by its size) gives a round trip of 16 ms. There
+the bot leaves town in two minutes and a quarter, walks without retries and is held 15 to 25% of
+the time; it is still several times slower than beside a near game. The lab's log says every half
+minute whose turns the time went to. Not yet run on a console with all of this.
+
+## kolbot-SoloPlay: a character from the game's start
+
+kolbot's scripts each do one thing with a character that is there (a Baal run). kolbot-SoloPlay
+(`third_party/kolbot/d2bs/kolbot/libs/SoloPlay`, kolbot's own nested submodule, GPL v3; fetched
+with `git -C third_party/kolbot submodule update --init d2bs/kolbot/libs/SoloPlay`) plays one from
+level 1: quests, levels, skills and stats, gear, the mercenary, the acts in their order.
+
+- **A profile with `"solo"`** (`profiles/solo-paladin-hammerdin.json`: the final build, the
+  character's name) runs it. SoloPlay's starter logs in through D2Bot# and keeps the profile's
+  data; here the lab enters the game, and its stand-in for the starter
+  (`tools/lab/kolbot/D2BotSoloPlay.dbj`) makes that data with the build named. kolbot's
+  `default.dbj` then loads SoloPlay because a script of that name runs. The profile's name in the
+  game's scripts is as SoloPlay reads one (`SCNL-PAL-LABPAL`). The game runs as it was made: none
+  of the port's gameplay options.
+- **A character of the lab's own** (`session.sh --character <name> [--fresh]`, the lane's so far):
+  `build/lab/chars/<name>/` holds its save folder, SoloPlay's record of it and `char.json` (class,
+  build, level, runs, time played). A run starts from the save and leaves it for the next. With no
+  save there, or `--fresh`, the save is an empty one and the lab makes the character in the game's
+  menus (the class's figure, the name, Enter); `--fresh` puts what was there aside under its date.
+- **In the dashboard:** the Experiments page lists SoloPlay's classes and builds from its own
+  files, makes profiles (a SoloPlay character, or kolbot's scripts with settings: names of the
+  config and values that are data, no lines of script), and offers each character to go on with
+  or to begin anew.
+- **So far:** a new paladin, in the lane: the Den of Evil, the cave, Blood Raven, the Dark Wood's
+  tree and into Tristram in one game of 25 minutes without a death, level 7, 160 things picked up.
+
 ## What a bot's session is good for
 
 - **Memory, the sprite cache, sounds, crashes:** yes, in the lane and in Azahar.
 - **Frame times:** in the free way, with the held share beside them (the log says it every ten
   seconds: `bot port: … held M ms of the last …`). Not in the held way.
 - **The console:** the port is in the console build, over Wi-Fi, and a session against an address
-  is `--target console` (above). Tried against Azahar's port at 127.0.0.1 only; not yet on a console.
+  is `--target console` (above). The first runs on one stood in town and one ended in a kernel
+  panic whose cause is not known; what was done since ("A game far away") has not run on one.
 
 ## Known
 
+- A walk of the game's units (`getUnit`, then `getNext`) went on only to units in the mode of the
+  one before, until 2026-12-20: nothing lying on the ground was ever met (nothing was picked up),
+  and of a pack of monsters only those standing as the first one stood. With that put right the
+  lane's Baal run is 4 min 57 s and picks up gold and potions.
 - **The lane, held:** kolbot's Baal script kills Baal run after run. Three games in a row with
   `--runs 3`: 6 min 11 s, 5 min 45 s and 6 min 24 s, no death, the game left and the save entered
   again between them (the screen a character's first Baal brings is acknowledged, and Normal chosen

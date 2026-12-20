@@ -92,7 +92,60 @@ declare const __d2: any;
     }
     return value >>> 0;
   };
+  // The game's functions that only look something up, done here on what is read: each was a round
+  // trip to the game, and a SoloPlay run asked 545,000 of them in 28 minutes (242,000 stat lists,
+  // 116,000 copies of one, 36,000 times the difficulty, 25,000 quest flags), which is why the lane's
+  // clock ran at half the wall's under it. As 1.14d has them:
+  //   D2CLIENT_GetDifficulty (0x44dcd0): the byte at 0x7a060c.
+  //   D2CLIENT_GetQuestInfo (0x4b32d0): the word at 0x7c0d43.
+  //   D2COMMON_GetQuestFlag (0x65c310): bit act * 16 + quest of the info's buffer (0x410b30, by its table of masks).
+  //   D2COMMON_GetStatList (0x6257d0): the unit's lists (those of a state at +0x40, the others at +0x3c)
+  //   walked by +0x2c for the one of that state whose flags have what is asked.
+  const statList = function (unit: number, state: number, flags: number): number {
+    if (!unit) return 0;
+    const list = d2.u32(unit + 0x5c);
+    if (!list || !(d2.u32(list + 0x10) & 0x80000000)) return 0;
+    let at = d2.u32(list + 0x3c);
+    if (flags & 0x2000) {
+      at = d2.u32(list + 0x40);
+      flags &= 0xffffdfff;
+    }
+    for (let n = 0; at && n < 4096; n++) {
+      if (d2.u32(at + 0x14) === (state >>> 0) && (!flags || (d2.u32(at + 0x10) & flags))) return at;
+      at = d2.u32(at + 0x2c);
+    }
+    return 0;
+  };
+  let listChecks = 0, listFast = true;
   d2.fn = function (name: string, ...args: any[]): number {
+    if (name === "D2CLIENT_GetDifficulty") return d2.u8(0x7a060c);
+    if (name === "D2CLIENT_GetQuestInfo") return d2.u32(0x7c0d43);
+    if (name === "D2COMMON_GetQuestFlag") {
+      const info = Number(args[0]) >>> 0, bit = ((Number(args[1]) | 0) * 16 + (Number(args[2]) | 0)) | 0;
+      if (info && bit >= 0) return d2.u8(d2.u32(info) + (bit >> 3)) & d2.u32(0x6ce268 + 4 * (bit & 7)) ? 1 : 0;
+      // (no info: the game's own word on it, which is its end)
+    }
+    if (name === "D2COMMON_GetStatList" && listFast) {
+      const unit = Number(args[0]) >>> 0, state = Number(args[1]) >>> 0, flags = Number(args[2]) >>> 0;
+      if (listChecks < (d2.far ? 10 : 100)) {   // the first few against the game's own, both of one moment
+        listChecks++;
+        d2.hold();
+        let mine = 0, game = 0;
+        try {
+          d2.fresh();
+          mine = statList(unit, state, flags);
+          game = d2.callAt((base + ptr(name).off) >>> 0, null, [unit, state, flags]) >>> 0;
+        } finally {
+          d2.unhold();
+        }
+        if (game !== mine) {
+          listFast = false;
+          d2.log("[lab] the stat list found differs from the game's function's (unit " + unit.toString(16) + ": " + mine.toString(16) + " against " + game.toString(16) + "): the game is asked from here on");
+        }
+        return game;
+      }
+      return statList(unit, state, flags);
+    }
     if (name === "D2CLIENT_GetUnitX") return unitXY(Number(args[0]) || 0, false);
     if (name === "D2CLIENT_GetUnitY") return unitXY(Number(args[0]) || 0, true);
     if (name === "D2COMMON_GetItemText") {   // a row of the game's item table: where it is does not change

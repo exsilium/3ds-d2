@@ -401,9 +401,10 @@ declare const __d2: any;
   };
   /** D2COMMON_CopyStatList into a buffer of 256, read back. */
   const copyStatList = (list: number): StatEntry[] => {
-    const buf = d2.tmp(256 * 8);
-    const n = d2.fn("D2COMMON_CopyStatList", list, buf, 256);
-    return readStats(buf, Math.min(n, 256));
+    // (D2COMMON_CopyStatList, 0x625c90, copies the list's own entries, at most as many as asked for:
+    // read where they are, with no copy made in the game and no call of it)
+    if (!list) return [];
+    return readStats(d2.u32(list + 0x24), Math.max(0, Math.min(d2.i16(list + 0x28), 256)));
   };
   const statVector = (va: number): StatEntry[] => {
     const v = d2.view("StatVector", va);

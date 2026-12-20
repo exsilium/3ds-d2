@@ -156,10 +156,13 @@ declare const __d2: any;
     if (d2.clientState() !== "ingame") return false;
     let x = wX, y = wY;
     if (unit) { x = d2.unitX(unit); y = d2.unitY(unit); }
-    const pt = d2.tmp(8);
-    d2.w32(pt, x >>> 0); d2.w32(pt + 4, y >>> 0);
-    d2.fn("D2COMMON_MapToAbsScreen", pt, pt + 4);
-    x = d2.i32(pt); y = d2.i32(pt + 4);
+    // (D2COMMON_MapToAbsScreen, 0x643260, is this sum and nothing of the game's state: two writes, a
+    // call and two reads less for every click on the ground)
+    {
+      const mx = x | 0, my = y | 0;
+      x = ((mx - my) << 4) | 0;
+      y = ((mx + my) * 8) | 0;
+    }
     x = (x - d2.i32(d2.va("D2CLIENT_ViewportX"))) | 0;
     y = (y - d2.i32(d2.va("D2CLIENT_ViewportY"))) | 0;
 

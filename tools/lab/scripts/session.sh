@@ -104,6 +104,10 @@ case "$target" in
 lane)
   kill_lane
   ( [ -z "$bot_save" ] || export BOT_SAVE="$bot_save"
+    # (The lane cuts a run after an hour of this machine's time unless told otherwise, and a
+    # script that asks much runs the lane's clock at half the wall's: a run of two hours was cut
+    # at its twenty-eighth minute.)
+    export AOT_TIMEOUT="${AOT_TIMEOUT:-$((seconds * 4 + 1800))}"
     AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
       AOT_ENV="${LANE_ENV:-$lane_env_default}" \
       scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save > "$out/lane.txt" 2>&1 || true ) &

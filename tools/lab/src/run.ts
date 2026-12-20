@@ -99,6 +99,7 @@ const logFile = fs.createWriteStream(path.join(runDir, "lab.log"), { flags: "w" 
 const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: "w" });
 let clock = 0;
 let quitAsked = false;   // a script of the run in hand has called quit()
+let characterKept = false;
 let lastBot: { area?: number } | null = null;   // the bot's last line (LabTelemetry.js)
 // A run's pictures (--shots off|on, on unless said; --clips off|on): the game's own picture at the
 // moments that matter (an area entered, a death, standing stuck, a boss, a run's end) and every 30 s
@@ -200,7 +201,9 @@ for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party
 // The game gone in the middle of a run (closed, the console off, the network): said in a line, and
 // what was gathered is kept, in place of Node's own account of a broken socket.
 process.on("uncaughtException", (e: NodeJS.ErrnoException) => {
-  if (!["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(e.code ?? "")) throw e;
+  // (the port's own word for the same: "the game closed the bot port")
+  const gone = ["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(e.code ?? "") || /closed the bot port/.test(e.message ?? "");
+  if (!gone) throw e;
   const line = `[lab] the connection to the game at ${host}:${port} was lost (${e.code}): the game was closed, or the network between went; the run ends here`;
   console.log(line);
   try {
@@ -208,6 +211,8 @@ process.on("uncaughtException", (e: NodeJS.ErrnoException) => {
   } catch {
     /* said on the console at least */
   }
+  // What the run gathered of its character is kept all the same (its save is the game's to have written).
+  try { keepCharacter(); } catch { /* as far as it got */ }
   process.exit(4);
 });
 log(`[lab] connecting to the bot port at ${host}:${port}`);
@@ -509,8 +514,10 @@ if (gameLog) {
   gameLog.end();
   log(`[lab] the game's log: ${gameLogBytes} bytes over the port`);
 }
-// The character's own record, kept with its save for the next run.
-if (charDir) {
+keepCharacter();
+function keepCharacter(): void {
+  if (!charDir || characterKept) return;
+  characterKept = true;
   fs.mkdirSync(charDir, { recursive: true });
   if (soloDir && fs.existsSync(soloDir)) {
     fs.rmSync(path.join(charDir, "soloplay"), { recursive: true, force: true });

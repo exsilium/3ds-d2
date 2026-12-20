@@ -58,6 +58,8 @@ const bridge = {
   ok: (va: number) => mem.ok(va),
   forget: (va: number, n?: number) => mem.forget(va, n ?? 1),
   hold: () => mem.hold(),
+  /** The game is far away (a console over Wi-Fi): what costs a round trip is done less. */
+  far: init.far === true,
   /** What all the scripts' threads have in common, as D2BS's settings are its process's: word `i` of the world (1: the longest a game may last, ms). */
   shared: (i: number, set?: number): number => {
     const w = new Int32Array(init.world);

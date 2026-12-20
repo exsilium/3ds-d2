@@ -318,6 +318,9 @@ dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.78); }
 .viewer .fig { color: var(--ink2); white-space: nowrap; }
 .viewer .fig b { font-weight: 600; color: var(--ink); }
 /* the running experiment: the picture last taken, and the last few beside it */
+.live .linkline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 0.88rem; color: var(--ink2); border-top: 1px solid var(--grid); }
+.live .linkline b { color: var(--ink); font-weight: 500; }
+.live .linkline .chip.far { color: var(--warn, var(--accent-ink)); border-color: currentColor; }
 .seen { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; padding: 10px 14px; margin-bottom: 8px; }
 .seen .now { flex: 0 1 400px; }
 .seen .wait { aspect-ratio: 4 / 3; display: grid; align-content: center; justify-items: center; gap: 6px; padding: 14px; text-align: center; color: var(--ink2); border: 1px dashed var(--axis); border-radius: 4px; background: var(--wash); }

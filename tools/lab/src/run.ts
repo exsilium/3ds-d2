@@ -100,6 +100,7 @@ const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: 
 let clock = 0;
 let quitAsked = false;   // a script of the run in hand has called quit()
 let characterKept = false;
+let lineAt = performance.now();
 let lastBot: { area?: number } | null = null;   // the bot's last line (LabTelemetry.js)
 // A run's pictures (--shots off|on, on unless said; --clips off|on): the game's own picture at the
 // moments that matter (an area entered, a death, standing stuck, a boss, a run's end) and every 30 s
@@ -388,9 +389,11 @@ const lab = new Broker(p, {
       if (top) log(`[lab]   most called: ${top}`);
       // What crossed the line since the last such line: up, down, and the kinds of asking that brought most down.
       {
-        const NAMES: Record<number, string> = { 2: "read", 4: "call", 7: "batch", 9: "read many", 13: "packets", 14: "picture", 15: "log", 16: "read changed" };
+        const NAMES: Record<number, string> = { 2: "read", 4: "call", 7: "batch", 9: "read many", 13: "packets", 14: "picture", 15: "log", 16: "read changed", 17: "read changed", 18: "picture", 19: "picture" };
         const by = [...p.downBy.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([op, n]) => `${NAMES[op] ?? "op " + op} ${Math.round(n / 1024)}`).join(", ");
-        log(`[lab]   the line: ${Math.round(p.up / 1024)} KiB up, ${Math.round(p.down / 1024)} KiB down (${by})`);
+        const secs = Math.max(1, (performance.now() - lineAt) / 1000);
+        lineAt = performance.now();
+        log(`[lab]   the line: ${Math.round(p.up / 1024)} KiB up, ${Math.round(p.down / 1024)} KiB down in ${secs.toFixed(0)} s (${by})`);
         p.up = 0;
         p.down = 0;
         p.downBy.clear();

@@ -106,7 +106,9 @@ declare const __d2: any;
       // it does (0x625480 and 0x624f60 of 1.14d) is a search of the unit's list of stats, done
       // here on what is read. The first few hundred answers are checked against the game's own.
       const unit = Number(args[0]) || 0, stat = Number(args[1]) | 0, layer = Number(args[2]) || 0;
-      if (statChecks < 400) {
+      // (Each check is three round trips: forty of them where the game is far, in place of four hundred
+      // in every script's thread: the lab's own record spent its first ten looks on them.)
+      if (statChecks < (d2.far ? 40 : 400)) {
         statChecks++;
         // (Both looks with the game waiting: beside a running game the two would see different moments.)
         // (... and both of this moment: read from what was kept from before the game was asked to

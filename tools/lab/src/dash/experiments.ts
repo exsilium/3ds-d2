@@ -169,6 +169,38 @@ export function tailLines(file: string, n: number): string[] {
   }
 }
 
+// ---- the line to the game, as the lab's log says it ----
+
+/** How far the game is and what crosses the line: from lab.log's "a round trip" line and its last "the line" one. */
+export interface Link {
+  far: boolean; roundTripMs: number | null; carryMs: number | null;   // the smallest asking, and 64 KiB read at once
+  upKBs: number | null; downKBs: number | null; most: string;         // of the last half minute; what brought most down
+}
+
+export function linkOf(file: string): Link | null {
+  let head = "";
+  try {
+    const fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(8192);
+    head = buf.toString("utf8", 0, fs.readSync(fd, buf, 0, buf.length, 0));
+    fs.closeSync(fd);
+  } catch { return null; }
+  const trip = /a round trip to the game: ([\d.]+) ms(?:, 64 KiB in ([\d.]+) ms)?(: far away)?/.exec(head);
+  if (!trip) return null;
+  const out: Link = { far: !!trip[3], roundTripMs: Number(trip[1]), carryMs: trip[2] ? Number(trip[2]) : null, upKBs: null, downKBs: null, most: "" };
+  const lines = tailLines(file, 80);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /the line: (\d+) KiB up, (\d+) KiB down(?: in (\d+) s)? \(([^)]*)\)/.exec(lines[i]);
+    if (!m) continue;
+    const secs = m[3] ? Number(m[3]) : 30;
+    out.upKBs = Math.round((10 * Number(m[1])) / secs) / 10;
+    out.downKBs = Math.round((10 * Number(m[2])) / secs) / 10;
+    out.most = m[4];
+    break;
+  }
+  return out;
+}
+
 // ---- what is asked for ----
 
 interface Asked { label: string; target: string; profile: string; mode: string; seconds: number; runs: number; entry: string | null; cia: string | null; host: string | null; port: number | null; character: string | null; fresh: boolean }
@@ -260,7 +292,7 @@ export interface Experiments {
    * `shot` is the last picture of the bot's record that is not a clip (what the bot sees, while it
    * runs); `shots` the last few of any kind, the oldest first.
    */
-  detail(id: number, tail: number): { experiment: Listed; log: string[]; record: BotRecord; shot: Shot | null; shots: Shot[] };
+  detail(id: number, tail: number): { experiment: Listed; log: string[]; record: BotRecord; link: Link | null; shot: Shot | null; shots: Shot[] };
   /** A picture of the experiment's by its name: the file, and whether the run still goes (its pictures still come). Null: none of that name. */
   media(id: number, name: string): { file: string; running: boolean } | null;
   cancel(id: number): { removed: boolean; experiment: Listed | null };
@@ -474,7 +506,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     },
     detail(id, tail) {
       const e = need(id);
-      return { experiment: listed(e), log: e.out_dir ? tailLines(path.join(e.out_dir, "lab.log"), tail) : [], record: record(e), ...pictures(e) };
+      return { experiment: listed(e), log: e.out_dir ? tailLines(path.join(e.out_dir, "lab.log"), tail) : [], record: record(e), link: e.out_dir ? linkOf(path.join(e.out_dir, "lab.log")) : null, ...pictures(e) };
     },
     media(id, name) {
       const e = need(id);

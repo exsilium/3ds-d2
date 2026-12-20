@@ -58,7 +58,8 @@ export interface BotRecord {
   areas: { t: number; area: number }[];
 }
 /** `shot`: the last picture that is no clip (what the bot sees); `shots`: the last few of any kind, the oldest first. */
-export interface ExperimentDetail { experiment: Experiment; log: string[]; record: BotRecord; shot: Shot | null; shots: Shot[] }
+export interface Link { far: boolean; roundTripMs: number | null; carryMs: number | null; upKBs: number | null; downKBs: number | null; most: string }
+export interface ExperimentDetail { experiment: Experiment; log: string[]; record: BotRecord; link?: Link | null; shot: Shot | null; shots: Shot[] }
 export interface SoloInfo { available: boolean; how: string; classes: { name: string; builds: { name: string; about: string; expansionOnly: boolean }[] }[] }
 export interface Character {
   id: string; profile: string | null; class: string | null; name: string | null; build: string | null; runs: number; lastRun: string | null;

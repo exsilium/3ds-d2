@@ -86,6 +86,7 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
   const nowButton = h("button", { type: "button", class: "shot now", hidden: true, title: "Open it large", onclick: () => large(nowShot) }, h("span", { class: "pic" }, nowImg));
   // Before a run's first picture: a place for it that says so, and no image with nothing in it.
   const nowWait = h("div", { class: "shot now wait" }, h("span", null, "No picture yet"), h("small", null, "The first comes when the bot is in the game: within a minute of a run's start, more when the game has to be built first."));
+  const linkLine = h("header", { class: "linkline", hidden: true });
   const seen = h("div", { class: "card seen", hidden: true },
     nowButton, nowWait,
     h("div", { class: "side" }, h("div", { class: "dim" }, "What the bot sees: the game's picture, as last taken"), nowCap, few));
@@ -140,6 +141,7 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
     h("div", { class: "card live" },
       h("header", null, chip, label, clock, h("span", { class: "spacer" }), link, cancel),
       h("header", { class: "botstate" }, area.el, life.el, mana.el, near.el, kills.el, deaths.el, run.el, at.el),
+      linkLine,
       why),
     seen, charts, noRecord,
     h("div", { class: "card", style: "margin-top:8px" },
@@ -148,6 +150,16 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
 
   return { id, el, show(d) {
     const e = d.experiment;
+    // The line to the game: how far it is, and what crossed it in the last half minute.
+    const L = d.link;
+    linkLine.hidden = !L;
+    if (L) {
+      linkLine.replaceChildren(
+        h("span", { class: `chip ${L.far ? "far" : ""}`, title: L.far ? "A slow line (a console over Wi-Fi): memory is read in small pieces, what belongs together is asked in one message, pictures come in parts" : "The game answers at once (this machine)" }, L.far ? "far" : "near"),
+        h("span", null, "round trip ", h("b", { class: "mono" }, `${num(L.roundTripMs ?? 0)} ms`)),
+        ...(L.carryMs != null ? [h("span", null, "64 KiB in ", h("b", { class: "mono" }, `${num(L.carryMs)} ms`))] : []),
+        ...(L.upKBs != null ? [h("span", { title: L.most ? `What brought most down (KiB): ${L.most}` : "" }, "the line ", h("b", { class: "mono" }, `${num(L.upKBs)} KB/s`), " up, ", h("b", { class: "mono" }, `${num(L.downKBs ?? 0)} KB/s`), " down")] : [h("span", { class: "dim" }, "what crosses the line is said every half minute of the game")]));
+    }
     cur = e;
     chip.replaceChildren(statusChip(e.status));
     label.textContent = `#${e.id} ${e.label}`;
@@ -265,7 +277,33 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       h("div", null, h("label", null, "New character's name in the lab"), charNew),
       h("label", { class: "check" }, freshIn, " begin anew (what is there is kept aside, not overwritten)")),
     charSaid);
+  // The lab's characters, as a table under the form: where each stands.
+  const charRows = h("tbody");
+  const charCard = h("div", { class: "card", style: "margin-top:8px", hidden: true },
+    h("header", null, h("span", { class: "dim" }, "Characters of the lab's own"), h("span", { class: "spacer" }), h("span", { class: "dim" }, "build/lab/chars")),
+    h("div", { class: "scroll" }, h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Character"), h("th", null, "In the game"), h("th", null, "Class"), h("th", null, "Build", h("small", null, "now")),
+        h("th", { class: "n" }, "Level"), h("th", null, "Difficulty"), h("th", null, "Last seen in"), h("th", { class: "n" }, "Runs"), h("th", { class: "n" }, "Played"), h("th", null, "Last run"), h("th", null, ""))),
+      charRows)));
+  const fillCharTable = () => {
+    charCard.hidden = !characters.length;
+    charRows.replaceChildren(...characters.map((c) => h("tr", null,
+      h("td", { class: "mono" }, c.id), h("td", null, c.name ?? "–"), h("td", null, c.class ?? "–"),
+      h("td", null, c.build ?? "–", c.currentBuild ? h("small", null, c.currentBuild) : ""),
+      h("td", { class: "n mono" }, c.level != null ? String(c.level) : "–"), h("td", null, c.highestDifficulty ?? "–"),
+      h("td", null, c.area != null ? areaName(c.area) : "–"), h("td", { class: "n mono" }, String(c.runs)), h("td", { class: "n mono" }, mss(c.gameSeconds)),
+      h("td", null, c.lastRun ? when(Math.floor(Date.parse(c.lastRun) / 1000)) : "–"),
+      h("td", null, h("button", { type: "button", title: "Choose this character in the form above", onclick: () => {
+        form.character = c.id;
+        if (c.profile && profiles.some((p) => p.name === c.profile)) { form.profile = c.profile; profileSel.value = c.profile; profileChosen = true; }
+        form.target = "lane"; targetSel.value = "lane"; form.mode = "held"; modeSel.value = "held";
+        fillCharacters();
+        changed();
+        formCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      } }, c.hasSave ? "Go on with it" : "Begin it")))));
+  };
   const fillCharacters = () => {
+    fillCharTable();
     charSel.replaceChildren(
       option("", "the save as it is (no character of the lab's own)", form.character),
       ...characters.map((c) => option(c.id, `${c.id}${c.level != null ? ` · level ${c.level}` : ""}${c.class ? ` ${c.class}` : ""}${c.build ? ` → ${c.build}` : ""} · ${c.runs} run${c.runs === 1 ? "" : "s"}`, form.character)),
@@ -554,7 +592,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       "This server listens beyond its own machine (it was started with --host), and experiments are started and cancelled only from that machine: ",
       "open the dashboard there, or start the server with --allow-remote-control to allow it from here. The queue, the one running and its log can be watched all the same."),
     h("h2", null, pinned != null ? `Experiment ${pinned}` : "Running"), slot,
-    h("h2", null, "Start one"), formCard,
+    h("h2", null, "Start one"), formCard, charCard,
     h("h2", null, "Queue and history"),
     h("div", { class: "bar" }, h("span", { class: "dim" }, "One runs at a time; the others wait their turn, the oldest first."), h("span", { class: "spacer" }), said),
     h("div", { class: "card scroll" }, h("table", null,

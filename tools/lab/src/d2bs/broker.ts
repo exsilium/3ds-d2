@@ -20,6 +20,7 @@ interface Script {
   listens: Set<string>;
   gone: Promise<void>;
   exitCode: number | null;
+  reader: number;          // its number among the readers of the game's memory (the port's op 17)
 }
 
 export interface LabOptions {
@@ -83,14 +84,19 @@ export class Broker {
   start(file: string, args: unknown[] = []): Script {
     const sab = new SharedArrayBuffer(DATA_AT + DATA_SIZE);
     const id = this.nextId++;
+    // A reader's number of its own among the scripts that live (the port keeps what each was sent
+    // under it): the lowest not taken. More than sixteen at once share the last, and ask with sums.
+    const taken = new Set(this.scripts.filter((x) => x.state !== "done").map((x) => x.reader));
+    let reader = 0;
+    while (reader < 15 && taken.has(reader)) reader++;
     const init: ScriptInit = {
-      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, free: this.opt.free === true, far: this.opt.far === true, batches: this.info.version >= 2 && process.env.LAB_DEFER !== "off", sums: this.info.version >= 3 && process.env.LAB_SUMS !== "off", profile: this.opt.profile, args,
+      id, file, sab, world: this.world, roots: this.opt.roots, d2bsDir: this.opt.d2bsDir, free: this.opt.free === true, far: this.opt.far === true, batches: this.info.version >= 2 && process.env.LAB_DEFER !== "off", sums: this.info.version >= 3 && process.env.LAB_SUMS !== "off", runs: this.info.version >= 4 && process.env.LAB_RUNS !== "off", reader, profile: this.opt.profile, args,
       info: { scratch: this.info.scratch, scratchSize: this.info.scratchSize, exeBase: this.info.exeBase, now: this.now },
     };
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: init, stdout: false, stderr: false });
     const s: Script = {
       id, file, worker, ctrl: new Int32Array(sab, 0, CTRL_WORDS), data: new Uint8Array(sab, DATA_AT),
-      state: "sleeping", until: this.now, order: this.order++, events: [], listens: new Set<string>(), exitCode: null,
+      state: "sleeping", until: this.now, order: this.order++, events: [], listens: new Set<string>(), exitCode: null, reader,
       gone: new Promise<void>((resolve) => {
         worker.once("exit", (code) => {
           s.exitCode = code;
@@ -150,7 +156,7 @@ export class Broker {
       if (kind === Kind.port) {
         this.stats.portAsks++;
         const op = body[0];
-        if (op === Op.readMany || op === Op.readChanged) this.stats.batches++;
+        if (op === Op.readMany || op === Op.readChanged || op === Op.readRuns) this.stats.batches++;
         if (op === Op.batch) {
           // (what a far game is asked in one message: each part counted as what it is)
           this.stats.messages++;

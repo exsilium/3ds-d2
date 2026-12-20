@@ -21,6 +21,8 @@ export interface ScriptInit {
   d2bsDir: string;       // third_party/d2bs: the game's structures and addresses as D2BS has them
   info: { scratch: number; scratchSize: number; exeBase: number; now: number };
   free: boolean;         // the game runs while scripts do: what was read is true only for a moment
+  runs: boolean;         // the port remembers what each reader was sent (its version 4): pieces asked for by runs, no sums sent
+  reader: number;        // this script's number among the readers (0..15), its own while it lives
   sums: boolean;         // the port answers a piece that has not changed in a byte (its version 3)
   batches: boolean;      // the port takes a batch in the free way (its version 2): what belongs together goes in one message
   far: boolean;          // the game is far away (a console over Wi-Fi): read in small pieces, asked in batches (mem.ts, FAR)

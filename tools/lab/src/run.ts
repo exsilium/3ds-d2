@@ -122,6 +122,54 @@ const wantShot = (why: string, withClip = false) => {
   if (!shotsOn) return;
   shotWanted ||= why;
   if (withClip && clipsOn && !clip) clip = { why, from: clock, next: clock, frames: [] };
+  if (withClip && trickle && clipsFar && !farClip) farClip = { why, frames: [], nextAt: clock, want: 8 };
+};
+// Over a far line with a port that holds a picture for fetching in parts (its version 4): the
+// picture is taken by the game and fetched 4 KiB at a time, a tenth of a second apart, between the
+// bot's own askings: forty kilobytes a second at the most, where a picture sent whole stood in the
+// way of everything for as long as it took. A clip there is eight pictures a second apart, at a
+// quarter of the size (160x120, 19 KiB each).
+let trickle = false, clipsFar = false;
+let farClip: { why: string; frames: Picture[]; nextAt: number; want: number } | null = null;
+let fetching: { why: string; width: number; height: number; rgb: Buffer; pixels: Buffer; got: number; clip: boolean; stamp: string } | null = null;
+let fetchedAt = 0;
+const mediaStep = async (now: number) => {
+  const stamp = String(Math.round(now / 100)).padStart(7, "0");
+  const name = (why: string) => why.replace(/[^a-z0-9]+/gi, "-");
+  if (fetching) {
+    if (performance.now() - fetchedAt < 100) return;
+    fetchedAt = performance.now();
+    const f = fetching, want = Math.min(4096, f.pixels.length - f.got);
+    if (want > 0) {
+      (await p.picturePart(f.got, want)).copy(f.pixels, f.got);
+      f.got += want;
+    }
+    if (f.got < f.pixels.length) return;
+    fetching = null;
+    await p.picturePart(0, 0);   // (the game lets its copy go)
+    const pic: Picture = { width: f.width, height: f.height, rgb: f.rgb, pixels: f.pixels };
+    if (f.clip && farClip) {
+      farClip.frames.push(pic);
+      if (farClip.frames.length >= farClip.want) {
+        saveShot(farClip.why, `${f.stamp}-${name(farClip.why)}-clip.png`, apng(farClip.frames, 400), { clip: true, frames: farClip.frames.length });
+        farClip = null;
+      } else farClip.nextAt = now + 1000;
+    } else if (f.width && f.height) saveShot(f.why, `${f.stamp}-${name(f.why)}.png`, png(pic), { width: f.width, height: f.height });
+    return;
+  }
+  const take = async (why: string, scale: 1 | 2 | 4, clipFrame: boolean) => {
+    const h = await p.pictureHold(scale);
+    if (!h.width || !h.height) return;   // none shown yet
+    fetching = { why, width: h.width, height: h.height, rgb: h.rgb, pixels: Buffer.alloc(h.width * h.height), got: 0, clip: clipFrame, stamp };
+    fetchedAt = 0;
+  };
+  if (!shotWanted && now - shotAt >= shotEveryMs) shotWanted = `every ${shotEveryMs / 1000} s`;
+  if (shotWanted) {   // a moment that matters (or its time): before a clip's next picture
+    const why = shotWanted;
+    shotWanted = "";
+    shotAt = now;
+    await take(why, halfShots ? 2 : 1, false);
+  } else if (farClip && now >= farClip.nextAt) await take(farClip.why, 4, true);
 };
 const log = (line: string) => {
   if (line.includes("[lab] quit() from")) quitAsked = true;
@@ -261,6 +309,7 @@ const afterStep = async (now: number) => {
     await pullLog();
   }
   if (!shotsOn || shotCount > 2000) return;
+  if (trickle) return mediaStep(now);
   const stamp = String(Math.round(now / 100)).padStart(7, "0");
   if (clip && now >= clip.next) {
     const f = await p.frame(halfShots);
@@ -317,8 +366,11 @@ if (far) {
   shotEveryMs = 60000;
   logEveryMs = 10000;
   halfShots = arg("shots", "") !== "full";   // 320x240, 77 KiB: a quarter of a whole one
-  if (arg("clips", "") !== "on") clipsOn = false;
-  log(`[lab] far: a picture${halfShots ? " at half size" : ""} every ${shotEveryMs / 1000} s and at the moments that matter, ${clipsOn ? "clips as asked for" : "no clips"}, the game's log every ${logEveryMs / 1000} s`);
+  const version = (await p.info()).version;
+  trickle = version >= 4 && arg("trickle", "on") !== "off";
+  clipsFar = trickle && arg("clips", "on") !== "off";
+  if (arg("clips", "") !== "on" || trickle) clipsOn = false;   // (whole frames five times a second: only where asked for by name, and not beside the trickled kind)
+  log(`[lab] far: a picture${halfShots ? " at half size" : ""} every ${shotEveryMs / 1000} s and at the moments that matter${trickle ? ", fetched a few kilobytes at a time" : ""}, ${clipsFar ? "clips of eight small pictures a second apart" : clipsOn ? "clips as asked for" : "no clips"}, the game's log every ${logEveryMs / 1000} s`);
 }
 const lab = new Broker(p, {
   afterStep,
@@ -334,6 +386,15 @@ const lab = new Broker(p, {
       const top = [...lab.callsBy.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([va, n]) => `${names.get(va) ?? va.toString(16)} ${n}`).join(", ");
       log(`[lab] game clock ${(now / 1000).toFixed(1)} s; to the game: ${lab.stats.reads} reads, ${lab.stats.batches} reads of many, ${lab.stats.calls} calls, ${lab.stats.writes} writes; ${lab.stats.waits} waits; scripts ran ${Math.round(lab.stats.scriptMs)} ms`);
       if (top) log(`[lab]   most called: ${top}`);
+      // What crossed the line since the last such line: up, down, and the kinds of asking that brought most down.
+      {
+        const NAMES: Record<number, string> = { 2: "read", 4: "call", 7: "batch", 9: "read many", 13: "packets", 14: "picture", 15: "log", 16: "read changed" };
+        const by = [...p.downBy.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([op, n]) => `${NAMES[op] ?? "op " + op} ${Math.round(n / 1024)}`).join(", ");
+        log(`[lab]   the line: ${Math.round(p.up / 1024)} KiB up, ${Math.round(p.down / 1024)} KiB down (${by})`);
+        p.up = 0;
+        p.down = 0;
+        p.downBy.clear();
+      }
       // Whose turns the time went to since the last line: turns, their time, askings of the game, the longest turn.
       log(`[lab]   turns: ${[...lab.share.entries()].map(([f, x]) => `${f.replace(/^threads\//, "")} ${x.turns}x ${Math.round(x.ms)} ms ${x.asks} asks, longest ${Math.round(x.longest)}`).join("; ")}`);
       lab.share.clear();

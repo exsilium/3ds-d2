@@ -27,7 +27,7 @@ namespace game {
 
 namespace {
 
-constexpr uint32_t kVersion = 3, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
+constexpr uint32_t kVersion = 4, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
 constexpr int kSilentMs = 30000;
 
 int g_listen = -1, g_client = -1;
@@ -62,6 +62,18 @@ struct Shown {
     int32_t stride = 0;
     uint8_t rgb[768] = {};
 } g_shown;
+// What each reader of the controller's (a script's thread there) was last sent of each piece: the
+// piece's address with the reader in its low byte, and the sum of the bytes sent. Kept here, the
+// controller need not send its sums (op 17): for a thousand pieces twelve kilobytes a time less,
+// several times a second, on a line that carries a megabyte a second at its best. A slot is one
+// piece's or another's (no chains): one that was written over is sent again, which is always right.
+struct SeenSlot {
+    uint32_t key, sum;
+};
+constexpr uint32_t kSeenSlots = 16384;   // 128 KiB, had only while a controller asks this way
+std::vector<SeenSlot> g_seen;
+inline uint32_t seen_at(uint32_t key) { return ((key >> 8) * 2654435761u ^ (key & 0xff) * 40503u) & (kSeenSlots - 1); }
+
 // The game's log for a controller (op 15): a console's log is on its card, and a run from another
 // machine has the game's own figures only if they come over the port. The log's beginning (the
 // session's line, the build, the memory's layout: what a dashboard files a session under) is kept
@@ -94,6 +106,30 @@ constexpr size_t kLogNew = 128 << 10;
 // part: a run's pictures in Azahar). It is copied at a present, where it is whole, when one was
 // asked for, and sent from the copy, which is then let go (the console's heap).
 std::atomic<int> g_copy_state{0};   // 0 none, 1 asked for, 2 there
+// A picture held for the controller to fetch in parts (ops 18 and 19): over a line that carries a
+// megabyte a second a picture sent whole stands in the way of everything else for as long as it
+// takes, and one fetched a few kilobytes at a time between the bot's own askings does not. Taken
+// at a present (whole), at a half or a quarter of its size, and kept until the next is asked for
+// or the last part of it is.
+std::atomic<int> g_hold_state{0};   // 0 none, 1 asked for, 2 there
+uint32_t g_hold_scale = 1;
+std::vector<uint8_t> g_holdbuf;
+uint32_t g_hold_w = 0, g_hold_h = 0;
+uint8_t g_hold_rgb[768];
+void hold_take(const Shown &f, uint32_t scale)
+{
+    const bool there = f.pixels && f.width && f.height && f.width <= 1024 && f.height <= 1024;
+    g_hold_w = there ? f.width / scale : 0;
+    g_hold_h = there ? f.height / scale : 0;
+    g_holdbuf.resize((size_t)g_hold_w * g_hold_h);
+    for (uint32_t y = 0; y < g_hold_h; y++) {
+        const uint8_t *from = f.pixels + (ptrdiff_t)(y * scale) * f.stride;
+        uint8_t *to = &g_holdbuf[(size_t)y * g_hold_w];
+        for (uint32_t x = 0; x < g_hold_w; x++)
+            to[x] = from[x * scale];
+    }
+    std::memcpy(g_hold_rgb, f.rgb, 768);
+}
 std::vector<uint8_t> g_copy;
 Shown g_copied;
 
@@ -115,6 +151,9 @@ void drop(const char *why)
         rt::logf("bot port: the controller is gone (%s)", why);
     }
     g_client = -1;
+    std::vector<SeenSlot>().swap(g_seen);
+    std::vector<uint8_t>().swap(g_holdbuf);
+    g_hold_state.store(0);
     g_shown = Shown{};
     g_packets.clear();
     g_held = g_waiting = false;
@@ -363,6 +402,41 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         }
         return true;
     }
+    case 18: {   // a picture taken and held: 1 whole, 2 a half, 4 a quarter of its size each way
+        const uint32_t scale = r.u32();
+        if (!r.ok || (scale != 1 && scale != 2 && scale != 4))
+            return fail(2);
+        g_hold_scale = scale;
+        if (g_mode.load() == 1) {   // beside the running game: at its next present, where the picture is whole
+            g_hold_state.store(1);
+            const uint64_t since = host_ms();
+            while (g_hold_state.load() != 2 && host_ms() - since < 1000)
+                ::usleep(1000);
+        }
+        if (g_hold_state.load() != 2) {   // the game waits (or presents nothing: a menu): as it stands
+            g_hold_state.store(0);
+            hold_take(g_shown, scale);
+            g_hold_state.store(2);
+        }
+        put32(o, g_hold_w);
+        put32(o, g_hold_h);
+        o.insert(o.end(), g_hold_rgb, g_hold_rgb + 768);
+        return true;
+    }
+    case 19: {   // a part of the picture held: from, how many bytes (none: it is let go)
+        const uint32_t from = r.u32(), n = r.u32();
+        if (!r.ok || n > (64u << 10))
+            return fail(2);
+        if (!n) {
+            std::vector<uint8_t>().swap(g_holdbuf);
+            g_hold_state.store(0);
+            return true;
+        }
+        if (g_hold_state.load() != 2 || from > g_holdbuf.size() || n > g_holdbuf.size() - from)
+            return fail(2);
+        o.insert(o.end(), g_holdbuf.begin() + from, g_holdbuf.begin() + from + n);
+        return true;
+    }
     case 13: {
         put32(o, (uint32_t)g_packets.size());
         for (const auto &p : g_packets) {
@@ -463,6 +537,69 @@ uint32_t sum_of(const uint8_t *p, uint32_t n)
 // same", status 2, with no bytes: what a script reads again and again has mostly not changed,
 // and over Wi-Fi the bytes are what costs). The answer's length is known before a byte is sent,
 // and the pieces go out from the game's own memory.
+// Op 17: runs of pieces by the reader's number; a piece whose bytes are what that reader was last
+// sent is answered "the same". With no runs: that reader's slots are forgotten (a new script's
+// thread has taken the number).
+bool read_runs(d2rt::Cpu &c, Reader r)
+{
+    g_stats.requests++;
+    g_window.requests++;
+    const uint32_t piece = r.u32(), reader = r.u32(), runs = r.u32();
+    const auto refuse = [] {
+        const uint8_t bytes[5] = {1, 0, 0, 0, 2};
+        return send_all(bytes, 5);
+    };
+    if (!r.ok || !piece || (piece & 0xff) || piece > 4096 || reader > 0xff || runs > 1024 || (size_t)(r.end - r.p) != (size_t)runs * 6)
+        return refuse();
+    if (g_seen.empty())
+        g_seen.assign(kSeenSlots, SeenSlot{0xffffffffu, 0});
+    if (!runs) {
+        for (SeenSlot &slot : g_seen)
+            if ((slot.key & 0xff) == reader)
+                slot = SeenSlot{0xffffffffu, 0};
+        const uint8_t ok[5] = {1, 0, 0, 0, 0};
+        return send_all(ok, 5);
+    }
+    struct Piece {
+        const uint8_t *at;
+        uint8_t status;
+    };
+    static std::vector<Piece> pieces;
+    pieces.clear();
+    uint32_t total = 1;
+    for (uint32_t i = 0; i < runs; i++) {
+        uint32_t va = r.u32();
+        uint16_t n;
+        std::memcpy(&n, r.p, 2);
+        r.p += 2;
+        if ((va & 0xff) || pieces.size() + n > 1024)
+            return refuse();
+        for (uint32_t k = 0; k < n; k++, va += piece) {
+            Piece p{(const uint8_t *)c.hostptr(va, piece), 1};
+            if (p.at) {
+                const uint32_t sum = sum_of(p.at, piece), key = va | reader;
+                SeenSlot &slot = g_seen[seen_at(key)];
+                p.status = slot.key == key && slot.sum == sum ? 2 : 0;
+                slot = SeenSlot{key, sum};
+            }
+            total += 1 + (p.status == 0 ? piece : 0);
+            pieces.push_back(p);
+        }
+    }
+    static Out out;
+    out.n = 0, out.ok = true;
+    uint8_t head[5];
+    std::memcpy(head, &total, 4);
+    head[4] = 0;
+    out.put(head, 5);
+    for (const Piece &p : pieces) {
+        out.put(&p.status, 1);
+        if (p.status == 0)
+            out.put(p.at, piece);
+    }
+    return out.flush();
+}
+
 bool read_many(d2rt::Cpu &c, Reader r, bool sums)
 {
     g_stats.requests++;
@@ -579,6 +716,11 @@ void free_main()
         if (len > 1 && !recv_all(in.data(), len - 1))
             break;
         const uint8_t op = head[4];
+        if (op == 17) {
+            if (!read_runs(*g_cpu, Reader{in.data(), in.data() + in.size()}))
+                break;
+            continue;
+        }
         if (op == 9 || op == 16) {
             if (!read_many(*g_cpu, Reader{in.data(), in.data() + in.size()}, op == 16))
                 break;
@@ -590,7 +732,7 @@ void free_main()
             continue;
         }
         out.assign(4, 0);
-        if (op == 1 || op == 2 || op == 15) {
+        if (op == 1 || op == 2 || op == 15 || op == 18 || op == 19) {
             serve(*g_cpu, op, Reader{in.data(), in.data() + in.size()}, out, false);
         } else if (op == 5) {
             Reader r{in.data(), in.data() + in.size()};
@@ -710,6 +852,10 @@ void bot_port_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int3
             g_shown.rgb[3 * i + 1] = (uint8_t)(palette[i] >> 8);
             g_shown.rgb[3 * i + 2] = (uint8_t)palette[i];
         }
+    if (g_hold_state.load() == 1) {   // asked for, to be held: this frame, at the size asked
+        hold_take(g_shown, g_hold_scale);
+        g_hold_state.store(2);
+    }
     if (g_copy_state.load() == 1 && width && height && width <= 1024 && height <= 1024) {   // asked for: this frame, whole
         g_copy.resize((size_t)width * height);
         for (uint32_t y = 0; y < height; y++)
@@ -844,6 +990,13 @@ void bot_port_pump(d2rt::Cpu &c)
         if (head[4] == 14) {   // the picture: sent row by row
             if (!send_frame(Reader{g_in.data(), g_in.data() + g_in.size()})) {
                 drop("a picture could not be sent");
+                break;
+            }
+            continue;
+        }
+        if (head[4] == 17) {
+            if (!read_runs(c, Reader{g_in.data(), g_in.data() + g_in.size()})) {
+                drop("a read of runs could not be answered");
                 break;
             }
             continue;

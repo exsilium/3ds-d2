@@ -2,7 +2,7 @@
 // game's memory, calls of its functions, and waits on its clock, over TCP.
 import net from "node:net";
 
-export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15, readChanged: 16 } as const;
+export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15, readChanged: 16, readRuns: 17, pictureHold: 18, picturePart: 19 } as const;
 
 // A slow line, made up (LAB_LAG_MS, and LAB_LAG_KBS for its kilobytes a second): each answer comes
 // that much later, so that a console over Wi-Fi (a round trip of 10 ms, about 1200 kB/s) can be
@@ -54,6 +54,11 @@ export class Port {
   private waiters: { resolve: (b: Buffer) => void; reject: (e: Error) => void }[] = [];
   private closed: Error | null = null;
   requests = 0;
+  /** What has crossed the line, in bytes, in all and by the request's kind (the answers' bytes under the kind asked). */
+  up = 0;
+  down = 0;
+  downBy = new Map<number, number>();
+  private asked: number[] = [];
 
   static async connect(host: string, port: number, tries = 1, everyMs = 500): Promise<Port> {
     let last: Error = new Error("no try");
@@ -83,6 +88,8 @@ export class Port {
       });
       this.sock.on("close", () => this.fail(new PortError("the game closed the bot port")));
       this.sock.on("data", (d: Buffer) => {
+        this.down += d.length;
+        if (this.asked.length) this.downBy.set(this.asked[0], (this.downBy.get(this.asked[0]) ?? 0) + d.length);
         this.pending.push(d);
         this.have += d.length;
         this.drain();
@@ -106,6 +113,7 @@ export class Port {
       const body = all.subarray(4, 4 + len);
       this.pending = [all.subarray(4 + len)];
       this.have = all.length - 4 - len;
+      this.asked.shift();
       this.waiters.shift()?.resolve(body);
     }
   }
@@ -117,6 +125,8 @@ export class Port {
     const head = Buffer.alloc(5);
     head.writeUInt32LE(1 + words.length, 0);
     head[4] = op;
+    this.up += 5 + words.length;
+    this.asked.push(op);
     this.sock.write(words.length ? Buffer.concat([head, words]) : head);
     return new Promise<Buffer>((resolve, reject) => this.waiters.push({ resolve, reject })).then(lagged).then((b) => {
       if (b[0] !== 0) throw new PortError(`bot port: op ${op} refused (status ${b[0]})`);
@@ -131,6 +141,8 @@ export class Port {
     const head = Buffer.alloc(5);
     head.writeUInt32LE(1 + words.length, 0);
     head[4] = op;
+    this.up += 5 + words.length;
+    this.asked.push(op);
     this.sock.write(words.length ? Buffer.concat([head, words]) : head);
     return new Promise<Buffer>((resolve, reject) => this.waiters.push({ resolve, reject })).then(lagged);
   }
@@ -191,6 +203,15 @@ export class Port {
    */
   async gameLog(since: boolean): Promise<Buffer> {
     return Buffer.from(await this.request(Op.log, u32(since ? 1 : 0)));
+  }
+  /** A picture taken and held by the game, to be fetched in parts (the port's version 4): its size and palette. */
+  async pictureHold(scale: 1 | 2 | 4): Promise<{ width: number; height: number; rgb: Buffer }> {
+    const b = await this.request(Op.pictureHold, u32(scale));
+    return { width: b.readUInt32LE(0), height: b.readUInt32LE(4), rgb: Buffer.from(b.subarray(8, 8 + 768)) };
+  }
+  /** `n` bytes of the picture held, from `from` (none: it is let go). */
+  async picturePart(from: number, n: number): Promise<Buffer> {
+    return Buffer.from(await this.request(Op.picturePart, u32(from, n)));
   }
   async release(): Promise<void> {
     await this.request(Op.release);

@@ -18,7 +18,7 @@ const rpc = new Rpc(init.sab, init.world);
 const mem = new Mem(rpc);
 mem.scratch = { at: init.info.scratch, size: init.info.scratchSize };
 mem.maxAgeMs = init.free ? 25 : 0;
-if (init.far) mem.setLink({ ...FAR, defer: init.batches, sums: init.sums });
+if (init.far) mem.setLink({ ...FAR, defer: init.batches, sums: init.sums, runs: init.runs && init.reader < 15, reader: init.reader });
 const vfs = new Vfs(init.roots);
 const started = Date.now();
 

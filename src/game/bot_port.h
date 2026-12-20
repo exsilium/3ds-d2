@@ -33,6 +33,12 @@
 //  16 read many, the changed  count, {va, n | 0x80000000 if the controller has bytes of it, their sum}...
 //                                  -> for each: u8 status (0 its n bytes follow, 1 not readable, 2 the same
 //                                     as the sum says: no bytes). The sum is FNV-1a of the bytes. Version 3.
+//  17 read runs, the changed  piece (a multiple of 256), reader (0..255), runs, {va, u16 pieces}...
+//                                  -> for each piece, as op 16; the port remembers what each reader was
+//                                     last sent, so no sums are sent. No runs: that reader's are forgotten.
+//                                     Version 4.
+//  18 picture held  scale (1, 2, 4) -> width, height, 256 x (r, g, b): taken whole at a present and kept
+//  19 picture's part  from, n       -> n bytes of it (n 0: it is let go). Version 4.
 //  10 mode   0 held, 1 free        -> ; see "free" below
 //  11 hold   ms                    -> ; free: the game waits while what belongs together is done
 //  12 unhold                       -> ;

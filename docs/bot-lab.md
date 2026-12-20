@@ -152,8 +152,18 @@ far|near` says it instead) and then:
   the most (the lab's record a second and a half) and sleep as long as their turn took. One script
   runs at a time, and there a turn is long: before this a sleep of 10 ms in the main script lasted
   1.2 to 2.4 s, which is what the walk's retries were.
-- sets kolbot's ping delay to 600 ms, takes a picture at half size every minute (op 14 with 2)
-  and no clips, and fetches the game's log every ten seconds.
+- with a port of version 4 asks for the pieces by runs under each script's own reader number (op
+  17): the port remembers what it sent each reader, so no sums go up. What went up fell from 1.4
+  to 2.8 MB a half minute to 0.2 to 0.5.
+- sets kolbot's ping delay to 600 ms and fetches the game's log every ten seconds. A picture (at
+  half size, one a minute and at the moments that matter) is taken and held by the game and
+  fetched 4 KiB at a time, a tenth of a second apart (ops 18 and 19); a clip is eight pictures a
+  second apart at a quarter of the size.
+
+What crosses the line is in the lab's log every half minute ("the line: ... KiB up, ... KiB down",
+with the kinds of asking that brought most): 10 KB/s up and 50 to 120 KB/s down in the made-up
+slow line's runs, nearly all of it the scripts' reading. (A reading held back to once a frame of
+the game's, 40 ms, was tried: the walk's retries came back and the game was held twice as long.)
 
 A slow line can be made up against the emulator, which is how this was worked on: `LAB_LAG_MS=3
 LAB_LAG_KBS=1200` (each answer that much later, and by its size) gives a round trip of 16 ms. There

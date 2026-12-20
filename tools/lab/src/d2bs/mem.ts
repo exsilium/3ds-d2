@@ -13,9 +13,11 @@ export interface Link {
   defer: boolean;   // a write, a hold or an input waits for the next asking and goes with it
   minAgeMs: number; // what was read is kept at least this long (beside a running game)
   sums: boolean;    // pieces read before are asked for with their sums: one that has not changed comes back as a byte
+  runs: boolean;    // ... or asked for by runs under this script's reader number, the port remembering what it sent (no sums go up)
+  reader: number;
   keepMs: number;   // 0: what is read again is what the last two stretches used; else: whatever was used in this long
 }
-export const NEAR: Link = { page: 4096, most: 160, targetMs: 40, miss: 1, defer: false, minAgeMs: 0, sums: false, keepMs: 0 };
+export const NEAR: Link = { page: 4096, most: 160, targetMs: 40, miss: 1, defer: false, minAgeMs: 0, sums: false, runs: false, reader: 0, keepMs: 0 };
 // A round trip of 10 ms and a megabyte a second: 4 KiB pieces are 3 ms each and 160 of them half a
 // second; 256-byte ones are what a script reads (a unit, a stat list, a path's node), 600 of them
 // 150 KiB.
@@ -28,7 +30,7 @@ export const NEAR: Link = { page: 4096, most: 160, targetMs: 40, miss: 1, defer:
 // not changed costs thirteen bytes): a look over every monster takes many stretches of 150 ms
 // there, and remembered for two of them only, each such look began with a hundred round trips for
 // what the one before had read.
-export const FAR: Link = { page: 256, most: 1000, targetMs: 150, miss: 16, defer: true, minAgeMs: 150, sums: true, keepMs: 12000 };
+export const FAR: Link = { page: 256, most: 1000, targetMs: 150, miss: 16, defer: true, minAgeMs: 150, sums: true, runs: false, reader: 0, keepMs: 12000 };
 
 export class GameError extends Error {}
 
@@ -120,14 +122,18 @@ export class Mem {
    * old reading until its patience was over and said the move had failed.
    */
   slept() {
-    if (this.maxAgeMs > 0) this.readAt = -1e9;
+    if (this.maxAgeMs > 0) this.wasAsleep = true;
   }
+  private wasAsleep = false;
   private budget = 160;
   private rtt = 1e9;
   private age = 0;
   private fresh() {
     const e = Atomics.load(this.rpc.world, 0);
-    const old = this.maxAgeMs > 0 && performance.now() - this.readAt > Math.max(this.maxAgeMs, this.age);
+    const since0 = performance.now() - this.readAt;
+    // (A floor of 40 ms on this, one frame of the game's, was tried: the walk's retries came back
+    // and the game was held twice as long. A script that has slept reads anew, whenever.)
+    const old = this.maxAgeMs > 0 && (since0 > Math.max(this.maxAgeMs, this.age) || this.wasAsleep);
     if (e !== this.epoch || old) {
       const since = performance.now();
       this.pages.clear();
@@ -158,6 +164,7 @@ export class Mem {
         this.age = Math.min(400, Math.max(this.link.minAgeMs, 2 * ms));
       }
       this.readAt = performance.now();   // (from when it was read, not from when it was asked for)
+      this.wasAsleep = false;
     }
   }
   // Over a slow line a write, a hold, its letting go and an input do not go at once: they wait
@@ -222,8 +229,81 @@ export class Mem {
   // bytes still have it. Most of what a script reads again has not changed.
   private known = new Map<number, { sum: number; bytes: Buffer }>();
   same = 0;
+  private readerReset = false;
+  /**
+   * Pieces asked for by runs (the port's op 17): the port remembers what this reader was sent and
+   * answers what has not changed in a byte, so what goes up is six bytes for a run of pieces
+   * where a sum for each was twelve a piece: half of what crossed a slow line was going up.
+   */
+  private prefetchRuns(nos: number[]) {
+    const P = this.PAGE;
+    const sorted = [...new Set(nos)].sort((a, b) => a - b);
+    const runs: [number, number][] = [];
+    for (const no of sorted) {
+      const last = runs[runs.length - 1];
+      if (last && last[0] + last[1] === no && last[1] < 1024) last[1]++;
+      else runs.push([no, 1]);
+    }
+    const ask = (list: [number, number][]): Buffer => {
+      const w = Buffer.alloc(12 + 6 * list.length);
+      w.writeUInt32LE(P, 0);
+      w.writeUInt32LE(this.link.reader, 4);
+      w.writeUInt32LE(list.length, 8);
+      list.forEach(([no, n], i) => {
+        w.writeUInt32LE((no * P) >>> 0, 12 + 6 * i);
+        w.writeUInt16LE(n, 16 + 6 * i);
+      });
+      return this.port(Op.readRuns, w);
+    };
+    let b: Buffer;
+    try {
+      if (!this.readerReset) {
+        // (the number may have been another script's before: what the port kept under it is not this one's)
+        this.readerReset = true;
+        this.known.clear();
+        ask([]);
+      }
+      b = ask(runs);
+    } catch {
+      return;   // read one by one, then
+    }
+    this.prefetches++;
+    if (this.known.size > 16000) {   // (begun again here and there alike)
+      this.known.clear();
+      this.readerReset = false;
+    }
+    let at = 0;
+    const lost: number[] = [];
+    for (const no of sorted) {
+      const status = b[at++];
+      if (status === 2) {
+        const k = this.known.get(no);
+        if (k) {
+          this.same++;
+          this.pages.set(no, k.bytes);
+        } else lost.push(no);   // the port says it sent it, and it is not here: asked for plainly below
+        continue;
+      }
+      const bytes = status === 0 ? b.subarray(at, at + P) : null;
+      this.pages.set(no, bytes);
+      if (bytes) {
+        at += P;
+        this.known.set(no, { sum: 0, bytes });
+      } else this.known.delete(no);
+    }
+    for (const no of lost) {
+      const w = Buffer.alloc(8);
+      w.writeUInt32LE((no * P) >>> 0, 0);
+      w.writeUInt32LE(P, 4);
+      let got: Buffer | null = null;
+      try { got = this.port(Op.read, w); } catch { /* not the game's memory */ }
+      this.pages.set(no, got);
+      if (got) this.known.set(no, { sum: 0, bytes: got });
+    }
+  }
   /** Several pages in one asking (the port's read of many). */
   private prefetch(nos: number[]) {
+    if (this.link.runs) return this.prefetchRuns(nos);
     const sums = this.link.sums;
     const each = sums ? 12 : 8;
     const w = Buffer.alloc(4 + each * nos.length);

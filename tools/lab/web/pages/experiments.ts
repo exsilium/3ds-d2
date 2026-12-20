@@ -6,6 +6,7 @@ import { api, h, num, mss, when, areaName, sourceChip } from "../lib.ts";
 import type { Experiment, ExperimentDetail, Profile, BotRecord, Shot } from "../lib.ts";
 import { reason, shortReason, thumb, openViewer } from "../shots.ts";
 import type { Viewer } from "../shots.ts";
+import type { Character, SoloInfo } from "../lib.ts";
 import { TimeGroup, timeChart, spanLane } from "../charts.ts";
 import type { Span } from "../charts.ts";
 
@@ -16,7 +17,7 @@ const defaultMode = (target: string) => (target === "lane" ? "held" : "free");
 
 // The form's choices, kept while the dashboard is open: a look at a session and back keeps them.
 // (An empty label is the one made from the choices.)
-const form = { profile: "", target: "lane", mode: "held", seconds: 600, runs: 1, label: "", entry: "", cia: "", host: "", port: 4777 };
+const form = { profile: "", target: "lane", mode: "held", seconds: 600, runs: 1, label: "", entry: "", cia: "", host: "", port: 4777, character: "", newCharacter: "", fresh: false };
 
 export function statusChip(status: string): HTMLElement {
   return h("span", { class: `chip st st-${status}` }, status);
@@ -175,9 +176,12 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
 }
 
 export async function experimentsPage(arg: string): Promise<HTMLElement> {
-  const [profiles, meta, first] = await Promise.all([
+  const [profiles0, meta, first, solo, characters0] = await Promise.all([
     api<Profile[]>("/api/profiles"), api<{ control: boolean }>("/api/meta"), api<Experiment[]>("/api/experiments"),
+    api<SoloInfo>("/api/solo").catch(() => ({ available: false, how: "", classes: [] }) as SoloInfo),
+    api<Character[]>("/api/characters").catch(() => [] as Character[]),
   ]);
+  let profiles = profiles0, characters = characters0;
   const control = meta.control !== false;
   const pinned = /^\d+$/.test(arg) ? Number(arg) : null;
   let list = first;
@@ -238,8 +242,127 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       h("li", null, "Leave the game at its main menu (the lab enters a game with the character the game's list has chosen) or stand in a game with the character. The profiles here are for a hammerdin in Act V with the waypoints open."),
       h("li", null, "Queue the experiment. The lab tries the address for two minutes; the game's own log comes over the same connection.")),
     h("div", { class: "dim" }, "Nothing asks who connects to that port: use it on a network you trust, and turn the row off (or leave the game) afterwards."));
+  const profileText = (p: Profile) => `${p.name}${p.solo ? ` · SoloPlay ${p.class} ${p.solo.build}` : ""}${p.mode ? ` (for ${p.mode})` : ""}${p.own ? " · made here" : ""}`;
   const profileSel = h("select", { onchange: () => { form.profile = profileSel.value; profileChosen = true; changed(); } },
-    profiles.map((p) => option(p.name, p.mode ? `${p.name} (for ${p.mode})` : p.name, form.profile)));
+    profiles.map((p) => option(p.name, profileText(p), form.profile)));
+  const reloadProfiles = async (choose?: string) => {
+    profiles = await api<Profile[]>("/api/profiles");
+    if (choose) { form.profile = choose; profileChosen = true; }
+    if (!profiles.some((p) => p.name === form.profile)) form.profile = profiles[0]?.name ?? "";
+    profileSel.replaceChildren(...profiles.map((p) => option(p.name, profileText(p), form.profile)));
+    changed();
+  };
+
+  // ---- a character of the lab's own: its save kept from run to run ----
+  const NEW = "\u0000new";
+  const charSel = h("select", { onchange: () => { form.character = charSel.value; changed(); } });
+  const charNew = h("input", { type: "text", placeholder: "a name for it here: labpal", maxLength: 32, spellcheck: false, value: form.newCharacter, oninput: () => { form.newCharacter = charNew.value.trim(); changed(); } });
+  const freshIn = h("input", { type: "checkbox", checked: form.fresh, onchange: () => { form.fresh = freshIn.checked; changed(); } });
+  const charSaid = h("div", { class: "dim" });
+  const charBox = h("div", { class: "full console" },
+    h("div", { class: "row" },
+      h("div", null, h("label", null, "Character"), charSel),
+      h("div", null, h("label", null, "New character's name in the lab"), charNew),
+      h("label", { class: "check" }, freshIn, " begin anew (what is there is kept aside, not overwritten)")),
+    charSaid);
+  const fillCharacters = () => {
+    charSel.replaceChildren(
+      option("", "the save as it is (no character of the lab's own)", form.character),
+      ...characters.map((c) => option(c.id, `${c.id}${c.level != null ? ` · level ${c.level}` : ""}${c.class ? ` ${c.class}` : ""}${c.build ? ` → ${c.build}` : ""} · ${c.runs} run${c.runs === 1 ? "" : "s"}`, form.character)),
+      option(NEW, "a new character…", form.character));
+  };
+  fillCharacters();
+  const chosenCharacter = (): string => (form.character === NEW ? form.newCharacter : form.character);
+
+  // ---- a profile made here ----
+  const newProfile = h("button", { type: "button", disabled: !control, title: "A profile of your own: a SoloPlay character, or a run of kolbot's scripts with your settings", onclick: () => profileDialog() }, "New profile…");
+  const removeProfile = h("button", { type: "button", hidden: true, onclick: async () => {
+    const p = profiles.find((x) => x.name === form.profile);
+    if (!p?.own || !confirm(`Remove the profile ${p.name}? (Its characters and sessions stay.)`)) return;
+    try { await api(`/api/profiles/${p.name}`, undefined, "DELETE"); await reloadProfiles(); } catch (err) { formSaid.className = "error"; formSaid.textContent = (err as Error).message; }
+  } }, "Remove this profile");
+  function profileDialog(): void {
+    const f = { kind: "solo", name: "", class: solo.classes[0]?.name ?? "Paladin", build: "", charName: "", hardcore: false, classic: false, mode: "held", about: "", from: "", config: [] as [string, string][] };
+    const said = h("span", { class: "said" });
+    const kindSel = h("select", { onchange: () => { f.kind = kindSel.value; draw(); } },
+      option("solo", "SoloPlay: a character played from the game's start", f.kind), option("kolbot", "kolbot: its scripts with settings of your own", f.kind));
+    const nameIn = h("input", { type: "text", placeholder: "solo-sorc-blizzard", maxLength: 41, spellcheck: false, oninput: () => { f.name = nameIn.value.trim(); } });
+    const classSel = h("select", { onchange: () => { f.class = classSel.value; f.build = ""; draw(); } });
+    const buildSel = h("select", { onchange: () => { f.build = buildSel.value; draw(); } });
+    const buildSaid = h("div", { class: "dim" });
+    const charIn = h("input", { type: "text", placeholder: "letters only: Frostine", maxLength: 15, spellcheck: false, oninput: () => { f.charName = charIn.value.trim(); } });
+    const hcIn = h("input", { type: "checkbox", onchange: () => { f.hardcore = hcIn.checked; } }), ccIn = h("input", { type: "checkbox", onchange: () => { f.classic = ccIn.checked; } });
+    const modeSel2 = h("select", { onchange: () => { f.mode = modeSel2.value; } }, option("held", "held (the lane)", f.mode), option("free", "free (Azahar, the console)", f.mode));
+    const aboutIn = h("textarea", { rows: 2, maxLength: 600, placeholder: "What this profile is for, in a line or two", oninput: () => { f.about = aboutIn.value; } });
+    const fromSel = h("select", { onchange: () => { f.from = fromSel.value; const b = profiles.find((x) => x.name === f.from); f.config = Object.entries(b?.config ?? {}).map(([k, v]) => [k, JSON.stringify(v)]); if (b?.class) f.class = b.class; draw(); } });
+    const rows = h("tbody");
+    const soloPart = h("div", { class: "part" }), kolbotPart = h("div", { class: "part" });
+    const kolbotProfiles = () => profiles.filter((x) => !x.solo);
+    function draw(): void {
+      const all = ["Amazon", "Sorceress", "Necromancer", "Paladin", "Barbarian", "Druid", "Assassin"];
+      const names = f.kind === "solo" ? solo.classes.map((c) => c.name) : all;
+      if (!names.includes(f.class)) f.class = names[0] ?? "Paladin";
+      classSel.replaceChildren(...names.map((n) => option(n, n, f.class)));
+      const builds = solo.classes.find((c) => c.name === f.class)?.builds ?? [];
+      if (!builds.some((b) => b.name === f.build)) f.build = builds[0]?.name ?? "";
+      buildSel.replaceChildren(...builds.map((b) => option(b.name, `${b.name}${b.expansionOnly ? " (expansion)" : ""}`, f.build)));
+      const b = builds.find((x) => x.name === f.build);
+      buildSaid.textContent = b ? b.about || "SoloPlay's file says nothing more of it." : "";
+      soloPart.hidden = f.kind !== "solo";
+      kolbotPart.hidden = f.kind !== "kolbot";
+      fromSel.replaceChildren(option("", "nothing (kolbot's own settings for the class)", f.from), ...kolbotProfiles().map((x) => option(x.name, x.name, f.from)));
+      rows.replaceChildren(...f.config.map((row, i) => {
+        const k = h("input", { type: "text", value: row[0], placeholder: "Config.TownHP", spellcheck: false, oninput: () => { row[0] = k.value.trim(); } });
+        const v = h("input", { type: "text", value: row[1], placeholder: "55, true, \"text\" or [1, 2]", spellcheck: false, oninput: () => { row[1] = v.value.trim(); } });
+        return h("tr", null, h("td", null, k), h("td", null, v), h("td", null, h("button", { type: "button", title: "Take this setting out", onclick: () => { f.config.splice(i, 1); draw(); } }, "×")));
+      }));
+    }
+    const save = h("button", { type: "button", class: "primary", onclick: async () => {
+      said.className = "said";
+      said.textContent = "";
+      try {
+        const config: Record<string, unknown> = {};
+        for (const [k, v] of f.config) {
+          if (!k) continue;
+          try { config[k] = JSON.parse(v); } catch { throw new Error(`${k}: its value is not a number, true or false, "text" in quotes, or a [list]`); }
+        }
+        const body = f.kind === "solo"
+          ? { kind: "solo", name: f.name, class: f.class, build: f.build, charName: f.charName, hardcore: f.hardcore, classic: f.classic, mode: f.mode, about: f.about }
+          : { kind: "kolbot", name: f.name, class: f.class, mode: f.mode, about: f.about, config };
+        const r = await api<{ name: string }>("/api/profiles", body);
+        dialog.close();
+        await reloadProfiles(r.name);
+      } catch (err) {
+        said.className = "error";
+        said.textContent = (err as Error).message;
+      }
+    } }, "Save the profile");
+    soloPart.append(
+      h("div", { class: "grid2" },
+        h("div", null, h("label", null, "Final build"), buildSel, buildSaid),
+        h("div", null, h("label", null, "The character's name in the game"), charIn)),
+      h("div", { class: "row" }, h("label", { class: "check" }, hcIn, " hardcore"), h("label", { class: "check" }, ccIn, " classic (no expansion)")),
+      solo.available ? "" : h("div", { class: "warn" }, `kolbot-SoloPlay is not fetched here: ${solo.how}`));
+    kolbotPart.append(
+      h("div", null, h("label", null, "Begin from the settings of"), fromSel),
+      h("table", { class: "settings" }, h("thead", null, h("tr", null, h("th", null, "Setting"), h("th", null, "Value"), h("th", null, ""))), rows),
+      h("div", { class: "row" }, h("button", { type: "button", onclick: () => { f.config.push(["", ""]); draw(); } }, "Add a setting"),
+        h("span", { class: "dim" }, "A setting is a name of kolbot's config (Config.TownHP, Scripts.Baal) and a value. Lines of script of your own are for a profile written by hand.")));
+    const dialog = h("dialog", { class: "help profile", onclick: (e: Event) => { if (e.target === dialog) dialog.close(); } },
+      h("h3", null, "A profile of your own"),
+      h("div", { class: "grid2" },
+        h("div", null, h("label", null, "What it runs"), kindSel),
+        h("div", null, h("label", null, "The profile's name"), nameIn),
+        h("div", null, h("label", null, "Class"), classSel),
+        h("div", null, h("label", null, "Made for"), modeSel2)),
+      soloPart, kolbotPart,
+      h("div", null, h("label", null, "About"), aboutIn),
+      h("div", { class: "bar" }, said, h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"), save));
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    draw();
+    dialog.showModal();
+  }
   const entryIn = h("input", { type: "text", value: form.entry, placeholder: "the profile's", oninput: () => { form.entry = entryIn.value.trim(); } });
   const ciaIn = h("input", { type: "text", value: form.cia, placeholder: "the newest under dist/cia", oninput: () => { form.cia = ciaIn.value.trim(); } });
   const formSaid = h("span", { class: "said" });
@@ -252,8 +375,12 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
         profile: form.profile, target: form.target, mode: form.mode, seconds: form.seconds, runs: form.runs,
         label: form.label || made(), entry: form.entry || undefined, cia: form.target === "azahar" && form.cia ? form.cia : undefined,
         host: form.target === "console" ? form.host : undefined, port: form.target === "console" ? form.port : undefined,
+        character: chosenCharacter() || undefined, fresh: chosenCharacter() && form.fresh ? true : undefined,
       });
       formSaid.textContent = `Queued as #${e.id}.`;
+      if (form.character === NEW) { form.character = form.newCharacter; form.newCharacter = ""; charNew.value = ""; }
+      characters = await api<Character[]>("/api/characters").catch(() => characters);
+      fillCharacters();
       await refresh();
     } catch (err) {
       formSaid.className = "error";
@@ -296,18 +423,37 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     const hostOk = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(form.host), portOk = Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535;
     consoleSaid.textContent = !con ? "" : !form.host ? "the address the console shows" : !hostOk ? "not an address" : !portOk ? "the port: 1 to 65535" : `the lab will connect to ${form.host}:${form.port}`;
     consoleSaid.classList.toggle("error", con && !!form.host && (!hostOk || !portOk));
-    queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk));
+    // A character of the lab's own: which, and what is known of it.
+    const pNow = profiles.find((x) => x.name === form.profile);
+    removeProfile.hidden = !pNow?.own;
+    charNew.disabled = form.character !== NEW;
+    const cid = chosenCharacter(), c = characters.find((x) => x.id === cid);
+    const cidOk = !cid || /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(cid);
+    freshIn.disabled = !c;
+    let charLine = "";
+    if (form.character === NEW && !cid) charLine = "Give the new character a name for the lab (its folder's): letters, digits, - and _.";
+    else if (!cidOk) charLine = "Not a name: letters, digits, - and _, beginning with a letter.";
+    else if (cid && form.target !== "lane") charLine = "A character of the lab's own is played in the lane so far: choose the lane, or the save as it is.";
+    else if (c && form.fresh) charLine = `${c.id} begins anew: a new level-1 ${pNow?.class ?? "character"} made in the game's menus. The one there now is kept aside under its date.`;
+    else if (c) charLine = `${c.id} goes on where its last run ended: ${c.name ?? "?"}, ${c.class ?? "?"}${c.level != null ? ` of level ${c.level}` : ""}${c.build ? `, towards ${c.build}` : ""}${c.currentBuild ? ` (now ${c.currentBuild})` : ""}${c.highestDifficulty ? `, ${c.highestDifficulty}` : ""}; ${c.runs} run${c.runs === 1 ? "" : "s"}, ${mss(c.gameSeconds)} of the game.${c.hasSave ? "" : " (No save of it is there: it begins anew.)"}`;
+    else if (cid) charLine = `${cid} is new: a level-1 ${pNow?.class ?? "character"}${pNow?.solo ? ` named ${pNow.solo.name}` : ""} made in the game's menus, and its save kept for the next run.`;
+    else charLine = pNow?.solo ? "With no character of the lab's own, SoloPlay plays the save as it is (the end-game paladin), and nothing is kept." : "The save as it is; nothing is kept from the run.";
+    charSaid.textContent = charLine;
+    const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane");
+    charSaid.classList.toggle("error", charBad);
+    queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk)) || charBad;
   }
   changed();
 
   const field = (name: string, ...kids: (Node | string)[]) => h("div", null, h("label", null, name), ...kids);
   const formCard = h("div", { class: "card form" },
-    h("div", { class: "full" }, h("label", null, "Profile"), profileSel, about),
+    h("div", { class: "full" }, h("label", null, "Profile"), h("div", { class: "row" }, profileSel, newProfile, removeProfile), about),
     field("Target", targetSel),
     h("div", null, h("label", null, "Mode ", modeAsk), modeSel, modeHelp),
     field("Seconds", h("div", { class: "row" }, secondsIn, secondsSaid), h("div", { class: "row presets" }, presets)),
     field("Runs", runsIn),
     consoleBox,
+    charBox,
     field("Entry script (optional)", entryIn),
     field("CIA, an absolute path (azahar; optional)", ciaIn),
     h("div", { class: "full" }, h("label", null, "Label"), labelIn),

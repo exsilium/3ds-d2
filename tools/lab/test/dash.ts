@@ -297,6 +297,56 @@ try {
       eq("a console: free unless said, the bot port's own number, its address in the label", [con.mode, con.host, con.port, con.label], ["free", "192.168.1.20", 4777, "hammerdin-baal-free · console 192.168.1.20 free · 10 min"]);
       eq("a console by name, its port given", (({ host, port }) => [host, port])(checkAsked({ ...ok, target: "console", host: "n3ds.lan", port: 5000 }, listProfiles())), ["n3ds.lan", 5000]);
     }
+    {
+      // kolbot-SoloPlay's builds, the lab's characters, and profiles made in the page.
+      const { soloInfo, saveProfile, removeProfile, listCharacters, ownProfilesDir } = await import("../src/dash/solo.ts");
+      const { checkAsked, listProfiles } = await import("../src/dash/experiments.ts");
+      const info = soloInfo();
+      if (info.available) {
+        const pal = info.classes.find((c) => c.name === "Paladin");
+        check("SoloPlay's classes and builds are read from its files", info.classes.length === 7 && !!pal?.builds.some((b) => b.name === "Hammerdin") && !pal.builds.some((b) => b.name === "Leveling"), info.classes.map((c) => `${c.name} ${c.builds.length}`));
+        eq("a build that needs the expansion is marked", pal?.builds.find((b) => b.name === "Torchadin")?.expansionOnly, true);
+      }
+      const root = path.join(tmp, "own");
+      const refuse = (what: string, body: Record<string, unknown>) => {
+        let status = 0;
+        try { saveProfile(body, ["hammerdin-baal"], root); } catch (e) { status = (e as { status?: number }).status ?? -1; }
+        check(`a profile made in the page is refused: ${what}`, status === 400 || status === 409, status);
+      };
+      const k = { kind: "kolbot", name: "my-baal", class: "Paladin" };
+      refuse("a name that is a path", { ...k, name: "../x" });
+      refuse("the name of one of the repository's", { ...k, name: "hammerdin-baal" });
+      refuse("a class that is none", { ...k, class: "Wizard" });
+      refuse("a setting that is script", { ...k, config: { "Config.TownHP; quit()": 1 } });
+      refuse("a setting's name with brackets", { ...k, config: { "Config.AttackSkill[0]": 1 } });
+      refuse("a value that is an object", { ...k, config: { "Config.TownHP": { a: 1 } } });
+      refuse("no kind", { name: "x1", class: "Paladin" });
+      if (info.available) {
+        refuse("a build of another class", { kind: "solo", name: "s1", class: "Paladin", build: "Blizzballer", charName: "Abc" });
+        refuse("a character's name with a digit", { kind: "solo", name: "s1", class: "Paladin", build: "Hammerdin", charName: "Abc1" });
+        refuse("a classic druid", { kind: "solo", name: "s1", class: "Druid", build: "Wind", charName: "Abc", classic: true });
+        saveProfile({ kind: "solo", name: "solo-sorc", class: "Sorceress", build: "Blizzballer", charName: "Frostine", hardcore: true, about: "x" }, [], root);
+      }
+      saveProfile({ ...k, config: { "Config.TownHP": 55, "Scripts.Baal": true, "Config.AttackSkill": [-1, 112] }, mode: "free" }, ["hammerdin-baal"], root);
+      const own = listProfiles(path.join(tmp, "none"), ownProfilesDir(root));
+      const mine = own.find((p) => p.name === "my-baal");
+      eq("a profile made in the page is listed, marked as made here, its settings kept", [mine?.own, mine?.mode, mine?.config["Config.TownHP"], mine?.append.length], [true, "free", 55, 0]);
+      if (info.available) eq("a SoloPlay profile made in the page", own.find((p) => p.name === "solo-sorc")?.solo, { build: "Blizzballer", prefix: "HCNL", name: "Frostine" });
+      eq("it is removed", [removeProfile("my-baal", root).removed, fs.existsSync(path.join(ownProfilesDir(root), "my-baal.json"))], [true, false]);
+      // a character of the lab's own
+      fs.mkdirSync(path.join(root, "build/lab/chars/labpal/save/Diablo II/Save"), { recursive: true });
+      fs.writeFileSync(path.join(root, "build/lab/chars/labpal/save/Diablo II/Save/Labpal.d2s"), "x");
+      fs.writeFileSync(path.join(root, "build/lab/chars/labpal/char.json"), JSON.stringify({ class: "paladin", name: "Labpal", build: "Hammerdin", runs: 3, level: 4, gameSeconds: 900 }));
+      fs.mkdirSync(path.join(root, "build/lab/chars/labpal.20261220T080000Z"), { recursive: true });
+      eq("the lab's characters (one put aside is not listed)", listCharacters(root).map((c) => [c.id, c.level, c.runs, c.hasSave]), [["labpal", 4, 3, true]]);
+      const withChar = checkAsked({ ...ok, character: "labpal", fresh: true }, listProfiles());
+      eq("an experiment with a character, begun anew", [withChar.character, withChar.fresh], ["labpal", true]);
+      for (const [what, b2] of [["a character's name that is an option", { ...ok, character: "--out" }], ["a character outside the lane", { ...ok, target: "azahar", character: "labpal" }], ["anew, of nobody", { ...ok, fresh: true }]] as [string, Record<string, unknown>][]) {
+        let st = 0;
+        try { checkAsked(b2, listProfiles()); } catch (e) { st = (e as { status?: number }).status ?? -1; }
+        eq(`an experiment is refused: ${what}`, st, 400);
+      }
+    }
     eq("POST /api/experiments from another site's page", (await post("/api/experiments", ok, { origin: "http://example.invalid" })).status, 403);
     eq("nothing was queued by any of them", (await get("/api/experiments")).json.length, 0);
 

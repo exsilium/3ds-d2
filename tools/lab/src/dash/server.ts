@@ -16,6 +16,7 @@ import { METRICS, histogram, judge, played, publicMetrics, stats, summarize } fr
 import type { Summary } from "./metrics.ts";
 import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
+import { listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
 import { mediaFile, shotOf } from "./shots.ts";
 import type { Shot } from "./shots.ts";
 
@@ -230,6 +231,17 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       }
     }
     if (p === "/api/profiles" && get) return experiments.profiles();
+    // kolbot-SoloPlay's classes and builds, the lab's characters, and the profiles made in the page.
+    if (p === "/api/solo" && get) return soloInfo();
+    if (p === "/api/characters" && get) return listCharacters();
+    if (p === "/api/profiles" && post) {
+      controlled(req);
+      return saveProfile(await body(req), experiments.profiles().filter((x) => !x.own).map((x) => x.name));
+    }
+    if ((m = /^\/api\/profiles\/([a-z0-9-]+)$/.exec(p)) && del) {
+      controlled(req);
+      return removeProfile(m[1]);
+    }
     if (p === "/api/experiments" && get) return experiments.list();
     if (p === "/api/experiments" && post) {
       controlled(req);

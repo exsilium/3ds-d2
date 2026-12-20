@@ -90,6 +90,8 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
         cia TEXT,                                 -- azahar: the CIA, if not the newest
         host TEXT,                                -- console: the address of its bot port
         port INTEGER,
+        character TEXT,                           -- a character of the lab's own (build/lab/chars)
+        fresh INTEGER,                            -- 1: it begins anew
         status TEXT NOT NULL DEFAULT 'queued',    -- queued | running | done | failed | cancelled
         started INTEGER,
         ended INTEGER,
@@ -125,6 +127,8 @@ export function openDb(file: string = DEFAULT_DB): DatabaseSync {
   const cols = new Set((db.prepare("PRAGMA table_info(experiments)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("host")) db.exec("ALTER TABLE experiments ADD COLUMN host TEXT");
   if (!cols.has("port")) db.exec("ALTER TABLE experiments ADD COLUMN port INTEGER");
+  if (!cols.has("character")) db.exec("ALTER TABLE experiments ADD COLUMN character TEXT");
+  if (!cols.has("fresh")) db.exec("ALTER TABLE experiments ADD COLUMN fresh INTEGER");
   // A metric the parser has learnt since the table was made: its column is added here, empty for
   // the sessions already in, so a new line of the log costs no migration.
   const have = new Set((db.prepare("PRAGMA table_info(windows)").all() as { name: string }[]).map((r) => r.name));

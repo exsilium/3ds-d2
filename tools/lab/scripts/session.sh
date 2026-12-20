@@ -67,6 +67,7 @@ lab_args=(--experiment "$experiment" --profile "$profile" --mode "$mode" --ms "$
 # A profile of kolbot-SoloPlay's plays the game as it was made: none of the port's gameplay options
 # (PlugY's larger stash is not the stash SoloPlay's own count of its squares is for).
 profile_file="tools/lab/profiles/${experiment%.json}.json"
+[ -f "$profile_file" ] || profile_file="build/lab/profiles/${experiment%.json}.json"   # one made in the dashboard
 solo=0
 [ -f "$profile_file" ] && grep -q '"solo"' "$profile_file" && solo=1
 lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1"

@@ -47,7 +47,7 @@ export interface BotState {
 }
 export interface Experiment {
   id: number; created: number; label: string; target: string; profile: string; mode: string; seconds: number; runs: number;
-  entry: string | null; cia: string | null; host: string | null; port: number | null; status: "queued" | "running" | "done" | "failed" | "cancelled";
+  entry: string | null; cia: string | null; host: string | null; port: number | null; character: string | null; fresh: number | null; status: "queued" | "running" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
   session_id: number | null; session_there: boolean; error: string | null;
   progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number };
@@ -59,7 +59,12 @@ export interface BotRecord {
 }
 /** `shot`: the last picture that is no clip (what the bot sees); `shots`: the last few of any kind, the oldest first. */
 export interface ExperimentDetail { experiment: Experiment; log: string[]; record: BotRecord; shot: Shot | null; shots: Shot[] }
-export interface Profile { name: string; about: string; mode: "held" | "free" | null; otherwise: string; like: string | null; class: string | null; entry: string | null; config: Record<string, unknown>; append: string[] }
+export interface SoloInfo { available: boolean; how: string; classes: { name: string; builds: { name: string; about: string; expansionOnly: boolean }[] }[] }
+export interface Character {
+  id: string; profile: string | null; class: string | null; name: string | null; build: string | null; runs: number; lastRun: string | null;
+  level: number | null; currentBuild: string | null; highestDifficulty: string | null; area: number | null; gameSeconds: number; hasSave: boolean;
+}
+export interface Profile { name: string; about: string; mode: "held" | "free" | null; otherwise: string; like: string | null; class: string | null; solo: { build: string; prefix: string; name: string } | null; own: boolean; entry: string | null; config: Record<string, unknown>; append: string[] }
 
 export interface Build {
   build_id: string; source_id: string | null; aot_id: string | null; version: string | null; cpu: string | null;

@@ -151,13 +151,20 @@ const log = (line: string) => {
 // not ladder, the class), and its starter script running beside default.dbj, which then loads
 // SoloPlay in place of kolbot's own scripts. The lab's stand-in for that starter
 // (kolbot/D2BotSoloPlay.dbj) is told the build by a file in the run's folder.
+// A profile by its name: the repository's own (tools/lab/profiles), or one made in the dashboard (build/lab/profiles).
+function profileFile(name: string): string {
+  if (fs.existsSync(name)) return name;
+  const base = name.replace(/\.json$/, "") + ".json";
+  const own = path.join(here, "../profiles", base), made = path.join(repo, "build/lab/profiles", base);
+  return fs.existsSync(own) || !fs.existsSync(made) ? own : made;
+}
 let solo: { tag: string; prefix: string; meProfile: string; cls: string; name: string } | null = null;
 let soloDir = "";
 const charDirArg = arg("chardir", "");
 const charDir = charDirArg ? path.resolve(repo, charDirArg) : "";
 const CLASS3: Record<string, string> = { Amazon: "ZON", Sorceress: "SOR", Necromancer: "NEC", Paladin: "PAL", Barbarian: "BAR", Druid: "DRU", Assassin: "SIN" };
 if (experiment) {
-  const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
+  const file = profileFile(experiment);
   const prof0 = JSON.parse(fs.readFileSync(file, "utf8"));
   if (prof0.solo) {
     if (!fs.existsSync(path.join(repo, "third_party/kolbot/d2bs/kolbot/libs/SoloPlay/SoloPlay.js"))) {
@@ -296,7 +303,7 @@ if (far && experiment && !solo) {
   // town portal used, an item moved). Far away the answer to "has it shown?" is itself a few
   // round trips late: 600 ms, where the free way's profile says 250. (With 250 the portal to town
   // was "not made" and the character died beside it.)
-  const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
+  const file = profileFile(experiment);
   farConfig = ["me.getPingDelay = function () { return 600; };"];
   const c = writeConfig(file, charName, farConfig);
   log(`[lab] far: kolbot's ping delay is 600 ms (${path.relative(repo, c.out)})`);
@@ -474,7 +481,7 @@ if (arg("enter", "off") === "on") {
   const name = data ? (await p.read(data, 16)).toString("latin1").split("\0")[0] : "";
   log(`[lab] in a game; the character is ${name || "not named"}`);
   if (experiment && !solo && /^[A-Za-z_-]{2,15}$/.test(name) && name !== charName) {
-    const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
+    const file = profileFile(experiment);
     const c = writeConfig(file, name, farConfig);
     log(`[lab] the character's config: ${path.relative(repo, c.out)} (the profile is for a ${c.prof.class}: another class plays by kolbot's own settings for it)`);
   }

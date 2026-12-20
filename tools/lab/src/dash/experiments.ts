@@ -14,6 +14,8 @@ import { REPO_ROOT, editSession, getSession } from "./db.ts";
 import { ingestFile } from "./ingest.ts";
 import { mediaFile, readShots, shotOf } from "./shots.ts";
 import type { RawShot, Shot } from "./shots.ts";
+import { Refused } from "./refused.ts";
+import { CHARACTER, ownProfilesDir } from "./solo.ts";
 
 const PROFILES = path.resolve(import.meta.dirname, "../../profiles");
 const SESSION_SH = path.resolve(import.meta.dirname, "../../scripts/session.sh");
@@ -25,16 +27,13 @@ export const PORT = [1, 65535], BOT_PORT = 4777;
 export const MODES = ["held", "free"];
 export const SECONDS = [30, 14400], RUNS = [1, 50];
 
-/** What a request is refused with: the HTTP status, and the reason in words. */
-export class Refused extends Error {
-  status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
-}
+export { Refused };
 
 export interface Experiment {
   id: number; created: number; label: string; target: string; profile: string; mode: string;
   seconds: number; runs: number; entry: string | null; cia: string | null;
   host: string | null; port: number | null;   // console: where its bot port is
+  character: string | null; fresh: number | null;   // a character of the lab's own (build/lab/chars), and whether it begins anew
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
   session_id: number | null; error: string | null;
@@ -50,16 +49,24 @@ export interface Profile {
   entry: string | null;
   config: Record<string, unknown>;
   append: string[];
+  solo: { build: string; prefix: string; name: string } | null;   // kolbot-SoloPlay's: the final build, the mode's prefix, the character's name
+  own: boolean;                    // made in the page (build/lab/profiles), not the repository's
 }
 
 /** The profiles of tools/lab/profiles. One that is not JSON is left out: it could not be run. */
-export function listProfiles(dir: string = PROFILES): Profile[] {
-  let names: string[] = [];
-  try { names = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort(); } catch { /* no profiles */ }
+export function listProfiles(dir: string = PROFILES, own: string | null = ownProfilesDir()): Profile[] {
+  const files: [string, string, boolean][] = [];
+  const seen = new Set<string>();
+  for (const [d, mine] of [[dir, false], [own, true]] as [string | null, boolean][]) {
+    if (!d) continue;
+    let names: string[] = [];
+    try { names = fs.readdirSync(d).filter((f) => f.endsWith(".json")).sort(); } catch { /* no profiles */ }
+    for (const f of names) if (!seen.has(f)) { seen.add(f); files.push([d, f, mine]); }   // (the repository's own before one of the same name)
+  }
   const out: Profile[] = [];
-  for (const f of names) {
+  for (const [d, f, mine] of files) {
     try {
-      const p = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+      const p = JSON.parse(fs.readFileSync(path.join(d, f), "utf8"));
       if (!p || typeof p !== "object" || Array.isArray(p)) continue;
       out.push({
         // (what the profile is made for, what goes wrong the other way, and the profile it is a variant of)
@@ -70,6 +77,8 @@ export function listProfiles(dir: string = PROFILES): Profile[] {
         class: typeof p.class === "string" ? p.class : null, entry: typeof p.entry === "string" ? p.entry : null,
         config: p.config && typeof p.config === "object" ? p.config : {},
         append: Array.isArray(p.append) ? p.append.filter((l: unknown) => typeof l === "string") : [],
+        solo: p.solo && typeof p.solo === "object" ? { build: String(p.solo.build ?? ""), prefix: String(p.solo.prefix ?? "SCNL"), name: String(p.solo.name ?? "") } : null,
+        own: mine,
       });
     } catch {
       // not JSON
@@ -162,7 +171,7 @@ export function tailLines(file: string, n: number): string[] {
 
 // ---- what is asked for ----
 
-interface Asked { label: string; target: string; profile: string; mode: string; seconds: number; runs: number; entry: string | null; cia: string | null; host: string | null; port: number | null }
+interface Asked { label: string; target: string; profile: string; mode: string; seconds: number; runs: number; entry: string | null; cia: string | null; host: string | null; port: number | null; character: string | null; fresh: boolean }
 
 function whole(b: Record<string, unknown>, key: string, [lo, hi]: number[], otherwise: number): number {
   const v = b[key];
@@ -215,7 +224,15 @@ export function checkAsked(b: Record<string, unknown>, profiles: Profile[]): Ask
     if (b.label.length > 200) throw new Refused(400, "label: 200 characters at most");
     if (b.label.trim()) label = b.label.trim();
   }
-  return { label, target, profile, mode, seconds, runs, entry, cia, host, port };
+  // A character of the lab's own: its save kept from run to run (session.sh --character). The lane's so far.
+  let character: string | null = null;
+  const fresh = b.fresh === true;
+  if (b.character !== undefined && b.character !== null && b.character !== "") {
+    if (typeof b.character !== "string" || !CHARACTER.test(b.character)) throw new Refused(400, "character: a name of letters, digits, - and _, beginning with a letter");
+    if (target !== "lane") throw new Refused(400, "character: a character of the lab's own is played in the lane so far");
+    character = b.character;
+  } else if (fresh) throw new Refused(400, "fresh: of which character?");
+  return { label, target, profile, mode, seconds, runs, entry, cia, host, port, character, fresh };
 }
 
 // ---- the queue and its one runner ----
@@ -401,6 +418,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     if (e.entry) args.push("--entry", e.entry);
     if (e.cia) args.push("--cia", e.cia);
     if (e.target === "console" && e.host) args.push("--host", e.host, "--port", String(e.port ?? BOT_PORT));
+    if (e.character) args.push("--character", e.character, ...(e.fresh ? ["--fresh"] : []));
     let settled = false;
     const over = (code: number | null, signal: string | null, err?: string) => {
       if (settled) return;
@@ -448,8 +466,8 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     list: () => (db.prepare("SELECT * FROM experiments ORDER BY id DESC").all() as unknown as Experiment[]).map(listed),
     create(body) {
       const a = checkAsked(body, listProfiles());
-      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia, host, port) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia, a.host, a.port);
+      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia, host, port, character, fresh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia, a.host, a.port, a.character, a.fresh ? 1 : 0);
       const id = Number(r.lastInsertRowid);
       pump();
       return listed(need(id));

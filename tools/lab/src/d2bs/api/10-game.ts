@@ -119,6 +119,10 @@ declare const __d2: any;
   let listChecks = 0, listFast = true;
   d2.fn = function (name: string, ...args: any[]): number {
     if (name === "D2CLIENT_GetDifficulty") return d2.u8(0x7a060c);
+    if (name === "D2COMMON_GetItemFromInventory") {   // (0x63b2c0: an inventory's first item, if it is one: its mark is 0x01020304)
+      const inv = Number(args[0]) >>> 0;
+      return inv && d2.u32(inv) === 0x01020304 ? d2.u32(inv + 0x0c) : 0;
+    }
     if (name === "D2CLIENT_GetQuestInfo") return d2.u32(0x7c0d43);
     if (name === "D2COMMON_GetQuestFlag") {
       const info = Number(args[0]) >>> 0, bit = ((Number(args[1]) | 0) * 16 + (Number(args[2]) | 0)) | 0;

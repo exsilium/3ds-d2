@@ -504,7 +504,7 @@ declare const __d2: any;
       case "ME_LOCALE": vp = d2.var32("D2CLIENT_Lang") | 0; break;   // Vars.dwLocale, which D2BS reads here once
       case "OOG_INGAME": vp = d2.clientState() !== "menu"; break;
       case "OOG_QUITONERROR": vp = Vars.bQuitOnError; break;
-      case "OOG_MAXGAMETIME": vp = Vars.dwMaxGameTime; break;
+      case "OOG_MAXGAMETIME": vp = d2.shared(1); break;   // (the process's in D2BS: one script sets it, another's thread reads it)
       case "ME_MERCREVIVECOST": vp = d2.var32("D2CLIENT_MercReviveCost") | 0; break;
       case "ME_BLOCKKEYS": vp = Vars.bBlockKeys; break;
       case "ME_BLOCKMOUSE": vp = Vars.bBlockMouse; break;
@@ -658,7 +658,7 @@ declare const __d2: any;
       case "ME_CHICKENMP": if (isInt(v)) Vars.nChickenMP = v; break;
       case "ME_QUITONHOSTILE": if (typeof v === "boolean") Vars.bQuitOnHostile = v; break;
       case "OOG_QUITONERROR": if (typeof v === "boolean") Vars.bQuitOnError = v; break;
-      case "OOG_MAXGAMETIME": if (isInt(v)) Vars.dwMaxGameTime = v; break;
+      case "OOG_MAXGAMETIME": if (isInt(v)) d2.shared(1, v); break;
       case "ME_BLOCKKEYS": if (typeof v === "boolean") Vars.bBlockKeys = v; break;
       case "ME_BLOCKMOUSE": if (typeof v === "boolean") Vars.bBlockMouse = v; break;
       case "ME_RUNWALK": d2.setVar32("D2CLIENT_AlwaysRun", (v | 0) ? 1 : 0); break;

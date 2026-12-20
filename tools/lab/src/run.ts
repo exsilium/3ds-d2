@@ -42,6 +42,15 @@ function setupLayer(): string {
       else if (dir.name !== "data" && dir.name !== "logs") put(src, `libs/systems/${dir.name}/${f}`);
     }
   }
+  // kolbot-SoloPlay's own (its setup puts its settings beside its code), when it is there.
+  const solo = path.join(repo, "third_party/kolbot/d2bs/kolbot/libs/SoloPlay/+setup");
+  if (fs.existsSync(solo)) {
+    for (const [f, dir] of [["Settings.js", "Settings"], ["AdvancedSettings.js", "Settings"], ["StarterConfig.js", "OOG"]]) {
+      if (!fs.existsSync(path.join(solo, f))) continue;
+      fs.mkdirSync(path.join(to, "libs/SoloPlay", dir), { recursive: true });
+      fs.copyFileSync(path.join(solo, f), path.join(to, "libs/SoloPlay", dir, f));
+    }
+  }
   return to;
 }
 
@@ -135,12 +144,36 @@ const log = (line: string) => {
   logFile.write(clean + "\n");
 };
 
+// kolbot-SoloPlay (a profile with "solo": a character played from the game's start): it has its
+// own config for each class, wants a profile named as its starter reads one (SCNL-PAL-...: softcore,
+// not ladder, the class), and its starter script running beside default.dbj, which then loads
+// SoloPlay in place of kolbot's own scripts. The lab's stand-in for that starter
+// (kolbot/D2BotSoloPlay.dbj) is told the build by a file in the run's folder.
+let solo: { tag: string; prefix: string; meProfile: string } | null = null;
+const CLASS3: Record<string, string> = { Amazon: "ZON", Sorceress: "SOR", Necromancer: "NEC", Paladin: "PAL", Barbarian: "BAR", Druid: "DRU", Assassin: "SIN" };
 if (experiment) {
   const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
-  const c = writeConfig(file, charName);
-  entry = arg("entry", c.prof.entry ?? "default.dbj");
-  log(`[lab] ${path.basename(file)}: ${c.prof.about ?? ""}`);
-  log(`[lab] the character's config: ${path.relative(repo, c.out)}${c.appended.length ? " (added at its end: " + c.appended.join(", ") + ")" : ""}`);
+  const prof0 = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (prof0.solo) {
+    if (!fs.existsSync(path.join(repo, "third_party/kolbot/d2bs/kolbot/libs/SoloPlay/SoloPlay.js"))) {
+      console.error("this profile needs kolbot-SoloPlay: git -C third_party/kolbot submodule update --init d2bs/kolbot/libs/SoloPlay");
+      process.exit(2);
+    }
+    const prefix = String(prof0.solo.prefix ?? "SCNL").toUpperCase();
+    const meProfile = `${prefix}-${CLASS3[prof0.class] ?? "PAL"}-${String(prof0.solo.name ?? "LAB").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "LAB"}`;
+    solo = { tag: String(prof0.solo.build ?? ""), prefix, meProfile };
+    const dir = path.join(runDir, "libs/SoloPlay/.soloplay", meProfile);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "lab.json"), JSON.stringify({ tag: solo.tag }));
+    entry = arg("entry", prof0.entry ?? "default.dbj");
+    log(`[lab] ${path.basename(file)}: ${prof0.about ?? ""}`);
+    log(`[lab] SoloPlay: profile ${meProfile}, final build ${solo.tag}`);
+  } else {
+    const c = writeConfig(file, charName);
+    entry = arg("entry", c.prof.entry ?? "default.dbj");
+    log(`[lab] ${path.basename(file)}: ${c.prof.about ?? ""}`);
+    log(`[lab] the character's config: ${path.relative(repo, c.out)}${c.appended.length ? " (added at its end: " + c.appended.join(", ") + ")" : ""}`);
+  }
 }
 const names0 = loadHeaders(path.join(repo, "third_party/d2bs")).ptrs;
 const names = new Map<number, string>();   // the game's functions by address, as D2BS names them
@@ -246,7 +279,7 @@ try {
 }
 const far = linkAsked === "far" || (linkAsked !== "near" && (trips[4] > 2 || carryMs > 12));
 log(`[lab] a round trip to the game: ${trips[4].toFixed(1)} ms, 64 KiB in ${carryMs.toFixed(1)} ms${far ? ": far away; memory is read in small pieces and what belongs together is asked for in one message" : ""}`);
-if (far && experiment) {
+if (far && experiment && !solo) {
   // kolbot's own measure of a slow line: how long it waits for what it did to show (a scroll of
   // town portal used, an item moved). Far away the answer to "has it shown?" is itself a few
   // round trips late: 600 ms, where the free way's profile says 250. (With 250 the portal to town
@@ -268,7 +301,7 @@ const lab = new Broker(p, {
   far,
   playerAt: 0x400000 + names0.D2CLIENT_PlayerUnit.off,
   controlsAt: 0x400000 + names0.D2WIN_FirstControl.off,
-  free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile, log,
+  free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile: solo ? solo.meProfile : profile, log,
   tick: (now) => {
     clock = now;
     if (!first) first = now;
@@ -387,7 +420,7 @@ if (arg("enter", "off") === "on") {
   const data = unit ? (await p.read(unit + 0x14, 4)).readUInt32LE(0) : 0;
   const name = data ? (await p.read(data, 16)).toString("latin1").split("\0")[0] : "";
   log(`[lab] in a game; the character is ${name || "not named"}`);
-  if (experiment && /^[A-Za-z_-]{2,15}$/.test(name) && name !== charName) {
+  if (experiment && !solo && /^[A-Za-z_-]{2,15}$/.test(name) && name !== charName) {
     const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
     const c = writeConfig(file, name, farConfig);
     log(`[lab] the character's config: ${path.relative(repo, c.out)} (the profile is for a ${c.prof.class}: another class plays by kolbot's own settings for it)`);
@@ -397,6 +430,7 @@ const runs = Number(arg("runs", "1"));
 for (let n = 1; n <= runs; n++) {
   events.write(JSON.stringify({ t: lab.now, kind: "run", text: `run ${n} of ${runs} begins`, run: n }) + "\n");
   quitAsked = false;
+  if (solo) lab.start("D2BotSoloPlay.dbj");   // (the lab's stand-in for SoloPlay's starter: default.dbj looks for it by name)
   lab.start(entry);
   lab.start("threads/LabTelemetry.js");
   await lab.run();

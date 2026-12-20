@@ -1,0 +1,11 @@
+{
+  "about": "kolbot-SoloPlay with the save's paladin: SoloPlay's own scripts in place of kolbot's, towards a hammerdin. A first look at what SoloPlay asks of the lab; the character is the end-game save's, not a new one.",
+  "mode": "held",
+  "otherwise": "",
+  "class": "Paladin",
+  "solo": {
+    "build": "Hammerdin",
+    "prefix": "SCNL",
+    "name": "lab"
+  }
+}

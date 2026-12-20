@@ -58,6 +58,13 @@ const bridge = {
   ok: (va: number) => mem.ok(va),
   forget: (va: number, n?: number) => mem.forget(va, n ?? 1),
   hold: () => mem.hold(),
+  /** What all the scripts' threads have in common, as D2BS's settings are its process's: word `i` of the world (1: the longest a game may last, ms). */
+  shared: (i: number, set?: number): number => {
+    const w = new Int32Array(init.world);
+    if (i < 1 || i >= w.length) return 0;
+    if (set !== undefined) Atomics.store(w, i, set | 0);
+    return Atomics.load(w, i);
+  },
   /** What is read next is read anew (a look that has to be of this moment). */
   fresh: () => mem.slept(),
   unhold: () => mem.unhold(),
@@ -124,7 +131,13 @@ const bridge = {
     const f = vfs.forWrite(rel);
     fs.mkdirSync(path.dirname(f), { recursive: true });
     if (append) fs.appendFileSync(f, text);
-    else fs.writeFileSync(f, text);
+    else {
+      // Whole or not at all: another script's thread reads these files as they are written
+      // (SoloPlay's tracker read its own file between its being emptied and filled).
+      const tmp = `${f}.${process.pid}.${init.id}.tmp`;
+      fs.writeFileSync(tmp, text);
+      fs.renameSync(tmp, f);
+    }
   },
   remove: (rel: string) => {
     const f = vfs.resolve(rel);

@@ -299,6 +299,31 @@ declare const __d2: any;
   };
   /** (InventoryLayout*)p_D2CLIENT_xLayout: the layout is the variable itself. */
   const layoutOf = function (name: string): any { return d2.view("InventoryLayout", d2.va(name)); };
+  // A layout the game has not filled in (its squares are 0 pixels: the stash's, the cube's or the
+  // trade's before the game has had that panel) is not clicked through: the game's own code
+  // divides the click's place by the square's width, and a division by zero there ended a run of
+  // two hours a minute into it (0x0049002e, in D2CLIENT_LeftClickItem). Said once for each.
+  const emptyLayouts = new Set<string>();
+  const usable = function (layout: any, what: string): boolean {
+    if (layout && layout.SlotPixelWidth && layout.SlotPixelHeight) return true;
+    // The inventory's is filled in when its panel is first shown in a game (kolbot equips a
+    // mercenary from the inventory without ever opening it): shown and put away once, then.
+    if (what === "the inventory" && !emptyLayouts.has("opened")) {
+      emptyLayouts.add("opened");
+      try {
+        setUIState(0x01, true);
+        sleep(150);
+        setUIState(0x01, false);
+        sleep(80);
+      } catch (e) { /* as it was */ }
+      if (layout && layout.SlotPixelWidth && layout.SlotPixelHeight) return true;
+    }
+    if (!emptyLayouts.has(what)) {
+      emptyLayouts.add(what);
+      d2.log("[lab] a click on an item in " + what + " is left out: the game has no layout for it yet (its squares are 0 pixels wide)");
+    }
+    return false;
+  };
   global.clickItem = function (...a: any[]) {
     if (!waitForGameReady()) return notReady();
     const argc = a.length;
@@ -360,6 +385,7 @@ declare const __d2: any;
       } else if (location === LOCATION_INVENTORY || location === LOCATION_STASH || location === LOCATION_CUBE) {
         const layout = layoutOf(location === LOCATION_INVENTORY ? "D2CLIENT_InventoryLayout" : location === LOCATION_STASH ? "D2CLIENT_StashLayout" : "D2CLIENT_CubeLayout");
         const target = location === LOCATION_INVENTORY ? CLICKTARGET_INVENTORY : location === LOCATION_STASH ? CLICKTARGET_STASH : CLICKTARGET_CUBE;
+        if (!usable(layout, location === LOCATION_INVENTORY ? "the inventory" : location === LOCATION_STASH ? "the stash" : "the cube")) return null;
         x = (layout.Left + x * layout.SlotPixelWidth + 10) | 0;
         y = (layout.Top + y * layout.SlotPixelHeight + 10) | 0;
         if (clickType === 0) leftClickItem(target, player, x, y, clickType, layout.$va);
@@ -399,6 +425,7 @@ declare const __d2: any;
             : loc === LOCATION_CUBE ? "D2CLIENT_CubeLayout" : "D2CLIENT_StashLayout");
           const target = loc === LOCATION_INVENTORY ? CLICKTARGET_INVENTORY : loc === LOCATION_TRADE ? CLICKTARGET_TRADE
             : loc === LOCATION_CUBE ? CLICKTARGET_CUBE : CLICKTARGET_STASH;
+          if (!usable(layout, loc === LOCATION_INVENTORY ? "the inventory" : loc === LOCATION_TRADE ? "the trade" : loc === LOCATION_CUBE ? "the cube" : "the stash")) return null;
           const x = (layout.Left + nX * layout.SlotPixelWidth + 10) | 0;
           const y = (layout.Top + nY * layout.SlotPixelHeight + 10) | 0;
           if (button === 0) leftClickItem(target, player, x, y, 1, layout.$va);            // Left Click

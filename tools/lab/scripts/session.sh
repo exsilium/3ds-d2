@@ -4,7 +4,7 @@
 #
 #   tools/lab/scripts/session.sh --target lane|azahar|console --out <dir> [--experiment hammerdin-baal]
 #       [--seconds 600] [--runs 1] [--mode held|free] [--entry default.dbj] [--cia <file>]
-#       [--host <address> [--port 4777]]
+#       [--host <address> [--port 4777]] [--character <name> [--fresh]]
 #
 # In <dir> afterwards: game.log (the game's), lab.log (the controller's and kolbot's),
 # events.jsonl (the bot's record), shots/ (the run's pictures and clips, named in events.jsonl),
@@ -22,6 +22,11 @@
 #   that session of the game only. The game may stand in its menus (the controller goes in, with
 #   the character chosen there) or in a game. Its log is on its card: the controller asks for it
 #   over the port and game.log is what came.
+# --character <name>: the run plays a character of the lab's own, kept in build/lab/chars/<name>
+#   (its save folder, and kolbot-SoloPlay's record of it): the run starts from that save and the
+#   save as the game left it is kept for the next. Not there yet, or with --fresh, the save is an
+#   empty one and the lab makes the character in the game's menus (the profile's class); with
+#   --fresh, what was there is kept aside under its date, not overwritten. The lane only, so far.
 set -euo pipefail
 # (All of it in one function, read whole before any of it runs: bash reads a script as it goes, and
 # one changed on disk during a session lost that session its end.)
@@ -29,7 +34,7 @@ main() {
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 
-target="" out="" experiment="hammerdin-baal" seconds=600 runs=1 mode="" entry="" cia="" host="" port=4777
+target="" out="" experiment="hammerdin-baal" seconds=600 runs=1 mode="" entry="" cia="" host="" port=4777 character="" fresh=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target="$2"; shift 2 ;;
@@ -42,6 +47,8 @@ while [ $# -gt 0 ]; do
     --cia) cia="$2"; shift 2 ;;
     --host) host="$2"; shift 2 ;;
     --port) port="$2"; shift 2 ;;
+    --character) character="$2"; shift 2 ;;
+    --fresh) fresh=1; shift ;;
     *) echo "session.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -57,6 +64,31 @@ out="$(cd "$out" && pwd)"
 profile="session-$(basename "$out")"
 lab_args=(--experiment "$experiment" --profile "$profile" --mode "$mode" --ms "$((seconds * 1000))" --runs "$runs")
 [ -z "$entry" ] || lab_args+=(--entry "$entry")
+# A profile of kolbot-SoloPlay's plays the game as it was made: none of the port's gameplay options
+# (PlugY's larger stash is not the stash SoloPlay's own count of its squares is for).
+profile_file="tools/lab/profiles/${experiment%.json}.json"
+solo=0
+[ -f "$profile_file" ] && grep -q '"solo"' "$profile_file" && solo=1
+lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1"
+[ "$solo" = 1 ] && lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 M4_FAST=1"
+bot_save=""
+if [ -n "$character" ]; then
+  [[ "$character" =~ ^[A-Za-z][A-Za-z0-9_-]{0,31}$ ]] || { echo "session.sh: --character is a name of letters, digits, - and _" >&2; exit 2; }
+  [ "$target" = lane ] || { echo "session.sh: --character is for the lane so far" >&2; exit 2; }
+  chardir="build/lab/chars/$character"
+  if [ "$fresh" = 1 ] && [ -d "$chardir" ]; then
+    mv "$chardir" "$chardir.$(date -u +%Y%m%dT%H%M%SZ)"   # kept aside, not overwritten
+  fi
+  if [ ! -f "$chardir/save/registry.txt" ]; then
+    # An empty save: a save folder's settings with no character in it.
+    mkdir -p "$chardir/save/Diablo II/Save"
+    cp dist/save/BeforeCh1End/save/registry.txt "$chardir/save/registry.txt"
+    [ ! -f dist/save/BeforeCh1End/save/default.key ] || cp dist/save/BeforeCh1End/save/default.key "$chardir/save/default.key"
+    lab_args+=(--create on)
+  fi
+  bot_save="$ROOT/$chardir/save"
+  lab_args+=(--chardir "$chardir")
+fi
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 status=0
 
@@ -70,8 +102,9 @@ trap '[ "$target" != lane ] || kill_lane; [ "$target" != azahar ] || kill_azahar
 case "$target" in
 lane)
   kill_lane
-  ( AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
-      AOT_ENV="${LANE_ENV:-M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1}" \
+  ( [ -z "$bot_save" ] || export BOT_SAVE="$bot_save"
+    AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
+      AOT_ENV="${LANE_ENV:-$lane_env_default}" \
       scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save > "$out/lane.txt" 2>&1 || true ) &
   lane_pid=$!
   # The lane's own start: at once when the game is built, an hour and more when its code has to be
@@ -84,12 +117,21 @@ lane)
   done
   [ -n "$id" ] || { echo "session.sh: the lane did not start (see $out/lane.txt)" >&2; exit 1; }
   if [ -x build/lab/node/bin/node ]; then
-    docker exec -u "$(id -u):$(id -g)" -e HOME=/tmp -w /work/tools/lab "$id" /work/build/lab/node/bin/node src/run.ts "${lab_args[@]}" > "$out/lab.log" 2>&1 || status=$?
+    # (the lab's own settings from here go in with it)
+    lab_env=()
+    for v in LAB_ALSO LAB_LINK LAB_DEFER LAB_SUMS LAB_LAG_MS LAB_LAG_KBS; do [ -z "${!v:-}" ] || lab_env+=(-e "$v=${!v}"); done
+    docker exec -u "$(id -u):$(id -g)" -e HOME=/tmp ${lab_env[@]+"${lab_env[@]}"} -w /work/tools/lab "$id" /work/build/lab/node/bin/node src/run.ts "${lab_args[@]}" > "$out/lab.log" 2>&1 || status=$?
   else
     ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
   fi
   cp build/m4-bot/bot/err.txt "$out/game.log" 2>/dev/null || true
   kill_lane
+  # The character's save as the game left it, for its next run (only what a run that got into a
+  # game left: a save folder with a character in it).
+  if [ -n "$character" ] && ls build/m4-bot/bot/write/"Diablo II"/Save/*.d2s >/dev/null 2>&1; then
+    mkdir -p "$chardir/save"
+    cp -R build/m4-bot/bot/write/. "$chardir/save/"
+  fi
   wait || true
   ;;
 azahar)

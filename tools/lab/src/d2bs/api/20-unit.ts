@@ -83,10 +83,14 @@ declare const __d2: any;
     if (p) {
       (rec as any).seen = turn;
       (rec as any).cls = d2.u32(p + 4);
-      (rec as any).mode = d2.u32(p + 0x10);
+      // (its own name: `mode` is the search's, what getNext looks for. Written over with the unit's
+      // own mode, as this once did, a walk of the game's units went on only to those in the mode
+      // of the one before: the items on the ground were never met after one in the inventory, and
+      // of a pack of monsters only those standing as the first one stood.)
+      (rec as any).lastMode = d2.u32(p + 0x10);
     } else if ((rec as any).seen !== undefined && !(rec as any).said) {
       (rec as any).said = true;
-      d2.log("[lab] a unit is gone: type " + rec.type + " id " + rec.id + " class " + (rec as any).cls + ", last mode " + (rec as any).mode + ", last found " + (turn - (rec as any).seen) + " ms of the game ago < "
+      d2.log("[lab] a unit is gone: type " + rec.type + " id " + rec.id + " class " + (rec as any).cls + ", last mode " + (rec as any).lastMode + ", last found " + (turn - (rec as any).seen) + " ms of the game ago < "
         + String(new Error().stack).split("\n").slice(2, 7).map((l) => l.replace(/^.*kolbot\\\\?/, "")).join(" < "));
     }
     return p;

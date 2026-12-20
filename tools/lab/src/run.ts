@@ -99,6 +99,7 @@ const logFile = fs.createWriteStream(path.join(runDir, "lab.log"), { flags: "w" 
 const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: "w" });
 let clock = 0;
 let quitAsked = false;   // a script of the run in hand has called quit()
+let lastBot: { area?: number } | null = null;   // the bot's last line (LabTelemetry.js)
 // A run's pictures (--shots off|on, on unless said; --clips off|on): the game's own picture at the
 // moments that matter (an area entered, a death, standing stuck, a boss, a run's end) and every 30 s
 // of the game's clock, as PNGs in the run's shots/ folder with a line each in events.jsonl; and
@@ -131,6 +132,7 @@ const log = (line: string) => {
     try {
       const rec = JSON.parse(line.slice(at + 5));
       events.write(JSON.stringify({ t: clock, ...rec }) + "\n");
+      if (rec.kind === "bot") lastBot = rec;
       if (rec.died) wantShot("death", true);
       else if (rec.entered !== undefined) wantShot(`area ${rec.entered}`);
       else if (rec.stuck && rec.stuck.secs === 6 && rec.area !== 109) wantShot("stood still");
@@ -149,7 +151,10 @@ const log = (line: string) => {
 // not ladder, the class), and its starter script running beside default.dbj, which then loads
 // SoloPlay in place of kolbot's own scripts. The lab's stand-in for that starter
 // (kolbot/D2BotSoloPlay.dbj) is told the build by a file in the run's folder.
-let solo: { tag: string; prefix: string; meProfile: string } | null = null;
+let solo: { tag: string; prefix: string; meProfile: string; cls: string; name: string } | null = null;
+let soloDir = "";
+const charDirArg = arg("chardir", "");
+const charDir = charDirArg ? path.resolve(repo, charDirArg) : "";
 const CLASS3: Record<string, string> = { Amazon: "ZON", Sorceress: "SOR", Necromancer: "NEC", Paladin: "PAL", Barbarian: "BAR", Druid: "DRU", Assassin: "SIN" };
 if (experiment) {
   const file = fs.existsSync(experiment) ? experiment : path.join(here, "../profiles", experiment.replace(/\.json$/, "") + ".json");
@@ -161,9 +166,16 @@ if (experiment) {
     }
     const prefix = String(prof0.solo.prefix ?? "SCNL").toUpperCase();
     const meProfile = `${prefix}-${CLASS3[prof0.class] ?? "PAL"}-${String(prof0.solo.name ?? "LAB").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "LAB"}`;
-    solo = { tag: String(prof0.solo.build ?? ""), prefix, meProfile };
+    // (the character's name in the game: letters, as the game takes them)
+    const made = String(prof0.solo.name ?? "Lab").replace(/[^A-Za-z]/g, "").slice(0, 15);
+    solo = { tag: String(prof0.solo.build ?? ""), prefix, meProfile, cls: String(prof0.class ?? "Paladin").toLowerCase(), name: made.length >= 2 ? made[0].toUpperCase() + made.slice(1).toLowerCase() : "Labchar" };
     const dir = path.join(runDir, "libs/SoloPlay/.soloplay", meProfile);
+    fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
+    // A character of the lab's own (--chardir): SoloPlay's record of it (its build so far, what
+    // it has done in each difficulty, its mercenary) goes with its save from run to run.
+    if (charDir && fs.existsSync(path.join(charDir, "soloplay"))) fs.cpSync(path.join(charDir, "soloplay"), dir, { recursive: true });
+    soloDir = dir;
     fs.writeFileSync(path.join(dir, "lab.json"), JSON.stringify({ tag: solo.tag }));
     entry = arg("entry", prof0.entry ?? "default.dbj");
     log(`[lab] ${path.basename(file)}: ${prof0.about ?? ""}`);
@@ -404,6 +416,47 @@ async function newGame(): Promise<boolean> {
   if (await player()) return false;
   return menus();
 }
+// A new character (--create on: a save with none in it). The game's own start goes to the screen
+// where a class is chosen (single player, with no character to choose): the class's figure is
+// clicked where kolbot's own starter clicks it, the name typed, and Enter is the screen's OK.
+const FIGURES: Record<string, [number, number]> = {
+  barbarian: [400, 280], amazon: [100, 280], necromancer: [300, 290], sorceress: [620, 270], assassin: [200, 280], druid: [700, 280], paladin: [521, 260],
+};
+if (arg("create", "off") === "on") {
+  const cls = solo?.cls ?? "paladin", name = solo?.name ?? "Labchar";
+  log(`[lab] a new character: ${name}, a ${cls}`);
+  let made = false;
+  for (let i = 0; i < 40 && !made; i++) {
+    lab.now = await p.wait(1500);
+    if (await player()) { made = true; break; }
+    const bs = await buttons();
+    if (i < 10) log(`[lab] the menu has ${bs.length} buttons${bs.length ? " (" + bs.slice(0, 10).map((b) => `${b.x},${b.y}`).join(" ") + ")" : ""}`);
+    if (bs.length >= 5) {   // the main menu: single player
+      await click(400, 307);
+      continue;
+    }
+    const [fx, fy] = FIGURES[cls] ?? FIGURES.paladin;
+    await click(fx, fy);
+    lab.now = await p.wait(1200);
+    for (let k = 0; k < 16; k++) await p.input(2, 8);   // (what a try before this one typed)
+    for (const ch of name) {
+      await p.input(2, ch.charCodeAt(0));
+      await p.wait(60);
+    }
+    lab.now = await p.wait(400);
+    await p.input(0, 13);
+    await p.wait(100);
+    await p.input(1, 13);
+    lab.now = await p.wait(3000);
+  }
+  if (!made && !(await player())) {
+    log("[lab] the new character did not come into a game");
+    p.close();
+    process.exit(3);
+  }
+  lab.now = await p.wait(4000);
+  log("[lab] the new character is in the game");
+}
 // A game somebody else started (--enter on: a console): it may stand in its menus or in a game, and
 // its character is whoever is there. From the menus the lab goes in itself (the character the
 // game's own list has chosen); the character's config is written under the name found.
@@ -433,6 +486,8 @@ for (let n = 1; n <= runs; n++) {
   if (solo) lab.start("D2BotSoloPlay.dbj");   // (the lab's stand-in for SoloPlay's starter: default.dbj looks for it by name)
   lab.start(entry);
   lab.start("threads/LabTelemetry.js");
+  // (LAB_ALSO: one more script beside them, for a look at something: threads/LabGround.js)
+  if (process.env.LAB_ALSO) lab.start(process.env.LAB_ALSO);
   await lab.run();
   events.write(JSON.stringify({ t: lab.now, kind: "run", text: `run ${n} ended`, run: n }) + "\n");
   if (n === runs || timeUp) break;
@@ -446,6 +501,26 @@ await pullLog();
 if (gameLog) {
   gameLog.end();
   log(`[lab] the game's log: ${gameLogBytes} bytes over the port`);
+}
+// The character's own record, kept with its save for the next run.
+if (charDir) {
+  fs.mkdirSync(charDir, { recursive: true });
+  if (soloDir && fs.existsSync(soloDir)) {
+    fs.rmSync(path.join(charDir, "soloplay"), { recursive: true, force: true });
+    fs.cpSync(soloDir, path.join(charDir, "soloplay"), { recursive: true });
+  }
+  let was: Record<string, unknown> = {};
+  try { was = JSON.parse(fs.readFileSync(path.join(charDir, "char.json"), "utf8")); } catch { /* its first run */ }
+  let soloData: Record<string, unknown> = {};
+  try { soloData = JSON.parse(fs.readFileSync(path.join(soloDir, `${solo?.meProfile}-CharData.json`), "utf8")); } catch { /* none */ }
+  const last = lastBot;
+  fs.writeFileSync(path.join(charDir, "char.json"), JSON.stringify({
+    ...was, profile: experiment.replace(/\.json$/, ""), class: solo?.cls ?? was.class ?? null, name: solo?.name ?? was.name ?? null, build: solo?.tag ?? was.build ?? null,
+    runs: (Number(was.runs) || 0) + 1, lastRun: new Date().toISOString(),
+    level: soloData.level ?? was.level ?? null, currentBuild: soloData.currentBuild ?? null, highestDifficulty: soloData.highestDifficulty ?? null,
+    area: last?.area ?? was.area ?? null, gameSeconds: Math.round((Number(was.gameSeconds) || 0) + (lab.now - first) / 1000),
+  }, null, 2) + "\n");
+  log(`[lab] the character's record: ${path.relative(repo, path.join(charDir, "char.json"))}`);
 }
 events.end();
 log(`[lab] no script left (or the time is up); ${lab.stats.asks} askings, ${lab.stats.waits} waits`);

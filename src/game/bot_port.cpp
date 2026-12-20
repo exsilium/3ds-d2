@@ -27,7 +27,7 @@ namespace game {
 
 namespace {
 
-constexpr uint32_t kVersion = 4, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
+constexpr uint32_t kVersion = 5, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
 constexpr int kSilentMs = 30000;
 
 int g_listen = -1, g_client = -1;
@@ -72,7 +72,32 @@ struct SeenSlot {
 };
 constexpr uint32_t kSeenSlots = 16384;   // 128 KiB, had only while a controller asks this way
 std::vector<SeenSlot> g_seen;
+// ... and by quarters (op 20): a piece's four quarters each with its sum, so that of a piece that
+// has changed only the quarters that have are sent. A unit's 244 bytes change a counter and a
+// place at a time. 164 KiB while a controller asks this way.
+struct SeenParts {
+    uint32_t key, sum[4];
+};
+constexpr uint32_t kPartSlots = 8192;
+std::vector<SeenParts> g_parts;
 inline uint32_t seen_at(uint32_t key) { return ((key >> 8) * 2654435761u ^ (key & 0xff) * 40503u) & (kSeenSlots - 1); }
+// A piece's slot: its own if it has one among the eight from its place on, else an empty one there,
+// else the first of them (whose piece is then sent whole the next time). With one slot a piece and
+// no looking further, two pieces of the same place took it from each other at every reading, and
+// each came down whole every time: at a third full that was most of what came down.
+template <typename Slot> Slot *seen_slot(Slot *table, uint32_t slots, uint32_t key)
+{
+    const uint32_t at = seen_at(key) & (slots - 1);
+    Slot *empty = nullptr;
+    for (uint32_t i = 0; i < 8; i++) {
+        Slot *s = &table[(at + i) & (slots - 1)];
+        if (s->key == key)
+            return s;
+        if (!empty && s->key == 0xffffffffu)
+            empty = s;
+    }
+    return empty ? empty : &table[at];
+}
 
 // The game's log for a controller (op 15): a console's log is on its card, and a run from another
 // machine has the game's own figures only if they come over the port. The log's beginning (the
@@ -152,6 +177,7 @@ void drop(const char *why)
     }
     g_client = -1;
     std::vector<SeenSlot>().swap(g_seen);
+    std::vector<SeenParts>().swap(g_parts);
     std::vector<uint8_t>().swap(g_holdbuf);
     g_hold_state.store(0);
     g_shown = Shown{};
@@ -540,6 +566,86 @@ uint32_t sum_of(const uint8_t *p, uint32_t n)
 // Op 17: runs of pieces by the reader's number; a piece whose bytes are what that reader was last
 // sent is answered "the same". With no runs: that reader's slots are forgotten (a new script's
 // thread has taken the number).
+// Op 20: as op 17, by quarters of a piece. A piece some of whose quarters are what the reader was
+// last sent is answered 3, a byte saying which quarters follow, and those.
+bool read_parts(d2rt::Cpu &c, Reader r)
+{
+    g_stats.requests++;
+    g_window.requests++;
+    const uint32_t piece = r.u32(), reader = r.u32(), runs = r.u32();
+    const auto refuse = [] {
+        const uint8_t bytes[5] = {1, 0, 0, 0, 2};
+        return send_all(bytes, 5);
+    };
+    if (!r.ok || !piece || (piece & 0xff) || piece > 4096 || reader > 0xff || runs > 1024 || (size_t)(r.end - r.p) != (size_t)runs * 6)
+        return refuse();
+    if (g_parts.empty())
+        g_parts.assign(kPartSlots, SeenParts{0xffffffffu, {0, 0, 0, 0}});
+    if (!runs) {
+        for (SeenParts &slot : g_parts)
+            if ((slot.key & 0xff) == reader)
+                slot.key = 0xffffffffu;
+        const uint8_t ok[5] = {1, 0, 0, 0, 0};
+        return send_all(ok, 5);
+    }
+    const uint32_t part = piece / 4;
+    struct Piece {
+        const uint8_t *at;
+        uint8_t status, mask;
+    };
+    static std::vector<Piece> pieces;
+    pieces.clear();
+    uint32_t total = 1;
+    for (uint32_t i = 0; i < runs; i++) {
+        uint32_t va = r.u32();
+        uint16_t n;
+        std::memcpy(&n, r.p, 2);
+        r.p += 2;
+        if ((va & 0xff) || pieces.size() + n > 1024)
+            return refuse();
+        for (uint32_t k = 0; k < n; k++, va += piece) {
+            Piece p{(const uint8_t *)c.hostptr(va, piece), 1, 0};
+            if (p.at) {
+                const uint32_t key = va | reader;
+                SeenParts &slot = *seen_slot(g_parts.data(), kPartSlots, key);
+                const bool had = slot.key == key;
+                for (uint32_t q = 0; q < 4; q++) {
+                    const uint32_t sum = sum_of(p.at + q * part, part);
+                    if (!had || slot.sum[q] != sum)
+                        p.mask |= (uint8_t)(1u << q);
+                    slot.sum[q] = sum;
+                }
+                slot.key = key;
+                p.status = !had || p.mask == 0x0f ? 0 : p.mask ? 3 : 2;
+                if (p.status == 0)
+                    total += piece;
+                else if (p.status == 3)
+                    total += 1 + part * (uint32_t)__builtin_popcount(p.mask);
+            }
+            total += 1;
+            pieces.push_back(p);
+        }
+    }
+    static Out out;
+    out.n = 0, out.ok = true;
+    uint8_t head[5];
+    std::memcpy(head, &total, 4);
+    head[4] = 0;
+    out.put(head, 5);
+    for (const Piece &p : pieces) {
+        out.put(&p.status, 1);
+        if (p.status == 0)
+            out.put(p.at, piece);
+        else if (p.status == 3) {
+            out.put(&p.mask, 1);
+            for (uint32_t q = 0; q < 4; q++)
+                if (p.mask & (1u << q))
+                    out.put(p.at + q * part, part);
+        }
+    }
+    return out.flush();
+}
+
 bool read_runs(d2rt::Cpu &c, Reader r)
 {
     g_stats.requests++;
@@ -578,7 +684,7 @@ bool read_runs(d2rt::Cpu &c, Reader r)
             Piece p{(const uint8_t *)c.hostptr(va, piece), 1};
             if (p.at) {
                 const uint32_t sum = sum_of(p.at, piece), key = va | reader;
-                SeenSlot &slot = g_seen[seen_at(key)];
+                SeenSlot &slot = *seen_slot(g_seen.data(), kSeenSlots, key);
                 p.status = slot.key == key && slot.sum == sum ? 2 : 0;
                 slot = SeenSlot{key, sum};
             }
@@ -716,8 +822,9 @@ void free_main()
         if (len > 1 && !recv_all(in.data(), len - 1))
             break;
         const uint8_t op = head[4];
-        if (op == 17) {
-            if (!read_runs(*g_cpu, Reader{in.data(), in.data() + in.size()}))
+        if (op == 17 || op == 20) {
+            const Reader rr{in.data(), in.data() + in.size()};
+            if (!(op == 20 ? read_parts(*g_cpu, rr) : read_runs(*g_cpu, rr)))
                 break;
             continue;
         }
@@ -994,8 +1101,9 @@ void bot_port_pump(d2rt::Cpu &c)
             }
             continue;
         }
-        if (head[4] == 17) {
-            if (!read_runs(c, Reader{g_in.data(), g_in.data() + g_in.size()})) {
+        if (head[4] == 17 || head[4] == 20) {
+            const Reader rr{g_in.data(), g_in.data() + g_in.size()};
+            if (!(head[4] == 20 ? read_parts(c, rr) : read_runs(c, rr))) {
                 drop("a read of runs could not be answered");
                 break;
             }

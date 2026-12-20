@@ -37,6 +37,9 @@
 //                                  -> for each piece, as op 16; the port remembers what each reader was
 //                                     last sent, so no sums are sent. No runs: that reader's are forgotten.
 //                                     Version 4.
+//  20 read runs, the changed quarters  as op 17; a piece some of whose four quarters are as last sent
+//                                     is answered 3, a byte of which quarters follow (bit 0 the first),
+//                                     and those quarters. Version 5.
 //  18 picture held  scale (1, 2, 4) -> width, height, 256 x (r, g, b): taken whole at a present and kept
 //  19 picture's part  from, n       -> n bytes of it (n 0: it is let go). Version 4.
 //  10 mode   0 held, 1 free        -> ; see "free" below

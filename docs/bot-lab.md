@@ -160,9 +160,16 @@ far|near` says it instead) and then:
   fetched 4 KiB at a time, a tenth of a second apart (ops 18 and 19); a clip is eight pictures a
   second apart at a quarter of the size.
 
+- with a port of version 5 keeps what the scripts read in one place for all of them, one reader to
+  the port, and is sent of a changed piece only the quarters that changed (op 20). The port finds a
+  piece's record among eight slots: with one slot a piece, two pieces of the same slot took it
+  from each other at every reading and each came down whole every time, which was two thirds of
+  what came down. `LAB_VERIFY=1` compares what is kept with the same pieces read plainly, the game
+  held: 133,077 pieces, none differing.
+
 What crosses the line is in the lab's log every half minute ("the line: ... KiB up, ... KiB down",
-with the kinds of asking that brought most): 10 KB/s up and 50 to 120 KB/s down in the made-up
-slow line's runs, nearly all of it the scripts' reading. (A reading held back to once a frame of
+with the kinds of asking that brought most): 13 KB/s up and 43 to 52 KB/s down in the made-up
+slow line's runs (145 down before the port's version 5), nearly all of it the scripts' reading. (A reading held back to once a frame of
 the game's, 40 ms, was tried: the walk's retries came back and the game was held twice as long.)
 
 A slow line can be made up against the emulator, which is how this was worked on: `LAB_LAG_MS=3

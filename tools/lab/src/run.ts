@@ -376,6 +376,7 @@ if (far) {
 const lab = new Broker(p, {
   afterStep,
   far,
+  shareReads: process.env.LAB_SHARE !== "off",
   playerAt: 0x400000 + names0.D2CLIENT_PlayerUnit.off,
   controlsAt: 0x400000 + names0.D2WIN_FirstControl.off,
   free, roots, d2bsDir: path.join(repo, "third_party/d2bs"), profile: solo ? solo.meProfile : profile, log,
@@ -389,11 +390,16 @@ const lab = new Broker(p, {
       if (top) log(`[lab]   most called: ${top}`);
       // What crossed the line since the last such line: up, down, and the kinds of asking that brought most down.
       {
-        const NAMES: Record<number, string> = { 2: "read", 4: "call", 7: "batch", 9: "read many", 13: "packets", 14: "picture", 15: "log", 16: "read changed", 17: "read changed", 18: "picture", 19: "picture" };
+        const NAMES: Record<number, string> = { 2: "read", 4: "call", 7: "batch", 9: "read many", 13: "packets", 14: "picture", 15: "log", 16: "read changed", 17: "read changed", 18: "picture", 19: "picture", 20: "read changed" };
         const by = [...p.downBy.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([op, n]) => `${NAMES[op] ?? "op " + op} ${Math.round(n / 1024)}`).join(", ");
         const secs = Math.max(1, (performance.now() - lineAt) / 1000);
         lineAt = performance.now();
         log(`[lab]   the line: ${Math.round(p.up / 1024)} KiB up, ${Math.round(p.down / 1024)} KiB down in ${secs.toFixed(0)} s (${by})`);
+        if (lab.verified.pieces) log(`[lab]   verified: ${lab.verified.pieces} pieces against the game's, ${lab.verified.bad} differed`);
+        if (lab.shared.asked) {
+          log(`[lab]   pieces: ${lab.shared.asked} asked for, ${lab.shared.down} came down whole, ${lab.shared.parts} in part, ${lab.shared.fromHere} were here already`);
+          lab.shared = { asked: 0, fromHere: 0, down: 0, parts: 0 };
+        }
         p.up = 0;
         p.down = 0;
         p.downBy.clear();

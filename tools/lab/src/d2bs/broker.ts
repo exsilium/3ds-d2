@@ -32,6 +32,8 @@ export interface LabOptions {
   free?: boolean;
   /** The game is far away (a round trip of several ms: a console over Wi-Fi). */
   far?: boolean;
+  /** false: each script reads for itself (the port keeps what each was sent); else what they read is shared here. */
+  shareReads?: boolean;
   roots: string[];
   d2bsDir: string;
   profile: string;
@@ -58,6 +60,108 @@ export class Broker {
   private lookedAt = 0;
   private wasThere = false;
   private goneSince = 0;
+  // What the scripts read over a far line is one reader's to the port, and kept here for all of
+  // them: a piece that changed is brought down once, whichever script asks first, and the others
+  // have it from here when the port says it has not changed since. (Each script a reader of its
+  // own, the player's unit and the monsters near, which the main script, kolbot's tools thread and
+  // the lab's record all watch, came down once for each of them.)
+  private pieces = new Map<number, Buffer>();
+  shared = { asked: 0, fromHere: 0, down: 0, parts: 0 };
+  private async sharedRuns(words: Buffer): Promise<Buffer> {
+    const P = words.readUInt32LE(0), runs = words.readUInt32LE(8);
+    const ok = Buffer.from([0]);
+    // (a port of version 5 sends of a changed piece only the quarters that changed)
+    const byParts = this.info.version >= 5 && process.env.LAB_PARTS !== "off", Q = P >> 2;
+    if (!runs) return ok;   // (a script's "forget what you kept of me": there is one reader here, and it is not forgotten for a script)
+    if (this.pieces.size > 20000) {   // begun again, here and there
+      this.pieces.clear();
+      const reset = Buffer.alloc(12);
+      reset.writeUInt32LE(P, 0);
+      await this.port.raw(byParts ? Op.readParts : Op.readRuns, reset);
+    }
+    const asked = Buffer.from(words);
+    asked.writeUInt32LE(0, 4);   // the one reader
+    const vas: number[] = [];
+    for (let i = 0; i < runs; i++) {
+      const va = words.readUInt32LE(12 + 6 * i), n = words.readUInt16LE(16 + 6 * i);
+      for (let k = 0; k < n; k++) vas.push((va + k * P) >>> 0);
+    }
+    // (LAB_VERIFY=1: with the game held, what comes of this is compared with the same pieces read
+    // plainly; what differs is said. For finding a fault in what is kept here.)
+    const verify = process.env.LAB_VERIFY === "1";
+    if (verify) {
+      const ms = Buffer.alloc(4);
+      ms.writeUInt32LE(250, 0);
+      await this.port.raw(Op.hold, ms);
+    }
+    const b = await this.port.raw(byParts ? Op.readParts : Op.readRuns, asked);
+    if (b[0] !== 0) return b;
+    const out = Buffer.alloc(1 + vas.length * (1 + P));
+    let at = 1, to = 1;
+    for (const va of vas) {
+      const status = b[at++];
+      this.shared.asked++;
+      if (status === 0) {
+        const bytes = Buffer.from(b.subarray(at, at + P));
+        at += P;
+        this.pieces.set(va, bytes);
+        this.shared.down++;
+        out[to++] = 0;
+        bytes.copy(out, to);
+        to += P;
+      } else if (status === 3) {
+        // some of its quarters: put into what is kept here (not kept: they are read past, and the script asks plainly)
+        const mask = b[at++], kept = this.pieces.get(va);
+        this.shared.parts++;
+        for (let q = 0; q < 4; q++) {
+          if (!(mask & (1 << q))) continue;
+          if (kept) b.copy(kept, q * Q, at, at + Q);
+          at += Q;
+        }
+        if (kept) {
+          out[to++] = 0;
+          kept.copy(out, to);
+          to += P;
+        } else out[to++] = 2;
+      } else if (status === 2 && this.pieces.has(va)) {
+        this.shared.fromHere++;
+        out[to++] = 0;
+        this.pieces.get(va)!.copy(out, to);
+        to += P;
+      } else {
+        // not readable; or said to be the same and not kept here (begun again meanwhile): the script asks for it plainly
+        if (status !== 2) this.pieces.delete(va);
+        out[to++] = status === 2 ? 2 : 1;
+      }
+    }
+    if (verify) {
+      const w = Buffer.alloc(4 + 8 * vas.length);
+      w.writeUInt32LE(vas.length, 0);
+      vas.forEach((va, i) => { w.writeUInt32LE(va, 4 + 8 * i); w.writeUInt32LE(P, 8 + 8 * i); });
+      const plain = await this.port.raw(Op.readMany, w);
+      await this.port.raw(Op.unhold, Buffer.alloc(0));
+      let pa = 1, oa = 1, bad = 0;
+      for (const va of vas) {
+        const ps = plain[pa++], os = out[oa++];
+        const pb = ps === 0 ? plain.subarray(pa, pa + P) : null, ob = os === 0 ? out.subarray(oa, oa + P) : null;
+        if (ps === 0) pa += P;
+        if (os === 0) oa += P;
+        this.verified.pieces++;
+        if (pb && ob && !pb.equals(ob)) {
+          bad++;
+          if (this.verified.said < 12) {
+            this.verified.said++;
+            let first = 0;
+            while (first < P && pb[first] === ob[first]) first++;
+            this.log(`[lab] VERIFY: the piece at ${va.toString(16)} differs from the game's at byte ${first} (kept ${ob[first]}, the game's ${pb[first]})`);
+          }
+        }
+      }
+      this.verified.bad += bad;
+    }
+    return out.subarray(0, to);
+  }
+  verified = { pieces: 0, bad: 0, said: 0 };
   /** Each script's turns: how many, their time in all, what they asked of the game, the longest. */
   share = new Map<string, { turns: number; ms: number; asks: number; longest: number }>();
   stats = { asks: 0, portAsks: 0, waits: 0, scriptMs: 0, reads: 0, calls: 0, writes: 0, batches: 0, messages: 0 };
@@ -182,6 +286,11 @@ export class Broker {
           this.stats.calls++;
           const va = Buffer.from(body.subarray(1, 5)).readUInt32LE(0);
           this.callsBy.set(va, (this.callsBy.get(va) ?? 0) + 1);
+        }
+        if (op === Op.readRuns && this.opt.shareReads !== false) {
+          const b = await this.sharedRuns(Buffer.from(body.subarray(1)));
+          this.answer(s, b[0], b.subarray(1));
+          continue;
         }
         const b = await this.port.raw(op, Buffer.from(body.subarray(1)));
         this.answer(s, b[0], b.subarray(1));

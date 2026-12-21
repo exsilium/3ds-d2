@@ -362,6 +362,17 @@ try {
         eq(`an experiment is refused: ${what}`, st, 400);
       }
     }
+    {
+      // Every file of the page parses: one that does not takes the whole page with it (it stays at "Loading...").
+      const { stripTypeScriptTypes } = await import("node:module");
+      const web = path.join(REPO_ROOT, "tools/lab/web");
+      const files = [...fs.readdirSync(web), ...fs.readdirSync(path.join(web, "pages")).map((f) => `pages/${f}`)].filter((f) => f.endsWith(".ts"));
+      const bad: string[] = [];
+      for (const f of files) {
+        try { stripTypeScriptTypes(fs.readFileSync(path.join(web, f), "utf8")); } catch (e) { bad.push(`${f}: ${(e as Error).message}`); }
+      }
+      eq(`the page's ${files.length} files parse`, bad, []);
+    }
     eq("POST /api/experiments from another site's page", (await post("/api/experiments", ok, { origin: "http://example.invalid" })).status, 403);
     eq("nothing was queued by any of them", (await get("/api/experiments")).json.length, 0);
 

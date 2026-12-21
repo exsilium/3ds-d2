@@ -168,8 +168,8 @@ export async function characterPage(id: string): Promise<HTMLElement> {
           const bits = s.quests[q] ?? 0, done = (bits & 1) !== 0, begun = !done && (bits & 0x0ffe) !== 0;
           return h("li", { class: done ? "done" : begun ? "begun" : "", title: `the game's flags for it: ${bits.toString(2).padStart(16, "0")}` }, h("span", { class: "mark" }, done ? "✓" : begun ? "…" : "·"), name);
         })),
-        PASSAGE[act] ? h("div", { class: `passage${(s.quests[PASSAGE[act][0]] ?? 0) & 1 ? " open" : ""}` }, (s.quests[PASSAGE[act][0]] ?? 0) & 1 ? `✓ ${PASSAGE[act][1]}` : `not yet: ${PASSAGE[act][1]}`) : "")))),
-      h("div", { class: "dim legend" }, "✓ done · … begun · · not begun, as the game's own flags have it. A quest the game has set no flag for yet reads as not begun, though the character may hold what it needs (the Horadric Staff's has none until the staff is made).")));
+        PASSAGE[act] ? h("div", { class: `passage${(s.quests[PASSAGE[act][0]] ?? 0) & 1 ? " open" : ""}` }, (s.quests[PASSAGE[act][0]] ?? 0) & 1 ? `✓ ${PASSAGE[act][1]}` : `not yet: ${PASSAGE[act][1]}`) : ""))),
+      h("div", { class: "dim legend" }, "✓ done · … begun · · not begun, as the game's own flags have it. A quest the game has set no flag for yet reads as not begun, though the character may hold what it needs (the Horadric Staff's has none until the staff is made)."));
   }
   // The pictures open in the page's own large view (as an experiment's do), the arrows going through them.
   const shotOf = (url: string, why: string): Shot => ({ t: 0, why, file: url, clip: false, frames: null, width: 640, height: 480, url });

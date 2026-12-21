@@ -249,8 +249,15 @@ dialog.profile .bar .said { margin-right: auto; }
   /* a character's sheet: the grid and the figure, and the names by their quality (the game's colours are for a dark ground) */
   --d2-panel: #d8ccb0; --d2-cell: #cbbd9d; --d2-line: #b09f7c; --d2-place: #c3b594; --d2-item: rgba(70, 80, 140, 0.16); --d2-item-line: rgba(70, 80, 140, 0.4); --d2-item-on: rgba(60, 130, 60, 0.28);
   --q-magic: #2f4fc4; --q-set: #1c7a2a; --q-rare: #8a6a00; --q-unique: #7a4d10; --q-crafted: #a85a00;
+  /* what the game says of a thing: a light box, the game's colours darkened to read on it */
+  --tip-bg: rgba(250, 245, 232, 0.97); --tip-line: #a8976f;
+  --gc-white: #2a2418; --gc-red: #b3261e; --gc-set: #1c7a2a; --gc-magic: #2f4fc4; --gc-unique: #7a4d10; --gc-grey: #7a7466; --gc-black: #000000; --gc-tan: #6e5f2f; --gc-crafted: #a85a00; --gc-rare: #8a6a00;
+  --gc-darkgreen: #0f5a1c; --gc-purple: #7a1fb0;
 }
 :root[data-scheme="dark"] {
+  --tip-bg: rgba(0, 0, 0, 0.92); --tip-line: #55504a;
+  --gc-white: #ffffff; --gc-red: #ff4d4d; --gc-set: #00ff00; --gc-magic: #6969ff; --gc-unique: #c7b377; --gc-grey: #696969; --gc-black: #000000; --gc-tan: #d0c27d; --gc-crafted: #ffa800; --gc-rare: #ffff64;
+  --gc-darkgreen: #008000; --gc-purple: #ae00ff;
   --d2-panel: #141210; --d2-cell: #101010; --d2-line: #2a2622; --d2-place: #0c0b0a; --d2-item: rgba(20, 28, 60, 0.45); --d2-item-line: rgba(90, 100, 150, 0.35); --d2-item-on: rgba(40, 90, 40, 0.5);
   --q-magic: #7f8cff; --q-set: #33dd44; --q-rare: #f0e060; --q-unique: #c7b377; --q-crafted: #ffa800;
 }
@@ -282,8 +289,15 @@ dialog.profile .bar .said { margin-right: auto; }
 .itembox.eth img { opacity: 0.7; }
 .itembox .noimg { font-size: 9px; line-height: 1.05; color: var(--ink2); text-align: center; padding: 1px; overflow: hidden; }
 .itembox img { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35)); }
-.d2tip { position: fixed; z-index: 50; pointer-events: none; max-width: min(420px, calc(100vw - 12px)); padding: 6px 10px; background: rgba(0, 0, 0, 0.9); border: 1px solid #55504a; text-align: center;
-  font-family: var(--serif, Georgia, serif); font-size: 0.86rem; line-height: 1.3; letter-spacing: 0.02em; text-transform: uppercase; color: #fff; white-space: pre-wrap; }
+.d2tip { position: fixed; z-index: 50; pointer-events: none; max-width: min(440px, calc(100vw - 12px)); padding: 7px 12px; background: var(--tip-bg); border: 1px solid var(--tip-line); border-radius: 3px; box-shadow: 0 3px 14px rgba(0, 0, 0, 0.28); text-align: center;
+  font-family: var(--serif, Georgia), serif; font-weight: 500; font-size: 0.84rem; line-height: 1.32; letter-spacing: 0.03em; text-transform: uppercase; white-space: pre-wrap; }
+.gc-white { color: var(--gc-white); } .gc-red { color: var(--gc-red); } .gc-set { color: var(--gc-set); } .gc-magic { color: var(--gc-magic); } .gc-unique { color: var(--gc-unique); }
+.gc-grey { color: var(--gc-grey); } .gc-black { color: var(--gc-black); } .gc-tan { color: var(--gc-tan); } .gc-crafted { color: var(--gc-crafted); } .gc-rare { color: var(--gc-rare); }
+.gc-darkgreen { color: var(--gc-darkgreen); } .gc-purple { color: var(--gc-purple); }
+/* The game's own lettering, where this machine has a licensed font for it (build/lab/dashboard.json) and
+   once it has loaded: until then, and where it does not load, the page's own face (never no text). */
+:root.gamefont .d2tip, :root.gamefont .sheet-head h2 { font-family: var(--game-font), var(--serif, Georgia), serif; }
+:root.gamefont .d2tip { font-size: 0.8rem; letter-spacing: 0.04em; }
 a.lastpic { display: block; cursor: zoom-in; }
 .items > header, .questgrid .card > header { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--grid); }
 .items ul, ul.quests { list-style: none; margin: 0; padding: 6px 12px 10px; display: grid; gap: 3px; }

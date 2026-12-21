@@ -42,6 +42,16 @@ async function route(): Promise<void> {
 window.addEventListener("hashchange", route);
 route();
 
+// The game's lettering, if this machine has a font for it (the server puts its stylesheet and its
+// family's name into the page): used once it is seen to have loaded, so that text is never
+// waiting unseen for a font that does not come (a kit not allowed for this address).
+{
+  const family = getComputedStyle(document.documentElement).getPropertyValue("--game-font").trim().replace(/^"|"$/g, "");
+  if (family && document.fonts?.load) {
+    document.fonts.load(`500 14px "${family}"`).then((got) => { if (got.length) document.documentElement.classList.add("gamefont"); }, () => {});
+  }
+}
+
 api<{ db: string; schema: number }>("/api/meta").then(
   (m) => { document.getElementById("where")!.textContent = `${m.db} · schema ${m.schema}`; },
   () => {},

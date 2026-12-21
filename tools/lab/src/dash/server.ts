@@ -8,7 +8,7 @@ import path from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
-import { DEFAULT_DB, SCHEMA_VERSION, editSession, getEvents, getSession, getWindows, listSessions, openDb, parseArgs } from "./db.ts";
+import { DEFAULT_DB, REPO_ROOT, SCHEMA_VERSION, editSession, getEvents, getSession, getWindows, listSessions, openDb, parseArgs } from "./db.ts";
 import type { SessionRow } from "./db.ts";
 import { WINDOW_COLUMNS } from "./parse.ts";
 import type { Window } from "./parse.ts";
@@ -295,6 +295,18 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   // web/'s TypeScript goes to the browser as JavaScript, its types taken out here: no build step,
   // and a file's lines stay where they were (the types become blanks), so an error's line is true.
   const stripped = new Map<string, { mtime: number; js: string }>();
+  // What is this machine's own and not the repository's (build/lab/dashboard.json): a stylesheet of
+  // fonts the reader has a licence for ("fontCss": an https address, a web font service's kit) and
+  // the family it gives for the game's own lettering ("gameFont"). Put into the page as it is
+  // served; with none, the page's own faces.
+  function withLocalLook(html: string): string {
+    let conf: { fontCss?: unknown; gameFont?: unknown } = {};
+    try { conf = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "build/lab/dashboard.json"), "utf8")); } catch { return html; }
+    let add = "";
+    if (typeof conf.fontCss === "string" && /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/-]*$/.test(conf.fontCss)) add += `  <link rel="stylesheet" href="${conf.fontCss}">\n`;
+    if (typeof conf.gameFont === "string" && /^[A-Za-z0-9 _-]{1,40}$/.test(conf.gameFont)) add += `  <style>:root { --game-font: "${conf.gameFont}"; }</style>\n`;
+    return add ? html.replace("</head>", `${add}</head>`) : html;
+  }
   function file(res: http.ServerResponse, urlPath: string): void {
     const rel = decodeURIComponent(urlPath === "/" ? "/index.html" : urlPath);
     const f = path.join(WEB, rel);
@@ -312,6 +324,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       }
       out = c.js;
     } else out = fs.readFileSync(f);
+    if (rel === "/index.html") out = withLocalLook(out.toString());
     res.writeHead(200, { "content-type": TYPES[ext] ?? "application/octet-stream", "cache-control": "no-cache" });
     res.end(out);
   }

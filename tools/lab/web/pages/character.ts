@@ -35,25 +35,35 @@ const QUESTS: [string, [number, string][]][] = [
 // ---- an item as the game shows it: its picture in a square of the grid, and what the game says of
 // it when the mouse is over it ----
 const CELL = 29;   // a square of the game's inventory, in its pixels
-// The game's colours for the codes in its text (ÿc and a character).
-const COLOURS: Record<string, string> = { "0": "#ffffff", "1": "#ff4d4d", "2": "#00ff00", "3": "#6969ff", "4": "#c7b377", "5": "#696969", "6": "#000000", "7": "#d0c27d", "8": "#ffa800", "9": "#ffff64", ":": "#008000", ";": "#ae00ff" };
-const QCOLOUR = ["#ffffff", "#ffffff", "#ffffff", "#ffffff", "#6969ff", "#00ff00", "#ffff64", "#c7b377", "#ffa800"];
-/** A line of the game's text as coloured pieces. */
-function coloured(line: string, first: string): HTMLElement {
-  const out = h("div", null);
-  let colour = first;
-  for (const part of line.split(/(\u00ffc.)/)) {
-    if (/^\u00ffc.$/.test(part)) colour = COLOURS[part[2]] ?? colour;
-    else if (part) out.append(h("span", { style: `color:${colour}` }, part));
+// The game's text has its colours as codes (ÿc and a character): a class for each, whose colour is
+// the scheme's (the game's own on a dark box; darker ones of the same hues on a light one).
+const CODE_CLASS: Record<string, string> = { "0": "white", "1": "red", "2": "set", "3": "magic", "4": "unique", "5": "grey", "6": "black", "7": "tan", "8": "crafted", "9": "rare", ":": "darkgreen", ";": "purple" };
+const QUALITY_CLASS = ["white", "white", "white", "white", "magic", "set", "rare", "unique", "crafted"];
+/**
+ * The game's text as coloured lines, in the order the game has them (the last line first). A colour
+ * holds from its code on, over the lines after it, until another code: a thing's magic properties
+ * are one code and several lines.
+ */
+function colouredLines(text: string): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  let colour = "white";
+  for (const line of text.split("\n")) {
+    const row = h("div", null);
+    let any = false;
+    for (const part of line.split(/(\u00ffc.)/)) {
+      if (/^\u00ffc.$/.test(part)) colour = CODE_CLASS[part[2]] ?? colour;
+      else if (part.trim()) { row.append(h("span", { class: `gc-${colour}` }, part)); any = true; }
+      else if (part) row.append(part);
+    }
+    if (any) out.push(row);
   }
   return out;
 }
 /** What the game says of an item, as it lays it out: its name first (the game keeps the lines the last first). */
 function describe(i: Item): HTMLElement {
-  const q = QCOLOUR[i.quality] ?? "#ffffff";
-  const lines = (i.desc ?? "").split("\n").map((l) => l.trimEnd()).filter((l) => l.replace(/\u00ffc./g, "").trim()).reverse();
-  if (!lines.length) return h("div", { class: "d2tip" }, h("div", { style: `color:${q}` }, i.name), h("div", { style: "color:#696969" }, "(what the game says of it was not recorded)"));
-  return h("div", { class: "d2tip" }, lines.map((l) => coloured(l, "#ffffff")));
+  const lines = colouredLines(i.desc ?? "").reverse();
+  if (!lines.length) return h("div", { class: "d2tip" }, h("div", { class: `gc-${QUALITY_CLASS[i.quality] ?? "white"}` }, i.name), h("div", { class: "gc-grey" }, "(what the game says of it was not recorded)"));
+  return h("div", { class: "d2tip" }, lines);
 }
 let tip: HTMLElement | null = null;
 const hideTip = () => { tip?.remove(); tip = null; };
@@ -194,5 +204,14 @@ export async function characterPage(id: string): Promise<HTMLElement> {
           h("td", { class: "n mono" }, r.quests != null ? String(r.quests) : "–"), h("td", null, areaName(r.area)), h("td", { class: "n mono" }, mss(r.gameSeconds))))))));
   }
   if (d.last) parts.push(h("h3", null, "As last seen"), h("a", { class: "card lastpic", href: d.last, onclick: view(d.last), title: "Open it large" }, h("img", { src: d.last, alt: "The game's picture when the sheet was last taken", loading: "lazy" })));
+  // #/character/<name>/<n>: the nth thing's words shown on the page itself (a link to one thing; and
+  // how the box is looked at where no mouse is).
+  const nth = Number(location.hash.split("/")[3]);
+  if (s && Number.isInteger(nth) && s.items[nth]) {
+    const box = describe(s.items[nth]);
+    box.style.position = "static";
+    box.style.display = "inline-block";
+    parts.splice(1, 0, h("div", { class: "pinned" }, box));
+  }
   return h("div", null, ...parts);
 }

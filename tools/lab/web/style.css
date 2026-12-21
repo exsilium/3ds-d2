@@ -245,6 +245,34 @@ dialog.profile .bar .said { margin-right: auto; }
 .form .about table { width: auto; margin-top: 4px; }
 .form .about td { padding: 1px 14px 1px 0; border: 0; }
 .live { margin-bottom: 8px; }
+/* ---- a character's sheet ---- */
+.sheet-head { display: flex; gap: 16px; padding: 14px; flex-wrap: wrap; align-items: flex-start; }
+.sheet-head .portrait { width: 160px; height: 200px; image-rendering: pixelated; border: 1px solid var(--axis); border-radius: 4px; background: #0b0b0b; flex: none; }
+.sheet-head .portrait.none { display: grid; place-items: center; color: var(--ink2); font-size: 0.85rem; background: var(--wash); border-style: dashed; }
+.sheet-head .who { flex: 1 1 420px; display: grid; gap: 8px; min-width: 0; }
+.sheet-head h2 small { font-size: 0.8rem; color: var(--ink2); font-weight: 400; }
+.sheet-head .figs { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.sheet-head .fig { display: grid; }
+.sheet-head .fig span { color: var(--ink2); font-size: 0.78rem; }
+.itemgrid, .questgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; align-items: start; }
+.items > header, .questgrid .card > header { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--grid); }
+.items ul, ul.quests { list-style: none; margin: 0; padding: 6px 12px 10px; display: grid; gap: 3px; }
+.items .empty { padding: 8px 12px; }
+.items .slot { display: inline-block; min-width: 9.5em; color: var(--ink2); font-size: 0.8rem; }
+.item small { color: var(--ink2); }
+.item.q1 { color: var(--ink2); } .item.q3 { font-weight: 500; }
+.item.q4 { color: #4a6fd6; } .item.q5 { color: #2f9a3c; } .item.q6 { color: #b8960c; } .item.q7 { color: #9a6a2a; font-weight: 600; } .item.q8 { color: #c77618; }
+ul.quests li { color: var(--ink2); }
+ul.quests li.done { color: var(--ink); }
+ul.quests li.begun { color: var(--accent-ink); }
+ul.quests .mark { display: inline-block; width: 1.4em; font-family: var(--mono); }
+ul.quests li.done .mark { color: var(--good); }
+.mapgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.mapgrid .map { display: grid; gap: 4px; padding: 6px; text-decoration: none; color: var(--ink); font-size: 0.85rem; }
+.mapgrid .map img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; image-rendering: pixelated; border-radius: 3px; background: #0b0b0b; }
+.lastpic { padding: 6px; }
+.lastpic img { max-width: 100%; image-rendering: pixelated; display: block; }
+a.button { display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; text-decoration: none; color: var(--ink); font-size: 0.85rem; }
 .chars > header { display: flex; gap: 6px 18px; align-items: baseline; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid var(--grid); }
 .chars > header .mono { font-size: 0.85rem; }
 .live > header { display: flex; gap: 6px 18px; align-items: center; flex-wrap: wrap; padding: 9px 14px; }

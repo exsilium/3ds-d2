@@ -100,6 +100,7 @@ const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: 
 let clock = 0;
 let quitAsked = false;   // a script of the run in hand has called quit()
 let characterKept = false;
+let lastSheet: Record<string, unknown> | null = null, portraitWanted = false, mapWanted = 0;
 let lineAt = performance.now();
 let lastBot: { area?: number } | null = null;   // the bot's last line (LabTelemetry.js)
 // A run's pictures (--shots off|on, on unless said; --clips off|on): the game's own picture at the
@@ -181,6 +182,9 @@ const log = (line: string) => {
   if (at >= 0) {
     try {
       const rec = JSON.parse(line.slice(at + 5));
+      // (a character's sheet and its map's moment are the character's folder's, not the session's record)
+      if (rec.kind === "sheet") { lastSheet = rec; portraitWanted = true; return; }
+      if (rec.kind === "mapshot") { mapWanted = Number(rec.area) || 0; return; }
       events.write(JSON.stringify({ t: clock, ...rec }) + "\n");
       if (rec.kind === "bot") lastBot = rec;
       if (rec.died) wantShot("death", true);
@@ -244,6 +248,7 @@ if (experiment) {
     log(`[lab] the character's config: ${path.relative(repo, c.out)}${c.appended.length ? " (added at its end: " + c.appended.join(", ") + ")" : ""}`);
   }
 }
+fs.writeFileSync(path.join(runDir, "lab-telemetry.json"), JSON.stringify({ sheet: !!charDir, maps: !!charDir }));
 const names0 = loadHeaders(path.join(repo, "third_party/d2bs")).ptrs;
 const names = new Map<number, string>();   // the game's functions by address, as D2BS names them
 for (const [name, p2] of Object.entries(loadHeaders(path.join(repo, "third_party/d2bs")).ptrs)) names.set(0x400000 + p2.off, name);
@@ -304,7 +309,32 @@ const saveShot = (why: string, name: string, data: Buffer, extra: object = {}) =
   events.write(JSON.stringify({ t: clock, kind: "shot", text: why, file: `shots/${name}`, ...extra }) + "\n");
   shotCount++;
 };
+/** A part of a picture, as a picture. */
+const crop = (f: Picture, x0: number, y0: number, w: number, h: number): Picture => {
+  x0 = Math.max(0, Math.min(f.width - 1, x0)); y0 = Math.max(0, Math.min(f.height - 1, y0));
+  w = Math.min(w, f.width - x0); h = Math.min(h, f.height - y0);
+  const pixels = Buffer.alloc(w * h);
+  for (let y = 0; y < h; y++) f.pixels.copy(pixels, y * w, (y0 + y) * f.width + x0, (y0 + y) * f.width + x0 + w);
+  return { width: w, height: h, rgb: f.rgb, pixels };
+};
 const afterStep = async (now: number) => {
+  // A character of the lab's own: its picture (the middle of the game's, where the character stands)
+  // with each sheet, and the game's map of an area while the bot's record has it shown.
+  if (charDir && (portraitWanted || mapWanted) && !fetching) {
+    try {
+      const f = await p.frame(false);
+      if (f && f.width >= 320 && f.height >= 240) {
+        fs.mkdirSync(path.join(charDir, "maps"), { recursive: true });
+        if (mapWanted) fs.writeFileSync(path.join(charDir, "maps", `${mapWanted}.png`), png(f));
+        else {
+          const cx = f.width >> 1, cy = (f.height >> 1) - Math.round(f.height * 0.06);
+          fs.writeFileSync(path.join(charDir, "portrait.png"), png(crop(f, cx - 80, cy - 110, 160, 200)));
+          fs.writeFileSync(path.join(charDir, "last.png"), png(f));
+        }
+      }
+    } catch { /* no picture this time */ }
+    if (mapWanted) mapWanted = 0; else portraitWanted = false;
+  }
   if (gameLog && now - gameLogAt >= logEveryMs) {
     gameLogAt = now;
     await pullLog();
@@ -601,9 +631,15 @@ function keepCharacter(): void {
   fs.writeFileSync(path.join(charDir, "char.json"), JSON.stringify({
     ...was, profile: experiment.replace(/\.json$/, ""), class: solo?.cls ?? was.class ?? null, name: solo?.name ?? was.name ?? null, build: solo?.tag ?? was.build ?? null,
     runs: (Number(was.runs) || 0) + 1, lastRun: new Date().toISOString(),
-    level: soloData.level ?? was.level ?? null, currentBuild: soloData.currentBuild ?? null, highestDifficulty: soloData.highestDifficulty ?? null,
+    level: lastSheet?.level ?? soloData.level ?? was.level ?? null, currentBuild: soloData.currentBuild ?? null, highestDifficulty: soloData.highestDifficulty ?? null,
     area: last?.area ?? was.area ?? null, gameSeconds: Math.round((Number(was.gameSeconds) || 0) + (lab.now - first) / 1000),
   }, null, 2) + "\n");
+  if (lastSheet) {
+    fs.writeFileSync(path.join(charDir, "sheet.json"), JSON.stringify({ ...lastSheet, when: new Date().toISOString() }) + "\n");
+    // (a line a run: how the character came on)
+    fs.appendFileSync(path.join(charDir, "history.jsonl"), JSON.stringify({ when: new Date().toISOString(), level: lastSheet.level, exp: lastSheet.exp, gold: lastSheet.gold, area: lastSheet.area, act: lastSheet.act, diff: lastSheet.diff,
+      gameSeconds: Math.round((Number(was.gameSeconds) || 0) + (lab.now - first) / 1000), quests: Array.isArray(lastSheet.quests) ? (lastSheet.quests as number[]).filter((b) => b & 1).length : null }) + "\n");
+  }
   log(`[lab] the character's record: ${path.relative(repo, path.join(charDir, "char.json"))}`);
 }
 events.end();

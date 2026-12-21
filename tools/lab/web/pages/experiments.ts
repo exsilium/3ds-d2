@@ -288,7 +288,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   const fillCharTable = () => {
     charCard.hidden = !characters.length;
     charRows.replaceChildren(...characters.map((c) => h("tr", null,
-      h("td", { class: "mono" }, c.id), h("td", null, c.name ?? "–"), h("td", null, c.class ?? "–"),
+      h("td", { class: "mono" }, h("a", { href: `#/character/${c.id}`, title: "Its sheet: what it wears and carries, its quests, where it has been" }, c.id)), h("td", null, c.name ?? "–"), h("td", null, c.class ?? "–"),
       h("td", null, c.build ?? "–", c.currentBuild ? h("small", null, c.currentBuild) : ""),
       h("td", { class: "n mono" }, c.level != null ? String(c.level) : "–"), h("td", null, c.highestDifficulty ?? "–"),
       h("td", null, c.area != null ? areaName(c.area) : "–"), h("td", { class: "n mono" }, String(c.runs)), h("td", { class: "n mono" }, mss(c.gameSeconds)),

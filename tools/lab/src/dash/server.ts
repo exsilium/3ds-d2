@@ -16,7 +16,7 @@ import { METRICS, histogram, judge, played, publicMetrics, stats, summarize } fr
 import type { Summary } from "./metrics.ts";
 import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
-import { listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
+import { characterDetail, characterMedia, listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
 import { mediaFile, shotOf } from "./shots.ts";
 import type { Shot } from "./shots.ts";
 
@@ -234,6 +234,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     // kolbot-SoloPlay's classes and builds, the lab's characters, and the profiles made in the page.
     if (p === "/api/solo" && get) return soloInfo();
     if (p === "/api/characters" && get) return listCharacters();
+    if ((m = /^\/api\/characters\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && get) return characterDetail(m[1]);
     if (p === "/api/profiles" && post) {
       controlled(req);
       return saveProfile(await body(req), experiments.profiles().filter((x) => !x.own).map((x) => x.name));
@@ -320,6 +321,18 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const host = (req.headers.host ?? "").replace(/:\d+$/, "");
       if (!open && !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "ask for 127.0.0.1");
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const cpic = /^\/api\/characters\/([A-Za-z][A-Za-z0-9_-]{0,31})\/media\/(.*)$/.exec(url.pathname);
+      if (cpic) {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");
+        let name = "";
+        try { name = decodeURIComponent(cpic[2]); } catch { /* not a name */ }
+        const f = characterMedia(cpic[1], name);
+        if (!f) throw new HttpError(404, "no such picture");
+        const bytes = fs.readFileSync(f);
+        res.writeHead(200, { "content-type": "image/png", "content-length": bytes.length, "cache-control": url.searchParams.get("v") ? "private, max-age=31536000, immutable" : "no-store", "x-content-type-options": "nosniff" });
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
       const pic = /^\/api\/(sessions|experiments)\/(\d+)\/media\/(.*)$/.exec(url.pathname);
       if (pic) media(req, res, url, pic);
       else if (url.pathname.startsWith("/api/")) {

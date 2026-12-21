@@ -339,6 +339,21 @@ try {
       fs.writeFileSync(path.join(root, "build/lab/chars/labpal/char.json"), JSON.stringify({ class: "paladin", name: "Labpal", build: "Hammerdin", runs: 3, level: 4, gameSeconds: 900 }));
       fs.mkdirSync(path.join(root, "build/lab/chars/labpal.20261220T080000Z"), { recursive: true });
       eq("the lab's characters (one put aside is not listed)", listCharacters(root).map((c) => [c.id, c.level, c.runs, c.hasSave]), [["labpal", 4, 3, true]]);
+      {
+        const { characterDetail, characterMedia } = await import("../src/dash/solo.ts");
+        const cdir = path.join(root, "build/lab/chars/labpal");
+        fs.writeFileSync(path.join(cdir, "sheet.json"), JSON.stringify({ name: "Labpal", level: 4, items: [{ name: "Short Sword", mode: 1, body: 4 }], quests: [0, 1] }));
+        fs.writeFileSync(path.join(cdir, "history.jsonl"), '{"when":"2026-12-20T08:00:00Z","level":2}\n{"when":"2026-12-20T09:00:00Z","level":4}\nhalf a li');
+        fs.mkdirSync(path.join(cdir, "maps"), { recursive: true });
+        fs.writeFileSync(path.join(cdir, "maps/3.png"), "png");
+        fs.writeFileSync(path.join(cdir, "portrait.png"), "png");
+        const cd = characterDetail("labpal", root);
+        eq("a character's sheet, its runs and its pictures", [(cd.sheet as { level: number }).level, cd.history.length, cd.maps.map((m) => m.area), !!cd.portrait, cd.last], [4, 2, [3], true, null]);
+        eq("a character's picture by its name, and nothing else of the folder", [!!characterMedia("labpal", "maps/3.png", root), !!characterMedia("labpal", "portrait.png", root), characterMedia("labpal", "sheet.json", root), characterMedia("labpal", "../labpal/portrait.png", root), characterMedia("labpal", "save/Diablo II/Save/Labpal.d2s", root)], [true, true, null, null, null]);
+        let st = 0;
+        try { characterDetail("nobody", root); } catch (e) { st = (e as { status?: number }).status ?? -1; }
+        eq("a character that is not there", st, 404);
+      }
       const withChar = checkAsked({ ...ok, character: "labpal", fresh: true }, listProfiles());
       eq("an experiment with a character, begun anew", [withChar.character, withChar.fresh], ["labpal", true]);
       for (const [what, b2] of [["a character's name that is an option", { ...ok, character: "--out" }], ["a character outside the lane", { ...ok, target: "azahar", character: "labpal" }], ["anew, of nobody", { ...ok, fresh: true }]] as [string, Record<string, unknown>][]) {

@@ -77,6 +77,52 @@ export function listCharacters(root: string = REPO_ROOT): Character[] {
   return out;
 }
 
+/** A character with all that is kept of it: its sheet (what it is, wears and carries, its quests), how it came on run by run, and its pictures. */
+export interface CharacterDetail {
+  character: Character;
+  sheet: Record<string, unknown> | null;
+  history: Record<string, unknown>[];
+  portrait: string | null; last: string | null;
+  maps: { area: number; url: string }[];
+}
+
+export function characterDetail(id: string, root: string = REPO_ROOT): CharacterDetail {
+  if (!CHARACTER.test(id)) throw new Refused(404, "no such character");
+  const character = listCharacters(root).find((c) => c.id === id);
+  if (!character) throw new Refused(404, `no character ${id}`);
+  const dir = path.join(root, "build/lab/chars", id);
+  let sheet: Record<string, unknown> | null = null;
+  try { sheet = JSON.parse(fs.readFileSync(path.join(dir, "sheet.json"), "utf8")); } catch { /* none taken yet */ }
+  const history: Record<string, unknown>[] = [];
+  try {
+    for (const line of fs.readFileSync(path.join(dir, "history.jsonl"), "utf8").split("\n")) {
+      if (!line.startsWith("{")) continue;
+      try { history.push(JSON.parse(line)); } catch { /* half a line */ }
+    }
+  } catch { /* no runs with a sheet yet */ }
+  // (a picture's address carries its time, so that a new one is fetched and an old one kept)
+  const pic = (rel: string): string | null => {
+    try { return `/api/characters/${id}/media/${rel}?v=${Math.floor(fs.statSync(path.join(dir, rel)).mtimeMs)}`; } catch { return null; }
+  };
+  const maps: CharacterDetail["maps"] = [];
+  try {
+    for (const f of fs.readdirSync(path.join(dir, "maps"))) {
+      const m = /^(\d+)\.png$/.exec(f);
+      const url = m && pic(`maps/${f}`);
+      if (m && url) maps.push({ area: Number(m[1]), url });
+    }
+  } catch { /* none */ }
+  maps.sort((a, b) => a.area - b.area);
+  return { character, sheet, history: history.slice(-500), portrait: pic("portrait.png"), last: pic("last.png"), maps };
+}
+
+/** A character's picture by its name (portrait.png, last.png, maps/<area>.png): the file, or null. */
+export function characterMedia(id: string, name: string, root: string = REPO_ROOT): string | null {
+  if (!CHARACTER.test(id) || !/^(portrait\.png|last\.png|maps\/\d{1,3}\.png)$/.test(name)) return null;
+  const f = path.join(root, "build/lab/chars", id, name);
+  return fs.existsSync(f) ? f : null;
+}
+
 /** Where a reader's own profiles are kept. */
 export const ownProfilesDir = (root: string = REPO_ROOT) => path.join(root, "build/lab/profiles");
 

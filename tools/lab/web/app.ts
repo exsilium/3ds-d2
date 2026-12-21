@@ -6,6 +6,7 @@ import { sessionPage } from "./pages/session.ts";
 import { comparePage, lastCompared } from "./pages/compare.ts";
 import { buildsPage } from "./pages/builds.ts";
 import { experimentsPage } from "./pages/experiments.ts";
+import { characterPage } from "./pages/character.ts";
 
 const page = document.getElementById("page")!;
 let turn = 0;
@@ -14,7 +15,7 @@ async function route(): Promise<void> {
   const [name = "sessions", arg = ""] = location.hash.replace(/^#\/?/, "").split("/");
   const mine = ++turn;
   for (const a of document.querySelectorAll<HTMLAnchorElement>("#nav a"))
-    a.classList.toggle("on", a.dataset.route === (name === "session" ? "sessions" : name));
+    a.classList.toggle("on", a.dataset.route === (name === "session" ? "sessions" : name === "character" ? "experiments" : name));
   // The Compare link goes back to the comparison last looked at.
   const cmp = document.querySelector<HTMLAnchorElement>('#nav a[data-route="compare"]')!;
   cmp.href = lastCompared() ? `#/compare/${lastCompared()}` : "#/compare";
@@ -24,6 +25,7 @@ async function route(): Promise<void> {
   else if (name === "compare") made = comparePage(arg);
   else if (name === "builds") made = buildsPage();
   else if (name === "experiments") made = experimentsPage(arg);
+  else if (name === "character") made = characterPage(arg);
   else made = sessionsPage();
   try {
     const el = await made;

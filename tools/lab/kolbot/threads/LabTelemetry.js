@@ -15,9 +15,61 @@ function main() {
   });
   addEventListener("gameevent", function () { heard.notices++; });
   addEventListener("melife", function () { heard.life++; });
+  // For a character of the lab's own (the lab says so in lab-telemetry.json, in the run's folder):
+  // its sheet every minute and a half (what it is, wears and carries, its quests), and outside
+  // town the game's own map of where it is, shown for a moment for the lab to take a picture of.
+  var want = { sheet: false, maps: false };
+  try { want = JSON.parse(FileTools.readText("lab-telemetry.json")); } catch (e) { /* none asked for */ }
+  var sheetAt = -1e9, mapAt = -1e9;
+  var plain = function (text) { return String(text || "").replace(/\u00ffc./g, ""); };
+  var itemOf = function (item) {
+    // (its full name is given the last line first, the base's name: turned round, in a line)
+    var full = plain(item.fname).split("\n").reverse().join(" ").replace(/\s+/g, " ").trim();
+    return { name: full || plain(item.name), classid: item.classid, code: item.code, quality: item.quality, ilvl: item.ilvl, mode: item.mode,
+      location: item.location, body: item.bodylocation, x: item.x, y: item.y, w: item.sizex, h: item.sizey,
+      ethereal: !!item.getFlag(0x400000), runeword: !!item.getFlag(0x4000000), sockets: item.getStat(194) };
+  };
+  var sheet = function () {
+    var s = { kind: "sheet", name: me.name, classid: me.classid, level: me.charlvl, exp: me.getStat(13), gold: me.getStat(14), stashGold: me.getStat(15),
+      strength: me.getStat(0), energy: me.getStat(1), dexterity: me.getStat(2), vitality: me.getStat(3), statPoints: me.getStat(4), skillPoints: me.getStat(5),
+      hpmax: me.hpmax, mpmax: me.mpmax, fire: me.getStat(39), lightning: me.getStat(41), cold: me.getStat(43), poison: me.getStat(45),
+      act: me.act, diff: me.diff, area: me.area, items: [], merc: null, quests: [] };
+    var items = me.getItems();
+    if (items) for (var i = 0; i < items.length; i++) { try { s.items.push(itemOf(items[i])); } catch (e) { /* gone meanwhile */ } }
+    try {
+      var merc = me.getMerc();
+      if (merc) {
+        s.merc = { classid: merc.classid, name: plain(merc.name), level: merc.charlvl, hp: merc.hp, hpmax: merc.hpmax, items: [] };
+        var worn = merc.getItems();
+        if (worn) for (var k = 0; k < worn.length; k++) { try { s.merc.items.push(itemOf(worn[k])); } catch (e) { /* gone */ } }
+      }
+    } catch (e) { /* no mercenary to look at */ }
+    // each quest's sixteen flags as a number (bit 0: done)
+    for (var q = 0; q <= 41; q++) {
+      var bits = 0;
+      for (var b = 0; b < 16; b++) if (me.getQuest(q, b)) bits |= 1 << b;
+      s.quests.push(bits);
+    }
+    return s;
+  };
   while (true) {
     delay(1000);
     if (!me.gameReady) continue;
+    if (want.sheet && getTickCount() - sheetAt >= 90000) {
+      sheetAt = getTickCount();
+      try { print("@lab " + JSON.stringify(sheet())); } catch (e) { print("LabTelemetry: no sheet (" + e + ")"); }
+    }
+    if (want.maps && !me.inTown && getTickCount() - mapAt >= 60000 && me.mode !== 0 && me.mode !== 17) {
+      mapAt = getTickCount();
+      try {
+        var had = me.automap;
+        me.automap = true;
+        delay(300);
+        print("@lab " + JSON.stringify({ kind: "mapshot", area: me.area }));
+        delay(500);
+        me.automap = had;
+      } catch (e) { /* no map this time */ }
+    }
     // A kill is a monster that was seen near and able to fight, and is now seen dead, or is gone
     // from the game's list while the bot still stands near where it last was (the list drops the
     // dead). One that is no longer there because the bot walked on is not a kill: counted so, the

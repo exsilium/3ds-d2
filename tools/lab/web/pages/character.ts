@@ -1,9 +1,10 @@
 // A character of the lab's own: what it is, wears and carries, its quests, where it has been (the
 // game's own map of each area, as last seen), and how it came on from run to run.
 import { api, h, num, mss, when, areaName } from "../lib.ts";
-import type { Character } from "../lib.ts";
+import type { Character, Shot } from "../lib.ts";
+import { openViewer } from "../shots.ts";
 
-interface Item { name: string; classid: number; code: string; quality: number; ilvl: number; mode: number; location: number; body: number; x: number; y: number; w: number; h: number; ethereal: boolean; runeword: boolean; sockets: number }
+interface Item { name: string; inv?: string; desc?: string; classid: number; code: string; quality: number; ilvl: number; mode: number; location: number; body: number; x: number; y: number; w: number; h: number; ethereal: boolean; runeword: boolean; sockets: number }
 interface Sheet {
   when?: string; name: string; classid: number; level: number; exp: number; gold: number; stashGold: number;
   strength: number; energy: number; dexterity: number; vitality: number; statPoints: number; skillPoints: number;
@@ -29,6 +30,89 @@ const QUESTS: [string, [number, string][]][] = [
   ["Act V", [[35, "Siege on Harrogath"], [36, "Rescue on Mount Arreat"], [37, "Prison of Ice"], [38, "Betrayal of Harrogath"], [39, "Rite of Passage"], [40, "Eve of Destruction"]]],
 ];
 
+// ---- an item as the game shows it: its picture in a square of the grid, and what the game says of
+// it when the mouse is over it ----
+const CELL = 29;   // a square of the game's inventory, in its pixels
+// The game's colours for the codes in its text (ÿc and a character).
+const COLOURS: Record<string, string> = { "0": "#ffffff", "1": "#ff4d4d", "2": "#00ff00", "3": "#6969ff", "4": "#c7b377", "5": "#696969", "6": "#000000", "7": "#d0c27d", "8": "#ffa800", "9": "#ffff64", ":": "#008000", ";": "#ae00ff" };
+const QCOLOUR = ["#ffffff", "#ffffff", "#ffffff", "#ffffff", "#6969ff", "#00ff00", "#ffff64", "#c7b377", "#ffa800"];
+/** A line of the game's text as coloured pieces. */
+function coloured(line: string, first: string): HTMLElement {
+  const out = h("div", null);
+  let colour = first;
+  for (const part of line.split(/(\u00ffc.)/)) {
+    if (/^\u00ffc.$/.test(part)) colour = COLOURS[part[2]] ?? colour;
+    else if (part) out.append(h("span", { style: `color:${colour}` }, part));
+  }
+  return out;
+}
+/** What the game says of an item, as it lays it out: its name first (the game keeps the lines the last first). */
+function describe(i: Item): HTMLElement {
+  const q = QCOLOUR[i.quality] ?? "#ffffff";
+  const lines = (i.desc ?? "").split("\n").map((l) => l.trimEnd()).filter((l) => l.replace(/\u00ffc./g, "").trim()).reverse();
+  if (!lines.length) return h("div", { class: "d2tip" }, h("div", { style: `color:${q}` }, i.name), h("div", { style: "color:#696969" }, "(what the game says of it was not recorded)"));
+  return h("div", { class: "d2tip" }, lines.map((l) => coloured(l, "#ffffff")));
+}
+let tip: HTMLElement | null = null;
+const hideTip = () => { tip?.remove(); tip = null; };
+function showTip(i: Item, e: MouseEvent | FocusEvent): void {
+  hideTip();
+  tip = describe(i);
+  document.body.append(tip);
+  placeTip(e);
+}
+function placeTip(e: MouseEvent | FocusEvent): void {
+  if (!tip) return;
+  const r = tip.getBoundingClientRect();
+  let x: number, y: number;
+  if (e instanceof MouseEvent) { x = e.clientX + 16; y = e.clientY + 16; }
+  else { const b = (e.target as HTMLElement).getBoundingClientRect(); x = b.right + 8; y = b.top; }
+  if (x + r.width > window.innerWidth - 6) x = Math.max(6, x - r.width - 32);
+  if (y + r.height > window.innerHeight - 6) y = Math.max(6, window.innerHeight - r.height - 6);
+  tip.style.left = `${x}px`;
+  tip.style.top = `${y}px`;
+}
+window.addEventListener("hashchange", hideTip);
+/** An item's picture, as many squares as it takes. Its name where the picture is not to be had. */
+function itemBox(i: Item, style = ""): HTMLElement {
+  const w = Math.max(1, i.w || 1), hh = Math.max(1, i.h || 1);
+  const box = h("div", { class: `itembox q${i.quality}${i.ethereal ? " eth" : ""}`, tabIndex: 0, style: `width:${w * CELL}px;height:${hh * CELL}px;${style}`, "aria-label": i.name,
+    onmouseenter: (e: MouseEvent) => showTip(i, e), onmousemove: placeTip, onmouseleave: hideTip, onfocus: (e: FocusEvent) => showTip(i, e), onblur: hideTip });
+  if (i.inv) {
+    const img = h("img", { src: `/api/items/${i.inv}.png`, alt: "", loading: "lazy", onerror: () => { img.remove(); box.append(h("span", { class: "noimg" }, i.name)); } });
+    box.append(img);
+  } else box.append(h("span", { class: "noimg" }, i.name));
+  return box;
+}
+/** A grid of the game's (the inventory's ten by four, the stash's six by eight): each item where it lies. */
+function gridOf(cols: number, rows: number, items: Item[]): HTMLElement {
+  const g = h("div", { class: "d2grid", style: `width:${cols * CELL}px;height:${rows * CELL}px;background-size:${CELL}px ${CELL}px` });
+  for (const i of items) {
+    if (i.x < 0 || i.y < 0 || i.x >= cols || i.y >= rows) continue;
+    g.append(itemBox(i, `position:absolute;left:${i.x * CELL}px;top:${i.y * CELL}px`));
+  }
+  return g;
+}
+// Where each worn thing is on the figure, in squares of the grid: left, top, and the place's width and height.
+const DOLL: Record<number, [number, number, number, number]> = {
+  1: [4, 0, 2, 2], 2: [6.4, 1, 1, 1], 3: [4, 2.3, 2, 3], 4: [0.6, 1.2, 2, 4], 5: [7.4, 1.2, 2, 4], 6: [2.9, 5.6, 1, 1], 7: [6.4, 5.6, 1, 1],
+  8: [4, 5.6, 2, 1], 9: [7.4, 5.6, 2, 2], 10: [0.6, 5.6, 2, 2],
+};
+function dollOf(items: Item[]): HTMLElement {
+  const g = h("div", { class: "d2doll", style: `width:${10 * CELL}px;height:${8 * CELL}px` });
+  for (const [body, [x, y, w, hh]] of Object.entries(DOLL)) {
+    g.append(h("div", { class: "place", style: `left:${x * CELL}px;top:${y * CELL}px;width:${w * CELL}px;height:${hh * CELL}px`, title: BODY[Number(body)] }));
+  }
+  for (const i of items) {
+    const at = DOLL[i.body];
+    if (!at) continue;
+    const [x, y, w, hh] = at, iw = Math.max(1, i.w || 1), ih = Math.max(1, i.h || 1);
+    // (in the middle of its place, as the game sets a small thing in a large place)
+    g.append(itemBox(i, `position:absolute;left:${(x + (w - iw) / 2) * CELL}px;top:${(y + (hh - ih) / 2) * CELL}px`));
+  }
+  return g;
+}
+
 const itemLine = (i: Item) => h("span", { class: `item q${i.quality}`, title: `${QUALITY[i.quality] ?? "?"}, item level ${i.ilvl}${i.sockets ? `, ${i.sockets} sockets` : ""}${i.ethereal ? ", ethereal" : ""}` },
   i.name, i.runeword ? h("small", null, " rune word") : "", i.ethereal ? h("small", null, " ethereal") : "");
 
@@ -37,7 +121,7 @@ export async function characterPage(id: string): Promise<HTMLElement> {
   const c = d.character, s = d.sheet;
   const fig = (name: string, value: string | number | null | undefined) => h("div", { class: "fig" }, h("span", null, name), h("b", { class: "mono" }, value == null ? "–" : String(value)));
   const head = h("div", { class: "card sheet-head" },
-    d.portrait ? h("img", { class: "portrait", src: d.portrait, alt: `${c.name ?? c.id} as last seen`, width: 160, height: 200 }) : h("div", { class: "portrait none" }, "No picture yet"),
+    d.portrait ? h("img", { class: "portrait", src: d.portrait, alt: `${c.name ?? c.id} as last seen`, width: 160, height: 200, title: d.last ? "Open the whole picture" : "", style: d.last ? "cursor:zoom-in" : "", onclick: (e: Event) => { if (d.last) later.view(d.last)(e); } }) : h("div", { class: "portrait none" }, "No picture yet"),
     h("div", { class: "who" },
       h("h2", null, s?.name ?? c.name ?? c.id, h("small", { class: "mono" }, ` ${c.id}`)),
       h("div", { class: "dim" }, `${s ? CLASSES[s.classid] ?? "?" : c.class ?? "?"}${c.build ? `, towards ${c.build}` : ""}${c.currentBuild ? ` (now ${c.currentBuild})` : ""} · ${s ? DIFF[s.diff] ?? "?" : c.highestDifficulty ?? "?"}${s ? `, Act ${s.act}` : ""}`),
@@ -51,22 +135,27 @@ export async function characterPage(id: string): Promise<HTMLElement> {
         fig("Fire", `${s.fire}%`), fig("Cold", `${s.cold}%`), fig("Lightning", `${s.lightning}%`), fig("Poison", `${s.poison}%`)) : h("div", { class: "dim" }, "No sheet yet: it is taken while a run with this character goes, a minute and a half into it and after."),
       h("div", { class: "row" }, h("a", { class: "button", href: "#/experiments" }, "← The experiments"))));
 
+  const later: { view: (url: string) => (e: Event) => void } = { view: () => () => {} };
   const parts: (HTMLElement | string)[] = [head];
   if (s) {
     const worn = s.items.filter((i) => i.mode === 1).sort((a, b) => a.body - b.body);
     const belt = s.items.filter((i) => i.mode === 2);
     const stored = (loc: number) => s.items.filter((i) => i.mode === 0 && i.location === loc);
-    const group = (title: string, items: Item[], how?: (i: Item) => string) => h("div", { class: "card items" },
-      h("header", null, h("span", { class: "dim" }, title), h("span", { class: "spacer" }), h("span", { class: "dim mono" }, String(items.length))),
-      items.length ? h("ul", null, items.map((i) => h("li", null, how ? h("span", { class: "slot" }, how(i)) : "", itemLine(i)))) : h("div", { class: "empty dim" }, "nothing"));
-    parts.push(h("h3", null, "What it wears and carries"),
+    const card = (title: string, count: number, ...kids: (HTMLElement | string)[]) => h("div", { class: "card items" },
+      h("header", null, h("span", { class: "dim" }, title), h("span", { class: "spacer" }), h("span", { class: "dim mono" }, String(count))), ...kids);
+    const names = (items: Item[], how?: (i: Item) => string) => items.length
+      ? h("ul", null, items.map((i) => h("li", null, how ? h("span", { class: "slot" }, how(i)) : "", itemLine(i)))) : h("div", { class: "empty dim" }, "nothing");
+    // (the belt's places are numbered along its rows, the bottom row first: four to a row)
+    const beltItems = belt.map((i) => ({ ...i, y: 3 - Math.floor(i.x / 4), x: i.x % 4, w: 1, h: 1 }));
+    const swap = worn.filter((i) => i.body === 11 || i.body === 12);
+    parts.push(h("h3", null, "What it wears and carries ", h("small", { class: "dim" }, "the mouse over a thing says what the game says of it")),
       h("div", { class: "itemgrid" },
-        group("Worn", worn, (i) => BODY[i.body] ?? `place ${i.body}`),
-        group("Belt", belt),
-        group("Inventory", stored(0)),
-        group("Stash", stored(4)),
-        group("Cube", stored(3)),
-        s.merc ? group(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items, (i) => BODY[i.body] ?? "") : h("div", { class: "card items" }, h("header", null, h("span", { class: "dim" }, "Mercenary")), h("div", { class: "empty dim" }, "none hired, or not with it"))));
+        card("Worn", worn.length, h("div", { class: "pad" }, dollOf(worn)), swap.length ? h("div", { class: "pad dim" }, "On the other hands: ", swap.map((i) => itemBox(i, "display:inline-block;vertical-align:middle;margin-left:6px"))) : "", names(worn, (i) => BODY[i.body] ?? `place ${i.body}`)),
+        card("Inventory", stored(0).length, h("div", { class: "pad" }, gridOf(10, 4, stored(0))), h("div", { class: "pad dim" }, "Belt"), h("div", { class: "pad" }, gridOf(4, 4, beltItems))),
+        card("Stash", stored(4).length, h("div", { class: "pad" }, gridOf(6, 8, stored(4)))),
+        card("Cube", stored(3).length, stored(3).length ? h("div", { class: "pad" }, gridOf(3, 4, stored(3))) : h("div", { class: "empty dim" }, "nothing in it, or none carried")),
+        s.merc ? card(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items.length, h("div", { class: "pad" }, dollOf(s.merc.items)), names(s.merc.items, (i) => BODY[i.body] ?? ""))
+          : card("Mercenary", 0, h("div", { class: "empty dim" }, "none hired, or not with it"))));
     // the quests: bit 0 of a quest's flags is "done"; any other bit, that something of it has happened
     parts.push(h("h3", null, "Quests ", h("small", { class: "dim" }, DIFF[s.diff] ?? "")),
       h("div", { class: "questgrid" }, QUESTS.map(([act, list]) => h("div", { class: "card" },
@@ -76,9 +165,18 @@ export async function characterPage(id: string): Promise<HTMLElement> {
           return h("li", { class: done ? "done" : begun ? "begun" : "", title: `the game's flags for it: ${bits.toString(2).padStart(16, "0")}` }, h("span", { class: "mark" }, done ? "✓" : begun ? "…" : "·"), name);
         }))))));
   }
+  // The pictures open in the page's own large view (as an experiment's do), the arrows going through them.
+  const shotOf = (url: string, why: string): Shot => ({ t: 0, why, file: url, clip: false, frames: null, width: 640, height: 480, url });
+  const gallery: Shot[] = d.maps.map((m) => shotOf(m.url, `the map of ${areaName(m.area)}`));
+  if (d.last) gallery.push(shotOf(d.last, "as last seen"));
+  const view = (url: string) => (e: Event) => {
+    e.preventDefault();
+    openViewer(gallery, Math.max(0, gallery.findIndex((g) => g.url === url)), { time: () => s?.name ?? c.name ?? c.id });
+  };
+  later.view = view;
   if (d.maps.length) {
     parts.push(h("h3", null, "Where it has been ", h("small", { class: "dim" }, "the game's own map of each area, as last seen")),
-      h("div", { class: "mapgrid" }, d.maps.map((m) => h("a", { class: "card map", href: m.url, target: "_blank", rel: "noopener" },
+      h("div", { class: "mapgrid" }, d.maps.map((m) => h("a", { class: "card map", href: m.url, onclick: view(m.url) },
         h("img", { src: m.url, alt: `The map of ${areaName(m.area)}`, loading: "lazy" }), h("span", null, areaName(m.area))))));
   }
   if (d.history.length) {
@@ -89,6 +187,6 @@ export async function characterPage(id: string): Promise<HTMLElement> {
           h("td", null, when(Math.floor(Date.parse(r.when) / 1000))), h("td", { class: "n mono" }, String(r.level ?? "–")), h("td", { class: "n mono" }, r.gold != null ? num(r.gold) : "–"),
           h("td", { class: "n mono" }, r.quests != null ? String(r.quests) : "–"), h("td", null, areaName(r.area)), h("td", { class: "n mono" }, mss(r.gameSeconds))))))));
   }
-  if (d.last) parts.push(h("h3", null, "As last seen"), h("div", { class: "card lastpic" }, h("img", { src: d.last, alt: "The game's picture when the sheet was last taken", loading: "lazy" })));
+  if (d.last) parts.push(h("h3", null, "As last seen"), h("a", { class: "card lastpic", href: d.last, onclick: view(d.last), title: "Open it large" }, h("img", { src: d.last, alt: "The game's picture when the sheet was last taken", loading: "lazy" })));
   return h("div", null, ...parts);
 }

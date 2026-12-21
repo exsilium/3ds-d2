@@ -16,6 +16,7 @@ import { METRICS, histogram, judge, played, publicMetrics, stats, summarize } fr
 import type { Summary } from "./metrics.ts";
 import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
+import { itemSprite } from "./sprites.ts";
 import { characterDetail, characterMedia, listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
 import { mediaFile, shotOf } from "./shots.ts";
 import type { Shot } from "./shots.ts";
@@ -321,6 +322,16 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const host = (req.headers.host ?? "").replace(/:\d+$/, "");
       if (!open && !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "ask for 127.0.0.1");
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const sprite = /^\/api\/items\/([a-z0-9_]{1,31})\.png$/.exec(url.pathname);
+      if (sprite) {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");
+        const f = itemSprite(sprite[1]);
+        if (!f) throw new HttpError(404, "no such item's picture (or the game's files are not in dist/game)");
+        const bytes = fs.readFileSync(f);
+        res.writeHead(200, { "content-type": "image/png", "content-length": bytes.length, "cache-control": "private, max-age=604800", "x-content-type-options": "nosniff" });
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
       const cpic = /^\/api\/characters\/([A-Za-z][A-Za-z0-9_-]{0,31})\/media\/(.*)$/.exec(url.pathname);
       if (cpic) {
         if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");

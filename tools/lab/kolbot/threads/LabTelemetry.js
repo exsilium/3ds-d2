@@ -25,7 +25,24 @@ function main() {
   var itemOf = function (item) {
     // (its full name is given the last line first, the base's name: turned round, in a line)
     var full = plain(item.fname).split("\n").reverse().join(" ").replace(/\s+/g, " ").trim();
-    return { name: full || plain(item.name), classid: item.classid, code: item.code, quality: item.quality, ilvl: item.ilvl, mode: item.mode,
+    // Its picture in the inventory: the unique's or the set's own if it has one, a ring's or a charm's
+    // variant, else its kind's (the game's tables; data\global\items\<name>.dc6).
+    var inv = "";
+    var col = function (table, row, name) { try { var v = getBaseStat(table, row, name); return typeof v === "string" ? v.replace(/[^A-Za-z0-9_]/g, "") : ""; } catch (e) { return ""; } };
+    try {
+      if (item.quality === 7) inv = col("uniqueitems", item.uniqueid, "invfile") || col("items", item.classid, "uniqueinvfile");
+      else if (item.quality === 5) inv = col("setitems", item.uniqueid, "invfile") || col("items", item.classid, "setinvfile");
+      if (!inv) {
+        var variants = 0;
+        try { variants = getBaseStat("itemtypes", item.itemType, "varinvgfx") | 0; } catch (e) { variants = 0; }
+        if (variants > 0) inv = col("itemtypes", item.itemType, "invgfx" + ((item.gfx | 0) + 1));
+      }
+      if (!inv) inv = col("items", item.classid, "invfile");
+    } catch (e) { inv = ""; }
+    // What the game says of it when the mouse is over it, its lines the last first, colours as codes.
+    var desc = "";
+    if (want.descriptions !== false) { try { desc = String(item.description || ""); } catch (e) { desc = ""; } }
+    return { name: full || plain(item.name), inv: inv.toLowerCase(), desc: desc, classid: item.classid, code: item.code, quality: item.quality, ilvl: item.ilvl, mode: item.mode,
       location: item.location, body: item.bodylocation, x: item.x, y: item.y, w: item.sizex, h: item.sizey,
       ethereal: !!item.getFlag(0x400000), runeword: !!item.getFlag(0x4000000), sockets: item.getStat(194) };
   };

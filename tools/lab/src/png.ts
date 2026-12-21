@@ -37,6 +37,11 @@ function header(p: Picture): Buffer {
   return chunk("IHDR", b);
 }
 
+/** As png(), with the palette's first colour see-through (a sprite on nothing). */
+export function pngClear(p: Picture): Buffer {
+  return Buffer.concat([SIGNATURE, header(p), chunk("PLTE", p.rgb.subarray(0, 768)), chunk("tRNS", Buffer.from([0])), chunk("IDAT", rows(p)), chunk("IEND", Buffer.alloc(0))]);
+}
+
 export function png(p: Picture): Buffer {
   return Buffer.concat([SIGNATURE, header(p), chunk("PLTE", p.rgb.subarray(0, 768)), chunk("IDAT", rows(p)), chunk("IEND", Buffer.alloc(0))]);
 }

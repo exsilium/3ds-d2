@@ -85,7 +85,14 @@ function main() {
         // the game read when it came, issue #190).
         if (!kinds[unit.classid]) {
           kinds[unit.classid] = true;
-          newKinds.push([unit.classid, String(unit.name || "")]);
+          // (... and the token its sprites' folder has, from the game's own table of monsters)
+          var token = "";
+          try {
+            var code = getBaseStat("monstats", unit.classid, "Code");
+            if (typeof code === "number") token = String.fromCharCode(code & 255, (code >> 8) & 255, (code >> 16) & 255, (code >>> 24) & 255).replace(/[^A-Za-z0-9]/g, "");
+            else if (typeof code === "string") token = code.replace(/[^A-Za-z0-9]/g, "");
+          } catch (e) { /* the lab works it out from what was read */ }
+          newKinds.push([unit.classid, String(unit.name || ""), token.toUpperCase()]);
         }
         listed[gid] = true;
         if (isDead) {

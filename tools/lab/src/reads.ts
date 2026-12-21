@@ -53,7 +53,7 @@ for (const dir of args) {
   sessions++;
   // where the bot was, second by second, and what it first saw
   const at: { t: number; area: number }[] = [];
-  const sights: { t: number; area: number; classid: number; name: string }[] = [];
+  const sights: { t: number; area: number; classid: number; name: string; token: string }[] = [];
   for (const line of fs.readFileSync(eventsFile, "utf8").split("\n")) {
     if (!line.startsWith("{")) continue;
     let o: Record<string, unknown>;
@@ -61,7 +61,7 @@ for (const dir of args) {
     if (o.kind !== "bot" || typeof o.t !== "number" || typeof o.area !== "number") continue;
     if (at.length && at[at.length - 1].area === o.area) areaOf(o.area).seconds += Math.max(0, Math.min(5, (o.t - at[at.length - 1].t) / 1000));
     at.push({ t: o.t, area: o.area });
-    if (Array.isArray(o.kinds)) for (const k of o.kinds as [number, string][]) sights.push({ t: o.t, area: o.area, classid: k[0], name: k[1] });
+    if (Array.isArray(o.kinds)) for (const k of o.kinds as [number, string, string?][]) sights.push({ t: o.t, area: o.area, classid: k[0], name: k[1], token: k[2] ?? "" });
   }
   if (!at.length) continue;
   const areaAt = (t: number): number => {
@@ -93,6 +93,16 @@ for (const dir of args) {
   }
   // a kind's files: the monsters' sprites first read around its first sight, of one token
   for (const s of sights) {
+    if (s.token) {
+      // The bot's record has the kind's token from the game's own table: its files are the
+      // monsters' sprites of that folder first read in the area it was first seen in.
+      const mine = [...first.entries()].filter(([name, f]) => classOf(name) === "monsters" && tokenOf(name) === s.token && f.area === s.area);
+      const a = areaOf(s.area);
+      const k: Kind = a.kinds[s.classid] ?? { classid: s.classid, name: s.name, token: s.token, files: {} };
+      for (const [name] of mine) k.files[name] = use.get(name)!;
+      a.kinds[s.classid] = k;
+      continue;
+    }
     const near = [...first.entries()].filter(([name, f]) => classOf(name) === "monsters" && f.t >= s.t - BEFORE_MS && f.t <= s.t + AFTER_MS);
     if (!near.length) continue;
     // (several kinds may come at once: the token most read then, among those no kind seen earlier has taken)

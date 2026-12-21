@@ -99,6 +99,10 @@ const logFile = fs.createWriteStream(path.join(runDir, "lab.log"), { flags: "w" 
 const events = fs.createWriteStream(path.join(runDir, "events.jsonl"), { flags: "w" });
 let clock = 0;
 let quitAsked = false;   // a script of the run in hand has called quit()
+// The game's quests by its numbers for them (the six of each act, Act IV's three). The other numbers
+// are not quests but marks ("spoke to Warriv", "may go to Act II"): counted with them, a character
+// with nine quests done was said to have twelve.
+const QUEST_IDS = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 25, 26, 27, 35, 36, 37, 38, 39, 40];
 let characterKept = false;
 let lastSheet: Record<string, unknown> | null = null, portraitWanted = false, mapWanted = 0;
 let lineAt = performance.now();
@@ -640,7 +644,7 @@ function keepCharacter(): void {
     fs.writeFileSync(path.join(charDir, "sheet.json"), JSON.stringify({ ...lastSheet, when: new Date().toISOString() }) + "\n");
     // (a line a run: how the character came on)
     fs.appendFileSync(path.join(charDir, "history.jsonl"), JSON.stringify({ when: new Date().toISOString(), level: lastSheet.level, exp: lastSheet.exp, gold: lastSheet.gold, area: lastSheet.area, act: lastSheet.act, diff: lastSheet.diff,
-      gameSeconds: Math.round((Number(was.gameSeconds) || 0) + (lab.now - first) / 1000), quests: Array.isArray(lastSheet.quests) ? (lastSheet.quests as number[]).filter((b) => b & 1).length : null }) + "\n");
+      gameSeconds: Math.round((Number(was.gameSeconds) || 0) + (lab.now - first) / 1000), quests: Array.isArray(lastSheet.quests) ? QUEST_IDS.filter((q) => ((lastSheet!.quests as number[])[q] ?? 0) & 1).length : null }) + "\n");
   }
   log(`[lab] the character's record: ${path.relative(repo, path.join(charDir, "char.json"))}`);
 }

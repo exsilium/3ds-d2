@@ -293,6 +293,9 @@ a.lastpic { display: block; cursor: zoom-in; }
 .item small { color: var(--ink2); }
 .item.q1 { color: var(--ink2); } .item.q3 { font-weight: 500; }
 .item.q4 { color: var(--q-magic); } .item.q5 { color: var(--q-set); } .item.q6 { color: var(--q-rare); } .item.q7 { color: var(--q-unique); font-weight: 600; } .item.q8 { color: var(--q-crafted); }
+.questgrid .passage { padding: 0 12px 10px; font-size: 0.82rem; color: var(--ink2); }
+.questgrid .passage.open { color: var(--good); }
+.legend { margin-top: 6px; font-size: 0.82rem; max-width: 110ch; }
 ul.quests li { color: var(--ink2); }
 ul.quests li.done { color: var(--ink); }
 ul.quests li.begun { color: var(--accent-ink); }

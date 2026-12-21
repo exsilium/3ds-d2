@@ -21,6 +21,8 @@ const BODY = ["", "Helm", "Amulet", "Armour", "Right hand", "Left hand", "Right 
 const QUALITY = ["", "low", "normal", "superior", "magic", "set", "rare", "unique", "crafted"];
 const DIFF = ["Normal", "Nightmare", "Hell"];
 const CLASSES = ["Amazon", "Sorceress", "Necromancer", "Paladin", "Barbarian", "Druid", "Assassin"];
+// The game's marks that are no quests (they have numbers among the quests'): the way on to the next act.
+const PASSAGE: Record<string, [number, string]> = { "Act I": [7, "may go on to Act II"], "Act II": [15, "may go on to Act III"], "Act III": [23, "may go on to Act IV"], "Act IV": [28, "may go on to Act V"] };
 // The quests by the game's numbers for them (kolbot's sdk.quest.id), act by act.
 const QUESTS: [string, [number, string][]][] = [
   ["Act I", [[1, "Den of Evil"], [2, "Sisters' Burial Grounds"], [4, "The Search for Cain"], [5, "The Forgotten Tower"], [3, "Tools of the Trade"], [6, "Sisters to the Slaughter"]]],
@@ -158,13 +160,16 @@ export async function characterPage(id: string): Promise<HTMLElement> {
         s.merc ? card(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items.length, h("div", { class: "pad" }, dollOf(s.merc.items)), names(s.merc.items, (i) => BODY[i.body] ?? ""))
           : card("Mercenary", 0, h("div", { class: "empty dim" }, "none hired, or not with it"))));
     // the quests: bit 0 of a quest's flags is "done"; any other bit, that something of it has happened
-    parts.push(h("h3", null, "Quests ", h("small", { class: "dim" }, DIFF[s.diff] ?? "")),
+    const doneAll = QUESTS.reduce((n, [, list]) => n + list.filter(([q]) => (s.quests[q] ?? 0) & 1).length, 0);
+    parts.push(h("h3", null, "Quests ", h("small", { class: "dim" }, `${DIFF[s.diff] ?? ""}: ${doneAll} of 27 done`)),
       h("div", { class: "questgrid" }, QUESTS.map(([act, list]) => h("div", { class: "card" },
         h("header", null, h("span", { class: "dim" }, act), h("span", { class: "spacer" }), h("span", { class: "dim mono" }, `${list.filter(([q]) => (s.quests[q] ?? 0) & 1).length}/${list.length}`)),
         h("ul", { class: "quests" }, list.map(([q, name]) => {
           const bits = s.quests[q] ?? 0, done = (bits & 1) !== 0, begun = !done && (bits & 0x0ffe) !== 0;
           return h("li", { class: done ? "done" : begun ? "begun" : "", title: `the game's flags for it: ${bits.toString(2).padStart(16, "0")}` }, h("span", { class: "mark" }, done ? "✓" : begun ? "…" : "·"), name);
-        }))))));
+        })),
+        PASSAGE[act] ? h("div", { class: `passage${(s.quests[PASSAGE[act][0]] ?? 0) & 1 ? " open" : ""}` }, (s.quests[PASSAGE[act][0]] ?? 0) & 1 ? `✓ ${PASSAGE[act][1]}` : `not yet: ${PASSAGE[act][1]}`) : "")))),
+      h("div", { class: "dim legend" }, "✓ done · … begun · · not begun, as the game's own flags have it. A quest the game has set no flag for yet reads as not begun, though the character may hold what it needs (the Horadric Staff's has none until the staff is made).")));
   }
   // The pictures open in the page's own large view (as an experiment's do), the arrows going through them.
   const shotOf = (url: string, why: string): Shot => ({ t: 0, why, file: url, clip: false, frames: null, width: 640, height: 480, url });

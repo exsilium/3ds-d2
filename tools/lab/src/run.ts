@@ -397,8 +397,8 @@ const lab = new Broker(p, {
         log(`[lab]   the line: ${Math.round(p.up / 1024)} KiB up, ${Math.round(p.down / 1024)} KiB down in ${secs.toFixed(0)} s (${by})`);
         if (lab.verified.pieces) log(`[lab]   verified: ${lab.verified.pieces} pieces against the game's, ${lab.verified.bad} differed`);
         if (lab.shared.asked) {
-          log(`[lab]   pieces: ${lab.shared.asked} asked for, ${lab.shared.down} came down whole, ${lab.shared.parts} in part, ${lab.shared.fromHere} were here already`);
-          lab.shared = { asked: 0, fromHere: 0, down: 0, parts: 0 };
+          log(`[lab]   pieces: ${lab.shared.asked} asked for, ${lab.shared.down} came down whole, ${lab.shared.parts} in part, ${lab.shared.fromHere} were here already; lookings: ${lab.shared.withSleep} came with the sleep before them, ${lab.shared.noSleep} had no such sleep, ${lab.shared.late} came late, ${lab.shared.other} asked for more (${lab.shared.missing} pieces)`);
+          lab.shared = { asked: 0, fromHere: 0, down: 0, parts: 0, withSleep: 0, noSleep: 0, late: 0, other: 0, missing: 0 };
         }
         p.up = 0;
         p.down = 0;

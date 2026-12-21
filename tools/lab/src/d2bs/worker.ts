@@ -18,7 +18,7 @@ const rpc = new Rpc(init.sab, init.world);
 const mem = new Mem(rpc);
 mem.scratch = { at: init.info.scratch, size: init.info.scratchSize };
 mem.maxAgeMs = init.free ? 25 : 0;
-if (init.far) mem.setLink({ ...FAR, defer: init.batches, sums: init.sums, runs: init.runs && init.reader < 15, reader: init.reader });
+if (init.far) mem.setLink({ ...FAR, defer: init.batches, sums: init.sums, runs: init.runs && init.reader < 15, reader: init.reader, miss: Number(process.env.LAB_MISS) || FAR.miss });
 const vfs = new Vfs(init.roots);
 const started = Date.now();
 
@@ -101,7 +101,8 @@ const bridge = {
   /** Sleeps `ms` of the game's clock; the answer's JSON: { now, events }. */
   delay: (ms: number): string => {
     mem.flush();   // what waited for the next asking goes before the sleep
-    const { bytes } = rpc.ask(Kind.delay, Buffer.from(JSON.stringify({ ms })));
+    const plan = mem.plan();
+    const { bytes } = rpc.ask(Kind.delay, Buffer.from(JSON.stringify(plan ? { ms, P: plan.P, runs: plan.runs } : { ms })));
     const answer = Buffer.from(bytes).toString();
     mem.slept();
     return answer;

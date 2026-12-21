@@ -229,6 +229,22 @@ export class Mem {
   // bytes still have it. Most of what a script reads again has not changed.
   private known = new Map<number, { sum: number; bytes: Buffer }>();
   same = 0;
+  /** What this script will read when it next looks (runs of pieces: what it used of late), for its sleep to bring with it. */
+  plan(): { P: number; runs: [number, number][] } | null {
+    if (!this.link.runs || this.link.keepMs <= 0) return null;
+    // (the same pieces the next looking will ask for: the latest used first, as many as the budget holds)
+    const now = performance.now(), at = new Map<number, number>();
+    for (const [no, t] of this.usedAt) if (now - t <= this.link.keepMs) at.set(no, t);
+    for (const no of this.used) at.set(no, now);
+    const sorted = [...at.entries()].sort((x, y) => y[1] - x[1]).slice(0, this.budget).map((x) => x[0]).sort((x, y) => x - y);
+    const runs: [number, number][] = [];
+    for (const no of sorted) {
+      const last = runs[runs.length - 1];
+      if (last && last[0] + last[1] === no && last[1] < 1024) last[1]++;
+      else runs.push([no, 1]);
+    }
+    return runs.length ? { P: this.PAGE, runs } : null;
+  }
   private readerReset = false;
   /**
    * Pieces asked for by runs (the port's op 17): the port remembers what this reader was sent and

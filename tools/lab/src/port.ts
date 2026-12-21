@@ -2,7 +2,7 @@
 // game's memory, calls of its functions, and waits on its clock, over TCP.
 import net from "node:net";
 
-export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15, readChanged: 16, readRuns: 17, pictureHold: 18, picturePart: 19, readParts: 20 } as const;
+export const Op = { info: 1, read: 2, write: 3, call: 4, wait: 5, release: 6, batch: 7, input: 8, readMany: 9, mode: 10, hold: 11, unhold: 12, packets: 13, frame: 14, log: 15, readChanged: 16, readRuns: 17, pictureHold: 18, picturePart: 19, readParts: 20, waitRead: 21 } as const;
 
 // A slow line, made up (LAB_LAG_MS, and LAB_LAG_KBS for its kilobytes a second): each answer comes
 // that much later, so that a console over Wi-Fi (a round trip of 10 ms, about 1200 kB/s) can be

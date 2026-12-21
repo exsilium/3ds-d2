@@ -124,7 +124,7 @@ lane)
   if [ -x build/lab/node/bin/node ]; then
     # (the lab's own settings from here go in with it)
     lab_env=()
-    for v in LAB_ALSO LAB_LINK LAB_DEFER LAB_SUMS LAB_RUNS LAB_SHARE LAB_LAG_MS LAB_LAG_KBS; do [ -z "${!v:-}" ] || lab_env+=(-e "$v=${!v}"); done
+    for v in LAB_ALSO LAB_LINK LAB_DEFER LAB_SUMS LAB_RUNS LAB_SHARE LAB_PARTS LAB_SLEEPREAD LAB_VERIFY LAB_MISS LAB_LAG_MS LAB_LAG_KBS; do [ -z "${!v:-}" ] || lab_env+=(-e "$v=${!v}"); done
     docker exec -u "$(id -u):$(id -g)" -e HOME=/tmp ${lab_env[@]+"${lab_env[@]}"} -w /work/tools/lab "$id" /work/build/lab/node/bin/node src/run.ts "${lab_args[@]}" > "$out/lab.log" 2>&1 || status=$?
   else
     ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?

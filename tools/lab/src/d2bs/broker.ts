@@ -21,6 +21,7 @@ interface Script {
   gone: Promise<void>;
   exitCode: number | null;
   reader: number;          // its number among the readers of the game's memory (the port's op 17)
+  plan?: { P: number; runs: [number, number][] } | null;   // what it will read on waking (runs of pieces), said at its sleep
 }
 
 export interface LabOptions {
@@ -66,7 +67,12 @@ export class Broker {
   // own, the player's unit and the monsters near, which the main script, kolbot's tools thread and
   // the lab's record all watch, came down once for each of them.)
   private pieces = new Map<number, Buffer>();
-  shared = { asked: 0, fromHere: 0, down: 0, parts: 0 };
+  shared = { asked: 0, fromHere: 0, down: 0, parts: 0, withSleep: 0, noSleep: 0, late: 0, other: 0, missing: 0 };
+  // A script's sleep and its look after it as one asking (the port's op 21, version 6): the script
+  // says at its sleep what it will read when it wakes, the wait for the game's clock brings those
+  // pieces with it, and the script's reading on waking is answered from here. Each waking was two
+  // round trips, the wait and the reading.
+  private woke: { at: number; P: number; status: Map<number, number> } | null = null;
   private async sharedRuns(words: Buffer): Promise<Buffer> {
     const P = words.readUInt32LE(0), runs = words.readUInt32LE(8);
     const ok = Buffer.from([0]);
@@ -94,46 +100,33 @@ export class Broker {
       ms.writeUInt32LE(250, 0);
       await this.port.raw(Op.hold, ms);
     }
-    const b = await this.port.raw(byParts ? Op.readParts : Op.readRuns, asked);
-    if (b[0] !== 0) return b;
-    const out = Buffer.alloc(1 + vas.length * (1 + P));
-    let at = 1, to = 1;
-    for (const va of vas) {
-      const status = b[at++];
-      this.shared.asked++;
-      if (status === 0) {
-        const bytes = Buffer.from(b.subarray(at, at + P));
-        at += P;
-        this.pieces.set(va, bytes);
-        this.shared.down++;
-        out[to++] = 0;
-        bytes.copy(out, to);
-        to += P;
-      } else if (status === 3) {
-        // some of its quarters: put into what is kept here (not kept: they are read past, and the script asks plainly)
-        const mask = b[at++], kept = this.pieces.get(va);
-        this.shared.parts++;
-        for (let q = 0; q < 4; q++) {
-          if (!(mask & (1 << q))) continue;
-          if (kept) b.copy(kept, q * Q, at, at + Q);
-          at += Q;
+    // What the script's sleep brought with it (op 21, below) is what it asks for now: from here, no asking of the game.
+    const w0 = this.woke;
+    if (w0 && !verify && w0.P === P && performance.now() - w0.at < 30 && vas.every((va) => w0.status.has(va))) {
+      const out0 = Buffer.alloc(1 + vas.length * (1 + P));
+      let to0 = 1;
+      for (const va of vas) {
+        const st = w0.status.get(va)!;
+        out0[to0++] = st;
+        if (st === 0) {
+          this.pieces.get(va)!.copy(out0, to0);
+          to0 += P;
         }
-        if (kept) {
-          out[to++] = 0;
-          kept.copy(out, to);
-          to += P;
-        } else out[to++] = 2;
-      } else if (status === 2 && this.pieces.has(va)) {
-        this.shared.fromHere++;
-        out[to++] = 0;
-        this.pieces.get(va)!.copy(out, to);
-        to += P;
-      } else {
-        // not readable; or said to be the same and not kept here (begun again meanwhile): the script asks for it plainly
-        if (status !== 2) this.pieces.delete(va);
-        out[to++] = status === 2 ? 2 : 1;
+      }
+      this.shared.withSleep++;
+      return out0.subarray(0, to0);
+    }
+    if (!verify) {   // why a looking did not come with its sleep (the lab's log counts them)
+      if (!w0) this.shared.noSleep++;
+      else if (performance.now() - w0.at >= 30) this.shared.late++;
+      else {
+        this.shared.other++;
+        this.shared.missing += vas.filter((va) => !w0.status.has(va)).length;
       }
     }
+    const b = await this.port.raw(byParts ? Op.readParts : Op.readRuns, asked);
+    if (b[0] !== 0) return b;
+    const out = this.takePieces(vas, b, 1, P, null);
     if (verify) {
       const w = Buffer.alloc(4 + 8 * vas.length);
       w.writeUInt32LE(vas.length, 0);
@@ -158,6 +151,55 @@ export class Broker {
         }
       }
       this.verified.bad += bad;
+    }
+    return out;
+  }
+  /** The port's answer for these pieces (op 17's, 20's) put into what is kept here; what a script is answered with for them. */
+  private takePieces(vas: number[], b: Buffer, from: number, P: number, statusOf: Map<number, number> | null): Buffer {
+    const Q = P >> 2;
+    const out = Buffer.alloc(1 + vas.length * (1 + P));
+    let at = from, to = 1;
+    for (const va of vas) {
+      const status = b[at++];
+      this.shared.asked++;
+      if (status === 0) {
+        const bytes = Buffer.from(b.subarray(at, at + P));
+        at += P;
+        this.pieces.set(va, bytes);
+        this.shared.down++;
+        out[to++] = 0;
+        bytes.copy(out, to);
+        to += P;
+        statusOf?.set(va, 0);
+      } else if (status === 3) {
+        // some of its quarters: put into what is kept here (not kept: they are read past, and the script asks plainly)
+        const mask = b[at++], kept = this.pieces.get(va);
+        this.shared.parts++;
+        for (let q = 0; q < 4; q++) {
+          if (!(mask & (1 << q))) continue;
+          if (kept) b.copy(kept, q * Q, at, at + Q);
+          at += Q;
+        }
+        if (kept) {
+          out[to++] = 0;
+          kept.copy(out, to);
+          to += P;
+          statusOf?.set(va, 0);
+        } else out[to++] = 2;
+      } else if (status === 2 && this.pieces.has(va)) {
+        this.shared.fromHere++;
+        out[to++] = 0;
+        this.pieces.get(va)!.copy(out, to);
+        to += P;
+        statusOf?.set(va, 0);
+      } else {
+        // not readable; or said to be the same and not kept here (begun again meanwhile): the script asks for it plainly
+        if (status !== 2) {
+          this.pieces.delete(va);
+          statusOf?.set(va, 1);
+        }
+        out[to++] = status === 2 ? 2 : 1;
+      }
     }
     return out.subarray(0, to);
   }
@@ -287,6 +329,7 @@ export class Broker {
           const va = Buffer.from(body.subarray(1, 5)).readUInt32LE(0);
           this.callsBy.set(va, (this.callsBy.get(va) ?? 0) + 1);
         }
+        if (op === Op.call || op === Op.write || op === Op.batch || op === Op.input) this.woke = null;   // (the game was acted on: what the sleep brought is of before that)
         if (op === Op.readRuns && this.opt.shareReads !== false) {
           const b = await this.sharedRuns(Buffer.from(body.subarray(1)));
           this.answer(s, b[0], b.subarray(1));
@@ -299,6 +342,7 @@ export class Broker {
       const req = body.length ? JSON.parse(Buffer.from(body).toString()) : undefined;
       if (kind === Kind.delay) {
         let ms = Math.max(0, Number(req?.ms) || 0);
+        s.plan = Array.isArray(req?.runs) && req.runs.length <= 1024 ? { P: Number(req.P) || 256, runs: req.runs as [number, number][] } : null;
         s.until = this.now + ms;
         s.order = this.order++;
         s.state = "sleeping";
@@ -416,6 +460,29 @@ export class Broker {
       if (!sleepers.length) break;
       const until = Math.min(...sleepers.map((s) => s.until));
       this.stats.waits++;
+      this.woke = null;
+      const first = sleepers.filter((x) => x.until === until).sort((a, b) => Number(/^threads\//i.test(a.file)) - Number(/^threads\//i.test(b.file)) || a.order - b.order)[0];
+      const plan = this.opt.far && this.opt.free && this.opt.shareReads !== false && this.info.version >= 6 && process.env.LAB_SLEEPREAD !== "off" && process.env.LAB_VERIFY !== "1" ? first?.plan : null;
+      if (plan && plan.runs.length) {
+        const P = plan.P, vas: number[] = [];
+        const w = Buffer.alloc(16 + 6 * plan.runs.length);
+        w.writeUInt32LE(Math.max(1, Math.round(until - this.now)), 0);
+        w.writeUInt32LE(P, 4);
+        w.writeUInt32LE(0, 8);
+        w.writeUInt32LE(plan.runs.length, 12);
+        plan.runs.forEach(([no, n], i) => {
+          w.writeUInt32LE((no * P) >>> 0, 16 + 6 * i);
+          w.writeUInt16LE(n, 20 + 6 * i);
+          for (let k = 0; k < n; k++) vas.push(((no + k) * P) >>> 0);
+        });
+        const b = await this.port.raw(Op.waitRead, w);
+        if (b[0] === 0 && vas.length <= 1024) {
+          this.now = Math.max(this.now, Number(b.readBigUInt64LE(1)));
+          const status = new Map<number, number>();
+          this.takePieces(vas, b, 9, P, status);
+          this.woke = { at: performance.now(), P, status };
+        } else this.now = Math.max(this.now, await this.port.wait(Math.max(1, until - this.now)));
+      } else
       this.now = Math.max(this.now, await this.port.wait(Math.max(1, until - this.now)));   // (never back: a far game's clock is reckoned on between waits)
       Atomics.add(this.worldWords, 0, 1);
       // The game's events for the scripts that listen for them (D2BS raises them from the packets the

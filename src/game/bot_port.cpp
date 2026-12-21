@@ -27,7 +27,7 @@ namespace game {
 
 namespace {
 
-constexpr uint32_t kVersion = 5, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
+constexpr uint32_t kVersion = 6, kScratch = 256u << 10, kMostRequest = 1u << 20, kMostRead = 1u << 20;
 constexpr int kSilentMs = 30000;
 
 int g_listen = -1, g_client = -1;
@@ -568,7 +568,8 @@ uint32_t sum_of(const uint8_t *p, uint32_t n)
 // thread has taken the number).
 // Op 20: as op 17, by quarters of a piece. A piece some of whose quarters are what the reader was
 // last sent is answered 3, a byte saying which quarters follow, and those.
-bool read_parts(d2rt::Cpu &c, Reader r)
+// (`before`: bytes that go first in the answer, after its status: op 21's clock.)
+bool read_parts(d2rt::Cpu &c, Reader r, const uint8_t *before = nullptr, uint32_t before_n = 0)
 {
     g_stats.requests++;
     g_window.requests++;
@@ -595,7 +596,7 @@ bool read_parts(d2rt::Cpu &c, Reader r)
     };
     static std::vector<Piece> pieces;
     pieces.clear();
-    uint32_t total = 1;
+    uint32_t total = 1 + before_n;
     for (uint32_t i = 0; i < runs; i++) {
         uint32_t va = r.u32();
         uint16_t n;
@@ -632,6 +633,8 @@ bool read_parts(d2rt::Cpu &c, Reader r)
     std::memcpy(head, &total, 4);
     head[4] = 0;
     out.put(head, 5);
+    if (before_n)
+        out.put(before, before_n);
     for (const Piece &p : pieces) {
         out.put(&p.status, 1);
         if (p.status == 0)
@@ -825,6 +828,18 @@ void free_main()
         if (op == 17 || op == 20) {
             const Reader rr{in.data(), in.data() + in.size()};
             if (!(op == 20 ? read_parts(*g_cpu, rr) : read_runs(*g_cpu, rr)))
+                break;
+            continue;
+        }
+        if (op == 21) {   // a wait on the game's clock, then op 20's reading: a script's sleep and its look after it, one round trip
+            Reader r{in.data(), in.data() + in.size()};
+            const uint64_t until = rt::now_ms() + r.u32();
+            while (rt::now_ms() < until && g_mode.load() == 1)
+                ::usleep(500);
+            const uint64_t now = rt::now_ms();
+            uint8_t clock[8];
+            std::memcpy(clock, &now, 8);
+            if (!r.ok || !read_parts(*g_cpu, r, clock, 8))
                 break;
             continue;
         }

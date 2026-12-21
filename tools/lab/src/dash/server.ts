@@ -299,10 +299,29 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   // fonts the reader has a licence for ("fontCss": an https address, a web font service's kit) and
   // the family it gives for the game's own lettering ("gameFont"). Put into the page as it is
   // served; with none, the page's own faces.
+  // Font files of the reader's own (build/lab/fonts: .woff2, .woff, .otf, .ttf), served from here
+  // with no service asked: each a weight of the game's lettering, by its name (light 300, medium
+  // 500, bold 700, heavy or black 900, any other 400; "italic" for the slanted).
+  const FONTS = path.join(REPO_ROOT, "build/lab/fonts");
+  const FONT_TYPES: Record<string, [string, string]> = { ".woff2": ["font/woff2", "woff2"], ".woff": ["font/woff", "woff"], ".otf": ["font/otf", "opentype"], ".ttf": ["font/ttf", "truetype"] };
+  function fontFiles(): string[] {
+    try { return fs.readdirSync(FONTS).filter((f) => /^[A-Za-z0-9 ._-]{1,80}$/.test(f) && FONT_TYPES[path.extname(f).toLowerCase()]).sort(); } catch { return []; }
+  }
+  function localFonts(family: string): string {
+    const files = fontFiles();
+    if (!files.length) return "";
+    const faces = files.map((f) => {
+      const n = f.toLowerCase();
+      const weight = /light|thin/.test(n) ? 300 : /medium/.test(n) ? 500 : /heavy|black/.test(n) ? 900 : /bold/.test(n) ? 700 : 400;
+      return `@font-face { font-family: "${family}"; src: url("/fonts/${encodeURIComponent(f)}") format("${FONT_TYPES[path.extname(n)][1]}"); font-weight: ${weight}; font-style: ${/italic|oblique/.test(n) ? "italic" : "normal"}; font-display: swap; }`;
+    });
+    return `  <style>${faces.join(" ")} :root { --game-font: "${family}"; }</style>\n`;
+  }
   function withLocalLook(html: string): string {
     let conf: { fontCss?: unknown; gameFont?: unknown } = {};
-    try { conf = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "build/lab/dashboard.json"), "utf8")); } catch { return html; }
-    let add = "";
+    try { conf = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "build/lab/dashboard.json"), "utf8")); } catch { /* none: the files alone, if there are any */ }
+    let add = localFonts(typeof conf.gameFont === "string" && /^[A-Za-z0-9 _-]{1,40}$/.test(conf.gameFont) ? conf.gameFont : "exocet");
+    if (add) return html.replace("</head>", `${add}</head>`);   // (the files here before a service's stylesheet)
     if (typeof conf.fontCss === "string" && /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/-]*$/.test(conf.fontCss)) add += `  <link rel="stylesheet" href="${conf.fontCss}">\n`;
     if (typeof conf.gameFont === "string" && /^[A-Za-z0-9 _-]{1,40}$/.test(conf.gameFont)) add += `  <style>:root { --game-font: "${conf.gameFont}"; }</style>\n`;
     return add ? html.replace("</head>", `${add}</head>`) : html;
@@ -335,6 +354,16 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const host = (req.headers.host ?? "").replace(/:\d+$/, "");
       if (!open && !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "ask for 127.0.0.1");
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const font = /^\/fonts\/([^/]+)$/.exec(url.pathname);
+      if (font) {
+        let name = "";
+        try { name = decodeURIComponent(font[1]); } catch { /* not a name */ }
+        if (!fontFiles().includes(name)) throw new HttpError(404, "no such font");
+        const bytes = fs.readFileSync(path.join(FONTS, name));
+        res.writeHead(200, { "content-type": FONT_TYPES[path.extname(name).toLowerCase()][0], "content-length": bytes.length, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" });
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
       const sprite = /^\/api\/items\/([a-z0-9_]{1,31})\.png$/.exec(url.pathname);
       if (sprite) {
         if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");

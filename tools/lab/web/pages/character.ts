@@ -79,7 +79,7 @@ function itemBox(i: Item, style = ""): HTMLElement {
   const box = h("div", { class: `itembox q${i.quality}${i.ethereal ? " eth" : ""}`, tabIndex: 0, style: `width:${w * CELL}px;height:${hh * CELL}px;${style}`, "aria-label": i.name,
     onmouseenter: (e: MouseEvent) => showTip(i, e), onmousemove: placeTip, onmouseleave: hideTip, onfocus: (e: FocusEvent) => showTip(i, e), onblur: hideTip });
   if (i.inv) {
-    const img = h("img", { src: `/api/items/${i.inv}.png`, alt: "", loading: "lazy", onerror: () => { img.remove(); box.append(h("span", { class: "noimg" }, i.name)); } });
+    const img = h("img", { src: `/api/items/${i.inv}.png`, alt: "", onerror: () => { img.remove(); box.append(h("span", { class: "noimg" }, i.name)); } });
     box.append(img);
   } else box.append(h("span", { class: "noimg" }, i.name));
   return box;
@@ -140,6 +140,7 @@ export async function characterPage(id: string): Promise<HTMLElement> {
   if (s) {
     const worn = s.items.filter((i) => i.mode === 1).sort((a, b) => a.body - b.body);
     const belt = s.items.filter((i) => i.mode === 2);
+    // (where a thing is kept, by the game's numbers: 3 the inventory, 6 the cube, 7 the stash)
     const stored = (loc: number) => s.items.filter((i) => i.mode === 0 && i.location === loc);
     const card = (title: string, count: number, ...kids: (HTMLElement | string)[]) => h("div", { class: "card items" },
       h("header", null, h("span", { class: "dim" }, title), h("span", { class: "spacer" }), h("span", { class: "dim mono" }, String(count))), ...kids);
@@ -151,9 +152,9 @@ export async function characterPage(id: string): Promise<HTMLElement> {
     parts.push(h("h3", null, "What it wears and carries ", h("small", { class: "dim" }, "the mouse over a thing says what the game says of it")),
       h("div", { class: "itemgrid" },
         card("Worn", worn.length, h("div", { class: "pad" }, dollOf(worn)), swap.length ? h("div", { class: "pad dim" }, "On the other hands: ", swap.map((i) => itemBox(i, "display:inline-block;vertical-align:middle;margin-left:6px"))) : "", names(worn, (i) => BODY[i.body] ?? `place ${i.body}`)),
-        card("Inventory", stored(0).length, h("div", { class: "pad" }, gridOf(10, 4, stored(0))), h("div", { class: "pad dim" }, "Belt"), h("div", { class: "pad" }, gridOf(4, 4, beltItems))),
-        card("Stash", stored(4).length, h("div", { class: "pad" }, gridOf(6, 8, stored(4)))),
-        card("Cube", stored(3).length, stored(3).length ? h("div", { class: "pad" }, gridOf(3, 4, stored(3))) : h("div", { class: "empty dim" }, "nothing in it, or none carried")),
+        card("Inventory", stored(3).length, h("div", { class: "pad" }, gridOf(10, 4, stored(3))), h("div", { class: "pad dim" }, "Belt"), h("div", { class: "pad" }, gridOf(4, 4, beltItems))),
+        card("Stash", stored(7).length, h("div", { class: "pad" }, gridOf(6, 8, stored(7)))),
+        card("Cube", stored(6).length, stored(6).length ? h("div", { class: "pad" }, gridOf(3, 4, stored(6))) : h("div", { class: "empty dim" }, "nothing in it, or none carried")),
         s.merc ? card(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items.length, h("div", { class: "pad" }, dollOf(s.merc.items)), names(s.merc.items, (i) => BODY[i.body] ?? ""))
           : card("Mercenary", 0, h("div", { class: "empty dim" }, "none hired, or not with it"))));
     // the quests: bit 0 of a quest's flags is "done"; any other bit, that something of it has happened
@@ -177,7 +178,7 @@ export async function characterPage(id: string): Promise<HTMLElement> {
   if (d.maps.length) {
     parts.push(h("h3", null, "Where it has been ", h("small", { class: "dim" }, "the game's own map of each area, as last seen")),
       h("div", { class: "mapgrid" }, d.maps.map((m) => h("a", { class: "card map", href: m.url, onclick: view(m.url) },
-        h("img", { src: m.url, alt: `The map of ${areaName(m.area)}`, loading: "lazy" }), h("span", null, areaName(m.area))))));
+        h("img", { src: m.url, alt: `The map of ${areaName(m.area)}` }), h("span", null, areaName(m.area))))));
   }
   if (d.history.length) {
     parts.push(h("h3", null, "Run by run"),

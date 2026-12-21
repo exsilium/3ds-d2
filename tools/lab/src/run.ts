@@ -327,8 +327,10 @@ const afterStep = async (now: number) => {
         fs.mkdirSync(path.join(charDir, "maps"), { recursive: true });
         if (mapWanted) fs.writeFileSync(path.join(charDir, "maps", `${mapWanted}.png`), png(f));
         else {
-          const cx = f.width >> 1, cy = (f.height >> 1) - Math.round(f.height * 0.06);
-          fs.writeFileSync(path.join(charDir, "portrait.png"), png(crop(f, cx - 80, cy - 110, 160, 200)));
+          // (the character's feet are a little under the middle of the picture, 300 of 480 down: from its
+          // head's height above that to a little under them)
+          const cx = f.width >> 1, top = Math.round(f.height * 0.354);
+          fs.writeFileSync(path.join(charDir, "portrait.png"), png(crop(f, cx - 80, top, 160, 200)));
           fs.writeFileSync(path.join(charDir, "last.png"), png(f));
         }
       }

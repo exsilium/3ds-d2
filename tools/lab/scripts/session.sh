@@ -70,8 +70,10 @@ profile_file="tools/lab/profiles/${experiment%.json}.json"
 [ -f "$profile_file" ] || profile_file="build/lab/profiles/${experiment%.json}.json"   # one made in the dashboard
 solo=0
 [ -f "$profile_file" ] && grep -q '"solo"' "$profile_file" && solo=1
-lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1"
-[ "$solo" = 1 ] && lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 M4_FAST=1"
+# (M4_FRAME_READS: each file the game's thread reads, by name and the game's clock, beside the bot's
+# record: tools/lab/src/reads.ts makes of the two what each area and monster needs read, issue #190.)
+lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1 M4_FRAME_READS=/work/build/m4-bot/bot/reads.txt"
+[ "$solo" = 1 ] && lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 M4_FAST=1 M4_FRAME_READS=/work/build/m4-bot/bot/reads.txt"
 bot_save=""
 if [ -n "$character" ]; then
   [[ "$character" =~ ^[A-Za-z][A-Za-z0-9_-]{0,31}$ ]] || { echo "session.sh: --character is a name of letters, digits, - and _" >&2; exit 2; }
@@ -131,6 +133,7 @@ lane)
   fi
   cp build/m4-bot/bot/err.txt "$out/game.log" 2>/dev/null || true
   kill_lane
+  cp build/m4-bot/bot/reads.txt "$out/reads.txt" 2>/dev/null || true
   # The character's save as the game left it, for its next run (only what a run that got into a
   # game left: a save folder with a character in it).
   if [ -n "$character" ] && ls build/m4-bot/bot/write/"Diablo II"/Save/*.d2s >/dev/null 2>&1; then

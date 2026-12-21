@@ -5,7 +5,7 @@
  */
 function main() {
   var last = { area: -1, dead: false };
-  var kills = 0, seen = {}, stood = 0;
+  var kills = 0, seen = {}, stood = 0, kinds = {};
   // The game's events as scripts get them, counted (items seen dropped or moved, the game's notices,
   // the player's life told): that they come at all is part of the record.
   var heard = { items: 0, notices: 0, life: 0, dropped: {} };
@@ -23,11 +23,18 @@ function main() {
     // dead). One that is no longer there because the bot walked on is not a kill: counted so, the
     // count rose with nobody killed.
     var near = 0, champions = 0, there = {}, listed = {};
+    var newKinds = [];
     var unit = getUnit(1);
     if (unit) {
       do {
         // (what is cheapest to know first: over a far line every further look at a unit is a round trip)
         var gid = unit.gid, isDead = unit.mode === 0 || unit.mode === 12 || unit.hp <= 0;
+        // A kind of monster seen for the first time in this game: said once, with its name (for what
+        // the game read when it came, issue #190).
+        if (!kinds[unit.classid]) {
+          kinds[unit.classid] = true;
+          newKinds.push([unit.classid, String(unit.name || "")]);
+        }
         listed[gid] = true;
         if (isDead) {
           if (seen[gid]) kills++;
@@ -52,6 +59,7 @@ function main() {
     var line = { kind: "bot", area: me.area, x: me.x, y: me.y, hp: me.hp, hpmax: me.hpmax, mp: me.mp, mpmax: me.mpmax, near: near, champions: champions, kills: kills, dead: dead };
     if (me.area !== last.area) line.entered = me.area;
     line.heard = [heard.items, heard.notices, heard.life];
+    if (newKinds.length) line.kinds = newKinds;
     if (dead && !last.dead) line.died = true;
     // Standing in one place outside town for six seconds and more, alive: what the character's
     // hands, the game's panels and the game's own notion of what is selected say then (for finding

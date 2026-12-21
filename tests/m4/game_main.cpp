@@ -291,6 +291,8 @@ int main(int argc, char **argv)
         if (!std::getenv("M4_STORM_DIRECT") || std::string(std::getenv("M4_STORM_DIRECT")) != "0")
             game::install_storm_direct_reads(c);
         game::install_frame_reads(c);
+        if (const char *reads = std::getenv("M4_FRAME_READS"))   // each of the game thread's reads, by name (frame_reads.h)
+            game::set_frame_reads_trace(std::fopen(reads, "w"));
         // Sounds read off the game thread at their first play (D2_SOUND_DEFER=0: as the game does).
         game::set_big_room_test(std::getenv("D2_BIG_ROOM_TEST") != nullptr);
         rt::set_zone_cede_test(std::getenv("D2_ZONE_CEDE_TEST") != nullptr);   // the pool system's first blocks by way of what the zone gives

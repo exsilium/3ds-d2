@@ -557,6 +557,7 @@ declare const __d2: any;
     d2.fn("D2CLIENT_PerformGoldDialogAction");
     return undefined;
   };
+  const collided = new Map<string, { at: number; v: number }>();
   global.checkCollision = function (...a: any[]) {
     if (!waitForGameReady()) return notReady();
     if (a.length === 3 && isObj(a[0]) && isObj(a[1]) && isInt(a[2])) {
@@ -565,7 +566,17 @@ declare const __d2: any;
       if (!ua.unit || !ub.unit) return undefined;
       // A unit that left the game reads as blocked on every requested layer, so callers skip it.
       if (!ua.ptr || !ub.ptr) return mask;
-      return d2.fn("D2COMMON_CheckUnitCollision", ua.ptr, ub.ptr, mask & 0xffff) | 0;
+      // The game walks the line between the two across its map of what blocks: a call of the game
+      // each time, and kolbot asks of the same pair again and again while it sorts what to attack
+      // (19,000 calls in a quarter hour of SoloPlay). An answer is kept for 300 ms of the game's
+      // clock for the two units standing where they stood, and asked for again when either moved.
+      const key = ua.ptr + ":" + ub.ptr + ":" + d2.unitX(ua.ptr) + "," + d2.unitY(ua.ptr) + ":" + d2.unitX(ub.ptr) + "," + d2.unitY(ub.ptr) + ":" + (mask & 0xffff);
+      const nowMs = ticks(), had = collided.get(key);
+      if (had && nowMs - had.at < 300 && nowMs >= had.at) return had.v;
+      const v = d2.fn("D2COMMON_CheckUnitCollision", ua.ptr, ub.ptr, mask & 0xffff) | 0;
+      if (collided.size > 4000) collided.clear();
+      collided.set(key, { at: nowMs, v });
+      return v;
     }
     return undefined;
   };

@@ -279,8 +279,8 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     charSaid);
   // The lab's characters, as a table under the form: where each stands.
   const charRows = h("tbody");
-  const charCard = h("div", { class: "card", style: "margin-top:8px", hidden: true },
-    h("header", null, h("span", { class: "dim" }, "Characters of the lab's own"), h("span", { class: "spacer" }), h("span", { class: "dim" }, "build/lab/chars")),
+  const charCard = h("div", { class: "card chars", style: "margin-top:8px", hidden: true },
+    h("header", null, h("span", { class: "dim" }, "Characters of the lab's own"), h("span", { class: "spacer" }), h("span", { class: "dim mono", title: "Where the characters' saves are kept" }, "build/lab/chars")),
     h("div", { class: "scroll" }, h("table", null,
       h("thead", null, h("tr", null, h("th", null, "Character"), h("th", null, "In the game"), h("th", null, "Class"), h("th", null, "Build", h("small", null, "now")),
         h("th", { class: "n" }, "Level"), h("th", null, "Difficulty"), h("th", null, "Last seen in"), h("th", { class: "n" }, "Runs"), h("th", { class: "n" }, "Played"), h("th", null, "Last run"), h("th", null, ""))),

@@ -245,6 +245,8 @@ dialog.profile .bar .said { margin-right: auto; }
 .form .about table { width: auto; margin-top: 4px; }
 .form .about td { padding: 1px 14px 1px 0; border: 0; }
 .live { margin-bottom: 8px; }
+.chars > header { display: flex; gap: 6px 18px; align-items: baseline; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid var(--grid); }
+.chars > header .mono { font-size: 0.85rem; }
 .live > header { display: flex; gap: 6px 18px; align-items: center; flex-wrap: wrap; padding: 9px 14px; }
 .live > header + header { border-top: 1px solid var(--grid); }
 .live .fig { color: var(--ink2); white-space: nowrap; }

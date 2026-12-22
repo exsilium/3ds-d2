@@ -1221,6 +1221,7 @@ void bot_port_follow(bool want);   // the OPTIONS page's row (below)
 uint32_t g_bot_port = 0;     // botport=<n> in settings.txt: a controller plays the game through that port (issue #189); a measurement's, never kept
 uint32_t g_beyond_mb = ~0u;  // beyondmb=<MiB> in settings.txt: so much linear memory for the guest at the most (0: none), issue #187
 uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
+bool g_class_ahead = true;   // classahead=0 in settings.txt: a class's sprites loaded before its monsters come read at once, as the game does (issue #190)
 bool g_draw_miss = true;     // drawmiss=0 in settings.txt: a sprite missing at its draw read there, as the game does (issue #183)
 bool g_monster_pace = true;  // monsterpace=0 in settings.txt: a monster's modes asked for at once, as the game does (issue #153)
 uint64_t g_archives_sig = 0;    // the archives' sizes, for the kept headers to be this copy's
@@ -2037,6 +2038,8 @@ void load_settings()
             g_sprite_mb = (uint32_t)std::atoi(line + 9);
         else if (std::strncmp(line, "drawmiss=", 9) == 0)
             g_draw_miss = std::atoi(line + 9) != 0;
+        else if (std::strncmp(line, "classahead=", 11) == 0)
+            g_class_ahead = std::atoi(line + 11) != 0;
         else if (std::strncmp(line, "playermodes=", 12) == 0)   // issue #153: 0, 1 or 2
             g_player_modes = std::atoi(line + 12);
         else if (std::strncmp(line, "spritekeep=", 11) == 0)
@@ -3373,6 +3376,7 @@ int main()
         game::install_frame_reads(c);
         game::install_sound_defer(c, g_sound_defer);
         game::install_monster_pace(c, g_monster_pace);
+        game::set_class_ahead(g_class_ahead);
         game::install_draw_miss(c, g_draw_miss);
         game::install_bot_packets(c);   // issue #189: what the client receives, for the bot port's controller
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);

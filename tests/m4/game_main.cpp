@@ -300,6 +300,7 @@ int main(int argc, char **argv)
         game::install_sound_defer(c, !std::getenv("D2_SOUND_DEFER") || std::string(std::getenv("D2_SOUND_DEFER")) != "0");
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
         // A sprite missing at its draw asked for in the background (issue #183; D2_DRAW_MISS=0: read there, as the game does).
+        game::set_class_ahead(!std::getenv("D2_CLASS_AHEAD") || std::string(std::getenv("D2_CLASS_AHEAD")) != "0");   // issue #190
         game::install_draw_miss(c, !std::getenv("D2_DRAW_MISS") || std::string(std::getenv("D2_DRAW_MISS")) != "0");
         game::install_bot_packets(c);   // issue #189
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).

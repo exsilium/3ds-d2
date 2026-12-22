@@ -138,8 +138,11 @@ SITE(automap, 0x00456f93, "39 1d e8 27 7a 00 74 0f e8 f0 3e 00 00 83 f8 03 74 05
 // storm_reads.cpp, install_storm_read_priority: SFileReadFile's deadline for
 // a queued read (push 0x7fffffff at 0x41aeb2) is 0 for a read without
 // OVERLAPPED ([ebp+0x18] 0), so it is taken next.
+// (And 0 for a sound's file, whoever reads it, issue #190: a native says which, eax, ecx and edx
+// kept around it: push eax; push ecx; push edx; call; pop edx; pop ecx; xchg [esp], eax.)
+NATIVE(StormDeadline, 0)
 GROUP(storm_priority, 1)
-SITE(storm_priority, 0x006cb780, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "83 7d 18 00 75 07 6a 00 e9 {=0x41aeb7} 68 ff ff ff 7f e9 {=0x41aeb7}")
+SITE(storm_priority, 0x006cb780, "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00", "50 51 52 e8 {StormDeadline} 5a 59 87 04 24 e9 {=0x41aeb7} cc cc cc cc cc")
 SITE(storm_priority, 0x0041aeb2, "68 ff ff ff 7f", "e9 {=0x6cb780}")
 
 // storm_reads.cpp, set_storm_read_rate: the game sets the read thread's

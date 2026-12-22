@@ -284,7 +284,10 @@ int main(int argc, char **argv)
         game::install_dcc_native(c, game::DccMode::Off);
         // Storm serving a waiting caller first, as on the console (M4_STORM_PRIO=0: as the game does).
         if (!std::getenv("M4_STORM_PRIO") || std::string(std::getenv("M4_STORM_PRIO")) != "0")
+        {
+            game::set_storm_sound_first(!std::getenv("D2_SOUND_FIRST") || std::string(std::getenv("D2_SOUND_FIRST")) != "0");   // issue #190
             game::install_storm_read_priority(c);
+        }
         // The read thread's rate limit (M4_STORM_RATE_KB: KiB/s; the default otherwise).
         game::set_storm_read_rate(c, std::getenv("M4_STORM_RATE_KB") ? (uint32_t)std::atoi(std::getenv("M4_STORM_RATE_KB")) << 10 : 0);
         // ...and reading it itself while the read thread is not reading (M4_STORM_DIRECT=0: queued).

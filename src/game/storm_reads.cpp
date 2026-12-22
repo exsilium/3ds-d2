@@ -65,6 +65,7 @@
 #include "runtime/guest_scratch.h"
 #include "runtime/rt_host.h"
 
+#include <atomic>
 #include <cstring>
 
 namespace game {
@@ -125,14 +126,47 @@ bool install_storm_direct_reads(d2rt::Cpu &c)
     return true;
 }
 
+bool g_sound_first = true;
+std::atomic<uint32_t> g_sound_reads{0};
+
 bool install_storm_read_priority(d2rt::Cpu &c)
 {
     // native_sites_table.h's storm_priority rows (issue #138).
-    if (!apply_sites(c, "storm_priority", {}))
+    // The deadline of a read about to be queued, in SFileReadFile's frame: [ebp+0x18] its
+    // OVERLAPPED, ebx the file (its name at +8). 0, taken next: a read its caller waits for; and
+    // soon after, a sound's (issue #190). The game's sounds are loaded in the background, each a request in the
+    // same queue as the sprites', taken by its place in the archive: with a wave's sprites queued,
+    // 41 sounds asked for in 10 s on the console came a median 1.75 s late and the longest 10.6 s
+    // (session 554a442b, the Throne), 66 of the session's 565 more than a second.
+    const uint32_t native = rt::native_entry("StormDeadline", 0, [](d2rt::Cpu &c) -> uint32_t {
+        if (!c.read_u32(c.reg(d2rt::R_EBP) + 0x18))
+            return 0;
+        if (g_sound_first) {
+            char name[261];
+            const uint32_t file = c.reg(d2rt::R_EBX);
+            if (file && c.read(file + 8, name, sizeof name - 1)) {
+                name[sizeof name - 1] = 0;
+                const size_t n = std::strlen(name);
+                if (n > 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'w' && (name[n - 2] | 0x20) == 'a' &&
+                    (name[n - 1] | 0x20) == 'v') {
+                    // (100 ms on, not now: taken by its deadline all the same, after the reads a
+                    // caller is waiting for. Azahar's Throne had the frame's thread wait 1.5 s in
+                    // 10 s on monsters' reads with 53 sounds, 2.5 MB, queued for now beside them.)
+                    g_sound_reads++;
+                    return 100;
+                }
+            }
+        }
+        return 0x7fffffff;
+    });
+    if (!native || !apply_sites(c, "storm_priority", {{"StormDeadline", native}}))
         return false;
-    rt::logf("storm reads: a waiting caller's read first, at %08x", kDeadline);
+    rt::logf("storm reads: a waiting caller's read first%s, at %08x", g_sound_first ? ", and a sound's" : "", kDeadline);
     return true;
 }
+
+void set_storm_sound_first(bool on) { g_sound_first = on; }
+uint32_t storm_sound_reads() { return g_sound_reads.exchange(0); }
 
 uint32_t g_storm_rate = 0;
 

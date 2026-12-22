@@ -300,8 +300,9 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   // the family it gives for the game's own lettering ("gameFont"). Put into the page as it is
   // served; with none, the page's own faces.
   // Font files of the reader's own (build/lab/fonts: .woff2, .woff, .otf, .ttf), served from here
-  // with no service asked: each a weight of the game's lettering, by its name (light 300, medium
-  // 500, bold 700, heavy or black 900, any other 400; "italic" for the slanted).
+  // with no service asked: each a weight of the game's lettering, by the number in its name
+  // (exocet-500.woff2) or the word (light 300, medium 500, bold 700, heavy or black 900, any other
+  // 400; "italic" for the slanted). The formats of one weight are one face.
   const FONTS = path.join(REPO_ROOT, "build/lab/fonts");
   const FONT_TYPES: Record<string, [string, string]> = { ".woff2": ["font/woff2", "woff2"], ".woff": ["font/woff", "woff"], ".otf": ["font/otf", "opentype"], ".ttf": ["font/ttf", "truetype"] };
   function fontFiles(): string[] {
@@ -310,10 +311,22 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   function localFonts(family: string): string {
     const files = fontFiles();
     if (!files.length) return "";
-    const faces = files.map((f) => {
+    // One face a weight and style, its files in the order a browser should try them (the smallest
+    // first). The weight is the number in the file's name (exocet-500.woff2) or the word for it.
+    const order = [".woff2", ".woff", ".otf", ".ttf"];
+    const by = new Map<string, string[]>();
+    for (const f of files) {
       const n = f.toLowerCase();
-      const weight = /light|thin/.test(n) ? 300 : /medium/.test(n) ? 500 : /heavy|black/.test(n) ? 900 : /bold/.test(n) ? 700 : 400;
-      return `@font-face { font-family: "${family}"; src: url("/fonts/${encodeURIComponent(f)}") format("${FONT_TYPES[path.extname(n)][1]}"); font-weight: ${weight}; font-style: ${/italic|oblique/.test(n) ? "italic" : "normal"}; font-display: swap; }`;
+      const num = /(?:^|[^0-9])([1-9]00)(?:[^0-9]|$)/.exec(n);
+      const weight = num ? Number(num[1]) : /light|thin/.test(n) ? 300 : /medium/.test(n) ? 500 : /heavy|black/.test(n) ? 900 : /bold/.test(n) ? 700 : 400;
+      const key = `${weight} ${/italic|oblique/.test(n) ? "italic" : "normal"}`;
+      by.set(key, [...(by.get(key) ?? []), f]);
+    }
+    const faces = [...by.entries()].sort().map(([key, list]) => {
+      const [weight, style] = key.split(" ");
+      const src = list.sort((x, y) => order.indexOf(path.extname(x).toLowerCase()) - order.indexOf(path.extname(y).toLowerCase()))
+        .map((f) => `url("/fonts/${encodeURIComponent(f)}") format("${FONT_TYPES[path.extname(f).toLowerCase()][1]}")`).join(", ");
+      return `@font-face { font-family: "${family}"; src: ${src}; font-weight: ${weight}; font-style: ${style}; font-stretch: normal; font-display: swap; }`;
     });
     return `  <style>${faces.join(" ")} :root { --game-font: "${family}"; }</style>\n`;
   }

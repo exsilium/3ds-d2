@@ -63,6 +63,11 @@ function colouredLines(text: string): HTMLElement[] {
 function describe(i: Item): HTMLElement {
   const lines = colouredLines(i.desc ?? "").reverse();
   if (!lines.length) return h("div", { class: "d2tip" }, h("div", { class: `gc-${QUALITY_CLASS[i.quality] ?? "white"}` }, i.name), h("div", { class: "gc-grey" }, "(what the game says of it was not recorded)"));
+  // The thing's name stands out: its first line, and the line under it where that is of the name too
+  // (a rare or a unique thing's own name over its kind's, both in the quality's colour).
+  const cls = (row: HTMLElement) => row.querySelector("span")?.className ?? "";
+  lines[0].classList.add("name");
+  if (lines[1] && cls(lines[1]) === cls(lines[0]) && cls(lines[0]) !== "gc-white") lines[1].classList.add("kind");
   return h("div", { class: "d2tip" }, lines);
 }
 let tip: HTMLElement | null = null;

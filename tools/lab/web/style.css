@@ -279,6 +279,7 @@ dialog.profile .bar .said { margin-right: auto; }
 .sheet-head .fig span { color: var(--ink2); font-size: 0.78rem; }
 .itemgrid, .questgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; align-items: start; }
 .items .pad { padding: 8px 12px 2px; }
+.items > .pad:last-child { padding-bottom: 14px; }
 /* the game's grid of squares, an item where it lies; and the figure with its places */
 .d2grid { position: relative; background-color: var(--d2-cell); background-image: linear-gradient(var(--d2-line) 1px, transparent 1px), linear-gradient(90deg, var(--d2-line) 1px, transparent 1px); border: 1px solid var(--d2-line); box-sizing: content-box; border-radius: 2px; }
 .d2doll { position: relative; background: var(--d2-panel); border: 1px solid var(--d2-line); border-radius: 2px; }
@@ -291,6 +292,9 @@ dialog.profile .bar .said { margin-right: auto; }
 .itembox img { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35)); }
 .d2tip { position: fixed; z-index: 50; pointer-events: none; max-width: min(440px, calc(100vw - 12px)); padding: 7px 12px; background: var(--tip-bg); border: 1px solid var(--tip-line); border-radius: 3px; box-shadow: 0 3px 14px rgba(0, 0, 0, 0.28); text-align: center;
   font-family: var(--serif, Georgia), serif; font-weight: 500; font-size: 0.84rem; line-height: 1.32; letter-spacing: 0.03em; text-transform: uppercase; white-space: pre-wrap; }
+.d2tip .name { font-size: 1.3em; font-weight: 900; line-height: 1.25; margin-bottom: 1px; }
+.d2tip .kind { font-size: 1.12em; font-weight: 900; line-height: 1.25; margin-bottom: 4px; }
+.d2tip .name:only-child, .d2tip .name + div:not(.kind) { margin-top: 3px; }
 .gc-white { color: var(--gc-white); } .gc-red { color: var(--gc-red); } .gc-set { color: var(--gc-set); } .gc-magic { color: var(--gc-magic); } .gc-unique { color: var(--gc-unique); }
 .gc-grey { color: var(--gc-grey); } .gc-black { color: var(--gc-black); } .gc-tan { color: var(--gc-tan); } .gc-crafted { color: var(--gc-crafted); } .gc-rare { color: var(--gc-rare); }
 .gc-darkgreen { color: var(--gc-darkgreen); } .gc-purple { color: var(--gc-purple); }

@@ -56,14 +56,17 @@ constexpr uint32_t kUnitType = 8, kMonster = 1;
 // them in the background, a few at a time, the modes a monster is first drawn in ahead of the rest.
 constexpr uint32_t kClassSites[] = {0x0046f7b6, 0x0046f838};
 constexpr size_t kAheadMost = 512;        // kept to be asked for; past this a miss is read at once
-constexpr size_t kAheadInFlight = 4;      // asked for and not there yet, at the most
+// Asked for and not there yet, at the most. One that is not there 3 s after it was asked for is
+// given up, as a draw's is (the cache let it go again, or never took it): four such held the four
+// places 30 s each in Azahar's Throne, and the second wave's hundred sprites were 14 to 27 s coming.
+constexpr size_t kAheadInFlight = 6;
 constexpr uint32_t kAheadAFrame = 2;      // asked for in a frame, at the most: each opens its file on this thread
 constexpr uint64_t kAheadForgetUs = 30 * 1000 * 1000;   // one kept this long is let go
 
 bool g_on = true, g_ahead_on = true;
 struct Ahead {
     uint8_t desc[kDescBytes];
-    uint64_t us;
+    uint64_t us, asked_us = 0;
     int rank;
 };
 std::vector<Ahead> g_ahead;      // to be asked for, the first first
@@ -203,7 +206,7 @@ void draw_miss_frame(d2rt::Cpu &c)
             g_aw.came++;
             g_aw.us += now - a.us;
             g_aw.most_us = std::max(g_aw.most_us, now - a.us);
-        } else if (now - a.us >= kAheadForgetUs) {
+        } else if (now - a.asked_us >= kGiveUpUs) {
             g_aw.never++;
         } else {
             i++;
@@ -227,6 +230,7 @@ void draw_miss_frame(d2rt::Cpu &c)
         put(a.desc);
         rt::guest_call(c, kAskInBackground, {va});
         g_aw.asked++;
+        a.asked_us = now;
         g_ahead_out.push_back(a);
         n++;
     }

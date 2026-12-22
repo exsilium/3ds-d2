@@ -145,11 +145,13 @@ lane)
 azahar)
   [ -n "$cia" ] || cia="$(ls -t dist/cia/*aot*.cia | head -1)"
   kill_azahar
+  # LAB_GAME_SETTINGS="classahead=0 sdmodel=0": more lines for the game's settings.txt, to compare.
+  more=(); for one in ${LAB_GAME_SETTINGS:-}; do more+=(--setting "$one"); done
   # (The emulator is given a quarter more than the run and four minutes: the run is counted on the
   # game's clock, which stands while the game is held, and the game's start is before it. Given two
   # minutes more only, a run of twenty lost its game a minute before its end.)
   scripts/measure-smoothness.sh --cia "$cia" --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
-      --seconds "$((seconds + seconds / 4 + 240))" --setting maphelp=0 --setting play=stash --setting botport=4777 > "$out/azahar.txt" 2>&1 &
+      --seconds "$((seconds + seconds / 4 + 240))" --setting maphelp=0 --setting play=stash --setting botport=4777 ${more[@]+"${more[@]}"} > "$out/azahar.txt" 2>&1 &
   ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
   wait || true
   kill_azahar

@@ -210,6 +210,8 @@ uint64_t frame_thread_wait_top(uint32_t &site, uint32_t &owner, uint32_t from[kW
 // Never back. Any thread.
 void advance_guest_clock(uint32_t us);
 uint32_t guest_clock_ahead_us();   // the total so far
+// Time that did not pass for the guest (the bot port's holds, issue #189): taken out of its clock.
+void hold_guest_clock(uint64_t us);
 // Long frames, sampled (the frame trace's stall column). note_present at
 // each present (the scheduler's thread). stall_probe from another host
 // thread every few ms: once the frame thread has gone `min_us` without a
@@ -408,6 +410,8 @@ void set_last_error(d2rt::Cpu &c, uint32_t err);
 // Calls guest code from inside a shim (window procedures, callbacks): builds the
 // frame below the caller's ESP, runs to the bridge sentinel, restores registers.
 uint32_t guest_call(d2rt::Cpu &c, uint32_t va, std::initializer_list<uint32_t> args);
+// The same with the arguments in an array, and edx as the callee left it (the bot port's calls).
+uint32_t guest_call_regs(d2rt::Cpu &c, uint32_t va, const uint32_t *args, uint32_t nargs, uint32_t *edx);
 // cpuid leaf 1's edx, as the CPU backend reports it to the game.
 uint32_t cpuid1_edx();
 // AOT (issue #115): guest_call's callee as compiled code, in C, instead of a

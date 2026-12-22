@@ -2,3 +2,8 @@
 # them, with register signatures only (the roots' context entries aren't needed: there are no roots).
 --all
 --modes sig
+# And five functions of the game's that are not on the list (the game reaches them some other way
+# than a call the recompiler follows) and that the bot port's controller calls (issue #189; D2BS's
+# names for them: D2CLIENT's CloseInteract, PerformGoldDialogAction, Transmute, ClearScreen, TradeOK).
+# The bot port is a row of the GAMEPLAY page: the build that has the row has what it calls.
+--compile 0x44c6b0,0x454080,0x48a0d0,0x4b4620,0x4b8a30

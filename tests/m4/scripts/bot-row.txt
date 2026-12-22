@@ -1,0 +1,17 @@
+# The bot port turned on as a player turns it on (issue #189): into the save's game, to the OPTIONS
+# page's second page, its row "test: bot port, this session only", and a tap on it. The controller (tools/lab)
+# then plays through the port. No botport= line in settings.txt: the row alone.
+#   scripts/measure-smoothness.sh --save DuringCh5Mid --setting play=stash --script tests/m4/scripts/bot-row.txt --seconds 600
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+42000 touchbtn tab:info
+42100 wait bottom:info
+42600 touchbtn info:options
+42700 wait bottom:options
+43200 touchbtn options:more
+43300 wait bottom:options:2
+43800 touchbtn options:botport
+43900 wait bottom:ticked:options:botport
+44400 shot

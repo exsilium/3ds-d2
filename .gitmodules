@@ -10,3 +10,11 @@
 [submodule "third_party/PlugY"]
 	path = third_party/PlugY
 	url = https://github.com/ChaosMarc/PlugY
+[submodule "third_party/kolbot"]
+	path = third_party/kolbot
+	url = https://github.com/blizzhackers/kolbot.git
+	update = none
+[submodule "third_party/d2bs"]
+	path = third_party/d2bs
+	url = https://github.com/blizzhackers/d2bs.git
+	update = none

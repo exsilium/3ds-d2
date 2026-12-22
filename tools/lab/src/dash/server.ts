@@ -1,0 +1,449 @@
+// The dashboard's server: a JSON API over the database, and the files of web/.
+//   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--session-cmd file]
+// It listens on 127.0.0.1 unless told otherwise: it reads any log path it is given, starts bot
+// sessions on this machine (experiments.ts) and has no notion of a user.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { stripTypeScriptTypes } from "node:module";
+import type { DatabaseSync } from "node:sqlite";
+import type { AddressInfo } from "node:net";
+import { DEFAULT_DB, REPO_ROOT, SCHEMA_VERSION, editSession, getEvents, getSession, getWindows, listSessions, openDb, parseArgs } from "./db.ts";
+import type { SessionRow } from "./db.ts";
+import { WINDOW_COLUMNS } from "./parse.ts";
+import type { Window } from "./parse.ts";
+import { METRICS, histogram, judge, played, publicMetrics, stats, summarize } from "./metrics.ts";
+import type { Summary } from "./metrics.ts";
+import { describe, ingestPath } from "./ingest.ts";
+import { Refused, startExperiments } from "./experiments.ts";
+import { itemSprite } from "./sprites.ts";
+import { characterDetail, characterMedia, listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
+import { mediaFile, shotOf } from "./shots.ts";
+import type { Shot } from "./shots.ts";
+
+const WEB = path.resolve(import.meta.dirname, "../../web");
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".ts": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png",
+  ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
+};
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+/** A series cut down to at most `n` points (each the mean of its share), for a sparkline. */
+function thin(values: number[], n: number): number[] {
+  if (values.length <= n) return values;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor((i * values.length) / n), b = Math.max(a + 1, Math.floor(((i + 1) * values.length) / n));
+    let sum = 0;
+    for (let j = a; j < b; j++) sum += values[j];
+    out.push(Math.round(sum / (b - a)));
+  }
+  return out;
+}
+
+export interface Dash {
+  server: http.Server;
+  port: number;
+  close: () => Promise<void>;
+}
+
+export interface DashOpts {
+  port?: number;
+  db?: string;
+  host?: string;
+  /** Experiments may be started and cancelled by whoever reaches the port, though it listens beyond this machine. */
+  allowRemoteControl?: boolean;
+  /** Whether a request from the machine itself may always start and cancel (true unless said: a test's way of being "elsewhere"). */
+  localControl?: boolean;
+  /** The experiments' runner in place of tools/lab/scripts/session.sh (LAB_SESSION_CMD says the same). */
+  sessionCmd?: string;
+  /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
+  root?: string;
+}
+
+export function startServer(opts: DashOpts = {}): Promise<Dash> {
+  const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
+  const dbFile = opts.db ?? DEFAULT_DB;
+  const db: DatabaseSync = openDb(dbFile);
+  const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root });
+  // Starting a session takes the machine's emulator or its container for up to hours: not for a
+  // network's visitors, unless the one who started the server said so.
+  // (Asked from the machine itself, they are always taken, whatever the server listens on.)
+  const fromHere = (req: http.IncomingMessage) => {
+    const a = req.socket.remoteAddress ?? "";
+    return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+  };
+  const mayControl = (req: http.IncomingMessage) => !open || !!opts.allowRemoteControl || (opts.localControl !== false && fromHere(req));
+  const controlled = (req: http.IncomingMessage) => {
+    if (!mayControl(req)) throw new HttpError(403, "experiments are started and cancelled from the machine itself: this server listens beyond it (--host), and was not started with --allow-remote-control");
+  };
+
+  // A session's windows do not change once it is in: its summary is worked out once, and again
+  // only if the session is ingested again.
+  // (So are its pictures counted once: the events' lines that name one, and those of them that are clips.)
+  const cache = new Map<string, { summary: Summary; spark: number[]; shots: number; clips: number }>();
+  const digest = (s: SessionRow) => {
+    const key = `${s.id}:${s.file_hash}`;
+    let d = cache.get(key);
+    if (!d) {
+      const w = getWindows(db, s.id);
+      const n = db.prepare("SELECT count(*) AS shots, coalesce(sum(json_extract(data, '$.clip') = 1), 0) AS clips FROM events WHERE session_id = ? AND kind = 'shot'")
+        .get(s.id) as { shots: number; clips: number };
+      d = { summary: summarize(w), spark: thin(played(w).map((x) => x.frames as number), 80), shots: n.shots, clips: n.clips };
+      cache.set(key, d);
+    }
+    return d;
+  };
+  const withSummary = (s: SessionRow) => {
+    const { settings: _settings, ...rest } = s;
+    return { ...rest, ...digest(s) };
+  };
+  const need = (id: number): SessionRow => {
+    const s = Number.isInteger(id) ? getSession(db, id) : null;
+    if (!s) throw new HttpError(404, `no session ${id}`);
+    return s;
+  };
+
+  // A session's pictures are in shots/ beside its log. They are taken out of the events the page
+  // is given and listed on their own, each with its address: a picture is looked at, a line read.
+  // (The address carries a part of the session's hash, which is of its events too: the files never
+  // change under one address, so a browser may keep them.)
+  const shotsDir = (s: SessionRow) => path.join(path.dirname(s.file_path), "shots");
+  const apart = (s: SessionRow) => {
+    const dirs = [shotsDir(s)], v = s.file_hash.slice(0, 12);
+    const shots: Shot[] = [];
+    const events = getEvents(db, s.id).filter((e) => {
+      const shot = e.kind === "shot" ? shotOf(e.t, e.text, e.data, (name) => `/api/sessions/${s.id}/media/${name}?v=${v}`, dirs) : null;
+      if (shot) shots.push(shot);
+      return !shot;
+    });
+    return { events, shots };
+  };
+
+  // Windows go out as columns: a quarter of the bytes of an object a window, and what a chart wants.
+  const columns = (w: Window[]) => {
+    const out: Record<string, (number | null)[]> = { t: w.map((x) => x.t) };
+    for (const [n] of WINDOW_COLUMNS) {
+      const v = w.map((x) => x[n] ?? null);
+      if (v.some((x) => x != null)) out[n] = v;
+    }
+    return out;
+  };
+
+  function compare(ids: number[]) {
+    if (ids.length < 2) throw new HttpError(400, "a comparison wants two sessions or more: ?ids=1,2");
+    if (ids.length > 8) throw new HttpError(400, "eight sessions at most in one comparison");
+    const sessions = ids.map(need);
+    const wins = sessions.map((s) => played(getWindows(db, s.id)));
+    const metrics = METRICS.map((m) => {
+      const values = wins.map((w) => w.map(m.get).filter((v): v is number => v != null));
+      const per = values.map((v) => stats(v));
+      const { get: _get, ...pub } = m;
+      return {
+        ...pub,
+        per: per.map(({ sum: _sum, ...p }) => p),
+        // Each against the first; the first's own entry is null.
+        diff: per.map((p, i) => (i === 0 ? null : judge(m, per[0][m.agg], p[m.agg]))),
+        hist: m.main ? histogram(values) : null,
+      };
+    }).filter((m) => m.per.some((p) => p.n > 0));
+    return { sessions: sessions.map(withSummary), metrics };
+  }
+
+  function builds() {
+    const rows = db.prepare("SELECT * FROM builds ORDER BY last_started DESC").all() as Record<string, unknown>[];
+    const all = listSessions(db);
+    return rows.map((b) => {
+      const mine = all.filter((s) => (s.build_id ?? "") === b.build_id);
+      // The build's own figures: over every window of its sessions, as if they were one.
+      const pooled = mine.flatMap((s) => getWindows(db, s.id));
+      return { ...b, summary: summarize(pooled), sessions: mine.map(withSummary) };
+    });
+  }
+
+  // A page of another site, open in the same browser, can post here: only our own page may,
+  // and only as JSON, which such a page cannot send without asking first.
+  function sameSite(req: http.IncomingMessage): void {
+    const origin = req.headers.origin;
+    if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, "not from this page");
+  }
+
+  async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+    sameSite(req);
+    if (!/^application\/json/.test(req.headers["content-type"] ?? "")) throw new HttpError(415, "send JSON");
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of req) {
+      size += c.length;
+      if (size > 1 << 20) throw new HttpError(413, "too much");
+      chunks.push(c);
+    }
+    try {
+      const o = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error("not an object");
+      return o;
+    } catch (e) {
+      throw new HttpError(400, `the body is not a JSON object: ${(e as Error).message}`);
+    }
+  }
+
+  async function api(req: http.IncomingMessage, url: URL): Promise<unknown> {
+    const p = url.pathname.replace(/\/+$/, "");
+    const get = req.method === "GET", post = req.method === "POST", del = req.method === "DELETE";
+    let m: RegExpExecArray | null;
+
+    if (p === "/api/meta" && get)
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req) };
+    if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
+    if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
+      const id = Number(m[1]);
+      if (post) {
+        const b = await body(req);
+        need(id);
+        editSession(db, id, b as { label?: string; notes?: string; tags?: string[] });
+      } else if (!get) throw new HttpError(405, "GET or POST");
+      const s = need(id);
+      const w = getWindows(db, id);
+      return { session: s, summary: summarize(w), windows: columns(w), ...apart(s) };
+    }
+    if (p === "/api/compare" && get) {
+      const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
+      return compare(ids);
+    }
+    if (p === "/api/builds" && get) return builds();
+    // (Reading a path of this machine's is for this machine alone: not for a network's visitors.)
+    if (p === "/api/ingest" && post && open) throw new HttpError(403, "ingest from the machine itself");
+    if (p === "/api/ingest" && post) {
+      const b = await body(req);
+      if (typeof b.path !== "string" || !b.path) throw new HttpError(400, "path: a log file or a directory");
+      if (!path.isAbsolute(b.path)) throw new HttpError(400, "path: an absolute one");
+      if (!fs.existsSync(b.path)) throw new HttpError(404, `no such file or directory: ${b.path}`);
+      try {
+        const got = ingestPath(db, b.path, { label: typeof b.label === "string" && b.label ? b.label : undefined, source: typeof b.source === "string" && b.source ? b.source : undefined });
+        return { ingested: got.map((r) => ({ id: r.id, label: r.label, status: r.status, file: r.file, line: describe(r) })) };
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    }
+    if (p === "/api/profiles" && get) return experiments.profiles();
+    // kolbot-SoloPlay's classes and builds, the lab's characters, and the profiles made in the page.
+    if (p === "/api/solo" && get) return soloInfo();
+    if (p === "/api/characters" && get) return listCharacters();
+    if ((m = /^\/api\/characters\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && get) return characterDetail(m[1]);
+    if (p === "/api/profiles" && post) {
+      controlled(req);
+      return saveProfile(await body(req), experiments.profiles().filter((x) => !x.own).map((x) => x.name));
+    }
+    if ((m = /^\/api\/profiles\/([a-z0-9-]+)$/.exec(p)) && del) {
+      controlled(req);
+      return removeProfile(m[1]);
+    }
+    if (p === "/api/experiments" && get) return experiments.list();
+    if (p === "/api/experiments" && post) {
+      controlled(req);
+      return experiments.create(await body(req));
+    }
+    if ((m = /^\/api\/experiments\/(\d+)\/cancel$/.exec(p)) && post) {
+      controlled(req);
+      await body(req);   // (nothing is in it; the reading is what refuses another site's page)
+      return experiments.cancel(Number(m[1]));
+    }
+    if ((m = /^\/api\/experiments\/(\d+)$/.exec(p))) {
+      const id = Number(m[1]);
+      if (del) {
+        sameSite(req);
+        return experiments.remove(id);
+      }
+      if (!get) throw new HttpError(405, "GET or DELETE");
+      const tail = Number(url.searchParams.get("tail") ?? 200);
+      if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
+      return experiments.detail(id, tail);
+    }
+    throw new HttpError(404, `no such route: ${req.method} ${p}`);
+  }
+
+  // A picture of a session's or of an experiment's, by its name: /api/(sessions|experiments)/<id>/media/<name>.
+  // A name that is not a PNG's directly in the folder, and a file that is not there, are both "not found".
+  function media(req: http.IncomingMessage, res: http.ServerResponse, url: URL, m: RegExpExecArray): void {
+    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");
+    const id = Number(m[2]);
+    let name = "";
+    try { name = decodeURIComponent(m[3]); } catch { /* not a name */ }
+    let f: string | null, keep: string;
+    if (m[1] === "sessions") {
+      f = mediaFile([shotsDir(need(id))], name);
+      // Under an address with the session's hash the file is the same for ever; under a bare one, for an hour.
+      keep = url.searchParams.get("v") ? "private, max-age=31536000, immutable" : "private, max-age=3600";
+    } else {
+      const got = experiments.media(id, name);
+      f = got?.file ?? null;
+      keep = got?.running ? "no-store" : "private, max-age=3600";
+    }
+    if (!f) throw new HttpError(404, `no such picture: ${name.slice(0, 120)}`);
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(f); } catch { throw new HttpError(404, `no such picture: ${name}`); }
+    res.writeHead(200, { "content-type": "image/png", "content-length": bytes.length, "cache-control": keep, "x-content-type-options": "nosniff" });
+    res.end(req.method === "HEAD" ? undefined : bytes);
+  }
+
+  // web/'s TypeScript goes to the browser as JavaScript, its types taken out here: no build step,
+  // and a file's lines stay where they were (the types become blanks), so an error's line is true.
+  const stripped = new Map<string, { mtime: number; js: string }>();
+  // What is this machine's own and not the repository's (build/lab/dashboard.json): a stylesheet of
+  // fonts the reader has a licence for ("fontCss": an https address, a web font service's kit) and
+  // the family it gives for the game's own lettering ("gameFont"). Put into the page as it is
+  // served; with none, the page's own faces.
+  // Font files of the reader's own (build/lab/fonts: .woff2, .woff, .otf, .ttf), served from here
+  // with no service asked: each a weight of the game's lettering, by the number in its name
+  // (exocet-500.woff2) or the word (light 300, medium 500, bold 700, heavy or black 900, any other
+  // 400; "italic" for the slanted). The formats of one weight are one face.
+  const FONTS = path.join(REPO_ROOT, "build/lab/fonts");
+  const FONT_TYPES: Record<string, [string, string]> = { ".woff2": ["font/woff2", "woff2"], ".woff": ["font/woff", "woff"], ".otf": ["font/otf", "opentype"], ".ttf": ["font/ttf", "truetype"] };
+  function fontFiles(): string[] {
+    try { return fs.readdirSync(FONTS).filter((f) => /^[A-Za-z0-9 ._-]{1,80}$/.test(f) && FONT_TYPES[path.extname(f).toLowerCase()]).sort(); } catch { return []; }
+  }
+  function localFonts(family: string): string {
+    const files = fontFiles();
+    if (!files.length) return "";
+    // One face a weight and style, its files in the order a browser should try them (the smallest
+    // first). The weight is the number in the file's name (exocet-500.woff2) or the word for it.
+    const order = [".woff2", ".woff", ".otf", ".ttf"];
+    const by = new Map<string, string[]>();
+    for (const f of files) {
+      const n = f.toLowerCase();
+      const num = /(?:^|[^0-9])([1-9]00)(?:[^0-9]|$)/.exec(n);
+      const weight = num ? Number(num[1]) : /light|thin/.test(n) ? 300 : /medium/.test(n) ? 500 : /heavy|black/.test(n) ? 900 : /bold/.test(n) ? 700 : 400;
+      const key = `${weight} ${/italic|oblique/.test(n) ? "italic" : "normal"}`;
+      by.set(key, [...(by.get(key) ?? []), f]);
+    }
+    const faces = [...by.entries()].sort().map(([key, list]) => {
+      const [weight, style] = key.split(" ");
+      const src = list.sort((x, y) => order.indexOf(path.extname(x).toLowerCase()) - order.indexOf(path.extname(y).toLowerCase()))
+        .map((f) => `url("/fonts/${encodeURIComponent(f)}") format("${FONT_TYPES[path.extname(f).toLowerCase()][1]}")`).join(", ");
+      return `@font-face { font-family: "${family}"; src: ${src}; font-weight: ${weight}; font-style: ${style}; font-stretch: normal; font-display: swap; }`;
+    });
+    return `  <style>${faces.join(" ")} :root { --game-font: "${family}"; }</style>\n`;
+  }
+  function withLocalLook(html: string): string {
+    let conf: { fontCss?: unknown; gameFont?: unknown } = {};
+    try { conf = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "build/lab/dashboard.json"), "utf8")); } catch { /* none: the files alone, if there are any */ }
+    let add = localFonts(typeof conf.gameFont === "string" && /^[A-Za-z0-9 _-]{1,40}$/.test(conf.gameFont) ? conf.gameFont : "exocet");
+    if (add) return html.replace("</head>", `${add}</head>`);   // (the files here before a service's stylesheet)
+    if (typeof conf.fontCss === "string" && /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/-]*$/.test(conf.fontCss)) add += `  <link rel="stylesheet" href="${conf.fontCss}">\n`;
+    if (typeof conf.gameFont === "string" && /^[A-Za-z0-9 _-]{1,40}$/.test(conf.gameFont)) add += `  <style>:root { --game-font: "${conf.gameFont}"; }</style>\n`;
+    return add ? html.replace("</head>", `${add}</head>`) : html;
+  }
+  function file(res: http.ServerResponse, urlPath: string): void {
+    const rel = decodeURIComponent(urlPath === "/" ? "/index.html" : urlPath);
+    const f = path.join(WEB, rel);
+    if (f !== WEB && !f.startsWith(WEB + path.sep)) throw new HttpError(403, "outside web/");
+    let st: fs.Stats;
+    try { st = fs.statSync(f); } catch { throw new HttpError(404, `no such file: ${rel}`); }
+    if (!st.isFile()) throw new HttpError(404, `no such file: ${rel}`);
+    const ext = path.extname(f);
+    let out: Buffer | string;
+    if (ext === ".ts") {
+      let c = stripped.get(f);
+      if (!c || c.mtime !== st.mtimeMs) {
+        c = { mtime: st.mtimeMs, js: stripTypeScriptTypes(fs.readFileSync(f, "utf8"), { mode: "strip" }) };
+        stripped.set(f, c);
+      }
+      out = c.js;
+    } else out = fs.readFileSync(f);
+    if (rel === "/index.html") out = withLocalLook(out.toString());
+    res.writeHead(200, { "content-type": TYPES[ext] ?? "application/octet-stream", "cache-control": "no-cache" });
+    res.end(out);
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      // (A name that resolves to 127.0.0.1 is not us: a page under such a name must not read the API.)
+      const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+      if (!open && !["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "ask for 127.0.0.1");
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const font = /^\/fonts\/([^/]+)$/.exec(url.pathname);
+      if (font) {
+        let name = "";
+        try { name = decodeURIComponent(font[1]); } catch { /* not a name */ }
+        if (!fontFiles().includes(name)) throw new HttpError(404, "no such font");
+        const bytes = fs.readFileSync(path.join(FONTS, name));
+        res.writeHead(200, { "content-type": FONT_TYPES[path.extname(name).toLowerCase()][0], "content-length": bytes.length, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" });
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
+      const sprite = /^\/api\/items\/([a-z0-9_]{1,31})\.png$/.exec(url.pathname);
+      if (sprite) {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");
+        const f = itemSprite(sprite[1]);
+        if (!f) throw new HttpError(404, "no such item's picture (or the game's files are not in dist/game)");
+        const bytes = fs.readFileSync(f);
+        res.writeHead(200, { "content-type": "image/png", "content-length": bytes.length, "cache-control": "private, max-age=604800", "x-content-type-options": "nosniff" });
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
+      const cpic = /^\/api\/characters\/([A-Za-z][A-Za-z0-9_-]{0,31})\/media\/(.*)$/.exec(url.pathname);
+      if (cpic) {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "GET");
+        let name = "";
+        try { name = decodeURIComponent(cpic[2]); } catch { /* not a name */ }
+        const f = characterMedia(cpic[1], name);
+        if (!f) throw new HttpError(404, "no such picture");
+        const bytes = fs.readFileSync(f);
+        res.writeHead(200, { "content-type": "image/png", "content-length": bytes.length, "cache-control": url.searchParams.get("v") ? "private, max-age=31536000, immutable" : "no-store", "x-content-type-options": "nosniff" });
+        res.end(req.method === "HEAD" ? undefined : bytes);
+        return;
+      }
+      const pic = /^\/api\/(sessions|experiments)\/(\d+)\/media\/(.*)$/.exec(url.pathname);
+      if (pic) media(req, res, url, pic);
+      else if (url.pathname.startsWith("/api/")) {
+        const out = await api(req, url);
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify(out));
+      } else if (req.method === "GET" || req.method === "HEAD") file(res, url.pathname);
+      else throw new HttpError(405, "GET");
+    } catch (e) {
+      const status = e instanceof HttpError || e instanceof Refused ? e.status : 500;
+      if (status === 500) console.error(e);
+      if (!res.headersSent) res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: (e as Error).message }));
+    }
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(opts.port ?? 4780, opts.host ?? "127.0.0.1", () => {
+      experiments.begin();
+      resolve({
+        server,
+        port: (server.address() as AddressInfo).port,
+        // (The experiment running is ended first: its end is written to the database.)
+        close: () => experiments.stop().then(() => new Promise<void>((done) => {
+          server.close(() => { db.close(); done(); });
+          server.closeAllConnections();
+        })),
+      });
+    });
+  });
+}
+
+if (import.meta.main) {
+  const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control"]);
+  const port = opts.port ? Number(opts.port) : 4780;
+  // --host 0.0.0.0: for the networks this machine is on (nobody is asked who they are: sessions can be
+  // read, and their labels, notes and tags changed, by whoever reaches the port). Experiments are
+  // then started and cancelled only with --allow-remote-control as well.
+  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], sessionCmd: opts["session-cmd"] }).then(
+    (d) => {
+      console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`);
+      // Stopped by hand: the experiment running is not left without anyone waiting for it.
+      for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { d.close().then(() => process.exit(0)); });
+    },
+    (e) => { console.error(`lab dashboard: ${e.message}`); process.exit(1); },
+  );
+}

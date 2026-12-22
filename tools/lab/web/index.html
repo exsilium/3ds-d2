@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>3ds-d2 lab</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="theme.css" id="theme-sanctuary">
+  <script>
+    // The look, before the page is drawn: the scheme (the system's unless one was chosen) and the
+    // theme (a stylesheet over the plain one; another theme is another file listed here and in app.ts).
+    (function () {
+      var scheme = localStorage.getItem("lab.scheme") || "system";
+      var dark = scheme === "dark" || (scheme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.scheme = dark ? "dark" : "light";
+      var theme = localStorage.getItem("lab.theme") || "sanctuary";
+      document.documentElement.dataset.theme = theme;
+      var links = document.querySelectorAll('link[id^="theme-"]');
+      for (var i = 0; i < links.length; i++) links[i].disabled = links[i].id !== "theme-" + theme;
+    })();
+  </script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/sessions">
+      <!-- the lab's own mark: a cut stone in a ring -->
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <defs><linearGradient id="mk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2543a"/><stop offset="1" stop-color="#6e150c"/></linearGradient></defs>
+        <circle cx="12" cy="12" r="10.5" fill="none" stroke="#c9a253" stroke-width="1.2"/>
+        <path d="M12 3.6 18.2 12 12 20.4 5.8 12Z" fill="url(#mk)" stroke="#c9a253" stroke-width="0.8" stroke-linejoin="round"/>
+        <path d="M12 3.6 12 20.4M5.8 12 18.2 12" stroke="#f1c9a0" stroke-width="0.5" opacity="0.45"/>
+      </svg>
+      3ds-d2 <b>lab</b></a>
+    <nav id="nav">
+      <a href="#/sessions" data-route="sessions">Sessions</a>
+      <a href="#/compare" data-route="compare">Compare</a>
+      <a href="#/builds" data-route="builds">Builds</a>
+      <a href="#/experiments" data-route="experiments">Experiments</a>
+    </nav>
+    <span class="where" id="where"></span>
+    <span class="looks">
+      <button id="scheme" type="button" title="Light or dark: the system's, or one of them"></button>
+      <select id="theme" title="The dashboard's theme">
+        <option value="sanctuary">Sanctuary</option>
+        <option value="plain">Plain</option>
+      </select>
+    </span>
+  </header>
+  <main id="page"><p class="dim">Loading…</p></main>
+  <script type="module" src="app.ts"></script>
+</body>
+</html>

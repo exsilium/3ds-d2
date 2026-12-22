@@ -88,10 +88,11 @@ uint64_t g_t0_ms = 0;   // real clock at run start: guest time starts at 0 in bo
 // grows, so the guest's clock never runs back. 32 bits: a lock at its most
 // (2000 ppm) takes 25 days to wrap it.
 std::atomic<uint32_t> g_clock_ahead_us{0};
+std::atomic<uint64_t> g_clock_held_us{0};
 // The real clock's guest time for a host clock read (wx86_now_us).
 inline uint64_t guest_us_at(uint64_t host_us)
 {
-    return host_us - g_t0_ms * 1000ull + g_clock_ahead_us.load(std::memory_order_relaxed);
+    return host_us - g_t0_ms * 1000ull + g_clock_ahead_us.load(std::memory_order_relaxed) - g_clock_held_us.load(std::memory_order_relaxed);
 }
 // GetTickCount and timeGetTime as the in-line intrinsic serves them (issue
 // #39): on the real clock, the clock at the start of the current slice,
@@ -821,13 +822,17 @@ void set_guest_direct(GuestDirectFn fn) { g_guest_direct = fn; }
 
 uint32_t guest_call(Cpu &c, uint32_t va, std::initializer_list<uint32_t> args)
 {
+    return guest_call_regs(c, va, args.begin(), (uint32_t)args.size(), nullptr);
+}
+
+uint32_t guest_call_regs(Cpu &c, uint32_t va, const uint32_t *args, uint32_t nargs, uint32_t *edx)
+{
     X86Context saved;
     c.save_context(saved);
     uint32_t esp = (c.reg(R_ESP) - 0x100) & ~15u;   // below the caller's frame
-    for (auto it = args.end(); it != args.begin();) {
-        --it;
+    for (uint32_t i = nargs; i--;) {
         esp -= 4;
-        c.write_u32(esp, *it);
+        c.write_u32(esp, args[i]);
     }
     esp -= 4;
     c.write_u32(esp, g_br->sentinel());
@@ -837,12 +842,16 @@ uint32_t guest_call(Cpu &c, uint32_t va, std::initializer_list<uint32_t> args)
         c.regs_gp(r);
         if (g_guest_direct(c, va, r)) {
             c.load_context(saved);
+            if (edx)
+                *edx = r[R_EDX];
             return r[0];
         }
     }
     const char *fault = nullptr;
     const bool ok = c.run(va, &fault);
     const uint32_t ret = c.reg(R_EAX);
+    if (edx)
+        *edx = c.reg(R_EDX);
     c.load_context(saved);
     if (!ok)
         logf("guest_call %08x faulted: %s at %08x", va, fault ? fault : "?", c.fault_addr());
@@ -1427,6 +1436,7 @@ std::atomic<int> g_stall_n{0};
 }  // namespace
 
 void advance_guest_clock(uint32_t us) { g_clock_ahead_us.fetch_add(us, std::memory_order_relaxed); }
+void hold_guest_clock(uint64_t us) { g_clock_held_us.fetch_add(us, std::memory_order_relaxed); }
 uint32_t guest_clock_ahead_us() { return g_clock_ahead_us.load(std::memory_order_relaxed); }
 
 void note_present() { g_present_us.store(wx86_now_us(), std::memory_order_release); }
@@ -1720,6 +1730,7 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
     g_next_beat = g_opt.heartbeat_ms;
     g_t0_ms = wx86_now_ms();
     g_clock_ahead_us.store(0, std::memory_order_relaxed);
+    g_clock_held_us.store(0, std::memory_order_relaxed);
     g_last_service_ms = g_t0_ms;
     struct RunsGuest {
         RunsGuest() { t_runs_guest = true; }

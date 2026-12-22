@@ -1,0 +1,13 @@
+/** The lab's check that a script's quit() leaves the game (issue #189). */
+function main() {
+  while (!me.gameReady) delay(50);
+  delay(2000);
+  print("@quit before: state " + __d2.clientState() + " player " + __d2.playerUnit().toString(16));
+  var r = quit();
+  print("@quit called: " + r);
+  for (var i = 0; i < 10; i++) {
+    delay(1000);
+    print("@quit after " + (i + 1) + " s: state " + __d2.clientState() + " player " + __d2.playerUnit().toString(16));
+    if (!__d2.playerUnit()) break;
+  }
+}

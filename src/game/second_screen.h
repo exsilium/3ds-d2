@@ -103,6 +103,9 @@ struct BottomView {
     uint32_t play = 0;                // its ticks
     PlayNumbers play_numbers;
     int play_page = 0;                // which of its pages (SecondScreen::kPlayPageRows rows each)
+    int opt_page = 0;                 // which of OPTIONS' pages (SecondScreen::kOptPageRows rows each)
+    uint32_t port_note_bit = 0;       // an OPTIONS row whose note is the app's to say for now (the bot port's address) ...
+    char port_note[40] = {};          // ... and what it says
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -168,7 +171,11 @@ public:
     // A row: its box and label, the note under it (y+3 to y+23). 26 pixels
     // each, so that seven rows end above the buttons (issue #117).
     static constexpr int kOptRowY = kBarH + 20, kOptRowH = 26;
-    static_assert(kOptRowY + kPortOptionCount * kOptRowH <= kMapBtnY,
+    // Its rows are shown kOptPageRows at a time (issue #189: an eighth row came). The page has
+    // three buttons, where INFO's are: GAMEPLAY, the next of its pages (round to the first), back.
+    static constexpr int kOptPageRows = 7;
+    static constexpr int kOptPages = (kPortOptionCount + kOptPageRows - 1) / kOptPageRows;
+    static_assert(kOptRowY + kOptPageRows * kOptRowH <= kMapBtnY,
                   "the OPTIONS page's rows run into the buttons under them");
     // The GAMEPLAY page (issue #173): OPTIONS' left-hand button opens it,
     // its rows are OPTIONS' in form, and its right-hand button goes back to
@@ -215,6 +222,9 @@ public:
     static constexpr int kChoiceRows = 6, kChoiceRowH = 22, kChoiceTop = 20;
     static int choice_y(int rows) { return kBarH + (kAreaH - (kChoiceTop + rows * kChoiceRowH + 16)) / 2; }
     void set_play_options(uint32_t bits);
+    // A row's note said by the app in place of its own (the bot port's row: where it listens). Empty: its own.
+    // An OPTIONS row's note said by the app for now (the bot port's address); "" gives the row's own back.
+    void set_port_note(uint32_t bit, const char *note);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
     // (both showing the map, not HELP). Not while the keyboard is open.
@@ -293,6 +303,9 @@ private:
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     int play_page_ = 0;
+    int opt_page_ = 0;
+    uint32_t port_note_bit_ = 0;
+    char port_note_[40] = {};
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
     std::vector<BottomView::ItemRow> item_rows_;
     std::vector<std::string> notice_;
@@ -325,7 +338,8 @@ private:
     Grip grip_ = Grip::None;
     int key_ = -1;                    // KEYS: the button held
     static constexpr int kKeyOptions = 99;   // INFO's OPTIONS button: under the OPTIONS rows' 100, over the checklist's
-    static_assert(5 + kProfileOptionCount < kKeyOptions, "a checklist row's key would be the OPTIONS button's");
+    static constexpr int kKeyOptMore = 98;   // the OPTIONS page's middle button: its next page
+    static_assert(5 + kProfileOptionCount < kKeyOptMore, "a checklist row's key would be an OPTIONS button's");
     int tx0_ = 0, ty0_ = 0, moved_ = 0;
     uint64_t t0_ = 0, moved_at_ = 0;
     bool long_fired_ = false, scrolled_ = false;

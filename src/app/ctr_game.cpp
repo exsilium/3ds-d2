@@ -26,6 +26,7 @@
 // to fit the screen with their aspect ratio; their sound is ctr_audio.cpp's.
 #include "app/ctr_writer.h"
 #include "game/autoplay.h"
+#include "game/bot_port.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
 #include "game/controls.h"
@@ -558,6 +559,7 @@ void log_flush() { app::writer_kick(); }
 
 void logline(const char *s)
 {
+    game::bot_port_log(s);   // issue #189: a controller on another machine reads the log over the port
     if (g_log) {
         std::fprintf(g_log, "%s\n", s);
         app::writer_kick();
@@ -649,6 +651,7 @@ void report_meta_reserve()
 // One of the heartbeat's lines: written with the rest at its end.
 void logline_held(const char *s)
 {
+    game::bot_port_log(s);
     if (g_log)
         std::fprintf(g_log, "%s\n", s);
 }
@@ -1214,6 +1217,8 @@ std::atomic<bool> g_lock_on{false};
 // would put them a quarter second apart.
 std::atomic<bool> g_lock_in_game{false};
 bool g_lock_test = false;
+void bot_port_follow(bool want);   // the OPTIONS page's row (below)
+uint32_t g_bot_port = 0;     // botport=<n> in settings.txt: a controller plays the game through that port (issue #189); a measurement's, never kept
 uint32_t g_beyond_mb = ~0u;  // beyondmb=<MiB> in settings.txt: so much linear memory for the guest at the most (0: none), issue #187
 uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
 bool g_draw_miss = true;     // drawmiss=0 in settings.txt: a sprite missing at its draw read there, as the game does (issue #183)
@@ -1642,6 +1647,8 @@ void present(const rt::Frame &f)
         game::set_tile_prefetch((g_ss.port_options() & game::kPortTilePrefetch) != 0);
         game::tiles_ahead_scan(*g_guest_cpu);
         game::draw_miss_frame(*g_guest_cpu);   // issue #183: how long a piece asked for in the background is left out
+        if (!f.yuv[0])
+            game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
     }   // issue #89: the tiles the next frames will load
     copy_wait();   // the last frame's copy, should the game not have drawn since
     const uint64_t t0 = host_us();
@@ -1732,6 +1739,7 @@ void present(const rt::Frame &f)
                 g_net_rows_off.store(true, std::memory_order_relaxed);
             }
         }
+        bot_port_follow((g_ss.port_options() & game::kPortBotPort) != 0);
         if (play != said || numbers != said_numbers) {
             rt::net_link_wanted((set & game::kPlayWireless) != 0);
             said = play;
@@ -2021,6 +2029,8 @@ void load_settings()
             game::set_big_room_test(std::atoi(line + 12) != 0);
         else if (std::strncmp(line, "monsterpace=", 12) == 0)   // issue #153: 0 for a run to compare
             g_monster_pace = std::atoi(line + 12) != 0;
+        else if (std::strncmp(line, "botport=", 8) == 0)
+            g_bot_port = (uint32_t)std::atoi(line + 8);
         else if (std::strncmp(line, "beyondmb=", 9) == 0)
             g_beyond_mb = (uint32_t)std::atoi(line + 9);
         else if (std::strncmp(line, "spritemb=", 9) == 0)
@@ -2470,10 +2480,54 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         g_shot_request = true;
 }
 
+// The OPTIONS page's bot port row (port_options.h, kPortBotPort): the port listens while the row is
+// on, and the row's note says where. Nobody is asked who they are: for a test's run on a network
+// that is one's own, and off again at the game's next start.
+void bot_port_follow(bool want)
+{
+    static bool on = false, tried = false;
+    if (want == on && (want || !tried))
+        return;
+    if (!want) {
+        game::bot_port_stop();
+        g_ss.set_port_note(game::kPortBotPort, "");
+        on = tried = false;
+        return;
+    }
+    if (tried)
+        return;
+    tried = true;
+    game::bot_port_set_thread_start([](void (*main)()) {
+        static void (*entry)() = nullptr;
+        entry = main;
+        s32 prio = 0x30;
+        svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+        for (int core : {2, 1})
+            if (threadCreate([](void *) { entry(); }, nullptr, 32 * 1024, prio + 2, core, true))
+                return true;
+        return false;
+    });
+    const uint16_t port = (uint16_t)(g_bot_port ? g_bot_port : 4777);
+    if (tls::console_sockets_acquire() || !game::bot_port_listen(port)) {
+        logline("bot port: not listening (the socket service, or the port)");
+        g_ss.set_port_note(game::kPortBotPort, "no network: not listening");
+        return;
+    }
+    on = true;
+    const u32 ip = (u32)gethostid();
+    char note[40];
+    std::snprintf(note, sizeof note, "listening: %u.%u.%u.%u:%u", (unsigned)(ip & 255), (unsigned)(ip >> 8 & 255),
+                  (unsigned)(ip >> 16 & 255), (unsigned)(ip >> 24), (unsigned)port);
+    g_ss.set_port_note(game::kPortBotPort, note);
+    logline((std::string("bot port: ") + note + " (the OPTIONS page's row; this session only)").c_str());
+}
+
 void poll()
 {
     if (!apt_service())
         return;
+    if (g_guest_cpu && game::bot_port_listening())
+        game::bot_port_pump(*g_guest_cpu);   // issue #189
     if (!g_input_thread)
         g_pad_history.push(read_pad(), osGetTime());
     static std::vector<game::PadSample> samples;
@@ -3320,6 +3374,7 @@ int main()
         game::install_sound_defer(c, g_sound_defer);
         game::install_monster_pace(c, g_monster_pace);
         game::install_draw_miss(c, g_draw_miss);
+        game::install_bot_packets(c);   // issue #189: what the client receives, for the bot port's controller
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
 #ifdef D2RT_CPU_AOT
@@ -3448,6 +3503,11 @@ int main()
             logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
+    // The bot port (issue #189): the OPTIONS page's row, on for the session it is turned on in
+    // (bot_port_follow, at each change of the rows). botport=<n> in settings.txt, a measurement's
+    // line, turns the row on at the start with that port.
+    if (g_bot_port)
+        g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
     uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
     rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
 #endif

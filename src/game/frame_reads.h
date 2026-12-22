@@ -11,6 +11,7 @@
 #define D2_GAME_FRAME_READS_H
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,11 @@ namespace game {
 
 // After linking. False, changing nothing, on a different Game.exe.
 bool install_frame_reads(d2rt::Cpu &c);
+
+// Every read the game thread makes, as a line "<the game's clock, ms> <bytes> <the file's name>" (issue
+// #190): for a list of what an area and each kind of monster in it read, made from a bot's run
+// (tools/lab/src/reads.ts). Null: none.
+void set_frame_reads_trace(FILE *f);
 
 // The window's reads since the last call, as heartbeat lines: one by class,
 // one with the files waited on most. Empty when there were none.

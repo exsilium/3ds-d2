@@ -56,6 +56,7 @@
 #include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
+#include "game/bot_port.h"
 #include "game/d2_units.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
@@ -72,6 +73,7 @@
 #include "runtime/rt_net_link.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include "runtime/rt_host.h"
 #include "ctru_font.h"
@@ -218,6 +220,17 @@ int main(int argc, char **argv)
         auto knob = [](const char *n) { const char *v = std::getenv(n); return v ? std::atoi(v) : -1; };
         rt::set_dynarec_knobs(knob("M4_CALLRET"), knob("M4_NOPEND"), knob("M4_BUDGETTAIL"), knob("M4_FORWARD"));
     }
+    // M4_BEYOND_MB=<MiB>: memory beyond the arena for the sprites' frames, as the console's 178 MB
+    // layout gives the compiled game (issue #187), so that a lane's long run (the bot's, issue #189)
+    // has the released build's room. High in the address space, above where the arena comes.
+    if (const char *mb = std::getenv("M4_BEYOND_MB")) {
+        const size_t n = (size_t)std::atoi(mb) << 20;
+        void *p = n ? mmap((void *)0x70000000, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+        if (p != MAP_FAILED) {
+            opt.ext_host = p;
+            opt.ext_size = (uint32_t)n;
+        }
+    }
     if (const char *mb = std::getenv("M4_PHYS_MB"))   // override the RAM the game is told about
         opt.total_phys_mb = (uint32_t)std::atoi(mb);
     opt.virtual_tick_us = 250;   // used only under M4_VIRTUAL_CLOCK
@@ -248,6 +261,7 @@ int main(int argc, char **argv)
     // switch, so faster menu code changes the moment the game is created and
     // with it the map seed; installed late, both runs share the same world.
     static d2rt::Cpu *g_cpu = nullptr;
+    static d2rt::Cpu *g_bot_cpu = nullptr;   // the bot port's (issue #189)
     static const bool native_late = std::getenv("M4_NATIVE") && std::string(std::getenv("M4_NATIVE")) == "late";
     static const bool native_now = !native_late && (!std::getenv("M4_NATIVE") || std::string(std::getenv("M4_NATIVE")) != "0");
     static const bool video = std::getenv("M4_VIDEO") && std::string(std::getenv("M4_VIDEO")) != "0";
@@ -277,6 +291,8 @@ int main(int argc, char **argv)
         if (!std::getenv("M4_STORM_DIRECT") || std::string(std::getenv("M4_STORM_DIRECT")) != "0")
             game::install_storm_direct_reads(c);
         game::install_frame_reads(c);
+        if (const char *reads = std::getenv("M4_FRAME_READS"))   // each of the game thread's reads, by name (frame_reads.h)
+            game::set_frame_reads_trace(std::fopen(reads, "w"));
         // Sounds read off the game thread at their first play (D2_SOUND_DEFER=0: as the game does).
         game::set_big_room_test(std::getenv("D2_BIG_ROOM_TEST") != nullptr);
         rt::set_zone_cede_test(std::getenv("D2_ZONE_CEDE_TEST") != nullptr);   // the pool system's first blocks by way of what the zone gives
@@ -285,6 +301,7 @@ int main(int argc, char **argv)
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
         // A sprite missing at its draw asked for in the background (issue #183; D2_DRAW_MISS=0: read there, as the game does).
         game::install_draw_miss(c, !std::getenv("D2_DRAW_MISS") || std::string(std::getenv("D2_DRAW_MISS")) != "0");
+        game::install_bot_packets(c);   // issue #189
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
         // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
@@ -327,6 +344,11 @@ int main(int argc, char **argv)
         }
         if (native_late)
             g_cpu = &c;
+        g_bot_cpu = &c;
+        if (const char *port = std::getenv("D2_BOT_PORT")) {   // issue #189: a controller plays the game
+            game::bot_port_set_thread_start([](void (*main)()) { std::thread(main).detach(); return true; });
+            game::bot_port_listen((uint16_t)std::atoi(port));
+        }
         if (native_now)
             game::install_d2_native(c);
         if (video)
@@ -544,6 +566,7 @@ int main(int argc, char **argv)
         }
         last_yuv = false;
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
+        game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
         if (guest_cpu)
             game::draw_miss_frame(*guest_cpu);   // issue #183
         if (framehash) {
@@ -672,6 +695,8 @@ int main(int argc, char **argv)
             reset_done = true;
             std::fprintf(stderr, "[rt] hotprof: counting from here (in game)\n");
         }
+        if (g_bot_cpu)
+            game::bot_port_pump(*g_bot_cpu);   // issue #189: D2_BOT_PORT
         game::Pad pad = autoplay.step(now, controls, shot, gs);
         if (shot)
             shot_now = true;

@@ -1,0 +1,239 @@
+# The bot and the lab
+
+Issue #189. A bot plays the game in the Linux lane and in Azahar, so that test sessions are long,
+life-like and repeatable, and what they measure is kept with the build that made it. The bot is
+kolbot, unchanged, run by the lab (`tools/lab`, TypeScript on Node 24, no dependencies).
+
+## The parts
+
+- **The bot port** (`src/game/bot_port.h`): in the game, off unless turned on: the OPTIONS
+  page's row "test: bot port, this session only" (its second page), on the console build (TCP 4777; the row's
+  note says the address it listens on; it is never saved, so the game's next start has it off),
+  `D2_BOT_PORT` in the lane, or `botport=<n>` in `settings.txt` for a measurement's run (the row on
+  from the start, with that port). A controller
+  reads and writes the game's memory, calls its functions and waits on its clock, over TCP. The
+  game is held while the controller has the word; held time is taken out of the game's clock and
+  said in the log every ten seconds (`bot port: N requests, … held M ms of the last …`). Nobody is
+  asked who they are: a test's setting, never a build's default.
+- **D2BS's interface** (`tools/lab/src/d2bs/api`): what kolbot's scripts expect, written again
+  from D2BS's C++ over the port. D2BS's own headers give the game's structures and addresses
+  (`third_party/d2bs`: they are 1.14d's `Game.exe`'s), read where they stand.
+- **The game's events** for scripts (`gamepacket`, `chatmsg`, `gameevent`, `itemaction`,
+  `melife`, `memana`): D2BS makes them of the packets the client receives, and so does the lab
+  (`tools/lab/src/d2bs/events.ts`). The game shows the port those packets at the client's call of
+  its receive, where D2BS has its own hook (`native_sites_table.h`, `bot_packets`); the controller
+  asks for them after each of the game's steps, while a script listens. A listener cannot hold a
+  packet back, as it can in D2BS: the game has had it by then. The lab's own record counts what it
+  hears (`heard` in `events.jsonl`: item actions, notices, life told).
+- **A run's pictures.** The port hands over the picture the game last showed (op 14: its 8-bit
+  rows from the game's own memory and its palette), and the controller keeps it as a PNG at the
+  moments that matter: an area entered, a death, a boss's fight begun and ended, the character
+  standing still, and every 30 s of the game's clock. From a death or a boss's fight on, five
+  seconds at five frames a second are one animated PNG (a clip; a browser plays it). In the run's
+  `shots/`, each named in `events.jsonl` (`kind: "shot"`); `--shots off` and `--clips off` for
+  none. The dashboard shows them on a session's page at their moments, large on a click with what
+  the bot's record says of that moment, and the newest of a running experiment as it plays. The top
+  screen's picture only. A picture is 20 to 200 KiB; a seven-minute run's thirty were 4 MiB.
+- **The engine** (`tools/lab/src/d2bs`): a thread and a JavaScript world for each script kolbot
+  loads, one running at a time; the game moves on only when all are in a `delay`.
+- **kolbot** (`third_party/kolbot`): untouched. Its setup files and the character's config are
+  placed at run time; the config is kolbot's own template for the class with an experiment's
+  settings (`tools/lab/profiles/*.json`).
+- **The lab's own threads** (`tools/lab/kolbot`): `threads/LabTelemetry.js` says each second where
+  the character is, its life, monsters near, kills and deaths (a run's `events.jsonl`);
+  `LabInspect.dbj` shows a save's character.
+- **The dashboard** (`tools/lab/src/dash`, `tools/lab/web`): sessions with their build in a
+  database under `build/lab/data`, and pages to look at one and compare several.
+
+## Running
+
+kolbot and D2BS are submodules of about 160 and 65 MB that only the lab reads, so an ordinary clone
+and the cloud's builds leave them out (`update = none` in `.gitmodules`). For the lab:
+
+```sh
+git submodule update --init --checkout third_party/kolbot third_party/d2bs
+```
+
+The lane (the compiled game on Linux, its clock virtual: a run is the same each time):
+
+```sh
+# once, and whenever the game's code changes: the whole game compiled
+AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=1 AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot \
+    AOT_ENV="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1" \
+    scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save
+# then, while that run's game is up (its port is published on 127.0.0.1:4777):
+cd tools/lab && node src/run.ts --experiment hammerdin-baal --ms 600000
+```
+
+The compiled game's set (`tools/aot/whole.args`) has five functions of the game's that the
+interface calls and that nothing in the game calls in a way the recompiler follows; a call of a
+function that was not compiled stops the game. The lane needs `M4_BEYOND_MB`: without the sprites'
+memory of the 178 MB layout the game runs out of memory in the Throne of Destruction.
+
+Azahar (the console build; its clock is real):
+
+```sh
+D2_CIA_CPU=aot D2_AOT_BUILD=1 scripts/docker.sh package-cia dist/game
+scripts/measure-smoothness.sh --cia <that CIA> --save DuringCh5Mid --script tests/m4/scripts/bot.txt \
+    --seconds 600 --setting play=stash --setting botport=4777 &
+cd tools/lab && node src/run.ts --experiment hammerdin-baal --profile azahar --ms 480000
+```
+
+A real console on the network (nothing is started here but the controller):
+
+```sh
+tools/lab/scripts/session.sh --target console --host 192.168.1.20 [--port 4777] --out build/lab/sessions/n3ds \
+    --experiment hammerdin-baal-free --seconds 600
+```
+
+On the console: a build that has the bot port, the game started, and on the lower screen's OPTIONS
+page (INFO, options, more) the row "test: bot port" turned on (its note then says `listening: <address>:4777`; it is on
+for that session of the game only). The game may stand at its main menu (the controller goes in,
+with the character the game's list has chosen) or in a game; the character's config is written
+under the name found there. The controller tries the address for two minutes. The console's log is
+on its card, so the controller asks for it over the port (op 15: the log's first 16 KiB, kept from
+the game's start, then the lines written while it is connected) and `game.log` in the session's
+folder is what came: the lines between the game's start and the controller's connecting are not in
+it. From the dashboard: the Experiments page's target "console", with the address and the port.
+Nothing asks who connects to the port, and with `--allow-remote-control` whoever reaches the
+dashboard can have it connect to an address of their choosing: both are for a network one trusts.
+
+The dashboard:
+
+```sh
+cd tools/lab
+node src/dash/ingest.ts <game.log or a folder of them> [--events events.jsonl] [--label …] [--source console|azahar|lane]
+node src/dash/server.ts      # http://127.0.0.1:4780/
+```
+
+Experiments from the dashboard's page: a profile, the lane or Azahar, held or free, how long and
+how many runs, queued and run one at a time by `tools/lab/scripts/session.sh` (which is also the one
+command for a session by hand: `--target lane|azahar --out <dir> ...`). The running one is shown as
+it goes (the bot's state, its life and what is near, the controller's log) and becomes a session
+when it ends. A dashboard that listens beyond the machine only watches, unless it was started with
+`--allow-remote-control`.
+
+Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.ts`,
+`test/api-syntax.ts`, `test/events.ts`, `test/dash.ts`.
+
+## Two ways of holding the game
+
+- **Held** (the default, and the lane's): the game waits while a script has its turn and runs only
+  in the scripts' delays. A script sees one moment of the game for as long as it looks, a run on
+  the lane's virtual clock goes the same way each time, and kolbot is at its most reliable. On a
+  real clock the waiting shows: in Azahar the game was held 35% of the time.
+- **Free** (`--mode free`, for Azahar and the console): a thread of the port's own answers reads
+  beside the running game, as D2BS's scripts read beside it. Calls, writes and input wait for the
+  game's own thread; what acts on the game in several steps (a click, a shop's action, a look at
+  rooms that are loaded for it) holds the game for those steps and no longer. In Azahar the game is
+  held 10 to 17% of the time and runs at its own speed (a median of 244 to 251 frames in 10 s, the
+  slowest tenth 191 to 219). The price: a read costs 2 ms there while the game moves on, so kolbot
+  reacts late. It shops, takes waypoints, walks and fights to the Throne of Destruction; it does
+  not yet get its portal to town made there, and dies in the waves.
+
+## A game far away
+
+A console over Wi-Fi answers the smallest asking in 3 ms, sends about a megabyte a second, and a
+call waits for the game's own thread: a round trip of 10 to 15 ms where the emulator on this
+machine has 2. The first runs against one stood in town: ten to twenty thousand askings for the
+town's chores, the game held half the time, and kolbot's walk "retried" for ever. The lab measures
+the line at the start (nine small askings and 64 KiB read at once: far over 2 ms or 12 ms; `--link
+far|near` says it instead) and then:
+
+- reads memory in 256-byte pieces, up to a thousand again at once: whatever a script looked at in
+  the last twelve seconds, sized by what the line carries. With each piece it has, it sends the
+  sum of its bytes, and the port answers one that has not changed in a byte (op 16); what goes out
+  in parts is sent 16 KiB at a time. A piece not there is read with the 4 KiB around it.
+- keeps what was read at least 150 ms, and reads anew after a script has slept (kolbot clicks,
+  sleeps 10 ms, and looks whether the character walks).
+- sends a write, a hold and an input with the asking that follows, as one batch done at one pump
+  of the game's (the port's version 2).
+- gives the main script its turn before kolbot's threads beside it, which wait a quarter second at
+  the most (the lab's record a second and a half) and sleep as long as their turn took. One script
+  runs at a time, and there a turn is long: before this a sleep of 10 ms in the main script lasted
+  1.2 to 2.4 s, which is what the walk's retries were.
+- with a port of version 4 asks for the pieces by runs under each script's own reader number (op
+  17): the port remembers what it sent each reader, so no sums go up. What went up fell from 1.4
+  to 2.8 MB a half minute to 0.2 to 0.5.
+- sets kolbot's ping delay to 600 ms and fetches the game's log every ten seconds. A picture (at
+  half size, one a minute and at the moments that matter) is taken and held by the game and
+  fetched 4 KiB at a time, a tenth of a second apart (ops 18 and 19); a clip is eight pictures a
+  second apart at a quarter of the size.
+
+- with a port of version 5 keeps what the scripts read in one place for all of them, one reader to
+  the port, and is sent of a changed piece only the quarters that changed (op 20). The port finds a
+  piece's record among eight slots: with one slot a piece, two pieces of the same slot took it
+  from each other at every reading and each came down whole every time, which was two thirds of
+  what came down. `LAB_VERIFY=1` compares what is kept with the same pieces read plainly, the game
+  held: 133,077 pieces, none differing.
+
+What crosses the line is in the lab's log every half minute ("the line: ... KiB up, ... KiB down",
+with the kinds of asking that brought most): 13 KB/s up and 43 to 52 KB/s down in the made-up
+slow line's runs (145 down before the port's version 5), nearly all of it the scripts' reading. (A reading held back to once a frame of
+the game's, 40 ms, was tried: the walk's retries came back and the game was held twice as long.)
+
+A slow line can be made up against the emulator, which is how this was worked on: `LAB_LAG_MS=3
+LAB_LAG_KBS=1200` (each answer that much later, and by its size) gives a round trip of 16 ms. There
+the bot leaves town in two minutes and a quarter, walks without retries and is held 15 to 25% of
+the time; it is still several times slower than beside a near game. The lab's log says every half
+minute whose turns the time went to. Not yet run on a console with all of this.
+
+## kolbot-SoloPlay: a character from the game's start
+
+kolbot's scripts each do one thing with a character that is there (a Baal run). kolbot-SoloPlay
+(`third_party/kolbot/d2bs/kolbot/libs/SoloPlay`, kolbot's own nested submodule, GPL v3; fetched
+with `git -C third_party/kolbot submodule update --init d2bs/kolbot/libs/SoloPlay`) plays one from
+level 1: quests, levels, skills and stats, gear, the mercenary, the acts in their order.
+
+- **A profile with `"solo"`** (`profiles/solo-paladin-hammerdin.json`: the final build, the
+  character's name) runs it. SoloPlay's starter logs in through D2Bot# and keeps the profile's
+  data; here the lab enters the game, and its stand-in for the starter
+  (`tools/lab/kolbot/D2BotSoloPlay.dbj`) makes that data with the build named. kolbot's
+  `default.dbj` then loads SoloPlay because a script of that name runs. The profile's name in the
+  game's scripts is as SoloPlay reads one (`SCNL-PAL-LABPAL`). The game runs as it was made: none
+  of the port's gameplay options.
+- **A character of the lab's own** (`session.sh --character <name> [--fresh]`, the lane's so far):
+  `build/lab/chars/<name>/` holds its save folder, SoloPlay's record of it and `char.json` (class,
+  build, level, runs, time played). A run starts from the save and leaves it for the next. With no
+  save there, or `--fresh`, the save is an empty one and the lab makes the character in the game's
+  menus (the class's figure, the name, Enter); `--fresh` puts what was there aside under its date.
+- **In the dashboard:** the Experiments page lists SoloPlay's classes and builds from its own
+  files, makes profiles (a SoloPlay character, or kolbot's scripts with settings: names of the
+  config and values that are data, no lines of script), and offers each character to go on with
+  or to begin anew.
+- **So far:** a new paladin, in the lane: the Den of Evil, the cave, Blood Raven, the Dark Wood's
+  tree and into Tristram in one game of 25 minutes without a death, level 7, 160 things picked up.
+
+## What a bot's session is good for
+
+- **Memory, the sprite cache, sounds, crashes:** yes, in the lane and in Azahar.
+- **Frame times:** in the free way, with the held share beside them (the log says it every ten
+  seconds: `bot port: … held M ms of the last …`). Not in the held way.
+- **The console:** the port is in the console build, over Wi-Fi, and a session against an address
+  is `--target console` (above). The first runs on one stood in town and one ended in a kernel
+  panic whose cause is not known; what was done since ("A game far away") has not run on one.
+
+## Known
+
+- A walk of the game's units (`getUnit`, then `getNext`) went on only to units in the mode of the
+  one before, until 2026-12-20: nothing lying on the ground was ever met (nothing was picked up),
+  and of a pack of monsters only those standing as the first one stood. With that put right the
+  lane's Baal run is 4 min 57 s and picks up gold and potions.
+- **The lane, held:** kolbot's Baal script kills Baal run after run. Three games in a row with
+  `--runs 3`: 6 min 11 s, 5 min 45 s and 6 min 24 s, no death, the game left and the save entered
+  again between them (the screen a character's first Baal brings is acknowledged, and Normal chosen
+  when the difficulty is asked).
+- **Azahar, free:** with `profiles/hammerdin-baal-free.json` kolbot plays for as long as it is let
+  (16 minutes: the Worldstone Keep and the Throne of Destruction's waves, 364 kills, two trips to
+  town, no death) at the game's own speed. It is slower than held: the Throne after 13 minutes.
+  The profile tells kolbot the line is slow (its ping delay 250 ms where a game played alone has
+  25): kolbot waits that long for what it did to show, and at 25 ms its town portal's scroll was
+  not seen used in time, so it made no portal and died in the waves.
+- A click on the ground has to be on the ground whatever the game's cursor is over: before that was
+  seen to, a monster under the cursor took kolbot's walking clicks and the character stood still
+  (the "stairs not found" and "failed move" ends of earlier runs).
+- Of D2BS's events scripts get the ones made of received packets. Not yet: packets sent
+  (`gamepacketsent`), keys and the mouse (`keyup`, `keydown`, `mouseclick`), whispers, and
+  `copydata` from a manager (there is none: kolbot's messages to D2Bot# go nowhere).
+- Entering a game's function in its middle, as D2BS does for a waypoint and for chat, is not
+  possible in compiled code: the waypoint is the game's own packet, chat the game's own steps.

@@ -89,6 +89,13 @@ The panels are found from the UI table at `0x7A27C0` (see [Telling menus from th
 
 On the Linux lane, `M4_BOTTOM=map|help|keys|zoom|info` picks the starting tab. The script event `<ms> touch <x> <y> [ms]` touches the bottom screen, and each `shot` also saves the bottom screen as `b<ms>.png`.
 
+
+### The bot port (OPTIONS, page 2)
+
+The OPTIONS page (INFO → **options**) holds how the port runs, not how the game plays. Its rows are on two pages, seven to a page; the bottom row has three buttons: **gameplay**, **more (1/2)** to the next page and round to the first, and **back to INFO**.
+
+On its second page is **test: bot port, this session only**, for testing ([bot-lab.md](bot-lab.md), issue #189). While it is on the game listens on TCP port 4777 and a controller on the network can read the game's memory and play the character; the row's note shows the address to connect to. Nobody is asked who they are, so turn it on only on a network that is yours. It is never saved: the game's next start has it off.
+
 ## Gameplay options
 
 Changes to how the game plays, for those who want more than the game as it was made. They are apart from the engine's options and **all off unless you switch them on**; with all of them off the game is the vanilla one.

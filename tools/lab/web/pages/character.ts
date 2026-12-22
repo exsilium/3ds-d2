@@ -112,11 +112,14 @@ function gridOf(cols: number, rows: number, items: Item[]): HTMLElement {
 }
 // Where each worn thing is on the figure, in squares of the grid: left, top, and the place's width and height.
 const DOLL: Record<number, [number, number, number, number]> = {
-  1: [4, 0, 2, 2], 2: [6.4, 1, 1, 1], 3: [4, 2.3, 2, 3], 4: [0.6, 1.2, 2, 4], 5: [7.4, 1.2, 2, 4], 6: [2.9, 5.6, 1, 1], 7: [6.4, 5.6, 1, 1],
-  8: [4, 5.6, 2, 1], 9: [7.4, 5.6, 2, 2], 10: [0.6, 5.6, 2, 2],
+  1: [4, 0.3, 2, 2], 2: [6.25, 1.3, 1, 1], 3: [4, 2.55, 2, 3], 4: [0.5, 1.3, 2, 4], 5: [7.5, 1.3, 2, 4], 6: [2.75, 5.8, 1, 1], 7: [6.25, 5.8, 1, 1],
+  8: [4, 5.8, 2, 1], 9: [7.5, 5.8, 2, 2], 10: [0.5, 5.8, 2, 2],
 };
-function dollOf(items: Item[]): HTMLElement {
-  const g = h("div", { class: "d2doll", style: `width:${10 * CELL}px;height:${8 * CELL}px` });
+// A mercenary's: a helm, an armour and a weapon are all it can wear.
+const MERC_DOLL: Record<number, [number, number, number, number]> = { 1: [3, 0.3, 2, 2], 3: [3, 2.55, 2, 3], 4: [0.5, 0.9, 2, 4] };
+function dollOf(items: Item[], DOLL_ = DOLL, cols = 10, rows = 8.1): HTMLElement {
+  const DOLL = DOLL_;
+  const g = h("div", { class: "d2doll", style: `width:${cols * CELL}px;height:${rows * CELL}px` });
   for (const [body, [x, y, w, hh]] of Object.entries(DOLL)) {
     g.append(h("div", { class: "place", style: `left:${x * CELL}px;top:${y * CELL}px;width:${w * CELL}px;height:${hh * CELL}px`, title: BODY[Number(body)] }));
   }
@@ -172,7 +175,7 @@ export async function characterPage(id: string): Promise<HTMLElement> {
         card("Inventory", stored(3).length, h("div", { class: "pad" }, gridOf(10, 4, stored(3))), h("div", { class: "pad dim" }, "Belt"), h("div", { class: "pad" }, gridOf(4, 4, beltItems))),
         card("Stash", stored(7).length, h("div", { class: "pad" }, gridOf(6, 8, stored(7)))),
         card("Cube", stored(6).length, stored(6).length ? h("div", { class: "pad" }, gridOf(3, 4, stored(6))) : h("div", { class: "empty dim" }, "nothing in it, or none carried")),
-        s.merc ? card(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items.length, h("div", { class: "pad" }, dollOf(s.merc.items)), names(s.merc.items, (i) => BODY[i.body] ?? ""))
+        s.merc ? card(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items.length, h("div", { class: "pad" }, dollOf(s.merc.items, MERC_DOLL, 5.5, 5.85)), names(s.merc.items, (i) => BODY[i.body] ?? ""))
           : card("Mercenary", 0, h("div", { class: "empty dim" }, "none hired, or not with it"))));
     // the quests: bit 0 of a quest's flags is "done"; any other bit, that something of it has happened
     const doneAll = QUESTS.reduce((n, [, list]) => n + list.filter(([q]) => (s.quests[q] ?? 0) & 1).length, 0);

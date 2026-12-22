@@ -115,8 +115,14 @@ const DOLL: Record<number, [number, number, number, number]> = {
   1: [4, 0.3, 2, 2], 2: [6.25, 1.3, 1, 1], 3: [4, 2.55, 2, 3], 4: [0.5, 1.3, 2, 4], 5: [7.5, 1.3, 2, 4], 6: [2.75, 5.8, 1, 1], 7: [6.25, 5.8, 1, 1],
   8: [4, 5.8, 2, 1], 9: [7.5, 5.8, 2, 2], 10: [0.5, 5.8, 2, 2],
 };
-// A mercenary's: a helm, an armour and a weapon are all it can wear.
+// A mercenary's: a helm, an armour and a weapon are what it can wear, and a shield too for the one
+// kind that carries one (the third act's Iron Wolf, 359) or wherever one is found worn.
 const MERC_DOLL: Record<number, [number, number, number, number]> = { 1: [3, 0.3, 2, 2], 3: [3, 2.55, 2, 3], 4: [0.5, 0.9, 2, 4] };
+const MERC_SHIELD: [number, number, number, number] = [5.5, 0.9, 2, 4];
+function mercDoll(m: { classid: number; items: Item[] }): HTMLElement {
+  const shield = m.classid === 359 || m.items.some((i) => i.body === 5);
+  return shield ? dollOf(m.items, { ...MERC_DOLL, 5: MERC_SHIELD }, 8, 5.85) : dollOf(m.items, MERC_DOLL, 5.5, 5.85);
+}
 function dollOf(items: Item[], DOLL_ = DOLL, cols = 10, rows = 8.1): HTMLElement {
   const DOLL = DOLL_;
   const g = h("div", { class: "d2doll", style: `width:${cols * CELL}px;height:${rows * CELL}px` });
@@ -175,7 +181,7 @@ export async function characterPage(id: string): Promise<HTMLElement> {
         card("Inventory", stored(3).length, h("div", { class: "pad" }, gridOf(10, 4, stored(3))), h("div", { class: "pad dim" }, "Belt"), h("div", { class: "pad" }, gridOf(4, 4, beltItems))),
         card("Stash", stored(7).length, h("div", { class: "pad" }, gridOf(6, 8, stored(7)))),
         card("Cube", stored(6).length, stored(6).length ? h("div", { class: "pad" }, gridOf(3, 4, stored(6))) : h("div", { class: "empty dim" }, "nothing in it, or none carried")),
-        s.merc ? card(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items.length, h("div", { class: "pad" }, dollOf(s.merc.items, MERC_DOLL, 5.5, 5.85)), names(s.merc.items, (i) => BODY[i.body] ?? ""))
+        s.merc ? card(`Mercenary${s.merc.name ? `: ${s.merc.name}` : ""} (level ${s.merc.level})`, s.merc.items.length, h("div", { class: "pad" }, mercDoll(s.merc)), names(s.merc.items, (i) => BODY[i.body] ?? ""))
           : card("Mercenary", 0, h("div", { class: "empty dim" }, "none hired, or not with it"))));
     // the quests: bit 0 of a quest's flags is "done"; any other bit, that something of it has happened
     const doneAll = QUESTS.reduce((n, [, list]) => n + list.filter(([q]) => (s.quests[q] ?? 0) & 1).length, 0);

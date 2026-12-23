@@ -14,6 +14,11 @@ namespace game {
 // ahead of it, instead of after them (storm_reads.cpp). Returns false,
 // changing nothing, on a different Game.exe.
 bool install_storm_read_priority(d2rt::Cpu &c);
+// A sound's read queued in the background is taken next as well (issue #190), not by its place in
+// the archive behind the sprites queued before it. Off: as before. Before the install.
+void set_storm_sound_first(bool on);
+// Such reads since the last call, for the heartbeat.
+uint32_t storm_sound_reads();
 
 // A caller's read without OVERLAPPED (the drawing thread's: a sound, a
 // sprite's file) is read on its own thread under Storm's lock, as on an

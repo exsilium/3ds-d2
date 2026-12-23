@@ -44,7 +44,46 @@ constexpr uint32_t kDrawSites[] = {
 // all the same: the player is never left out of the picture.
 constexpr uint32_t kUnitType = 8, kMonster = 1;
 
-bool g_on = true;
+// A class's sprites loaded before its monsters come (issue #190). 0x46f870 (the class, and in edx
+// whether in the background) walks the modes monstats2 gives the class and for each (0x46f650) every
+// component's sprite: asked for in the background, or with edx 0 fetched there and then, the two
+// fetches that return to these. The game calls it so, with 0, when a monster is about to be
+// brought: the Throne's waves, each a second or two before its monsters are there. On the console
+// that was the session's longest frames: 82 files read and decoded in the one frame for the second
+// wave, 1.9 s; 53 for the fifth, 3.3 s (session 554a442b). The fetch's answer is not looked at.
+//
+// So a miss of one of these two is kept instead, and the fetch answers 0: the frames after ask for
+// them in the background, a few at a time, the modes a monster is first drawn in ahead of the rest.
+constexpr uint32_t kClassSites[] = {0x0046f7b6, 0x0046f838};
+constexpr size_t kAheadMost = 512;        // kept to be asked for; past this a miss is read at once
+// Asked for and not there yet, at the most. One that is not there 3 s after it was asked for is
+// given up, as a draw's is (the cache let it go again, or never took it): four such held the four
+// places 30 s each in Azahar's Throne, and the second wave's hundred sprites were 14 to 27 s coming.
+constexpr size_t kAheadInFlight = 6;
+constexpr uint32_t kAheadAFrame = 2;      // asked for in a frame, at the most: each opens its file on this thread
+constexpr uint64_t kAheadForgetUs = 30 * 1000 * 1000;   // one kept this long is let go
+
+bool g_on = true, g_ahead_on = true;
+struct Ahead {
+    uint8_t desc[kDescBytes];
+    uint64_t us, asked_us = 0;
+    int rank;
+};
+std::vector<Ahead> g_ahead;      // to be asked for, the first first
+std::vector<Ahead> g_ahead_out;  // asked for, not there yet
+struct AheadWindow {
+    uint32_t kept = 0, full = 0, asked = 0, came = 0, never = 0, forgot = 0;
+    uint64_t us = 0, most_us = 0;   // from kept to there
+};
+AheadWindow g_aw;
+
+// The modes a monster is drawn in first go first: neutral and walk, then the attack and the hit,
+// the others after, its death and its corpse last.
+int ahead_rank(uint32_t mode)
+{
+    return mode == 1 || mode == 2 ? 0 : mode == 4 || mode == 3 ? 1 : mode == 0 || mode == 12 ? 3 : 2;
+}
+
 struct Window {
     uint32_t asked = 0, at_once = 0, off_thread = 0, queue_full = 0;
     uint32_t players = 0, monsters = 0, objects = 0, others = 0;   // of at_once: a draw's, by the unit's type
@@ -73,6 +112,20 @@ uint32_t on_miss(d2rt::Cpu &c)
     const bool site = std::find(std::begin(kDrawSites), std::end(kDrawSites), from) != std::end(kDrawSites);
     const uint32_t type = c.read_u32(desc + kUnitType);
     const bool draw = site && type == kMonster;
+    if (g_on && g_ahead_on && type == kMonster && rt::on_frame_thread() &&
+        std::find(std::begin(kClassSites), std::end(kClassSites), from) != std::end(kClassSites)) {
+        if (g_ahead.size() < kAheadMost) {
+            Ahead a;
+            c.read(desc, a.desc, kDescBytes);
+            a.us = rt::now_us();
+            a.rank = ahead_rank(c.read_u32(c.read_u32(ebp) + 0xc));   // 0x46f650's second argument: the mode
+            auto at = std::find_if(g_ahead.begin(), g_ahead.end(), [&](const Ahead &o) { return o.rank > a.rank; });
+            g_ahead.insert(at, a);
+            g_aw.kept++;
+            return 1;
+        }
+        g_aw.full++;
+    }
     const bool full = g_pending.size() >= kMostPending;
     if (!g_on || !draw || !rt::on_frame_thread() || full) {
         if (draw && g_on && full && rt::on_frame_thread())
@@ -105,6 +158,8 @@ uint32_t on_miss(d2rt::Cpu &c)
 
 }  // namespace
 
+void set_class_ahead(bool on) { g_ahead_on = on; }
+
 bool install_draw_miss(d2rt::Cpu &c, bool on)
 {
     // The request is a call into the game from inside a native, and it may wait (the sprite table's
@@ -120,6 +175,9 @@ bool install_draw_miss(d2rt::Cpu &c, bool on)
     const uint32_t native = rt::native_entry("SpriteMiss", 0, on_miss);
     if (!native || !apply_sites(c, "draw_miss", {{"SpriteMiss", native}}))
         return false;
+    if (on)
+        rt::logf("class ahead: %s", g_ahead_on ? "a class's sprites loaded before its monsters come are asked for in the background, a few a frame"
+                                                : "off, a class's sprites loaded before its monsters come are read at once, as the game does");
     rt::logf("draw miss: %s", on ? "a sprite missing at its draw is asked for in the background, its piece left out meanwhile"
                                  : "off, a sprite missing at its draw is read and decoded there, as the game does");
     return true;
@@ -127,13 +185,55 @@ bool install_draw_miss(d2rt::Cpu &c, bool on)
 
 void draw_miss_frame(d2rt::Cpu &c)
 {
-    if (g_pending.empty() || !rt::on_frame_thread())
+    if ((g_pending.empty() && g_ahead.empty() && g_ahead_out.empty()) || !rt::on_frame_thread())
         return;
     // Each one asked of the fetch again, "only if it is there", from a copy under the stack.
     uint32_t r[8];
     c.regs_gp(r);
     const uint32_t va = (r[d2rt::R_ESP] - kDescBytes - 64) & ~15u;
     const uint64_t now = rt::now_us();
+    auto put = [&](const uint8_t *desc) {
+        c.write(va, desc, kDescBytes);
+        c.write_u32(va + 0x34, 0);
+        c.write_u32(va + 0x3c, 0);
+        c.set_reg(d2rt::R_ESP, va - 16);
+    };
+    // A class's, kept (issue #190): those asked for looked for, and more asked for in their place.
+    for (size_t i = 0; i < g_ahead_out.size();) {
+        Ahead &a = g_ahead_out[i];
+        put(a.desc);
+        if (rt::guest_call(c, kFetch, {va, 1, 1}) != 0) {
+            g_aw.came++;
+            g_aw.us += now - a.us;
+            g_aw.most_us = std::max(g_aw.most_us, now - a.us);
+        } else if (now - a.asked_us >= kGiveUpUs) {
+            g_aw.never++;
+        } else {
+            i++;
+            continue;
+        }
+        g_ahead_out.erase(g_ahead_out.begin() + (std::ptrdiff_t)i);
+    }
+    for (uint32_t n = 0; n < kAheadAFrame && !g_ahead.empty() && g_ahead_out.size() < kAheadInFlight;) {
+        Ahead a = g_ahead.front();
+        g_ahead.erase(g_ahead.begin());
+        if (now - a.us >= kAheadForgetUs) {
+            g_aw.forgot++;
+            continue;
+        }
+        put(a.desc);
+        if (rt::guest_call(c, kFetch, {va, 1, 1}) != 0) {   // there by now: a draw asked for it
+            g_aw.came++;
+            g_aw.us += now - a.us;
+            continue;
+        }
+        put(a.desc);
+        rt::guest_call(c, kAskInBackground, {va});
+        g_aw.asked++;
+        a.asked_us = now;
+        g_ahead_out.push_back(a);
+        n++;
+    }
     for (size_t i = 0; i < g_pending.size();) {
         Pending &p = g_pending[i];
         c.write(va, p.desc, kDescBytes);
@@ -163,6 +263,17 @@ void draw_miss_frame(d2rt::Cpu &c)
 std::vector<std::string> draw_miss_lines()
 {
     std::vector<std::string> out;
+    if (g_aw.kept || g_aw.full || g_aw.asked || g_aw.came || g_aw.never || g_aw.forgot) {
+        char line[360];
+        std::snprintf(line, sizeof line,
+                      "[rt] class ahead: %u sprites of a class to come kept for the background instead of read at once (%u read at once, %u kept "
+                      "already); %u asked for, %u came, %.0f ms from kept to there on average and %u ms at most; %u never came, %u let go; "
+                      "%u waiting, %u asked for and not there",
+                      g_aw.kept, g_aw.full, (unsigned)kAheadMost, g_aw.asked, g_aw.came, g_aw.came ? g_aw.us / 1000.0 / g_aw.came : 0.0,
+                      (unsigned)(g_aw.most_us / 1000), g_aw.never, g_aw.forgot, (unsigned)g_ahead.size(), (unsigned)g_ahead_out.size());
+        out.emplace_back(line);
+        g_aw = AheadWindow{};
+    }
     if (!g_w.asked && !g_w.at_once && !g_w.off_thread && !g_w.queue_full && !g_w.came && !g_w.never)
         return out;
     // The sites that still read at once, the most first: what the list above leaves out.

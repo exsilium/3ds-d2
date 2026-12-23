@@ -284,7 +284,10 @@ int main(int argc, char **argv)
         game::install_dcc_native(c, game::DccMode::Off);
         // Storm serving a waiting caller first, as on the console (M4_STORM_PRIO=0: as the game does).
         if (!std::getenv("M4_STORM_PRIO") || std::string(std::getenv("M4_STORM_PRIO")) != "0")
+        {
+            game::set_storm_sound_first(!std::getenv("D2_SOUND_FIRST") || std::string(std::getenv("D2_SOUND_FIRST")) != "0");   // issue #190
             game::install_storm_read_priority(c);
+        }
         // The read thread's rate limit (M4_STORM_RATE_KB: KiB/s; the default otherwise).
         game::set_storm_read_rate(c, std::getenv("M4_STORM_RATE_KB") ? (uint32_t)std::atoi(std::getenv("M4_STORM_RATE_KB")) << 10 : 0);
         // ...and reading it itself while the read thread is not reading (M4_STORM_DIRECT=0: queued).
@@ -300,6 +303,7 @@ int main(int argc, char **argv)
         game::install_sound_defer(c, !std::getenv("D2_SOUND_DEFER") || std::string(std::getenv("D2_SOUND_DEFER")) != "0");
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
         // A sprite missing at its draw asked for in the background (issue #183; D2_DRAW_MISS=0: read there, as the game does).
+        game::set_class_ahead(!std::getenv("D2_CLASS_AHEAD") || std::string(std::getenv("D2_CLASS_AHEAD")) != "0");   // issue #190
         game::install_draw_miss(c, !std::getenv("D2_DRAW_MISS") || std::string(std::getenv("D2_DRAW_MISS")) != "0");
         game::install_bot_packets(c);   // issue #189
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).

@@ -27,6 +27,11 @@ namespace d2rt { struct Cpu; }
 
 namespace game {
 
+// A class's sprites loaded before its monsters come (0x46f870, the Throne's waves: issue #190) go
+// the same way, kept at the miss and asked for in the background over the frames after
+// (draw_miss.cpp). Off: read at once in the one frame, as the game does. Before install_draw_miss.
+void set_class_ahead(bool on);
+
 // After linking. `on` false: the site alone, every miss read at once as the game does. False,
 // changing nothing, on a different Game.exe.
 bool install_draw_miss(d2rt::Cpu &c, bool on = true);

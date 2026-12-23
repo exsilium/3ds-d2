@@ -65,6 +65,8 @@
 #include "runtime/rt_cpu_aot.h"
 #include "game/aot_spike.h"
 #include "game/d2_native.h"
+#include "game/depth_tags.h"
+#include "game/stereo_draw.h"
 #include "game/d2_state.h"
 #include "game/osk.h"
 #include "game/second_screen.h"
@@ -565,6 +567,53 @@ int main(int argc, char **argv)
             return;
         }
         last_yuv = false;
+        // M4_STEREO=<mode>[:<most>] (the 3D experiment, game/stereo.h): the depth tags written as on the
+        // console, and with each screenshot the two eyes' pictures as its scaler draws them at the
+        // slider's top (-L, -R), the two as a red and cyan picture (-3d), and the tags (-tags).
+        static const char *stereo_env = std::getenv("M4_STEREO");
+        static const int stereo_mode = stereo_env ? std::atoi(stereo_env) : 0;
+        static const int stereo_most = stereo_env && std::strchr(stereo_env, ':') ? std::atoi(std::strchr(stereo_env, ':') + 1) : 8;
+        game::StereoTags stereo_tags;
+        bool stereo_has_tags = false;
+        if (stereo_env) {
+            game::depth_tags_want(game::stereo_uses_tags(stereo_mode) ? (stereo_mode == game::kStereoFull ? 2 : 1) : 0);
+            game::depth_tags_present();
+            stereo_has_tags = game::depth_tags_take(stereo_tags, true);
+        }
+        auto save_stereo = [&](const char *name) {
+            if (!stereo_env)
+                return;
+            static uint32_t pal_wide[256];
+            for (int i = 0; i < 256; i++) {
+                const uint32_t p = f.palette[i];
+                pal_wide[i] = (((p >> 16) & 0xFF) << 20) | (((p >> 8) & 0xFF) << 10) | (p & 0xFF);
+            }
+            static uint16_t eye[3][400 * 240];
+            const game::StereoFrame sf{f.pixels, (int)f.width, (int)f.height, (ptrdiff_t)f.stride};
+            const game::StereoTags *tags = stereo_has_tags ? &stereo_tags : nullptr;
+            if (!game::stereo_draw(eye[0], eye[1], sf, pal_wide, stereo_mode, stereo_most * 256, tags))
+                return;
+            game::stereo_draw(eye[2], nullptr, sf, pal_wide, game::kStereoTagView, 0, tags);
+            std::vector<uint8_t> rgb(400 * 240 * 3);
+            const std::string base = shots + "/" + std::string(name).substr(0, std::strlen(name) - 4);
+            for (int k = 0; k < 4; k++) {   // left, right, the tags, then the two as red and cyan
+                for (int y = 0; y < 240; y++)
+                    for (int x = 0; x < 400; x++) {
+                        const uint16_t c = eye[k < 3 ? k : 0][x * 240 + 239 - y], d = eye[1][x * 240 + 239 - y];
+                        uint8_t *o = &rgb[(y * 400 + x) * 3];
+                        o[0] = (uint8_t)((c >> 11) << 3);
+                        o[1] = (uint8_t)((((k < 3 ? c : d) >> 5) & 63) << 2);
+                        o[2] = (uint8_t)(((k < 3 ? c : d) & 31) << 3);
+                    }
+                static const char *const suffix[4] = {"-L.png", "-R.png", "-tags.png", "-3d.png"};
+                png::write_rgb(base + suffix[k], rgb.data(), 400, 240);
+            }
+            uint32_t worlds, calls, runs;
+            game::depth_tags_stats(worlds, calls, runs);
+            std::fprintf(stderr, "[rt] stereo %s: mode %d (%s), at most %d pixels, tags %s; since the last: %u world draws, %u tagged calls, %u runs\n",
+                         name, stereo_mode, game::kStereoModeNames[stereo_mode < game::kStereoModeCount ? stereo_mode : 0], stereo_most,
+                         stereo_has_tags ? "yes" : "none", (unsigned)worlds, (unsigned)calls, (unsigned)runs);
+        };
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
         game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
         if (guest_cpu)
@@ -639,6 +688,7 @@ int main(int argc, char **argv)
             char name[32];
             std::snprintf(name, sizeof name, "s%06llu.png", (unsigned long long)now);
             save(name);
+            save_stereo(name);
             uint16_t pal[256];
             for (int i = 0; i < 256; i++) {
                 const uint32_t p = f.palette[i];
@@ -650,6 +700,7 @@ int main(int argc, char **argv)
             char name[32];
             std::snprintf(name, sizeof name, "t%03llu.png", (unsigned long long)(now / 1000));
             save(name);
+            save_stereo(name);
             next_shot = next_shot < 15000 ? 15000 : next_shot < 30000 ? 30000 : next_shot + 30000;
         }
     };

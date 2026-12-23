@@ -15,6 +15,7 @@
 // No caller reads EAX afterwards; callee-saved registers are untouched here.
 #include "game/aot_spike.h"
 #include "game/d2_native.h"
+#include "game/depth_tags.h"
 #include "game/draw_census.h"
 #include "game/item_pick.h"
 #include "game/pklib_explode.h"
@@ -84,6 +85,118 @@ inline void remap(uint8_t *d, const uint8_t *s, const uint8_t *tbl, int32_t n)
 inline int32_t imax(int32_t a, int32_t b) { return a > b ? a : b; }
 inline int32_t imin(int32_t a, int32_t b) { return a < b ? a : b; }
 
+// ---- the 3D experiment's depth tags (depth_tags.h) -----------------------------------
+//
+// While a tag is set (depth::g.cur, by the renderer table's natives below),
+// each draw native that writes a sprite's or a wall's pixels walks its
+// stream once more for the runs it writes, and tags them. The walks follow
+// the natives' own loops; they read the stream and the arguments, and write
+// only the tags.
+
+// The DC6 copies (dc6_copy, dc6_blend, dc6_remapped): every literal.
+void tag_dc6(const uint8_t *src, uint32_t dst, uint32_t rows, uint32_t pitch)
+{
+    uint32_t next = dst + pitch;
+    for (;;) {
+        const uint8_t b = *src++;
+        if (b == 0x80) {
+            if (--rows == 0)
+                return;
+            dst = next;
+            next += pitch;
+        } else if (b & 0x80) {
+            dst += b & 0x7f;
+        } else {
+            depth::span(dst, b);
+            src += b;
+            dst += b;
+        }
+    }
+}
+
+// The clipped ones (dc6_copy_clipped, dc6_blend_clipped): a literal's [l, r).
+void tag_dc6_clipped(const uint8_t *src, uint32_t dst, uint32_t rows, uint32_t pitch, int32_t x0, int32_t cl, int32_t cr)
+{
+    uint32_t next = dst + pitch;
+    int32_t x = x0;
+    for (;;) {
+        const uint8_t b = *src++;
+        if (b == 0x80) {
+            if (--rows == 0)
+                return;
+            dst = next;
+            next += pitch;
+            x = x0;
+        } else if (b & 0x80) {
+            dst += b & 0x7f;
+            x += b & 0x7f;
+        } else {
+            const int32_t l = imax(0, cl - x), r = imin(cr - x, (int32_t)b);
+            if (r > l)
+                depth::span(dst + (uint32_t)l, r - l);
+            src += b;
+            dst += b;
+            x += b;
+        }
+    }
+}
+
+// The wall blocks' rows of (skip, run) pairs (rle_flat_draw, wall_block_copy's
+// unclipped half): `most` is the longest run drawn (32, or 255 for the copy).
+void tag_rle(const uint8_t *src, uint32_t dst, uint32_t rows, int32_t pitch, uint32_t most)
+{
+    uint32_t rowp = dst, d = dst;
+    while (rows != 0) {
+        const uint8_t skip = src[0], run = src[1];
+        src += 2;
+        if (skip == 0 && run == 0) {
+            rows--;
+            rowp += (uint32_t)pitch;
+            d = rowp;
+            continue;
+        }
+        d += skip;
+        if (run >= 1 && run <= most)
+            depth::span(d, run);
+        d += run;
+        src += run;
+    }
+}
+
+// And clipped (rle_flat_clipped_draw, wall_block_copy's clipped half): `most`
+// is the clipped count's limit.
+void tag_rle_clipped(int32_t x0, int32_t y, const uint8_t *src, uint32_t dst, int32_t rows, int32_t pitch, int32_t clip_l,
+                     int32_t clip_r, int32_t clip_t, int32_t clip_b, int32_t most)
+{
+    uint32_t rowp = dst, d = dst;
+    if (rows <= 0)
+        return;
+    int32_t i = 0;
+    do {
+        const uint8_t skip = src[0], run = src[1];
+        src += 2;
+        if (skip == 0 && run == 0) {
+            i++;
+            y++;
+            rowp += (uint32_t)pitch;
+            d = rowp;
+            continue;
+        }
+        if (y >= clip_b)
+            return;
+        d += skip;
+        if (y >= clip_t) {
+            const int32_t x = x0 + (int32_t)(d - rowp);
+            const int32_t l = imax(0, clip_l - x);
+            const int32_t r = imin(imax(0, clip_r - x), (int32_t)run);
+            if (r - l >= 1 && r - l <= most)
+                depth::span(d + (uint32_t)l, r - l);
+        }
+        d += run;
+        src += run;
+    } while (i < rows);
+}
+
 // The tile renderer's globals the floor's blitters read: read at the call,
 // or kept with a queued floor tile (issue #80), so a tile drawn later, or on
 // another core, sees what the call saw.
@@ -135,6 +248,8 @@ void rle_flat_draw(const uint8_t *src, uint8_t *rowp, const uint8_t *tbl, uint32
 
 uint32_t rle_flat(Cpu &c)
 {
+    if (depth::g.cur >= 0)
+        tag_rle(H(c.reg(R_ECX)), c.reg(R_EDX), c.arg(1), I32(kPitch), 32);
     rle_flat_draw(H(c.reg(R_ECX)), H(c.reg(R_EDX)), H(c.arg(0)), c.arg(1), I32(kPitch));
     return 0;
 }
@@ -178,6 +293,9 @@ void rle_flat_clipped_draw(int32_t x0, int32_t y, const uint8_t *src, uint8_t *r
 
 uint32_t rle_flat_clipped(Cpu &c)
 {
+    if (depth::g.cur >= 0)
+        tag_rle_clipped((int32_t)c.reg(R_ECX), (int32_t)c.reg(R_EDX), H(c.arg(0)), c.arg(1), (int32_t)c.arg(3), I32(kPitch),
+                        I32(kClipLeft), I32(kClipRight), I32(kClipTop), I32(kClipBottom), 32);
     rle_flat_clipped_draw((int32_t)c.reg(R_ECX), (int32_t)c.reg(R_EDX), H(c.arg(0)), H(c.arg(1)), H(c.arg(2)),
                           (int32_t)c.arg(3), floor_view_now());
     return 0;
@@ -197,6 +315,13 @@ uint32_t wall_block_copy(Cpu &c)
         return 0;   // the original asserts here (never happens in play)
     const int32_t pitch = I32(kPitch);
     uint8_t *rowp = H(fb + (uint32_t)I32(kRowOff + 4 * y) + (uint32_t)x), *d = rowp;
+    if (depth::g.cur >= 0) {
+        const uint32_t at = fb + (uint32_t)I32(kRowOff + 4 * y) + (uint32_t)x;
+        if (y >= I32(0x007ca31c) && y < I32(0x007c9790) && x >= I32(0x007d2328) && x < I32(0x007c9784))
+            tag_rle(src, at, 32, pitch, 255);
+        else
+            tag_rle_clipped(x, y, src, at, 32, pitch, I32(kClipLeft), I32(kClipRight), I32(kClipTop), I32(kClipBottom), 255);
+    }
     if (y >= I32(0x007ca31c) && y < I32(0x007c9790) && x >= I32(0x007d2328) && x < I32(0x007c9784)) {
         int32_t rows = 32;
         while (rows != 0) {
@@ -276,6 +401,8 @@ uint32_t dc6_copy(Cpu &c)
     const uint8_t *src = H(c.reg(R_ECX));
     uint32_t dst = c.reg(R_EDX), rows = c.arg(0);
     const uint32_t pitch = c.arg(1);
+    if (depth::g.cur >= 0 && depth::stands(dst, rows, pitch))
+        tag_dc6(src, dst, rows, pitch);
     uint32_t next = dst + pitch, eax = pitch;
     for (;;) {
         const uint8_t b = *src++;
@@ -304,6 +431,8 @@ uint32_t dc6_blend(Cpu &c)
     const uint8_t *src = H(c.reg(R_ECX));
     uint32_t dst = c.reg(R_EDX), rows = c.arg(0);
     const uint32_t pitch = c.arg(1);
+    if (depth::g.cur >= 0 && depth::stands(dst, rows, pitch))
+        tag_dc6(src, dst, rows, pitch);
     const OpBlend op{H(c.arg(2)), H(c.arg(3))};
     uint32_t next = dst + pitch, eax = next;
     for (;;) {
@@ -358,6 +487,8 @@ template <class Op> uint32_t dc6_remapped(Cpu &c, const Op &op)
     const uint8_t *src = H(c.reg(R_ECX));
     uint32_t dst = c.reg(R_EDX), rows = c.arg(0);
     const uint32_t pitch = c.arg(1);
+    if (depth::g.cur >= 0 && depth::stands(dst, rows, pitch))
+        tag_dc6(src, dst, rows, pitch);
     uint32_t next = dst + pitch, eax = next;
     for (;;) {
         const uint8_t b = *src++;
@@ -691,6 +822,8 @@ uint32_t dc6_copy_clipped(Cpu &c)
     uint32_t dst = c.reg(R_EDX), rows = c.arg(0);
     const uint32_t pitch = c.arg(1);
     const int32_t x0 = (int32_t)c.arg(2), cl = (int32_t)c.arg(3), cr = (int32_t)c.arg(4);
+    if (depth::g.cur >= 0 && depth::stands(dst, rows, pitch))
+        tag_dc6_clipped(src, dst, rows, pitch, x0, cl, cr);
     uint32_t next = dst + pitch, eax = pitch;
     int32_t x = x0;
     for (;;) {
@@ -731,6 +864,8 @@ uint32_t dc6_blend_clipped(Cpu &c)
     uint32_t dst = c.reg(R_EDX), rows = c.arg(0);
     const uint32_t pitch = c.arg(1);
     const int32_t x0 = (int32_t)c.arg(2), cl = (int32_t)c.arg(3), cr = (int32_t)c.arg(4);
+    if (depth::g.cur >= 0 && depth::stands(dst, rows, pitch))
+        tag_dc6_clipped(src, dst, rows, pitch, x0, cl, cr);
     const OpBlend op{H(c.arg(5)), H(c.arg(6))};
     uint32_t next = dst + pitch, eax = next;
     int32_t x = x0;
@@ -1455,6 +1590,7 @@ bool floor_queue_push(uint32_t tile, int32_t x, int32_t y, const uint8_t *light,
 
 uint32_t floor_tile(Cpu &c)
 {
+    depth::g.cur = -1;   // the ground, however the call came here (depth_tags.h)
     const uint32_t tile = c.reg(R_ECX);
     const int32_t x = (int32_t)c.reg(R_EDX), y = (int32_t)c.arg(0);
     const uint8_t *light = H(c.arg(1));
@@ -2378,6 +2514,108 @@ uint32_t guard_entry(Cpu &c, uint32_t k)
     if (g_guard_wait)
         g_guard_wait();
     resume_original(c, g_guard_orig[k], c.reg(R_ESP), 0);
+    return c.reg(R_EAX);
+}
+
+// The 3D experiment's natives in the same table (depth_tags.h): while the
+// tags are wanted, each of these entries sets the tag of what its call
+// draws, then goes on to the renderer's own function. They are placed and
+// removed at a present, while the guard is off, so the guard finds them as
+// the table's functions and goes on to them.
+constexpr uint32_t kGdiTable = 0x0074c4a8;   // the software renderer's table (video mode 1)
+constexpr uint32_t kGdiBuffer = 0x007c9154, kGdiWidth = 0x007c9138, kGdiHeight = 0x007c913c;
+enum : int { kSlotNone, kSlotCel, kSlotWall, kSlotWorld, kSlotRect };
+struct DepthSlot {
+    uint32_t off, fn;   // the entry, and the renderer's function there
+    int kind;
+};
+constexpr DepthSlot kDepthSlots[] = {
+    {0x54, 0x006c8030, kSlotWorld},   // 4f65c0 at the world draw's start, 4f65f0 at its end
+    {0x7c, 0x006c95d0, kSlotNone},    // a floor or roof tile
+    {0x80, 0x006c8910, kSlotCel},     // cels: ecx the cel, edx x, [esp+4] y
+    {0x84, 0x006c84b0, kSlotCel},
+    {0x88, 0x006c85a0, kSlotCel},
+    {0x8c, 0x006c86a0, kSlotCel},
+    {0x90, 0x006c87e0, kSlotNone},    // a unit's shadow
+    {0x98, 0x006c8750, kSlotCel},
+    {0x9c, 0x006c94b0, kSlotWall},    // wall tiles: ecx the tile, edx x, [esp+4] y
+    {0xa0, 0x006c93a0, kSlotWall},
+    {0xa4, 0x006c9290, kSlotNone},    // a tile's shadow
+    {0xb8, 0x006c8a60, kSlotRect},    // rectangles: ecx x0, edx y0, [esp+4] x1, [esp+8] y1
+    {0xbc, 0x006c8c00, kSlotRect},
+};
+constexpr uint32_t kDepthSlotCount = sizeof kDepthSlots / sizeof kDepthSlots[0];
+uint32_t g_depth_native[kDepthSlotCount];
+std::atomic<int> g_depth_want{0};
+// A wall tile's y is its cell's lowest corner; its foot runs along an edge of
+// the cell, up to 80 rows above. The middle of that: an estimate.
+constexpr int32_t kWallFoot = -40;
+
+// Not every wall tile stands: Blood Moor's river bed and banks are wall tiles (kinds 1 and 2) lying on the
+// ground. A tile's record: +0x14 its kind, +0x28 its 25 sub-cells' flags. A wall proper stops sight (flag 4)
+// in some sub-cell; the river's stop walking only (1). Other kinds (pillars and rocks 12, trees 14) stand.
+bool wall_stands(uint32_t tile)
+{
+    if (!tile)
+        return false;
+    if (U32(tile + 0x14) > 9)
+        return true;
+    const uint8_t *f = H(tile + 0x28);
+    for (int i = 0; i < 25; i++)
+        if (f[i] & 4)
+            return true;
+    return false;
+}
+
+uint32_t depth_slot(Cpu &c, uint32_t k)
+{
+    depth::State &g = depth::g;
+    const DepthSlot &s = kDepthSlots[k];
+    switch (s.kind) {
+    case kSlotWorld:
+        if (!g.world) {
+            // The sprites' buffer (the renderer's) and the tiles' (kFbBase) are one; said once, as found.
+            static bool said = false;
+            if (!said && g.level) {
+                said = true;
+                rt::logf("depth tags: the world's draw: buffer %08x (the tiles' %08x), %dx%d, rows %d apart", U32(kGdiBuffer),
+                         U32(kFbBase), I32(kGdiWidth), I32(kGdiHeight), I32(kPitch));
+            }
+            depth::world_begin(U32(kGdiBuffer) == U32(kFbBase) ? U32(kGdiBuffer) : 0, I32(kGdiWidth), I32(kGdiHeight),
+                               I32(kPitch));
+        } else {
+            depth::world_end();
+        }
+        // The software renderer's function here is a bare `ret` (6c8030): the native's return is it.
+        return c.reg(R_EAX);
+    case kSlotCel:
+        g.cur = depth::tag_at((int32_t)c.arg(0));
+        // The weather's particles (rain's splashes, drawn from 473bd0 through the thunk 4f6480) lie on the ground.
+        if (g.world && s.off == 0x84 && U32(c.reg(R_ESP)) == 0x004f64a6 && U32(c.reg(R_ESP) + 0x18) == 0x00473bd5)
+            g.cur = -1;
+        g.n_calls++;
+        break;
+    case kSlotWall:
+        g.cur = g.world && wall_stands(c.reg(R_ECX)) ? depth::tag_at((int32_t)c.arg(0) + kWallFoot) : -1;
+        g.foot = -1;
+        g.last = ~0u;   // a wall's foot is an estimate, and its tile goes down to the cell's corner
+        g.n_calls++;
+        break;
+    case kSlotRect: {
+        // Over the world, a box (a label's): the whole of it one tag, which its text then shares.
+        const int32_t y1 = (int32_t)c.arg(1);
+        g.cur = depth::tag_over();
+        if (g.cur >= 0) {
+            g.cur = depth::tag_at(y1 - 1);
+            depth::rect((int32_t)c.reg(R_ECX), (int32_t)c.reg(R_EDX), (int32_t)c.arg(0), y1, (uint8_t)g.cur);
+        }
+        break;
+    }
+    default:
+        g.cur = -1;
+        break;
+    }
+    resume_original(c, s.fn, c.reg(R_ESP), 0);
     return c.reg(R_EAX);
 }
 
@@ -4490,6 +4728,12 @@ int install_d2_native(Cpu &c)
             std::snprintf(names[k], sizeof names[k], "RendererGuard%02u", (unsigned)k);
             g_guard_native[k] = rt::native_entry(names[k], 0, [k](Cpu &cc) { return guard_entry(cc, k); });
         }
+    // The 3D experiment's natives for the renderer's table (depth_tags_present places them).
+    for (uint32_t k = 0; k < kDepthSlotCount; k++) {
+        static char names[kDepthSlotCount][20];
+        std::snprintf(names[k], sizeof names[k], "DepthSlot%02x", (unsigned)kDepthSlots[k].off);
+        g_depth_native[k] = rt::native_entry(names[k], 0, [k](Cpu &cc) { return depth_slot(cc, k); });
+    }
     // Any other draw native draws what the floor queue holds first.
     auto guard = [floor_queue](NativeFn fn) -> NativeFn {
         if (!floor_queue)
@@ -4708,6 +4952,48 @@ void renderer_unguard()
         __atomic_compare_exchange_n(slot, &expect, g_guard_orig[k], false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     }
     g_guarded.store(false, std::memory_order_release);
+}
+
+void depth_tags_want(int level) { g_depth_want.store(level < 0 ? 0 : level > 2 ? 2 : level, std::memory_order_relaxed); }
+
+void depth_tags_present()
+{
+    depth::State &g = depth::g;
+    const int want = g_depth_want.load(std::memory_order_relaxed);
+    if (want == g.level)
+        return;
+    if (want && g.level) {   // cut-outs to full or back: the natives stay
+        g.level = want;
+        return;
+    }
+    // Not while the guard holds the table (the copy's thread puts its entries back): at the next present.
+    if (!g_base || !g_depth_native[0] || g_guarded.load(std::memory_order_acquire))
+        return;
+    static bool refused = false;
+    const uint32_t table = U32(kRendererTable);
+    if (want) {
+        if (refused)
+            return;
+        bool ours = table == kGdiTable;
+        for (uint32_t k = 0; ours && k < kDepthSlotCount; k++)
+            ours = U32(table + kDepthSlots[k].off) == kDepthSlots[k].fn;
+        if (!ours) {
+            refused = true;
+            rt::logf("depth tags: the renderer's table (%08x) isn't the software renderer's as known: no tags, the 3D's "
+                     "cut-outs are its tilt", table);
+            return;
+        }
+        for (uint32_t k = 0; k < kDepthSlotCount; k++)
+            std::memcpy(H(table + kDepthSlots[k].off), &g_depth_native[k], 4);
+        rt::logf("depth tags: on (%u entries of the renderer's table at %08x)", (unsigned)kDepthSlotCount, table);
+    } else {
+        if (table == kGdiTable)
+            for (uint32_t k = 0; k < kDepthSlotCount; k++)
+                if (U32(table + kDepthSlots[k].off) == g_depth_native[k])
+                    std::memcpy(H(table + kDepthSlots[k].off), &kDepthSlots[k].fn, 4);
+        rt::logf("depth tags: off");
+    }
+    g.level = want;
 }
 
 void floor_queue_take(uint32_t &floor_us, uint32_t &flush_us)

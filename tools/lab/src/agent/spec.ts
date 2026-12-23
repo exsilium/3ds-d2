@@ -90,7 +90,8 @@ export function spec(): Spec {
     const info = say("docker", ["info", "--format", "{{.NCPU}} {{.MemTotal}}"])?.split(" ") ?? [];
     docker = { version: dv, cpus: Number(info[0]) || null, memory_mb: info[1] ? Math.round(Number(info[1]) / 1048576) : null };
   }
-  const git = (...a: string[]) => say("git", ["-C", REPO_ROOT, ...a]);
+  // (No lock taken: a status asked here must not stand in the way of a commit being made beside it.)
+  const git = (...a: string[]) => say("git", ["--no-optional-locks", "-C", REPO_ROOT, ...a]);
   const status = git("status", "--porcelain");
   let cias: string[] = [];
   try {

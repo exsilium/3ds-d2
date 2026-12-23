@@ -103,6 +103,29 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       CREATE INDEX experiments_status ON experiments (status);
     `);
   },
+  // Agents (#195): the machines that run experiments for the lab, this one among them. An
+  // experiment names the one it is for and keeps what that machine was when it ran; a session says
+  // which machine it was measured on.
+  (db) => {
+    db.exec(`
+      CREATE TABLE agents (
+        name TEXT PRIMARY KEY,
+        local INTEGER NOT NULL DEFAULT 0,         -- 1: the server's own machine, run by the server itself
+        protocol INTEGER NOT NULL DEFAULT 0,
+        spec TEXT NOT NULL DEFAULT '{}',          -- JSON: the machine (src/agent/spec.ts)
+        can TEXT NOT NULL DEFAULT '{}',           -- JSON: the targets it can run, and why not the others
+        baseline TEXT,                            -- JSON: its fixed sample run, once measured
+        registered INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL
+      );
+      ALTER TABLE experiments ADD COLUMN agent TEXT;        -- the machine it is for (null: the server's own)
+      ALTER TABLE experiments ADD COLUMN agent_spec TEXT;   -- JSON: that machine as it was when the run began
+      ALTER TABLE experiments ADD COLUMN commit_asked TEXT; -- the commit the machine is to run (null: its checkout as it stands)
+      ALTER TABLE experiments ADD COLUMN ran_commit TEXT;   -- what it ran, as it said
+      ALTER TABLE experiments ADD COLUMN ran_dirty INTEGER; -- 1: with changes not committed
+      ALTER TABLE sessions ADD COLUMN agent TEXT;           -- the machine it was measured on (null: not known)
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -143,6 +166,7 @@ export interface SessionRow {
   app_memory_kib: number | null; beyond_arena_kib: number | null; sprite_cache_kib: number | null;
   sound_memory_kib: number | null; settings: Record<string, string | string[]>; file_path: string; file_size: number;
   file_hash: string; ingested_at: number; notes: string; tags: string[];
+  agent: string | null;   // the machine it was measured on, where that is known
 }
 
 function json<T>(s: unknown, otherwise: T): T {
@@ -178,20 +202,20 @@ export interface FileFacts { path: string; size: number; hash: string }
  * replaced, and keeps the label, notes and tags a person gave it.
  */
 export function insertSession(db: DatabaseSync, s: ParsedSession, file: FileFacts, label: string): number {
-  const old = db.prepare("SELECT id, label, notes, tags FROM sessions WHERE file_path = ?").get(file.path) as
-    { id: number; label: string; notes: string; tags: string } | undefined;
+  const old = db.prepare("SELECT id, label, notes, tags, agent FROM sessions WHERE file_path = ?").get(file.path) as
+    { id: number; label: string; notes: string; tags: string; agent: string | null } | undefined;
   db.exec("BEGIN");
   try {
     if (old) db.prepare("DELETE FROM sessions WHERE id = ?").run(old.id);
     const r = db.prepare(`
       INSERT INTO sessions (id, label, source, build_id, source_id, aot_id, version, cpu, environment, started_at,
         duration_s, outcome, layout, heap_kib, linear_kib, app_memory_kib, beyond_arena_kib, sprite_cache_kib,
-        sound_memory_kib, settings, file_path, file_size, file_hash, ingested_at, notes, tags)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        sound_memory_kib, settings, file_path, file_size, file_hash, ingested_at, notes, tags, agent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       old?.id ?? null, old?.label ?? label, s.source, s.build_id, s.source_id, s.aot_id, s.version, s.cpu, s.environment,
       s.started_at, s.duration_s, s.outcome, s.layout, s.heap_kib, s.linear_kib, s.app_memory_kib, s.beyond_arena_kib,
       s.sprite_cache_kib, s.sound_memory_kib, JSON.stringify(s.settings), file.path, file.size, file.hash,
-      Math.floor(Date.now() / 1000), old?.notes ?? "", old?.tags ?? "[]");
+      Math.floor(Date.now() / 1000), old?.notes ?? "", old?.tags ?? "[]", old?.agent ?? null);
     const id = Number(r.lastInsertRowid);
     const names = WINDOW_COLUMNS.map(([n]) => n);
     const win = db.prepare(`INSERT INTO windows (session_id, seq, t, ${names.join(", ")}) VALUES (?, ?, ?, ${names.map(() => "?").join(", ")})`);

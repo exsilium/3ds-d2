@@ -1,0 +1,289 @@
+// A lab agent (#195): this machine registers with a lab, asks it for work, runs an experiment with
+// the session script as the lab's own machine does, and sends what the run leaves as it is made.
+//   node src/agent/main.ts --server http://lab:4780 [--name <this machine's>] [--token-file <file>]
+// The token is the lab's (build/lab/agent-token on its machine), copied here to the same place, or
+// given as LAB_AGENT_TOKEN. The lab is reached over HTTP or, behind a proxy, HTTPS: the address says.
+//
+// What the lab can tell an agent is a job in words (a profile's name, a target, a time, a character,
+// a commit): never a command. The profile is one of this checkout's own; the game's files are this
+// machine's own and are not sent anywhere.
+import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { capabilities, spec } from "./spec.ts";
+
+export const PROTOCOL = 1;
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, "../../../..");
+const SESSION_SH = path.resolve(HERE, "../../scripts/session.sh");
+
+interface Job {
+  id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
+  entry: string | null; cia: string | null; character: string | null; fresh: boolean; commit: string | null;
+}
+export interface AgentOpts {
+  server: string; name: string; token: string;
+  /** Where build/lab is (the repository, or a test's folder) and the runner in place of session.sh. */
+  root?: string; cmd?: string;
+  /** What this machine is, in place of asking it (a test's). */
+  described?: { spec: Record<string, unknown>; can: Record<string, unknown> };
+  pollMs?: number; syncMs?: number;
+  log?: (line: string) => void;
+}
+export interface Running { stop(): Promise<void>; idle(): boolean }
+
+const REL = /^[A-Za-z0-9._-][A-Za-z0-9._ -]{0,119}(\/[A-Za-z0-9._-][A-Za-z0-9._ -]{0,119}){0,5}$/;
+const WORD = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+const CHUNK = 4 << 20;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export function startAgent(o: AgentOpts): Running {
+  const root = path.resolve(o.root ?? REPO_ROOT);
+  const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
+  const log = o.log ?? ((l: string) => console.log(`[agent] ${l}`));
+  const base = o.server.replace(/\/+$/, "");
+  let stopped = false, busy = false;
+  let child: ChildProcess | null = null;
+
+  async function call(method: string, p: string, body?: unknown, raw?: Buffer): Promise<any> {
+    const res = await fetch(base + p, {
+      method,
+      headers: { authorization: `Bearer ${o.token}`, ...(raw ? { "content-type": "application/octet-stream" } : body !== undefined ? { "content-type": "application/json" } : {}) },
+      body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
+      signal: AbortSignal.timeout(60000),
+    });
+    const text = await res.text();
+    let json: any = null;
+    try { json = JSON.parse(text); } catch { /* not the lab's answer */ }
+    if (!res.ok) throw Object.assign(new Error(`${method} ${p.split("?")[0]}: ${res.status} ${json?.error ?? text.slice(0, 200)}`), { status: res.status });
+    return json;
+  }
+  const mine = (id: number, what: string) => `/api/agent/${encodeURIComponent(o.name)}/jobs/${id}/${what}`;
+
+  async function register(): Promise<void> {
+    const d = o.described ?? (() => { const s = spec(); return { spec: s as unknown as Record<string, unknown>, can: capabilities(s) as unknown as Record<string, unknown> }; })();
+    await call("POST", "/api/agent/register", { name: o.name, protocol: PROTOCOL, spec: d.spec, can: d.can });
+    log(`registered with ${base} as ${o.name}: can run ${((d.can.targets as string[]) ?? []).join(", ") || "nothing"}`);
+  }
+
+  // ---- sending a run's files as they are made ----
+  // A file that only grows (a log, the bot's record) is sent from where the last sending ended; any
+  // other (a picture, a file written at the end) whole, once it has stood still a moment.
+  const grows = (rel: string) => /\.(jsonl|log|txt)$/.test(rel);
+  function sender(id: number) {
+    const sent = new Map<string, { size: number; mtime: number }>();
+    const walk = (dir: string, rel: string, out: string[]) => {
+      let list: fs.Dirent[];
+      try { list = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return; }
+      for (const d of list) {
+        const r = rel ? `${rel}/${d.name}` : d.name;
+        if (d.isDirectory()) walk(dir, r, out);
+        else if (d.isFile() && REL.test(r) && d.name !== "pid") out.push(r);
+      }
+    };
+    async function one(dir: string, rel: string, last: boolean): Promise<void> {
+      let st: fs.Stats;
+      try { st = fs.statSync(path.join(dir, rel)); } catch { return; }
+      const was = sent.get(rel);
+      const append = grows(rel) && was != null && st.size >= was.size;
+      if (was && st.size === was.size && (append || st.mtimeMs === was.mtime)) return;
+      if (!append && !last && Date.now() - st.mtimeMs < 300) return;   // still being written
+      let at = append ? was!.size : 0;
+      const fd = fs.openSync(path.join(dir, rel), "r");
+      try {
+        do {
+          const buf = Buffer.alloc(Math.min(CHUNK, st.size - at));
+          const n = buf.length ? fs.readSync(fd, buf, 0, buf.length, at) : 0;
+          await call("PUT", `${mine(id, "file")}?path=${encodeURIComponent(rel)}&offset=${at}`, undefined, buf.subarray(0, n));
+          at += n;
+        } while (at < st.size);
+      } finally {
+        fs.closeSync(fd);
+      }
+      sent.set(rel, { size: at, mtime: st.mtimeMs });
+    }
+    return async (dirs: string[], last = false): Promise<void> => {
+      for (const dir of dirs) {
+        const files: string[] = [];
+        walk(dir, "", files);
+        for (const rel of files) {
+          try { await one(dir, rel, last); } catch (e) {
+            // (The lab's copy is not where this one thought: sent again from its start next time.)
+            if ((e as { status?: number }).status === 409) sent.delete(rel);
+            else throw e;
+          }
+        }
+      }
+    };
+  }
+
+  // ---- the commit the lab names ----
+  const git = (...a: string[]) => execFileSync("git", ["-C", REPO_ROOT, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600000 }).trim();
+  function ranNow(): { commit: string | null; dirty: boolean | null } {
+    try { return { commit: git("rev-parse", "HEAD"), dirty: execFileSync("git", ["--no-optional-locks", "-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().length > 0 }; } catch { return { commit: null, dirty: null }; }
+  }
+  /** Checks the commit out, apart from any branch; gives what was checked out before, to go back to. */
+  function checkout(commit: string): string {
+    if (git("status", "--porcelain").length) throw new Error("this checkout has changes that are not committed: a commit is not checked out over them");
+    const before = git("rev-parse", "--abbrev-ref", "HEAD");
+    const back = before === "HEAD" ? git("rev-parse", "HEAD") : before;
+    try { git("cat-file", "-e", `${commit}^{commit}`); } catch { git("fetch", "--quiet", "origin"); }
+    git("checkout", "--quiet", "--detach", commit);
+    git("submodule", "update", "--init", "--recursive", "--quiet");
+    return back;
+  }
+
+  async function run(job: Job): Promise<void> {
+    const dir = path.join(root, "build/lab/agent/jobs", `${job.id}-${Date.now().toString(36)}`);
+    const live = path.join(root, "build/lab/run", `session-${path.basename(dir)}`);
+    const send = sender(job.id);
+    let back: string | null = null, problem: string | null = null;
+    let code: number | null = null, signal: string | null = null;
+    let cancelled = false;
+    log(`experiment ${job.id}: ${job.profile} on ${job.target}, ${job.seconds} s${job.character ? `, the character ${job.character}` : ""}${job.commit ? `, at ${job.commit}` : ""}`);
+    try {
+      for (const [k, v] of Object.entries({ target: job.target, profile: job.profile, mode: job.mode, entry: job.entry, cia: job.cia, character: job.character }))
+        if (v != null && !WORD.test(String(v))) throw new Error(`${k}: not a name (${String(v).slice(0, 40)})`);
+      if (!Number.isInteger(job.seconds) || !Number.isInteger(job.runs)) throw new Error("seconds, runs: whole numbers");
+      if (job.commit) {
+        if (!/^[0-9a-f]{7,40}$/.test(job.commit)) throw new Error("commit: a hash");
+        if (o.root) throw new Error("commit: not in a test's folder");
+        back = checkout(job.commit);
+      }
+      fs.mkdirSync(dir, { recursive: true });
+      // The character comes from the lab, which keeps it: this machine's copy of the same name is put aside.
+      const chars = path.join(root, "build/lab/chars");
+      if (job.character && !job.fresh) {
+        const got = await call("GET", mine(job.id, "character"));
+        const to = path.join(chars, job.character);
+        if (fs.existsSync(to)) fs.renameSync(to, `${to}.${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}`);
+        for (const f of (got.files ?? []) as { path: string; b64: string }[]) {
+          if (!REL.test(f.path) || f.path.split("/").some((p) => p.startsWith(".."))) throw new Error(`the character's file ${String(f.path).slice(0, 60)}: not a name inside its folder`);
+          fs.mkdirSync(path.dirname(path.join(to, f.path)), { recursive: true });
+          fs.writeFileSync(path.join(to, f.path), Buffer.from(f.b64, "base64"));
+        }
+      }
+      const args = ["--target", job.target, "--out", dir, "--experiment", job.profile, "--seconds", String(job.seconds), "--runs", String(job.runs), "--mode", job.mode];
+      if (job.entry) args.push("--entry", job.entry);
+      if (job.cia) args.push("--cia", job.cia);
+      if (job.character) args.push("--character", job.character, ...(job.fresh ? ["--fresh"] : []));
+      const said = fs.openSync(path.join(dir, "runner.log"), "a");
+      const node = /\.(mjs|js|ts)$/.test(cmd);
+      const c = spawn(node ? process.execPath : cmd, node ? [cmd, ...args] : args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", said, said], env: { ...process.env, LAB_ROOT: root } });
+      fs.closeSync(said);
+      child = c;
+      const over = new Promise<void>((done) => {
+        c.on("error", (e) => { problem = `the runner did not start: ${e.message}`; done(); });
+        c.on("close", (k, s) => { code = k; signal = s; done(); });
+      });
+      const group = (sig: NodeJS.Signals) => { try { if (c.pid) process.kill(-c.pid, sig); } catch { /* gone */ } };
+      let ended = false;
+      void over.then(() => { ended = true; });
+      let asked = 0;
+      while (!ended) {
+        await Promise.race([over, sleep(o.syncMs ?? 1500)]);
+        try {
+          await send([live, dir]);
+          if (Date.now() - asked > 3000 && !cancelled) {
+            asked = Date.now();
+            const a = await call("POST", "/api/agent/poll", { name: o.name, running: job.id });
+            if (a.cancel || stopped) {
+              cancelled = true;
+              log(`experiment ${job.id}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}`);
+              group("SIGTERM");
+              setTimeout(() => { if (!ended) group("SIGKILL"); }, 5000).unref();
+            }
+          }
+        } catch (e) {
+          log(`experiment ${job.id}: the lab was not reached (${(e as Error).message}); the run goes on`);
+        }
+      }
+      child = null;
+    } catch (e) {
+      problem = (e as Error).message;
+      log(`experiment ${job.id}: ${problem}`);
+    }
+    const ran = ranNow();
+    if (back) { try { git("checkout", "--quiet", back); git("submodule", "update", "--init", "--recursive", "--quiet"); } catch (e) { log(`could not go back to ${back}: ${(e as Error).message}`); } }
+    // What the run left, the character as it is now, and how it ended: tried until the lab has them
+    // (it takes them late too), unless this agent is told to stop.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (!problem) await send([live, dir], true);
+        if (job.character && !problem && !cancelled) {
+          const from = path.join(root, "build/lab/chars", job.character);
+          const files: { path: string; b64: string }[] = [];
+          const walk = (rel: string) => {
+            for (const d of fs.readdirSync(path.join(from, rel), { withFileTypes: true })) {
+              const r = rel ? `${rel}/${d.name}` : d.name;
+              if (d.isDirectory()) walk(r);
+              else if (d.isFile() && REL.test(r)) files.push({ path: r, b64: fs.readFileSync(path.join(from, r)).toString("base64") });
+            }
+          };
+          if (fs.existsSync(path.join(from, "save"))) walk("");
+          await call("POST", mine(job.id, "character"), { name: job.character, files });
+        }
+        const d = await call("POST", mine(job.id, "done"), { code, signal, commit: ran.commit, dirty: ran.dirty, problem });
+        log(`experiment ${job.id}: ${d.status}`);
+        return;
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status === 404 || status === 409) { log(`experiment ${job.id}: the lab no longer wants it (${(e as Error).message})`); return; }
+        if (stopped && attempt >= 2) { log(`experiment ${job.id}: not brought to the lab (${(e as Error).message}); its files are in ${dir}`); return; }
+        await sleep(Math.min(30000, 2000 * (attempt + 1)));
+      }
+    }
+  }
+
+  const loop = (async () => {
+    let registered = false;
+    while (!stopped) {
+      try {
+        if (!registered) { await register(); registered = true; }
+        const a = await call("POST", "/api/agent/poll", { name: o.name });
+        if (a.job) {
+          busy = true;
+          try { await run(a.job as Job); } finally { busy = false; }
+          continue;
+        }
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status === 401) { log(`the lab refused the token: ${(e as Error).message}`); stopped = true; break; }
+        if (status === 404 || status === 409) registered = false;   // the lab does not know this agent (any more)
+        log(`${(e as Error).message}`);
+        await sleep(5000);
+        continue;
+      }
+      await sleep(o.pollMs ?? 3000);
+    }
+  })();
+
+  return {
+    idle: () => !busy,
+    async stop() {
+      stopped = true;
+      const c = child;
+      if (c?.pid) { try { process.kill(-c.pid, "SIGTERM"); } catch { /* gone */ } }
+      await loop;
+    },
+  };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const argv = process.argv.slice(2), opt: Record<string, string> = {};
+  for (let i = 0; i + 1 < argv.length; i += 2) opt[argv[i].replace(/^--/, "")] = argv[i + 1];
+  const tokenFile = opt["token-file"] ?? path.join(REPO_ROOT, "build/lab/agent-token");
+  let token = process.env.LAB_AGENT_TOKEN ?? "";
+  if (!token) { try { token = fs.readFileSync(tokenFile, "utf8").trim(); } catch { /* said below */ } }
+  if (!opt.server || !/^https?:\/\/[^/]+/.test(opt.server) || !token) {
+    console.error("node src/agent/main.ts --server http://<the lab>:4780 [--name <this machine's>] [--token-file <file>]");
+    if (!token) console.error(`no token: the lab's build/lab/agent-token, copied to ${tokenFile} (or LAB_AGENT_TOKEN)`);
+    process.exit(2);
+  }
+  const name = (opt.name ?? os.hostname().split(".")[0]).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63);
+  const a = startAgent({ server: opt.server, name, token });
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void a.stop().then(() => process.exit(0)); });
+}

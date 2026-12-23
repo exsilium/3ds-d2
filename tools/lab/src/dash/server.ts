@@ -16,6 +16,7 @@ import { METRICS, histogram, judge, played, publicMetrics, stats, summarize } fr
 import type { Summary } from "./metrics.ts";
 import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
+import { startAgents } from "./agents.ts";
 import { itemSprite } from "./sprites.ts";
 import { characterDetail, characterMedia, listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
 import { mediaFile, shotOf } from "./shots.ts";
@@ -65,18 +66,24 @@ export interface DashOpts {
   sessionCmd?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
   root?: string;
+  /** The server's own machine as an agent: its name, and what it is in place of asking it (a test's). */
+  localName?: string;
+  localSpec?: { spec: Record<string, unknown>; can: Record<string, unknown> };
 }
 
 export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
   const dbFile = opts.db ?? DEFAULT_DB;
   const db: DatabaseSync = openDb(dbFile);
-  const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root });
+  const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
+  const agents = startAgents(db, experiments.core);
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
   // (Asked from the machine itself, they are always taken, whatever the server listens on.)
   const fromHere = (req: http.IncomingMessage) => {
     const a = req.socket.remoteAddress ?? "";
+    // (Behind a proxy on this machine every request comes from it: one it passed on is from elsewhere.)
+    if (req.headers["x-forwarded-for"] || req.headers.forwarded) return false;
     return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
   };
   const mayControl = (req: http.IncomingMessage) => !open || !!opts.allowRemoteControl || (opts.localControl !== false && fromHere(req));
@@ -141,6 +148,11 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if (ids.length > 8) throw new HttpError(400, "eight sessions at most in one comparison");
     const sessions = ids.map(need);
     const wins = sessions.map((s) => played(getWindows(db, s.id)));
+    // A figure is better or worse than another only where both were measured on the same machine
+    // (#195): between two machines the difference is shown and not judged. A console's session is
+    // the console's own measure, whichever machine collected it.
+    const machine = (s: SessionRow) => (s.source === "console" ? "console" : s.agent);
+    const other = sessions.map((s) => machine(s) !== machine(sessions[0]));
     const metrics = METRICS.map((m) => {
       const values = wins.map((w) => w.map(m.get).filter((v): v is number => v != null));
       const per = values.map((v) => stats(v));
@@ -149,11 +161,15 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
         ...pub,
         per: per.map(({ sum: _sum, ...p }) => p),
         // Each against the first; the first's own entry is null.
-        diff: per.map((p, i) => (i === 0 ? null : judge(m, per[0][m.agg], p[m.agg]))),
+        diff: per.map((p, i) => {
+          if (i === 0) return null;
+          const v = judge(m, per[0][m.agg], p[m.agg]);
+          return other[i] ? { ...v, verdict: null } : v;
+        }),
         hist: m.main ? histogram(values) : null,
       };
     }).filter((m) => m.per.some((p) => p.n > 0));
-    return { sessions: sessions.map(withSummary), metrics };
+    return { sessions: sessions.map(withSummary), metrics, machines: sessions.map(machine), other_machine: other };
   }
 
   function builds() {
@@ -193,13 +209,55 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     }
   }
 
+  async function raw(req: http.IncomingMessage, most: number): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of req) {
+      size += c.length;
+      if (size > most) throw new HttpError(413, "too much");
+      chunks.push(c);
+    }
+    return Buffer.concat(chunks);
+  }
+  // The agents' calls (agents.ts): each with the lab's token, whatever machine it comes from. Not a
+  // page's: no browser sends that header to another site's address by itself.
+  async function agentApi(req: http.IncomingMessage, url: URL): Promise<unknown> {
+    const given = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+    if (!agents.allowed(given)) throw new HttpError(401, "the lab's token (build/lab/agent-token on the lab's machine), as Authorization: Bearer");
+    const p = url.pathname.replace(/\/+$/, "");
+    const json = async (most = 1 << 20) => {
+      try {
+        const o = JSON.parse((await raw(req, most)).toString("utf8") || "{}");
+        if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error("not an object");
+        return o as Record<string, unknown>;
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(400, `the body is not a JSON object: ${(e as Error).message}`);
+      }
+    };
+    const post = req.method === "POST";
+    let m: RegExpExecArray | null;
+    if (p === "/api/agent/register" && post) return agents.register(await json());
+    if (p === "/api/agent/poll" && post) return agents.poll(await json());
+    if ((m = /^\/api\/agent\/([^/]+)\/baseline$/.exec(p)) && post) return agents.baseline(m[1], await json());
+    if ((m = /^\/api\/agent\/([^/]+)\/jobs\/(\d+)\/(file|character|done)$/.exec(p))) {
+      const name = m[1], id = Number(m[2]);
+      if (m[3] === "file" && req.method === "PUT")
+        return agents.file(name, id, url.searchParams.get("path") ?? "", Number(url.searchParams.get("offset") ?? 0), await raw(req, 8 << 20));
+      if (m[3] === "character" && req.method === "GET") return agents.characterOut(name, id);
+      if (m[3] === "character" && post) return agents.characterIn(name, id, await json(96 << 20));
+      if (m[3] === "done" && post) return agents.done(name, id, await json());
+    }
+    throw new HttpError(404, `no such route for an agent: ${req.method} ${p}`);
+  }
+
   async function api(req: http.IncomingMessage, url: URL): Promise<unknown> {
     const p = url.pathname.replace(/\/+$/, "");
     const get = req.method === "GET", post = req.method === "POST", del = req.method === "DELETE";
     let m: RegExpExecArray | null;
 
     if (p === "/api/meta" && get)
-      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req) };
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), local_agent: experiments.core.localName };
     if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
     if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
       const id = Number(m[1]);
@@ -244,6 +302,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       controlled(req);
       return removeProfile(m[1]);
     }
+    if (p === "/api/agents" && get) return experiments.agents();
     if (p === "/api/experiments" && get) return experiments.list();
     if (p === "/api/experiments" && post) {
       controlled(req);
@@ -402,7 +461,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const pic = /^\/api\/(sessions|experiments)\/(\d+)\/media\/(.*)$/.exec(url.pathname);
       if (pic) media(req, res, url, pic);
       else if (url.pathname.startsWith("/api/")) {
-        const out = await api(req, url);
+        const out = url.pathname.startsWith("/api/agent/") ? await agentApi(req, url) : await api(req, url);
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         res.end(JSON.stringify(out));
       } else if (req.method === "GET" || req.method === "HEAD") file(res, url.pathname);
@@ -423,7 +482,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
         server,
         port: (server.address() as AddressInfo).port,
         // (The experiment running is ended first: its end is written to the database.)
-        close: () => experiments.stop().then(() => new Promise<void>((done) => {
+        close: () => (agents.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
           server.close(() => { db.close(); done(); });
           server.closeAllConnections();
         })),

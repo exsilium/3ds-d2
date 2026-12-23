@@ -1,0 +1,252 @@
+// The lab's side of its agents (#195): machines that register, ask for work, run an experiment with
+// the session script as this one does, and send what it left. src/agent/main.ts is the other side.
+//
+// Every call carries the lab's token (build/lab/agent-token, made at the server's first start and
+// copied to the agent's machine by hand): the dashboard has no notion of a user, and an agent takes
+// work and writes files here. Nothing an agent is told is a command line: a job is a profile's
+// name, a target, a time and the like, the words the page itself can ask for.
+//
+// An experiment's files come into its own folder as they are made (the bot's record and the
+// pictures while it runs, the logs at its end), so the pages read a far run as a near one.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { AGENT_NAME } from "./experiments.ts";
+import type { Core, Experiment } from "./experiments.ts";
+import { Refused } from "./refused.ts";
+import { CHARACTER } from "./solo.ts";
+
+export const PROTOCOL = 1;
+/** An agent not heard from this long while it runs an experiment: the experiment has failed. */
+export const SILENT_S = 120;
+const SILENT = "the agent went silent";
+/** A file's path in an experiment's folder or a character's, as an agent names it. */
+const REL = /^[A-Za-z0-9._-][A-Za-z0-9._ -]{0,119}(\/[A-Za-z0-9._-][A-Za-z0-9._ -]{0,119}){0,5}$/;
+const FILE_MOST = 1 << 30, FOLDER_MOST = 4 * 2 ** 30, CHARACTER_MOST = 64 << 20;
+
+export interface Job {
+  id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
+  entry: string | null; cia: string | null; character: string | null; fresh: boolean; commit: string | null;
+}
+export interface CharacterFiles { name: string; files: { path: string; b64: string }[] }
+
+export interface Agents {
+  /** Whether the words after "Bearer " are the lab's token. */
+  allowed(given: string | undefined): boolean;
+  tokenFile: string;
+  register(b: Record<string, unknown>): { name: string; protocol: number; silent_s: number };
+  /** An agent asks: its job if it has none, and whether the one it runs is to stop. */
+  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean };
+  file(name: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
+  characterOut(name: string, id: number): CharacterFiles;
+  characterIn(name: string, id: number, b: Record<string, unknown>): { kept: number };
+  done(name: string, id: number, b: Record<string, unknown>): { status: string };
+  baseline(name: string, b: Record<string, unknown>): { ok: true };
+  stop(): void;
+}
+
+function safeRel(rel: unknown): string {
+  if (typeof rel !== "string" || !REL.test(rel) || rel.split("/").some((p) => p === "." || p === ".." || p.startsWith(".."))) throw new Refused(400, "path: a file's name inside the folder");
+  return rel;
+}
+
+/** The files of a folder, the small ones' bytes with them. */
+export function readTree(dir: string, most = CHARACTER_MOST): { path: string; b64: string }[] {
+  const out: { path: string; b64: string }[] = [];
+  let total = 0;
+  const walk = (rel: string) => {
+    for (const d of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const r = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isDirectory()) walk(r);
+      else if (d.isFile() && REL.test(r)) {
+        const bytes = fs.readFileSync(path.join(dir, r));
+        total += bytes.length;
+        if (total > most) throw new Refused(413, "the character's folder is larger than is sent");
+        out.push({ path: r, b64: bytes.toString("base64") });
+      }
+    }
+  };
+  if (fs.existsSync(dir)) walk("");
+  return out;
+}
+/** Such files written under a folder that is not there yet. */
+export function writeTree(dir: string, files: unknown): number {
+  if (!Array.isArray(files) || files.length > 4000) throw new Refused(400, "files: a list of {path, b64}");
+  let total = 0;
+  for (const f of files as { path?: unknown; b64?: unknown }[]) {
+    const rel = safeRel(f?.path);
+    if (typeof f.b64 !== "string") throw new Refused(400, "files: each with its bytes in b64");
+    const bytes = Buffer.from(f.b64, "base64");
+    total += bytes.length;
+    if (total > CHARACTER_MOST) throw new Refused(413, "more than a character's folder holds");
+    const to = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, bytes);
+  }
+  return files.length;
+}
+const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+
+export function startAgents(db: DatabaseSync, core: Core): Agents {
+  const tokenFile = path.join(core.root, "build/lab/agent-token");
+  let token = "";
+  try { token = fs.readFileSync(tokenFile, "utf8").trim(); } catch { /* made below */ }
+  if (token.length < 32) {
+    token = crypto.randomBytes(32).toString("base64url");
+    fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+    fs.writeFileSync(tokenFile, token + "\n", { mode: 0o600 });
+  }
+  const want = crypto.createHash("sha256").update(token).digest();
+
+  const seen = (name: string) => db.prepare("UPDATE agents SET last_seen = ? WHERE name = ?").run(core.now(), name);
+  const known = (name: unknown): string => {
+    if (typeof name !== "string" || !AGENT_NAME.test(name)) throw new Refused(400, "name: the agent's, of letters, digits, ., - and _");
+    const r = db.prepare("SELECT local FROM agents WHERE name = ?").get(name) as { local: number } | undefined;
+    if (!r) throw new Refused(404, `no agent ${name} has registered: register first`);
+    if (r.local) throw new Refused(409, `${name} is the lab's own machine, which the server runs itself`);
+    return name;
+  };
+  // Its experiment, running there; or one that failed for the agent's silence, which it may still bring.
+  const mine = (name: string, id: number): Experiment => {
+    const e = Number.isInteger(id) ? core.row(id) : undefined;
+    if (!e || e.agent !== name) throw new Refused(404, `no experiment ${id} of ${name}'s`);
+    const late = e.status === "failed" && e.error === SILENT;
+    if (e.status !== "running" && e.status !== "cancelled" && !late) throw new Refused(409, `experiment ${id} is ${e.status}`);
+    return e;
+  };
+  const charDir = (name: string) => path.join(core.root, "build/lab/chars", name);
+
+  // An agent that stopped asking while it ran an experiment: the experiment is failed, its
+  // character back with the lab as it was. What the agent brings later is still taken.
+  const watch = setInterval(() => {
+    const rows = db.prepare(`
+      SELECT e.id FROM experiments e JOIN agents a ON a.name = e.agent
+      WHERE e.status = 'running' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number }[];
+    for (const r of rows) core.set(r.id, { status: "failed", ended: core.now(), error: SILENT });
+  }, 5000);
+  watch.unref();
+
+  return {
+    tokenFile,
+    allowed(given) {
+      if (!given) return false;
+      const got = crypto.createHash("sha256").update(given).digest();
+      return crypto.timingSafeEqual(got, want);
+    },
+    register(b) {
+      if (typeof b.name !== "string" || !AGENT_NAME.test(b.name)) throw new Refused(400, "name: the agent's, of letters, digits, ., - and _");
+      if (b.protocol !== PROTOCOL) throw new Refused(409, `protocol: this lab speaks ${PROTOCOL}, the agent ${String(b.protocol).slice(0, 12)}: the two checkouts are of different times`);
+      if (b.name === core.localName) throw new Refused(409, `name: ${b.name} is the lab's own machine; another name (--name)`);
+      const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+      const spec = JSON.stringify(obj(b.spec)), can = JSON.stringify(obj(b.can));
+      if (spec.length > 65536 || can.length > 8192) throw new Refused(413, "spec: more than a machine's description");
+      db.prepare(`
+        INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, ?, ?, ?, ?, ?)
+        ON CONFLICT (name) DO UPDATE SET protocol = excluded.protocol, spec = excluded.spec, can = excluded.can, last_seen = excluded.last_seen`)
+        .run(b.name, PROTOCOL, spec, can, core.now(), core.now());
+      return { name: b.name, protocol: PROTOCOL, silent_s: SILENT_S };
+    },
+    poll(b) {
+      const name = known(b.name);
+      seen(name);
+      if (b.running != null) {
+        const e = core.row(Number(b.running));
+        // (One it does not know of any more, removed here meanwhile, is to stop as well.)
+        return { job: null, cancel: !e || e.agent !== name || e.status === "cancelled" };
+      }
+      // A run of its own the lab still holds as running, which the agent no longer has: it ended
+      // there without a word (the agent was restarted).
+      for (const r of db.prepare("SELECT id FROM experiments WHERE status = 'running' AND agent = ?").all(name) as { id: number }[])
+        core.set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+      const can = JSON.parse((db.prepare("SELECT can FROM agents WHERE name = ?").get(name) as { can: string }).can) as { targets?: string[] };
+      const next = (db.prepare("SELECT * FROM experiments WHERE status = 'queued' AND agent = ? ORDER BY id").all(name) as unknown as Experiment[])
+        .find((e) => (can.targets ?? []).includes(e.target));
+      if (!next) return { job: null, cancel: false };
+      const dir = core.folder(next);
+      fs.mkdirSync(dir, { recursive: true });
+      const spec = (db.prepare("SELECT spec FROM agents WHERE name = ?").get(name) as { spec: string }).spec;
+      core.set(next.id, { status: "running", started: core.now(), out_dir: dir, agent_spec: spec });
+      return {
+        cancel: false,
+        job: {
+          id: next.id, target: next.target, profile: next.profile, mode: next.mode, seconds: next.seconds, runs: next.runs,
+          entry: next.entry, cia: next.cia, character: next.character, fresh: next.fresh === 1, commit: next.commit_asked,
+        },
+      };
+    },
+    file(name, id, relGiven, offset, bytes) {
+      known(name);
+      seen(name);
+      const e = mine(name, id);
+      const rel = safeRel(relGiven);
+      if (!Number.isInteger(offset) || offset < 0 || offset + bytes.length > FILE_MOST) throw new Refused(400, "offset: where the bytes go in the file");
+      const to = path.join(e.out_dir!, rel);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      const size = (() => { try { return fs.statSync(to).size; } catch { return 0; } })();
+      // A file from its start replaces what was there; more of one goes where the last ended.
+      if (offset !== 0 && offset !== size) throw new Refused(409, `offset: ${rel} is ${size} bytes here`);
+      if (offset === 0) {
+        const tmp = `${to}.part`;
+        fs.writeFileSync(tmp, bytes);
+        fs.renameSync(tmp, to);   // (a picture is never read half written)
+      } else fs.appendFileSync(to, bytes);
+      let total = 0;
+      const sum = (d: string) => { for (const x of fs.readdirSync(d, { withFileTypes: true })) { if (x.isDirectory()) sum(path.join(d, x.name)); else total += fs.statSync(path.join(d, x.name)).size; } };
+      if (offset === 0 && bytes.length > (8 << 20)) { sum(e.out_dir!); if (total > FOLDER_MOST) throw new Refused(413, "the experiment's folder is full"); }
+      return { size: offset + bytes.length };
+    },
+    characterOut(name, id) {
+      known(name);
+      const e = mine(name, id);
+      if (!e.character || !CHARACTER.test(e.character)) throw new Refused(404, `experiment ${id} plays no character of the lab's`);
+      return { name: e.character, files: e.fresh ? [] : readTree(charDir(e.character)) };
+    },
+    characterIn(name, id, b) {
+      known(name);
+      seen(name);
+      const e = mine(name, id);
+      if (!e.character || !CHARACTER.test(e.character) || b.name !== e.character) throw new Refused(409, `experiment ${id} does not play that character`);
+      // One that came out again meanwhile (the agent was silent, the experiment failed, another began):
+      // what is brought late is kept beside it, not over it.
+      const again = db.prepare("SELECT id FROM experiments WHERE character = ? AND id > ? LIMIT 1").get(e.character, id) as { id: number } | undefined;
+      const dir = charDir(e.character);
+      if (again) return { kept: writeTree(`${dir}.late-${id}.${stamp()}`, b.files) };
+      const fresh = `${dir}.incoming-${id}`;
+      fs.rmSync(fresh, { recursive: true, force: true });
+      const kept = writeTree(fresh, b.files);
+      if (!kept) { fs.rmSync(fresh, { recursive: true, force: true }); return { kept: 0 }; }   // (nothing came of the run: the lab's is as it was)
+      if (fs.existsSync(dir)) fs.renameSync(dir, `${dir}.${stamp()}`);   // (kept aside, as a fresh start keeps the one before)
+      fs.renameSync(fresh, dir);
+      return { kept };
+    },
+    done(name, id, b) {
+      known(name);
+      seen(name);
+      const e = mine(name, id);
+      const code = Number.isInteger(b.code) ? (b.code as number) : null;
+      const signal = typeof b.signal === "string" ? b.signal.slice(0, 16) : null;
+      const ran: Partial<Experiment> = {};
+      if (typeof b.commit === "string" && /^[0-9a-f]{7,40}$/.test(b.commit)) ran.ran_commit = b.commit;
+      if (typeof b.dirty === "boolean") ran.ran_dirty = b.dirty ? 1 : 0;
+      if (Object.keys(ran).length) core.set(id, ran);
+      if (e.status === "failed") core.set(id, { status: "running", error: null });   // late, after its silence: taken all the same
+      if (e.status !== "cancelled" && typeof b.problem === "string" && b.problem) {
+        // What the agent could not do before the session began (a commit not there, a tree with changes).
+        core.set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${name}: ${b.problem.slice(0, 400)}` });
+        return { status: "failed" };
+      }
+      core.finishRemote(id, code, signal);
+      return { status: core.row(id)?.status ?? "gone" };
+    },
+    baseline(name, b) {
+      known(name);
+      seen(name);
+      const text = JSON.stringify(b && typeof b === "object" ? b : {});
+      if (text.length > 16384) throw new Refused(413, "baseline: a sample run's figures");
+      db.prepare("UPDATE agents SET baseline = ? WHERE name = ?").run(text, name);
+      return { ok: true };
+    },
+    stop() { clearInterval(watch); },
+  };
+}

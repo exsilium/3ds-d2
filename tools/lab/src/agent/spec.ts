@@ -21,6 +21,7 @@ export interface Spec {
   azahar: { path: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
   game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
+  saves: string[];                  // the save folders of dist/save a session starts from, by name
   cias: string[];                   // the newest few of dist/cia, by name
   /** A fixed piece of work, timed: one core's speed as a number to set results beside. */
   bench: { single_ms: number; work: string };
@@ -99,6 +100,11 @@ export function spec(): Spec {
     cias = fs.readdirSync(dir).filter((f) => f.endsWith(".cia"))
       .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs })).sort((x, y) => y.t - x.t).slice(0, 8).map((x) => x.f);
   } catch { /* none built here */ }
+  let saves: string[] = [];
+  try {
+    const dir = path.join(REPO_ROOT, "dist/save");
+    saves = fs.readdirSync(dir).filter((f) => fs.existsSync(path.join(dir, f, "save/registry.txt"))).sort();
+  } catch { /* none here */ }
   let virtual: boolean | null = false;
   if (process.platform === "linux") virtual = fs.existsSync("/.dockerenv") || /hypervisor/.test(say("sh", ["-c", "grep -m1 flags /proc/cpuinfo"]) ?? "");
   return {
@@ -114,6 +120,7 @@ export function spec(): Spec {
     azahar: azahar(),
     repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
+    saves,
     cias,
     bench: bench(),
   };
@@ -122,7 +129,11 @@ export function spec(): Spec {
 /** What this machine can be given: a lane needs Docker and the game files; Azahar the emulator, the files and a package. */
 export function capabilities(s: Spec): Capabilities {
   const why_not: Record<string, string> = {};
+  // The saves a session starts from: the lane is given BeforeCh1End's folder, and the profiles'
+  // character is DuringCh5Mid's. They are the machine's own, like the game's files.
+  const missing = ["BeforeCh1End", "DuringCh5Mid"].filter((n) => !(s.saves ?? []).includes(n));
   if (!s.game_files) why_not.lane = why_not.azahar = "no game files in dist/game";
+  else if (missing.length) why_not.lane = why_not.azahar = `no save folder dist/save/${missing.join(", dist/save/")} (each with save/registry.txt)`;
   if (!why_not.lane && !s.docker) why_not.lane = "Docker is not running";
   if (!why_not.azahar && !s.azahar) why_not.azahar = "Azahar is not installed (AZAHAR=<its path> if it is elsewhere)";
   if (!why_not.azahar && !s.cias.length && !s.docker) why_not.azahar = "no package in dist/cia and no Docker to build one";

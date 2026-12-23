@@ -8,6 +8,7 @@
 // a commit): never a command. The profile is one of this checkout's own; the game's files are this
 // machine's own and are not sent anywhere.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -251,7 +252,16 @@ export function startAgent(o: AgentOpts): Running {
         }
       } catch (e) {
         const status = (e as { status?: number }).status;
-        if (status === 401) { log(`the lab refused the token: ${(e as Error).message}`); stopped = true; break; }
+        if (status === 401) {
+          // (A fingerprint, not the token: enough to set this machine's beside the lab's.)
+          const mark = createHash("sha256").update(o.token).digest("hex").slice(0, 12);
+          log(`the lab refused the token: this machine's is not the lab's.`);
+          log(`  this machine's token: ${o.token.length} characters, fingerprint ${mark}`);
+          log(`  on the lab's machine:  tr -d '\\n' < build/lab/agent-token | shasum -a 256 | cut -c1-12`);
+          log(`  if they differ, copy the file itself (scp), not its text: a character changed in the copy is enough.`);
+          stopped = true;
+          break;
+        }
         if (status === 404 || status === 409) registered = false;   // the lab does not know this agent (any more)
         log(`${(e as Error).message}`);
         await sleep(5000);

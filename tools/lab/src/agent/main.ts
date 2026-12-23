@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { capabilities, spec } from "./spec.ts";
+import { capabilities, hasKolbot, spec } from "./spec.ts";
 
 export const PROTOCOL = 1;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +91,20 @@ export function startAgent(o: AgentOpts): Running {
   }
 
   async function register(): Promise<void> {
+    // The bot's submodules, which an ordinary clone leaves out: checked out here, as the lab's
+    // own machine has them (from where the repository names, nothing of the lab's).
+    if (!o.described && !hasKolbot()) {
+      log("the bot's submodules are not checked out: fetching third_party/kolbot and third_party/d2bs (a few minutes the first time)");
+      try {
+        execFileSync("git", ["-C", REPO_ROOT, "submodule", "update", "--init", "--checkout", "third_party/kolbot", "third_party/d2bs"], { stdio: ["ignore", "ignore", "pipe"], timeout: 1800000 });
+        // (kolbot-SoloPlay is a submodule of kolbot's own: the profiles that play a character from the game's start.)
+        try { execFileSync("git", ["-C", path.join(REPO_ROOT, "third_party/kolbot"), "submodule", "update", "--init", "d2bs/kolbot/libs/SoloPlay"], { stdio: ["ignore", "ignore", "pipe"], timeout: 1800000 }); }
+        catch (e) { log(`kolbot-SoloPlay was not fetched (its profiles will not run here): ${String((e as { stderr?: Buffer }).stderr ?? (e as Error).message).trim().split("\n").pop()}`); }
+        log(hasKolbot() ? "the bot's submodules are here" : "the bot's submodules are still not here");
+      } catch (e) {
+        log(`they were not fetched: ${String((e as { stderr?: Buffer }).stderr ?? (e as Error).message).trim().split("\n").pop()}`);
+      }
+    }
     if (o.fetchSaves ?? !o.described) {
       // (Asked before this machine says what it can run: with the saves it can run what it could not.)
       try { await bootstrap(); } catch (e) { if ((e as { status?: number }).status === 401) throw e; log(`the lab's save folders were not fetched: ${(e as Error).message}`); }

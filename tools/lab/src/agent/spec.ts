@@ -21,6 +21,7 @@ export interface Spec {
   azahar: { path: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
   game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
+  kolbot: boolean;                  // the bot's submodules are checked out (third_party/kolbot, third_party/d2bs)
   saves: string[];                  // the save folders of dist/save a session starts from, by name
   cias: string[];                   // the newest few of dist/cia, by name
   /** A fixed piece of work, timed: one core's speed as a number to set results beside. */
@@ -78,6 +79,11 @@ function azahar(): Spec["azahar"] {
   return { path: found, version };
 }
 
+/** The bot the lab runs: two submodules an ordinary clone leaves out. */
+export function hasKolbot(): boolean {
+  return ["third_party/kolbot/d2bs/kolbot/default.dbj", "third_party/d2bs/D2Ptrs.h"].every((f) => fs.existsSync(path.join(REPO_ROOT, f)));
+}
+
 export function spec(): Spec {
   const cpus = os.cpus();
   const mac = process.platform === "darwin";
@@ -120,6 +126,7 @@ export function spec(): Spec {
     azahar: azahar(),
     repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
+    kolbot: hasKolbot(),
     saves,
     cias,
     bench: bench(),
@@ -134,6 +141,7 @@ export function capabilities(s: Spec): Capabilities {
   const missing = ["BeforeCh1End", "DuringCh5Mid"].filter((n) => !(s.saves ?? []).includes(n));
   if (!s.game_files) why_not.lane = why_not.azahar = "no game files in dist/game";
   else if (missing.length) why_not.lane = why_not.azahar = `no save folder dist/save/${missing.join(", dist/save/")} (each with save/registry.txt)`;
+  if (!why_not.lane && s.kolbot === false) why_not.lane = why_not.azahar = "the bot's submodules are not checked out: git submodule update --init --checkout third_party/kolbot third_party/d2bs";
   if (!why_not.lane && !s.docker) why_not.lane = "Docker is not running";
   if (!why_not.azahar && !s.azahar) why_not.azahar = "Azahar is not installed (AZAHAR=<its path> if it is elsewhere)";
   if (!why_not.azahar && !s.cias.length && !s.docker) why_not.azahar = "no package in dist/cia and no Docker to build one";

@@ -59,6 +59,11 @@ if [ "$target" = console ]; then
   [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] || { echo "session.sh: --target console needs --host <address>" >&2; exit 2; }
   [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo "session.sh: --port is 1 to 65535" >&2; exit 2; }
 fi
+# kolbot and D2BS are submodules an ordinary clone leaves out: said here, before a lane is built for
+# half an hour and the controller then finds it has no bot to run (an agent's first run, #195).
+for need in third_party/kolbot/d2bs/kolbot/default.dbj third_party/d2bs/D2Ptrs.h; do
+  [ -f "$need" ] || { echo "session.sh: the lab needs ${need%/*/*}: git submodule update --init --checkout third_party/kolbot third_party/d2bs" >&2; exit 2; }
+done
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 profile="session-$(basename "$out")"

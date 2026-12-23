@@ -115,7 +115,19 @@ lane)
     # script that asks much runs the lane's clock at half the wall's: a run of two hours was cut
     # at its twenty-eighth minute.)
     export AOT_TIMEOUT="${AOT_TIMEOUT:-$((seconds * 4 + 1800))}"
-    AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
+    # The game's compiled code is kept from run to run while what it is made from is the same: the
+    # recompiler, the natives' sites, the list of functions, the Game.exe. A checkout that moved on
+    # (an agent's, pulled since its last build) has it made again, an hour and more; kept blindly,
+    # the game stopped at its start ("this Game.exe isn't the one this build was compiled from").
+    made_from="$(cat tools/aot/recompile/Cargo.lock tools/aot/recompile/src/*.rs src/game/native_sites_table.h tools/aot/whole.args dist/game/Game.exe 2>/dev/null | shasum -a 256 | cut -c1-32)"
+    aot_build=1
+    [ -f build/aot/spike/aot_spike.c ] && [ "$(cat build/aot/spike/.lab-made-from 2>/dev/null)" = "$made_from" ] && aot_build=keep
+    rm -f build/aot/spike/.lab-made-from
+    ( while kill -0 $$ 2>/dev/null; do   # (said only once the game runs: then it was built whole)
+        if docker ps --no-trunc --format '{{.Command}}' | grep -q "run-built"; then echo "$made_from" > build/aot/spike/.lab-made-from; break; fi
+        sleep 5
+      done ) &
+    AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=$aot_build AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
       AOT_ENV="${LANE_ENV:-$lane_env_default}" \
       scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save > "$out/lane.txt" 2>&1 || true ) &
   lane_pid=$!

@@ -44,6 +44,7 @@
 #include "game/play_options.h"
 #include "game/port_options.h"
 #include "game/profiler.h"
+#include "game/stereo.h"
 
 #include <cstdint>
 #include <string>
@@ -104,6 +105,7 @@ struct BottomView {
     PlayNumbers play_numbers;
     int play_page = 0;                // which of its pages (SecondScreen::kPlayPageRows rows each)
     int opt_page = 0;                 // which of OPTIONS' pages (SecondScreen::kOptPageRows rows each)
+    int stereo_mode = 0, stereo_max = 8;   // the 3D experiment's two rows, after the options' (stereo.h)
     uint32_t port_note_bit = 0;       // an OPTIONS row whose note is the app's to say for now (the bot port's address) ...
     char port_note[40] = {};          // ... and what it says
     // kKeyboard.
@@ -173,8 +175,30 @@ public:
     static constexpr int kOptRowY = kBarH + 20, kOptRowH = 26;
     // Its rows are shown kOptPageRows at a time (issue #189: an eighth row came). The page has
     // three buttons, where INFO's are: GAMEPLAY, the next of its pages (round to the first), back.
+    // Under the top screen's row, the 3D experiment's two (stereo.h): which depth, and the most of
+    // it. They are that row's, joined to it by lines and grey unless it is at 3D; a tap then steps
+    // each to its next choice, at once.
     static constexpr int kOptPageRows = 7;
-    static constexpr int kOptPages = (kPortOptionCount + kOptPageRows - 1) / kOptPageRows;
+    static constexpr int kStereoRows = 2, kOptRowCount = kPortOptionCount + kStereoRows;
+    static constexpr int opt_wide_row()
+    {
+        for (int i = 0; i < kPortOptionCount; i++)
+            if (kPortOptions[i].bit == kPortWide)
+                return i;
+        return kPortOptionCount - 1;
+    }
+    // A row of the page: an option's index, or -1 and -2 for the 3D rows; and an option's row.
+    static constexpr int opt_item(int row)
+    {
+        const int w = opt_wide_row();
+        return row <= w ? row : row <= w + kStereoRows ? w - row : row - kStereoRows;
+    }
+    static constexpr int opt_row(int option) { return option <= opt_wide_row() ? option : option + kStereoRows; }
+    static constexpr int kOptPages = (kOptRowCount + kOptPageRows - 1) / kOptPageRows;
+    int stereo_mode() const { return stereo_mode_; }
+    void set_stereo_mode(int mode);
+    int stereo_max() const { return stereo_max_; }
+    void set_stereo_max(int pixels);   // the nearest of kStereoMax
     static_assert(kOptRowY + kOptPageRows * kOptRowH <= kMapBtnY,
                   "the OPTIONS page's rows run into the buttons under them");
     // The GAMEPLAY page (issue #173): OPTIONS' left-hand button opens it,
@@ -304,6 +328,7 @@ private:
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     int play_page_ = 0;
     int opt_page_ = 0;
+    int stereo_mode_ = kStereoCutouts, stereo_max_ = 8;
     uint32_t port_note_bit_ = 0;
     char port_note_[40] = {};
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page

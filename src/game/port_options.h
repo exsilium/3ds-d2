@@ -62,6 +62,11 @@ enum PortOption : uint32_t {
     // it is turned on in and is never written to settings.txt: a game started again has it off
     // (kPortSessionOnly).
     kPortBotPort = 1u << 9,
+    // An experiment: the top screen in its 3D mode, an eye each of 400
+    // columns, the depth made from where a pixel is on the screen
+    // (ctr_game.cpp's draw_stereo, stereo.h). libctru's top screen is 400
+    // columns, 800 or 3D, one of the three: the wide row's second state.
+    kPortStereo = 1u << 10,
 };
 
 struct PortOptionInfo {
@@ -83,7 +88,8 @@ inline constexpr PortOptionInfo kPortOptions[] = {
     {kPortCore2Draw, "core2draw", "draw on core 2", "floor and frame copy on core 2"},
     {kPortScreen50, "screen50", "screen at 50 Hz", "each frame 40 ms on the screen"},
     {kPortFrameLock, "framelock", "frame lock at 50 Hz", "game frames timed by the screen"},
-    {kPortWide, "wide", "top screen 800 wide", "all 800 columns of the top screen"},
+    {kPortWide, "wide", "top screen: 800 wide, then 3D", "gold: all 800 columns of the screen", kPortStereo, "stereo",
+     "blue: 3D, by the slider"},
     {kPortNativeDcc, "dcc", "native sprite decoder", "new sprites decoded off core 0"},
     {kPortTilePrefetch, "tiles", "read tiles ahead", "tiles near the player read on core 2"},
     {kPortSoundLimit, "limiter", "sound limiter", "loud mixes turned down, not clipped"},
@@ -104,7 +110,7 @@ static_assert(port_options_fit(), "an OPTIONS label or note is longer than the 3
 inline constexpr uint32_t kPortDefault = kPortCore2Draw | kPortScreen50 | kPortNativeDcc | kPortTilePrefetch | kPortSoundLimit;
 inline constexpr uint32_t kPortAll = kPortCore2Draw | kPortScreen50 | kPortNativeDcc | kPortFrameLock |
                                      kPortTilePrefetch | kPortAotBench | kPortSoundLimit | kPortAot | kPortWide |
-                                     kPortBotPort;
+                                     kPortBotPort | kPortStereo;
 // On for the session they are turned on in: not written to settings.txt, and not read from it.
 inline constexpr uint32_t kPortSessionOnly = kPortBotPort;
 // The options of the first "port=" lines, which named only those on.

@@ -34,6 +34,8 @@
 #include "game/d2_memory.h"
 #include "game/aot_spike.h"
 #include "game/d2_native.h"
+#include "game/depth_tags.h"
+#include "game/stereo_draw.h"
 #include "game/d2_state.h"
 #include "game/d2_units.h"
 #include "game/draw_census.h"
@@ -374,20 +376,41 @@ std::atomic<bool> g_wide_want{false};   // the top screen's 800-column mode aske
 std::atomic<uint32_t> g_draw_log_us{0}, g_draw_log_frames{0}, g_draw_log_wide{0};
 void note_draw(uint64_t us);
 
+// The 3D experiment (game/stereo.h, draw_stereo below): the top screen's 3D
+// mode asked for (the wide row's second state), which depth and the most of
+// it (the OPTIONS page's two rows), and whether the frame is the world with
+// no panel over it: menus and panels are flat. The render thread's: the
+// slider as last read (smoothed, 0..256), and the frames it drew in 3D.
+std::atomic<bool> g_stereo_want{false}, g_stereo_world{false};
+std::atomic<int> g_stereo_mode{game::kStereoCutouts}, g_stereo_max{8};
+std::atomic<uint32_t> g_draw_log_stereo{0}, g_stereo_slider{0};
+
+// The console's model, read once (0xFF: not known).
+u8 system_model()
+{
+    static int model = -1;
+    if (model < 0) {
+        u8 m = 0xFF;
+        if (R_SUCCEEDED(cfguInit())) {
+            if (R_FAILED(CFGU_GetSystemModel(&m)))
+                m = 0xFF;
+            cfguExit();
+        }
+        model = m;
+    }
+    return (u8)model;
+}
+
 // The original 2DS has no 800-column mode (libctru's gfxSetWide does not check).
 bool wide_possible()
 {
-    static int possible = -1;
-    if (possible < 0) {
-        u8 model = 0;
-        possible = 1;
-        if (R_SUCCEEDED(cfguInit())) {
-            if (R_SUCCEEDED(CFGU_GetSystemModel(&model)) && model == CFG_MODEL_2DS)
-                possible = 0;
-            cfguExit();
-        }
-    }
-    return possible > 0;
+    return system_model() != CFG_MODEL_2DS;
+}
+
+// Neither 2DS has a 3D screen.
+bool stereo_possible()
+{
+    return system_model() != CFG_MODEL_2DS && system_model() != CFG_MODEL_N2DSXL;
 }
 
 // ---- bottom screen -------------------------------------------------------------------
@@ -543,7 +566,9 @@ void note_draw(uint64_t us)
     g_timing.draw_us += us;
     g_draw_log_us.fetch_add((uint32_t)us, std::memory_order_relaxed);
     g_draw_log_frames.fetch_add(1, std::memory_order_relaxed);
-    if (g_wide_want.load(std::memory_order_relaxed))
+    if (g_stereo_want.load(std::memory_order_relaxed))
+        g_draw_log_stereo.fetch_add(1, std::memory_order_relaxed);
+    else if (g_wide_want.load(std::memory_order_relaxed))
         g_draw_log_wide.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -934,6 +959,21 @@ void draw_window(uint16_t *fb, const rt::Frame &f, int cx, int cy, bool wide)
     }
 }
 
+// The 3D experiment: the frame for an eye each of 400x240 (game/stereo_draw.h
+// has the scaler, so that the lane draws the same pictures). `depth` is how
+// far apart the frame's top row is, in 1/256 of a screen pixel. `right`
+// null: one picture, for both eyes. `tags`: the frame's depth tags, for the
+// cut-out modes (null: none).
+void draw_stereo(uint16_t *left, uint16_t *right, const rt::Frame &f, int mode, int depth, const game::StereoTags *tags)
+{
+    const game::StereoFrame sf{f.pixels, (int)f.width, (int)f.height, (ptrdiff_t)f.stride};
+    if (game::stereo_draw(left, right, sf, g_pal_wide, mode, depth, tags))
+        return;
+    draw_stretched(left, f);   // a frame of another size: as the 400-column mode draws it, flat
+    if (right)
+        std::memcpy(right, left, 400 * 240 * sizeof(uint16_t));
+}
+
 // A cinematic's YUV 4:2:0 frame, scaled to fit the screen with its aspect
 // ratio (640x292: 400x182; 640x480: 320x240) on black. Each output pixel
 // averages a 2x2 block of luma and takes the chroma under it; BT.601
@@ -1029,6 +1069,8 @@ struct Staged {
     bool shot = false;   // also save this frame to the Camera album
     game::BottomView bottom;   // the second screen, drawn after the top when bottom_draw
     bool bottom_draw = false;
+    game::StereoTags tags;     // the 3D experiment: the frame's depth tags (depth_tags.h), when has_tags
+    bool has_tags = false;
 };
 Staged g_staged;
 LightEvent g_render_go;
@@ -1398,16 +1440,52 @@ void draw_staged()
     // The OPTIONS page's wide row (issue #170): the mode is the next
     // present's, and both of the screen's buffers already hold 800 columns
     // (libctru allocates them for the stereo pair).
-    const bool wide = g_wide_want.load(std::memory_order_relaxed);
-    if (gfxIsWide() != wide)
-        gfxSetWide(wide);
+    // The 3D experiment: libctru's top screen is 400 columns, 800 or 3D, one
+    // of the three (gfxSetWide(false) would end 3D too), so only the setter
+    // of the mode wanted is called. In 3D the right eye's 400 columns are the
+    // buffer's second half.
+    const bool stereo = g_stereo_want.load(std::memory_order_relaxed);
+    const bool wide = !stereo && g_wide_want.load(std::memory_order_relaxed);
+    if (stereo != gfxIs3D() || wide != gfxIsWide()) {
+        if (stereo)
+            gfxSet3D(true);
+        else
+            gfxSetWide(wide);
+    }
     uint16_t *top = (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, nullptr, nullptr);
+    uint16_t *right = stereo ? (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, nullptr, nullptr) : nullptr;
+    if (right == top)
+        right = nullptr;
+    // What the 3D draws with: the slider (0..256, eased by half a frame: it
+    // is a potentiometer), and the depth's share (0..256), which goes to
+    // nothing over five frames (200 ms) for a menu, a panel, a cinematic or
+    // the 1:1 view, and back, so that the world does not jump.
+    static int slider = 0, share = 0;
+    int stereo_mode = game::kStereoFlat, depth = 0;
+    if (right) {
+        const int raw = (int)(osGet3DSliderState() * 256.0f + 0.5f);
+        slider += (raw - slider) / 2 + ((raw - slider) % 2);
+        g_stereo_slider.store((uint32_t)slider, std::memory_order_relaxed);
+        stereo_mode = g_stereo_mode.load(std::memory_order_relaxed);
+        const bool world = !st.yuv && !st.zoom && g_stereo_world.load(std::memory_order_relaxed);
+        const int to = world && stereo_mode != game::kStereoFlat ? 256 : 0;
+        share += to - share > 52 ? 52 : to - share < -52 ? -52 : to - share;
+        depth = g_stereo_max.load(std::memory_order_relaxed) * slider * share / 256;   // 1/256 of a pixel
+    } else {
+        slider = share = 0;
+    }
+    // One picture for both eyes: drawn for the left, then copied.
+    const auto both_eyes = [&] {
+        if (right)
+            std::memcpy(right, top, 400 * 240 * sizeof(uint16_t));
+    };
     if (st.yuv) {
         const uint32_t cw = (st.width + 1) / 2, ch = (st.height + 1) / 2;
         const uint8_t *planes[3] = {st.pixels.data(), st.pixels.data() + (size_t)st.width * st.height,
                                     st.pixels.data() + (size_t)st.width * st.height + (size_t)cw * ch};
         const uint32_t strides[3] = {st.width, cw, cw};
         draw_yuv(top, planes, strides, st.width, st.height, st.display_height, wide);
+        both_eyes();
         const bool bottom_drawn = draw_staged_bottom();
         gfxFlushBuffers();
         swap_screens(bottom_drawn);
@@ -1426,6 +1504,17 @@ void draw_staged()
     f.palette = st.palette;
     if (st.zoom) {
         draw_window(top, f, st.cursor_x, st.cursor_y, wide);
+        both_eyes();
+    } else if (right) {
+        // The flat check draws each eye, to cost what a depth does; with no
+        // depth otherwise (the slider down, a menu) one picture is drawn.
+        const game::StereoTags *tags = st.has_tags ? &st.tags : nullptr;
+        if (stereo_mode == game::kStereoFlat || depth > 0) {
+            draw_stereo(top, right, f, stereo_mode, depth, tags);
+        } else {
+            draw_stereo(top, nullptr, f, stereo_mode, 0, tags);
+            both_eyes();
+        }
     } else if (wide) {
         draw_stretched_wide(top, f);
     } else {
@@ -1767,6 +1856,30 @@ void present(const rt::Frame &f)
         }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
+        // The 3D experiment: the row's second state, and the page's two rows.
+        const bool stereo_asked = (g_ss.port_options() & game::kPortStereo) != 0;
+        const bool stereo = stereo_asked && stereo_possible();
+        static bool said_no_3d = false;
+        if (stereo_asked && !stereo && !said_no_3d) {
+            said_no_3d = true;
+            logline("top screen: 3D asked for, and this console has no 3D screen: 400 columns");
+        }
+        const int mode = g_ss.stereo_mode(), most = g_ss.stereo_max();
+        if (stereo != g_stereo_want.load(std::memory_order_relaxed) ||
+            (stereo && (mode != g_stereo_mode.load(std::memory_order_relaxed) ||
+                        most != g_stereo_max.load(std::memory_order_relaxed)))) {
+            char line[160];
+            std::snprintf(line, sizeof line, "top screen: 3D, an eye each of 400 columns: depth %d (%s), at most %d pixels apart, slider %u%%",
+                          mode, game::kStereoModeNames[mode], most, (unsigned)(osGet3DSliderState() * 100.0f + 0.5f));
+            logline(stereo ? line : "top screen: 3D off");
+            if (game::frame_trace_on())
+                game::frame_trace_note(stereo ? "top screen: 3D" : "top screen: not 3D");
+        }
+        g_stereo_mode.store(mode, std::memory_order_relaxed);
+        g_stereo_max.store(most, std::memory_order_relaxed);
+        g_stereo_want.store(stereo, std::memory_order_relaxed);
+        // The cut-out modes' tags (depth_tags.h): written only while one of them is on.
+        game::depth_tags_want(stereo && game::stereo_uses_tags(mode) ? (mode == game::kStereoFull ? 2 : 1) : 0);
         const bool wide = (g_ss.port_options() & game::kPortWide) != 0 && wide_possible();
         if (wide != g_wide_want.load(std::memory_order_relaxed)) {
             g_wide_want.store(wide, std::memory_order_relaxed);
@@ -1837,10 +1950,17 @@ void present(const rt::Frame &f)
 
     const uint64_t t_trace = host_us();   // the frame trace's sample: not present's own work
     t_copy = t_bottom = t_trace;
+    // The 3D experiment's depth tags: their natives placed or removed (before
+    // the renderer guard below), and this frame's tags handed on with it if
+    // the frame is taken.
+    game::depth_tags_present();
     if (__atomic_load_n(&g_render_busy, __ATOMIC_ACQUIRE)) {
         g_frames_skipped++;   // the screen is still showing/drawing the last one
+        game::StereoTags none;
+        game::depth_tags_take(none, false);
     } else if (f.yuv[0]) {
         Staged &st = g_staged;
+        st.has_tags = game::depth_tags_take(st.tags, false);
         const uint32_t cw = (f.width + 1) / 2, ch = (f.height + 1) / 2;
         st.yuv = true;
         st.width = f.width;
@@ -1872,6 +1992,7 @@ void present(const rt::Frame &f)
         st.yuv = false;
         st.width = f.width;
         st.height = f.height;
+        st.has_tags = game::depth_tags_take(st.tags, true);
         st.pixels.resize((size_t)f.width * f.height);
         g_copy_src = f.pixels;
         g_copy_stride = f.stride;
@@ -1977,6 +2098,10 @@ void load_settings()
             g_ss.set_map_ms((uint32_t)std::atoi(value));
         else if (std::sscanf(line, "maphelp=%31s", value) == 1)
             g_ss.set_map_help(std::atoi(value) != 0);
+        else if (std::sscanf(line, "stereomode=%31s", value) == 1)   // the 3D experiment's two (game/stereo.h)
+            g_ss.set_stereo_mode(std::atoi(value));
+        else if (std::sscanf(line, "stereomax=%31s", value) == 1)
+            g_ss.set_stereo_max(std::atoi(value));
         else if (std::strncmp(line, "profile=", 8) == 0)   // the profiler run's checklist ("" = nothing ticked)
             g_ss.set_profile_choice(game::profile_bits(line + 8));
         else if (std::strncmp(line, "tracewrites=", 12) == 0)   // ...and how its traces are written (issue #66)
@@ -2072,6 +2197,7 @@ void load_settings()
 void save_settings()
 {
     if (FILE *f = std::fopen(kSettings, "w")) {
+        std::fprintf(f, "stereomode=%d\nstereomax=%d\n", g_ss.stereo_mode(), g_ss.stereo_max());
         std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\nplay=%s\n",
                      game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
                      g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
@@ -2425,6 +2551,7 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         save_settings();
     g_controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
     g_lock_in_game.store(gs.in_game, std::memory_order_relaxed);
+    g_stereo_world.store(gs.in_game && !gs.panel_open, std::memory_order_relaxed);   // the 3D experiment: depth only there
     g_controls.update(pad, now);
     if (g_controls.take_zoom_toggle())
         g_zoom = !g_zoom;
@@ -2901,9 +3028,9 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
     LightLock_Unlock(&g_glass_lock);
     const uint32_t hz100 = g.span_us ? (uint32_t)(100000000ull * g.refreshes / g.span_us) : 0;
     const uint32_t drawn = g_draw_log_frames.exchange(0), drawn_us = g_draw_log_us.exchange(0);
-    const uint32_t drawn_wide = g_draw_log_wide.exchange(0);
+    const uint32_t drawn_wide = g_draw_log_wide.exchange(0), drawn_stereo = g_draw_log_stereo.exchange(0);
     const uint32_t draw100 = drawn ? (uint32_t)((uint64_t)drawn_us / 10 / drawn) : 0;   // hundredths of a ms
-    std::snprintf(line, sizeof line,
+    int n = std::snprintf(line, sizeof line,
                   "[rt] screen: %s, refresh %u.%02u Hz measured; frames on it for 1 refresh %u, 2 %u, 3 %u, "
                   "4+ %u; held back a refresh %u; ready in a refresh's last 2 ms %u (held %u); "
                   "drawn %u frames in %u.%02u ms each, %u of them 800 wide",
@@ -2912,6 +3039,19 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
                   (unsigned)g.held, (unsigned)g.edge, (unsigned)g.edge_held, (unsigned)drawn,
                   (unsigned)(draw100 / 100), (unsigned)(draw100 % 100), (unsigned)drawn_wide);
     logline_held(line);
+    if (drawn_stereo) {   // the 3D experiment: a line of its own (the screen's fills a log line), only while it is on
+        n = std::snprintf(line, sizeof line, "[rt] 3D: %u of %u frames drawn for two eyes in %u.%02u ms each (mode %d, %s, at most %d pixels; slider %u%%)",
+                          (unsigned)drawn_stereo, (unsigned)drawn, (unsigned)(draw100 / 100), (unsigned)(draw100 % 100),
+                          g_stereo_mode.load(), game::kStereoModeNames[g_stereo_mode.load()],
+                          g_stereo_max.load(), (unsigned)(g_stereo_slider.load() * 100 / 256));
+        // The depth tags' work on the game's thread in the window (counts read as they are, not exact).
+        uint32_t worlds, calls, runs;
+        game::depth_tags_stats(worlds, calls, runs);
+        if (worlds && n > 0 && n < (int)sizeof line)
+            std::snprintf(line + n, sizeof line - n, "; depth tags: %u world draws, %u tagged calls and %u runs each",
+                          (unsigned)worlds, (unsigned)(calls / worlds), (unsigned)(runs / worlds));
+        logline_held(line);
+    }
     // The frame lock (issue #86): where in a refresh the swaps fell, and how
     // far the game's clock has been moved ahead.
     static uint32_t pushes_mark = 0;

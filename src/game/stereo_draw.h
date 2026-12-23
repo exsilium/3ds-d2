@@ -58,20 +58,23 @@ inline void stereo_row_shifts(int16_t *out, const uint8_t *tags, int w2, int uni
     // the further one), and takes the ground at that tag's edge.
     for (int x = 0; x < 400; x++)
         out[x] = (int16_t)(eye ? -ground : ground);   // past the frame's edge: black, as a row without tags
-    // A run of one tag at a time (most of a row is the ground, with a few sprites' runs in it).
+    // A run of one shift at a time (most of a row is the ground, with a few sprites' runs in it).
     int edge = 0;   // the screen pixels written so far end here (the left eye: begin here)
     for (int k = 0; k < w2;) {
         const int i = eye ? k : w2 - 1 - k;
         const uint8_t t = tags[i];
+        const int s = t == kTagGround ? ground : of_tag[t];
+        // The run: the tags beside it with its shift, the same tag or not (a wall's tags change every few
+        // columns along its foot, and a step of one is a small part of an eighth).
+        const auto same = [&](uint8_t u) { return u == t || (u == kTagGround ? ground : of_tag[u]) == s; };
         int n = 1;
         if (eye)
-            while (k + n < w2 && tags[i + n] == t)
+            while (k + n < w2 && same(tags[i + n]))
                 n++;
         else
-            while (k + n < w2 && tags[i - n] == t)
+            while (k + n < w2 && same(tags[i - n]))
                 n++;
         const int ia = eye ? i : i - n + 1, ib = ia + n;   // the run's tags: [ia, ib)
-        const int s = t == kTagGround ? ground : of_tag[t];
         const int sg = eye ? -s : s;   // a pixel's box begins at 8x + sg
         // Where the run's columns land: [ia * unit2 - sg, ib * unit2 - sg), and the screen pixels whose
         // middle (8x + 4) is in it: from ceil((t0 - 4) / 8).

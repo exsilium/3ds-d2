@@ -30,6 +30,8 @@ void world_begin(uint32_t fb, int w, int h, int pitch)
 {
     g.world = false;
     g.cur = -1;
+    g.rise = 0;
+    g.cols = nullptr;
     if (!g.level)
         return;
     // The sizes the scaler draws in 3D; rows a width apart (a tag's place is found from a pixel's address).
@@ -64,6 +66,8 @@ void world_end()
 
 int tag_at(int y)
 {
+    g.rise = 0;
+    g.cols = nullptr;
     if (!g.seen)
         return -1;
     g.last = ~0u;
@@ -81,6 +85,8 @@ int tag_at(int y)
 
 int tag_over()
 {
+    g.rise = 0;
+    g.cols = nullptr;
     g.last = ~0u;
     g.foot = -1;
     if (!g.seen || g.world)

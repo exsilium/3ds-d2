@@ -12,18 +12,26 @@
 //
 //   +0x54        around the world's draw (476bc0): the tags cleared at its
 //                start; after its end, draws are over the world
-//   +0x7c        a floor or roof tile: the ground, nothing written
+//   +0x7c        a floor tile: the ground, nothing written. A roof tile (kind
+//                15): a level surface its roof height above the ground, so
+//                each of its rows has the depth of the ground row that far
+//                below it, and it meets the top of the wall under it
 //   +0x80..0x8c, +0x98   a cel at (x, y): in the world its y is the unit's,
 //                the object's or the missile's place on the ground, the same
 //                for each of a character's layers: the foot row
-//   +0x9c, +0xa0 a wall tile at (x, y): the row of its place
+//   +0x9c, +0xa0 a wall tile at (x, y): its foot runs along an edge of its
+//                cell, so each column has the row where the cells it blocks
+//                end towards the viewer
 //   +0x90, +0xa4 shadows: they lie on the ground, nothing written
 //   +0xb8, +0xbc a rectangle: over the world (a label's box), tagged whole
 //
-// The pixels are written by the draw natives (the sprite and wall block
-// copies), which tag each run they write on every other row. What the game's
-// own code draws (a sprite clipped at the view's edge and remapped, lines,
-// the automap) keeps the tag of what is under it.
+// The pixels: a sprite's runs are tagged where every cel's copy is chosen
+// (608540, by the table of cel kinds at 6e3688, which holds a native while
+// the tags are wanted), whichever of its fourteen copies draws them, whole
+// or cut at the view's edge. A wall's and a roof's are tagged from the
+// tile's own blocks at the table's entry. What is painted into the floor's
+// tiles (Lut Gholein's well, its harbour's walls) is the ground; lines and
+// the automap keep the tag of what is under them.
 //
 // Two tag pictures: the one the game's thread writes, and the one handed to
 // the render thread with the last frame it took (depth_tags_take). Game
@@ -63,6 +71,10 @@ struct State {
     int cur = -1;            // the tag the draw natives write now; -1: none
     uint32_t last = ~0u;     // the last frame row it is written on: below its foot a sprite lies on the ground
     int foot = -1;           // in the world, the foot row of the cel being drawn; -1: no foot (a wall, over the world)
+    int rise = 0;            // not 0: a roof, each row's tag that of the ground row `rise` below it
+    const uint8_t *cols = nullptr;   // a wall: a tag for each of its columns (of the tags' picture), from col0 on
+    int col0 = 0, ncols = 0;
+    uint8_t col_tags[84];    // a wall tile's (160 wide)
     uint8_t *tags = nullptr; // the picture being written (w2 x h2), and its rows' flags
     uint8_t *rows = nullptr;
     uint32_t fb = 0, bytes = 0;   // the game's frame buffer (guest address) and its size: w x h
@@ -89,23 +101,50 @@ inline void span(uint32_t dst, int32_t n)
     if (end >= (uint32_t)g.w)
         end = (uint32_t)g.w - 1;
     const uint32_t a = x >> 1, b = end >> 1;
-    std::memset(g.tags + (size_t)(y >> 1) * g.w2 + a, g.cur, b - a + 1);
+    uint8_t *p = g.tags + (size_t)(y >> 1) * g.w2 + a;
+    if (g.cols) {
+        // A wall's foot runs along its cell's edge: each column has its own.
+        for (uint32_t i = 0; i <= b - a; i++) {
+            const int k = (int)(a + i) - g.col0;
+            p[i] = g.cols[k < 0 ? 0 : k >= g.ncols ? g.ncols - 1 : k];
+        }
+    } else {
+        std::memset(p, g.rise ? stereo_tag_of_row((int)y + g.rise, g.h) : g.cur, b - a + 1);
+    }
     g.rows[y >> 1] = 1;
     g.n_runs++;
 }
 
-// Whether a sprite of `rows` rows, its first at guest address `dst` and the
-// next `pitch` on, stands on its foot row (g.foot): one that reaches below it
-// by more than a quarter of its height lies on the ground (the river's water
-// is flat objects placed by their middle or top; a corpse), and is not tagged.
-inline bool stands(uint32_t dst, uint32_t rows, uint32_t pitch)
+// `n` pixels from (x, y) of the frame, which may lie outside it in part.
+inline void run(int x, int y, int n)
 {
-    if (g.foot < 0 || !g.w)
+    if (y < 0 || y >= g.h)
+        return;
+    if (x < 0)
+        n += x, x = 0;
+    if (x + n > g.w)
+        n = g.w - x;
+    if (n > 0)
+        span(g.fb + (uint32_t)(y * g.w + x), n);
+}
+
+// The frame row of guest address `at` (which may be above or below the frame: a sprite cut at its edge).
+inline int row_of(uint32_t at)
+{
+    if (!g.w)
+        return 0;
+    const int64_t off = (int64_t)(int32_t)(at - g.fb);
+    return (int)(off >= 0 ? off / g.w : -((-off + g.w - 1) / g.w));
+}
+
+// Whether a sprite `height` rows high whose lowest row is frame row `bottom` (drawn or cut off) stands on
+// its foot row (g.foot): one that reaches below it by more than a quarter of its height lies on the
+// ground (the river's water is flat objects placed by their middle or top; a corpse), and is not tagged.
+inline bool stands(int bottom, int height)
+{
+    if (g.foot < 0)
         return true;
-    const int64_t off = (int64_t)(int32_t)(dst - g.fb);
-    const int y0 = (int)(off >= 0 ? off / g.w : -((-off + g.w - 1) / g.w));
-    const int bottom = (int32_t)pitch < 0 ? y0 : y0 + (int)rows - 1;
-    const int below = bottom - g.foot, quarter = (int)rows / 4;
+    const int below = bottom - g.foot, quarter = height / 4;
     return below <= (quarter > 8 ? quarter : 8);
 }
 

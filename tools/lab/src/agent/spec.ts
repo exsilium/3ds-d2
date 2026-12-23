@@ -1,0 +1,134 @@
+// What a machine is, and what it can run for the lab: sent by an agent when it registers, kept with
+// every experiment it runs, so that a figure is read beside the machine it was measured on (#195).
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+
+export interface Spec {
+  host: string;
+  os: { platform: string; release: string; version: string };
+  arch: string;
+  cpu: { model: string; cores: number; performance_cores: number | null; mhz: number | null };
+  memory_mb: number;
+  gpu: string | null;
+  virtual: boolean | null;          // a machine inside another (a container, a hypervisor's guest)
+  node: string;
+  docker: { version: string; cpus: number | null; memory_mb: number | null } | null;
+  azahar: { path: string; version: string | null } | null;
+  repo: { commit: string | null; branch: string | null; dirty: boolean | null };
+  game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
+  cias: string[];                   // the newest few of dist/cia, by name
+  /** A fixed piece of work, timed: one core's speed as a number to set results beside. */
+  bench: { single_ms: number; work: string };
+}
+export interface Capabilities { targets: string[]; why_not: Record<string, string> }
+
+function say(cmd: string, args: string[], ms = 4000): string | null {
+  try {
+    return execFileSync(cmd, args, { timeout: ms, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** One core's time for a fixed piece of work (integer mixing over 16 MiB, the same on every machine). */
+export function bench(): { single_ms: number; work: string } {
+  const a = new Uint32Array(4 << 20);
+  let best = Infinity;
+  for (let round = 0; round < 3; round++) {
+    const t = process.hrtime.bigint();
+    let x = 0x9e3779b9 >>> 0;
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < a.length; i++) {
+        x = (Math.imul(x ^ (x >>> 15), 0x85ebca6b) + i) >>> 0;
+        a[i] = (a[(i * 7 + 1) & (a.length - 1)] ^ x) >>> 0;
+      }
+    }
+    best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6);
+  }
+  return { single_ms: Math.round(best), work: "mix32 4x16MiB v1" };
+}
+
+// The project's own copy first (build/azahar/<version>/…, where scripts/measure-smoothness.sh runs
+// it from), then the usual places; AZAHAR=<path> for another.
+function azahar(): Spec["azahar"] {
+  const own: { path: string; version: string }[] = [];
+  try {
+    const base = path.join(REPO_ROOT, "build/azahar");
+    for (const version of fs.readdirSync(base).sort().reverse()) {
+      const dir = path.join(base, version);
+      const inside = fs.readdirSync(dir).flatMap((f) => [path.join(dir, f), path.join(dir, f, "Azahar.app")]);
+      const hit = inside.find((f) => /Azahar\.app$|\.AppImage$|azahar(\.exe)?$/i.test(f) && fs.existsSync(f));
+      if (hit) own.push({ path: path.relative(REPO_ROOT, hit), version });
+    }
+  } catch { /* none here */ }
+  if (!process.env.AZAHAR && own.length) return own[0];
+  const places = process.platform === "darwin"
+    ? ["/Applications/Azahar.app", path.join(os.homedir(), "Applications/Azahar.app")]
+    : process.platform === "win32" ? ["C:\\Program Files\\Azahar\\azahar.exe"] : ["/usr/bin/azahar", "/usr/local/bin/azahar"];
+  const found = (process.env.AZAHAR ? [process.env.AZAHAR] : []).concat(places).find((p) => fs.existsSync(p));
+  if (!found) return null;
+  let version: string | null = null;
+  if (process.platform === "darwin") version = say("/usr/bin/defaults", ["read", path.join(found, "Contents/Info"), "CFBundleShortVersionString"]);
+  return { path: found, version };
+}
+
+export function spec(): Spec {
+  const cpus = os.cpus();
+  const mac = process.platform === "darwin";
+  const perf = mac ? Number(say("/usr/sbin/sysctl", ["-n", "hw.perflevel0.physicalcpu"])) || null : null;
+  let gpu: string | null = null;
+  if (mac) gpu = say("/usr/sbin/system_profiler", ["SPDisplaysDataType"], 8000)?.match(/Chipset Model: (.+)/)?.[1] ?? null;
+  else if (process.platform === "linux") gpu = say("sh", ["-c", "lspci 2>/dev/null | grep -i 'vga\\|3d' | head -1 | sed 's/.*: //'"]) || null;
+  let docker: Spec["docker"] = null;
+  const dv = say("docker", ["version", "--format", "{{.Server.Version}}"]);
+  if (dv) {
+    const info = say("docker", ["info", "--format", "{{.NCPU}} {{.MemTotal}}"])?.split(" ") ?? [];
+    docker = { version: dv, cpus: Number(info[0]) || null, memory_mb: info[1] ? Math.round(Number(info[1]) / 1048576) : null };
+  }
+  const git = (...a: string[]) => say("git", ["-C", REPO_ROOT, ...a]);
+  const status = git("status", "--porcelain");
+  let cias: string[] = [];
+  try {
+    const dir = path.join(REPO_ROOT, "dist/cia");
+    cias = fs.readdirSync(dir).filter((f) => f.endsWith(".cia"))
+      .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs })).sort((x, y) => y.t - x.t).slice(0, 8).map((x) => x.f);
+  } catch { /* none built here */ }
+  let virtual: boolean | null = false;
+  if (process.platform === "linux") virtual = fs.existsSync("/.dockerenv") || /hypervisor/.test(say("sh", ["-c", "grep -m1 flags /proc/cpuinfo"]) ?? "");
+  return {
+    host: os.hostname(),
+    os: { platform: process.platform, release: os.release(), version: mac ? (say("/usr/bin/sw_vers", ["-productVersion"]) ?? "") : os.version() },
+    arch: process.arch,
+    cpu: { model: cpus[0]?.model ?? "?", cores: cpus.length, performance_cores: perf, mhz: cpus[0]?.speed || null },
+    memory_mb: Math.round(os.totalmem() / 1048576),
+    gpu,
+    virtual,
+    node: process.version,
+    docker,
+    azahar: azahar(),
+    repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
+    game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
+    cias,
+    bench: bench(),
+  };
+}
+
+/** What this machine can be given: a lane needs Docker and the game files; Azahar the emulator, the files and a package. */
+export function capabilities(s: Spec): Capabilities {
+  const why_not: Record<string, string> = {};
+  if (!s.game_files) why_not.lane = why_not.azahar = "no game files in dist/game";
+  if (!why_not.lane && !s.docker) why_not.lane = "Docker is not running";
+  if (!why_not.azahar && !s.azahar) why_not.azahar = "Azahar is not installed (AZAHAR=<its path> if it is elsewhere)";
+  if (!why_not.azahar && !s.cias.length && !s.docker) why_not.azahar = "no package in dist/cia and no Docker to build one";
+  return { targets: ["lane", "azahar"].filter((t) => !why_not[t]), why_not };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const s = spec();
+  console.log(JSON.stringify({ spec: s, can: capabilities(s) }, null, 2));
+}

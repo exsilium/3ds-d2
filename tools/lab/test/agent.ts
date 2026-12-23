@@ -68,8 +68,23 @@ try {
   eq("a commit for the lab's own machine", (await ask({ commit: "0123abc" })).status, 400);
   eq("a commit that is no hash", (await ask({ agent: "labmac", commit: "main" })).status, 400);
 
-  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, described: machine("far", 90), pollMs: 150, syncMs: 250, log: () => {} });
+  // ---- the save folders a session starts from are the lab's to give ----
+  fs.mkdirSync(path.join(labRoot, "dist/save/StartHere/save/Diablo II/Save"), { recursive: true });
+  fs.writeFileSync(path.join(labRoot, "dist/save/StartHere/save/registry.txt"), "the lab's registry");
+  fs.writeFileSync(path.join(labRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "the lab's hero");
+  fs.mkdirSync(path.join(labRoot, "dist/save/NotASave"), { recursive: true });
+  fs.mkdirSync(path.join(labRoot, "dist/save/KeptHere/save"), { recursive: true });
+  fs.writeFileSync(path.join(labRoot, "dist/save/KeptHere/save/registry.txt"), "the lab's");
+  fs.mkdirSync(path.join(farRoot, "dist/save/KeptHere/save"), { recursive: true });
+  fs.writeFileSync(path.join(farRoot, "dist/save/KeptHere/save/registry.txt"), "the agent's own");
+  eq("the lab's saves are not for one without the token", [(await j("GET", "/api/agent/saves")).status, (await j("GET", "/api/agent/saves/StartHere")).status], [401, 401]);
+  eq("the saves it has to give", (await j("GET", "/api/agent/saves", undefined, token)).json?.names, ["KeptHere", "StartHere"]);
+  eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
+
+  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {} });
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
+  eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
+  eq("and its own of the same name is left as it was", fs.readFileSync(path.join(farRoot, "dist/save/KeptHere/save/registry.txt"), "utf8"), "the agent's own");
   eq("a console for another machine", (await ask({ agent: "far", target: "console", host: "192.168.1.20" })).status, 400);
 
   // ---- a run on the agent ----

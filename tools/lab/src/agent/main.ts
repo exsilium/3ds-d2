@@ -31,6 +31,8 @@ export interface AgentOpts {
   root?: string; cmd?: string;
   /** What this machine is, in place of asking it (a test's). */
   described?: { spec: Record<string, unknown>; can: Record<string, unknown> };
+  /** Whether the lab's save folders are fetched where this machine has none (yes, unless a test says what the machine is). */
+  fetchSaves?: boolean;
   pollMs?: number; syncMs?: number;
   log?: (line: string) => void;
 }
@@ -64,7 +66,35 @@ export function startAgent(o: AgentOpts): Running {
   }
   const mine = (id: number, what: string) => `/api/agent/${encodeURIComponent(o.name)}/jobs/${id}/${what}`;
 
+  // The save folders a session starts from are the lab's to give: this machine has the game's files
+  // of its own, and what else a run needs it takes from the lab. One that is here is left as it is.
+  async function bootstrap(): Promise<number> {
+    const dir = path.join(root, "dist/save");
+    let got = 0;
+    const { names } = (await call("GET", "/api/agent/saves")) as { names: string[] };
+    for (const name of names) {
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(name) || fs.existsSync(path.join(dir, name))) continue;
+      const t = (await call("GET", `/api/agent/saves/${name}`)) as { files: { path: string; b64: string }[] };
+      const fresh = path.join(dir, `.${name}.incoming`);
+      fs.rmSync(fresh, { recursive: true, force: true });
+      for (const f of t.files ?? []) {
+        if (!REL.test(f.path) || f.path.split("/").some((p) => p.startsWith(".."))) throw new Error(`the save ${name}'s file ${String(f.path).slice(0, 60)}: not a name inside its folder`);
+        fs.mkdirSync(path.dirname(path.join(fresh, f.path)), { recursive: true });
+        fs.writeFileSync(path.join(fresh, f.path), Buffer.from(f.b64, "base64"));
+      }
+      if (!fs.existsSync(path.join(fresh, "save/registry.txt"))) { fs.rmSync(fresh, { recursive: true, force: true }); continue; }
+      fs.renameSync(fresh, path.join(dir, name));
+      log(`the save folder ${name} from the lab, into dist/save`);
+      got++;
+    }
+    return got;
+  }
+
   async function register(): Promise<void> {
+    if (o.fetchSaves ?? !o.described) {
+      // (Asked before this machine says what it can run: with the saves it can run what it could not.)
+      try { await bootstrap(); } catch (e) { if ((e as { status?: number }).status === 401) throw e; log(`the lab's save folders were not fetched: ${(e as Error).message}`); }
+    }
     const d = o.described ?? (() => { const s = spec(); return { spec: s as unknown as Record<string, unknown>, can: capabilities(s) as unknown as Record<string, unknown> }; })();
     await call("POST", "/api/agent/register", { name: o.name, protocol: PROTOCOL, spec: d.spec, can: d.can });
     log(`registered with ${base} as ${o.name}: can run ${((d.can.targets as string[]) ?? []).join(", ") || "nothing"}`);

@@ -43,6 +43,9 @@ export interface Agents {
   characterIn(name: string, id: number, b: Record<string, unknown>): { kept: number };
   done(name: string, id: number, b: Record<string, unknown>): { status: string };
   baseline(name: string, b: Record<string, unknown>): { ok: true };
+  /** The save folders a session starts from (dist/save here), by name; and one's files, for a machine that has none. */
+  saves(): { names: string[] };
+  save(name: string): CharacterFiles;
   stop(): void;
 }
 
@@ -246,6 +249,22 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
       if (text.length > 16384) throw new Refused(413, "baseline: a sample run's figures");
       db.prepare("UPDATE agents SET baseline = ? WHERE name = ?").run(text, name);
       return { ok: true };
+    },
+    // The saves are the lab's keeper's own, like its characters: given to an agent, which has the
+    // game's files of its own but not these, under the token and to no one else.
+    saves() {
+      const dir = path.join(core.root, "dist/save");
+      try {
+        return { names: fs.readdirSync(dir).filter((f) => CHARACTER.test(f) && fs.existsSync(path.join(dir, f, "save/registry.txt"))).sort() };
+      } catch {
+        return { names: [] };
+      }
+    },
+    save(name) {
+      if (!CHARACTER.test(name)) throw new Refused(400, "a save folder's name");
+      const dir = path.join(core.root, "dist/save", name);
+      if (!fs.existsSync(path.join(dir, "save/registry.txt"))) throw new Refused(404, `no save folder ${name} here`);
+      return { name, files: readTree(dir) };
     },
     stop() { clearInterval(watch); },
   };

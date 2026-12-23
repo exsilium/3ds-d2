@@ -73,7 +73,8 @@ try {
   eq("a console for another machine", (await ask({ agent: "far", target: "console", host: "192.168.1.20" })).status, 400);
 
   // ---- a run on the agent ----
-  const made = await ask({ agent: "far", label: "a far run" });
+  // (Two runs, four seconds of the stand-in: time for its record and a picture to come while it goes.)
+  const made = await ask({ agent: "far", runs: 2, label: "a far run" });
   eq("an experiment for the agent is taken", [made.status, made.json?.agent, made.json?.status], [200, "far", "queued"]);
   const id = made.json.id as number;
   const live = await until("the far run's record comes while it runs", async () => {

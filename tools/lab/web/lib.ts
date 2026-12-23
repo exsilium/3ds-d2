@@ -19,6 +19,7 @@ export interface Session {
   app_memory_kib: number | null; beyond_arena_kib: number | null; sprite_cache_kib: number | null;
   sound_memory_kib: number | null; file_path: string; file_size: number; file_hash: string; ingested_at: number;
   notes: string; tags: string[];
+  agent: string | null;   // the machine it was measured on, where that is known
   settings?: Record<string, string | string[]>;
 }
 /** `shots`: the pictures a bot's run left of it, and `clips`: those of them that are clips. */
@@ -39,7 +40,20 @@ export interface MetricRow {
   key: string; label: string; unit: string; group: string; better: "higher" | "lower" | null; agg: "median" | "mean"; main?: boolean;
   per: Stats[]; diff: (Verdict | null)[]; hist: { edges: number[]; counts: number[][] } | null;
 }
-export interface Comparison { sessions: SessionSummary[]; metrics: MetricRow[] }
+export interface Comparison { sessions: SessionSummary[]; metrics: MetricRow[]; machines?: (string | null)[]; other_machine?: boolean[] }
+// A machine that runs experiments for the lab (the server's experiments.ts, src/agent/spec.ts).
+export interface Agent {
+  name: string; local: boolean; online: boolean; registered: number; last_seen: number; running: number | null;
+  can: { targets?: string[]; why_not?: Record<string, string> };
+  baseline: Record<string, unknown> | null;
+  spec: {
+    host?: string; arch?: string; memory_mb?: number; gpu?: string | null; node?: string; virtual?: boolean | null;
+    os?: { platform?: string; version?: string }; cpu?: { model?: string; cores?: number; performance_cores?: number | null };
+    docker?: { version?: string; cpus?: number | null; memory_mb?: number | null } | null; azahar?: { version?: string | null } | null;
+    repo?: { commit?: string | null; branch?: string | null; dirty?: boolean | null }; game_files?: boolean; cias?: string[];
+    bench?: { single_ms?: number; work?: string };
+  };
+}
 // An experiment: a bot session asked for from the page (the server's experiments.ts).
 export interface BotState {
   t: number; area: number | null; x: number | null; y: number | null; hp: number | null; hpmax: number | null;
@@ -50,6 +64,7 @@ export interface Experiment {
   entry: string | null; cia: string | null; host: string | null; port: number | null; character: string | null; fresh: number | null; status: "queued" | "running" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
   session_id: number | null; session_there: boolean; error: string | null;
+  agent: string | null; agent_spec: string | null; commit_asked: string | null; ran_commit: string | null; ran_dirty: number | null;
   progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number };
 }
 export interface BotRecord {

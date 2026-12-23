@@ -23,6 +23,8 @@ const COLS: Col[] = [
       // (A bot's run leaves pictures of the game: how many, by the session's name.)
       shotCount(s.shots ?? 0, s.clips ?? 0)) },
   { key: "source", label: "Source", value: (s) => s.source, cell: (s) => sourceChip(s.source) },
+  { key: "machine", label: "Machine", title: "The machine it was measured on (a console's session is the console's own measure)", value: (s) => machineOf(s),
+    cell: (s) => (machineOf(s) ? h("span", { class: "mono" }, machineOf(s)) : h("span", { class: "dim" }, "–")) },
   { key: "build", label: "Build", value: (s) => s.build_id ?? "", cell: (s) => buildName(s) },
   // (The lane's log has no time of its own: a lane's session goes by when it was taken in, shown dim,
   // so that the newest are first whatever they ran on. Without it they sorted last, as if oldest.)
@@ -48,7 +50,8 @@ const COLS: Col[] = [
 // (A session whose log named no build still has to be a choice of the build filter that is not "all".)
 const NONE = "(none)";
 const buildOf = (s: SessionSummary) => s.build_id ?? NONE;
-const state = { build: "", source: "", text: "", sort: "started", down: true, grouped: false, picked: new Set<number>() };
+const machineOf = (s: SessionSummary) => (s.source === "console" ? "console" : s.agent ?? "");
+const state = { build: "", source: "", machine: "", text: "", sort: "started", down: true, grouped: false, picked: new Set<number>() };
 
 export async function sessionsPage(): Promise<HTMLElement> {
   let sessions = await api<SessionSummary[]>("/api/sessions");
@@ -63,7 +66,11 @@ export async function sessionsPage(): Promise<HTMLElement> {
   const option = (value: string, text: string, chosen: string) => h("option", { value, selected: value === chosen }, text);
   const buildSel = h("select", { onchange: (e: Event) => { state.build = (e.target as HTMLSelectElement).value; fill(); } });
   const sourceSel = h("select", { onchange: (e: Event) => { state.source = (e.target as HTMLSelectElement).value; fill(); } });
+  const machineSel = h("select", { title: "Figures of different machines are not set against each other", onchange: (e: Event) => { state.machine = (e.target as HTMLSelectElement).value; fill(); } });
   const selects = () => {
+    const machines = [...new Set(sessions.map(machineOf))].sort();
+    machineSel.replaceChildren(option("", "All machines", state.machine), ...machines.map((m) => option(m || NONE, m || "not known", state.machine)));
+    machineSel.hidden = machines.length < 2;
     const builds = [...new Set(sessions.map(buildOf))].sort();
     buildSel.replaceChildren(option("", `All builds (${builds.length})`, state.build), ...builds.map((b) => option(b, b === NONE ? "no build id" : b, state.build)));
     const sources = [...new Set(sessions.map((s) => s.source))].sort();
@@ -86,6 +93,7 @@ export async function sessionsPage(): Promise<HTMLElement> {
     const text = state.text.trim().toLowerCase();
     const shown = sessions.filter((s) =>
       (!state.build || buildOf(s) === state.build) && (!state.source || s.source === state.source) &&
+      (!state.machine || (machineOf(s) || NONE) === state.machine) &&
       (!text || [s.label, s.build_id ?? "", s.notes, s.environment ?? "", ...s.tags].some((x) => x.toLowerCase().includes(text))));
     const col = COLS.find((c) => c.key === state.sort) ?? COLS[0];
     const dir = state.down ? -1 : 1;
@@ -154,7 +162,7 @@ export async function sessionsPage(): Promise<HTMLElement> {
   return h("div", null,
     h("div", { class: "head" }, h("h1", null, "Sessions"), count),
     h("div", { class: "bar" },
-      buildSel, sourceSel,
+      buildSel, sourceSel, machineSel,
       h("input", { type: "search", placeholder: "label, build, tag, note", value: state.text, style: "flex:0 1 220px",
         oninput: (e: Event) => { state.text = (e.target as HTMLInputElement).value; fill(); } }),
       h("label", null, h("input", { type: "checkbox", checked: state.grouped, onchange: (e: Event) => { state.grouped = (e.target as HTMLInputElement).checked; fill(); } }), "group by build"),

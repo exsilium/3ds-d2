@@ -31,6 +31,7 @@ export async function comparePage(arg: string): Promise<HTMLElement> {
     letter(i),
     h("div", null, h("a", { class: "name", href: `#/session/${s.id}` }, s.label), " ", sourceChip(s.source), i === 0 ? h("span", { class: "dim" }, "  the one the others are set against") : null),
     h("small", null, buildName(s)),
+    c.machines?.[i] ? h("small", { class: c.other_machine?.[i] ? "warn" : "" }, `measured on ${c.machines[i]}`) : null,
     h("small", null, `${when(s.started_at)} · ${mss(s.summary.play_s)} played · ${num(s.summary.windows)} windows`))));
 
   // Making another session the first: the differences are then against it.
@@ -73,6 +74,10 @@ export async function comparePage(arg: string): Promise<HTMLElement> {
   return h("div", null,
     h("div", { class: "head" }, h("h1", null, "Compare"), h("span", { class: "sub" }, `${n} sessions, by their ten-second windows`)),
     who, reorder,
+    c.other_machine?.some(Boolean) ? h("div", { class: "card notice" },
+      h("b", null, "Not all on one machine. "),
+      `A is from ${c.machines?.[0] ?? "a machine not known"}; ${c.sessions.map((_, i) => (c.other_machine![i] ? `${LETTERS[i]} from ${c.machines?.[i] ?? "one not known"}` : null)).filter(Boolean).join(", ")}. `,
+      "Their differences are shown and not called better or worse: a machine's own speed is in every figure. Set the sessions of one machine against each other to judge a change.") : null,
     h("h2", null, "Distributions"),
     h("p", { class: "dim", style: "margin:0 0 8px" }, "Share of each session's windows at each value; under the axis, each session's 10th to 90th percentile with its median marked."),
     h("div", { class: "dists" }, dists),

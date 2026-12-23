@@ -127,7 +127,13 @@ lane)
     [ -n "$id" ] && break
     sleep 2
   done
-  [ -n "$id" ] || { echo "session.sh: the lane did not start (see $out/lane.txt)" >&2; exit 1; }
+  if [ -z "$id" ]; then
+    # What the lane said of itself goes with the session: on an agent's machine it is all the lab sees.
+    cp build/m4-bot/bot.txt "$out/lane-bot.txt" 2>/dev/null || true
+    cp build/m4-bot/bot-make.txt "$out/lane-make.txt" 2>/dev/null || true
+    cp build/m4-bot/bot/err.txt "$out/game.log" 2>/dev/null || true
+    echo "session.sh: the lane did not start (see $out/lane.txt, lane-bot.txt and lane-make.txt beside it)" >&2; exit 1
+  fi
   if [ -x build/lab/node/bin/node ]; then
     # (the lab's own settings from here go in with it)
     lab_env=()

@@ -175,6 +175,14 @@ azahar)
   # minutes more only, a run of twenty lost its game a minute before its end.)
   scripts/measure-smoothness.sh --cia "$cia" --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
       --seconds "$((seconds + seconds / 4 + 240))" --setting maphelp=0 --setting play=stash --setting botport=4777 ${more[@]+"${more[@]}"} > "$out/azahar.txt" 2>&1 &
+  emu_pid=$!
+  # The emulator's script ends at once where the machine lacks something it needs (GNU sed on a Mac):
+  # said now, not after half an hour of the controller asking a port nothing listens on.
+  sleep 5
+  if ! kill -0 "$emu_pid" 2>/dev/null; then
+    echo "session.sh: the emulator's script ended at once: $(tail -1 "$out/azahar.txt" 2>/dev/null)" >&2
+    exit 1
+  fi
   ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
   wait || true
   kill_azahar

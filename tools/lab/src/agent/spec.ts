@@ -21,6 +21,7 @@ export interface Spec {
   azahar: { path: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
   game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
+  gnu_sed: boolean;                 // scripts/measure-smoothness.sh edits Azahar's settings with it (a Mac's own sed is another)
   kolbot: boolean;                  // the bot's submodules are checked out (third_party/kolbot, third_party/d2bs)
   saves: string[];                  // the save folders of dist/save a session starts from, by name
   cias: string[];                   // the newest few of dist/cia, by name
@@ -126,6 +127,7 @@ export function spec(): Spec {
     azahar: azahar(),
     repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
+    gnu_sed: process.platform === "darwin" ? say("sh", ["-c", "command -v gsed"]) != null : true,
     kolbot: hasKolbot(),
     saves,
     cias,
@@ -143,6 +145,7 @@ export function capabilities(s: Spec): Capabilities {
   else if (missing.length) why_not.lane = why_not.azahar = `no save folder dist/save/${missing.join(", dist/save/")} (each with save/registry.txt)`;
   if (!why_not.lane && s.kolbot === false) why_not.lane = why_not.azahar = "the bot's submodules are not checked out: git submodule update --init --checkout third_party/kolbot third_party/d2bs";
   if (!why_not.lane && !s.docker) why_not.lane = "Docker is not running";
+  if (!why_not.azahar && s.gnu_sed === false) why_not.azahar = "GNU sed is not installed, which the emulator's script needs on a Mac: brew install gnu-sed";
   if (!why_not.azahar && !s.azahar) why_not.azahar = "Azahar is not installed (AZAHAR=<its path> if it is elsewhere)";
   if (!why_not.azahar && !s.cias.length && !s.docker) why_not.azahar = "no package in dist/cia and no Docker to build one";
   return { targets: ["lane", "azahar"].filter((t) => !why_not[t]), why_not };

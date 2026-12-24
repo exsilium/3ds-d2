@@ -18,8 +18,12 @@ mkdir -p "$tmp/scripts"
 cp "$here/scripts/version.sh" "$tmp/scripts/version.sh"
 grep '^version=' "$here/scripts/package-cia.sh" > "$tmp/scripts/package-cia.sh"
 git -C "$tmp" init -q
-git -C "$tmp" -c user.name=test -c user.email=test@example.invalid add -A
-git -C "$tmp" -c user.name=test -c user.email=test@example.invalid commit -q -m first
+# (A name for the commit and for the annotated tag below, in this repository alone: a CI runner has
+# none, and git refuses both without one.)
+git -C "$tmp" config user.name test
+git -C "$tmp" config user.email test@example.invalid
+git -C "$tmp" add -A
+git -C "$tmp" commit -q -m first
 
 failed=0
 check() { # <what> <wanted>

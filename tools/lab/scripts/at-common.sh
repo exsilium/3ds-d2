@@ -1,0 +1,46 @@
+# Sourced by package-at.sh and tests-at.sh: a named commit checked out beside this checkout (#195, #210).
+#   checkout_at <commit>     sets full (the whole hash) and wt (the clone's folder, from $ROOT)
+#   used_at                  marks the clone used now, and lets go of all but the two used last
+# The commit is checked out in a clone of this repository made beside it (build/lab/agent/checkouts/
+# <commit>: a local clone, its objects shared with this one's), with the submodules a build needs.
+# This checkout is not touched: its branch, its changes and the lab's own scripts stay as they are.
+# (A clone and not a worktree: a build runs in a container that sees the folder alone, and a
+# worktree's submodules keep their repositories outside it, in this checkout's .git.)
+checkout_at() {
+  local commit="$1" key sub name
+  git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch --quiet origin
+  full="$(git rev-parse --verify "$commit^{commit}")" || { echo "no commit $commit here or at origin"; return 3; }
+  wt="build/lab/agent/checkouts/${full:0:12}"
+  echo "commit $full in $wt"
+  if [ ! -d "$wt/.git" ]; then
+    rm -rf "$wt"
+    mkdir -p "$(dirname "$wt")"
+    git clone --quiet --local --no-checkout "$ROOT" "$wt" || return 3
+  fi
+  # (A commit fetched after the clone was made is in this checkout and not yet in the clone.)
+  git -C "$wt" cat-file -e "$full^{commit}" 2>/dev/null || git -C "$wt" fetch --quiet "$ROOT" "$full" || return 3
+  git -C "$wt" checkout --quiet --detach "$full" || return 3
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$full" ] || { echo "$wt is not at $full"; return 3; }
+  # The submodules a build reads, each from this checkout's own copy where it has one (nothing, or
+  # little, is fetched); kolbot and D2BS are the lab's and stay out, as .gitmodules has them.
+  while read -r key sub; do
+    name="${key#submodule.}"; name="${name%.path}"
+    [ "$(git -C "$wt" config -f .gitmodules "submodule.$name.update" || true)" = none ] && continue
+    if [ -d "$ROOT/.git/modules/$name" ]; then
+      # (--dissociate: its objects copied in, not pointed at where the container cannot see.)
+      git -C "$wt" submodule update --init --reference "$ROOT/.git/modules/$name" --dissociate "$sub" || return 3
+    else
+      git -C "$wt" submodule update --init "$sub" || return 3
+    fi
+  done < <(git -C "$wt" config -f .gitmodules --get-regexp '^submodule\..*\.path$')
+}
+used_at() {
+  local used old
+  touch "$wt/.lab-used"
+  # The two used last are kept; one is a few GB once built.
+  ls -dt build/lab/agent/checkouts/*/.lab-used 2>/dev/null | tail -n +3 | while read -r used; do
+    old="$(dirname "$used")"
+    echo "letting go of $old"
+    rm -rf "$old"
+  done
+}

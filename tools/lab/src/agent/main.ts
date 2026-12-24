@@ -16,24 +16,30 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { capabilities, hasKolbot, hasSoloPlay, spec } from "./spec.ts";
 import { checkOwnProfile } from "../dash/solo.ts";
+import { LANE_NAMES } from "../lanes.ts";
 
 export const PROTOCOL = 1;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../../../..");
 const SESSION_SH = path.resolve(HERE, "../../scripts/session.sh");
 const PACKAGE_SH = path.resolve(HERE, "../../scripts/package-at.sh");
+const TESTS_SH = path.resolve(HERE, "../../scripts/tests-at.sh");
 
 interface Job {
   id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
   entry: string | null; cia: string | null; character: string | null; fresh: boolean; commit: string | null;
   profile_def?: Record<string, unknown> | null;
 }
+/** A commit's test lanes (#210): the commit and the lanes' names, which scripts/tests-at.sh turns into its own commands. */
+interface TestsJob { id: number; commit: string; lanes: string[] }
 export interface AgentOpts {
   server: string; name: string; token: string;
   /** Where build/lab is (the repository, or a test's folder) and the runner in place of session.sh. */
   root?: string; cmd?: string;
   /** The builder of a named commit's package in place of scripts/package-at.sh (LAB_PACKAGE_CMD says the same). */
   packageCmd?: string;
+  /** The runner of a commit's test lanes in place of scripts/tests-at.sh (LAB_TESTS_CMD says the same). */
+  testsCmd?: string;
   /** What this machine is, in place of asking it (a test's). */
   described?: { spec: Record<string, unknown>; can: Record<string, unknown> };
   /** Whether the lab's save folders are fetched where this machine has none (yes, unless a test says what the machine is). */
@@ -69,7 +75,7 @@ export function startAgent(o: AgentOpts): Running {
     if (!res.ok) throw Object.assign(new Error(`${method} ${p.split("?")[0]}: ${res.status} ${json?.error ?? text.slice(0, 200)}`), { status: res.status });
     return json;
   }
-  const mine = (id: number, what: string) => `/api/agent/${encodeURIComponent(o.name)}/jobs/${id}/${what}`;
+  const mine = (id: number, what: string, kind = "jobs") => `/api/agent/${encodeURIComponent(o.name)}/${kind}/${id}/${what}`;
 
   // The save folders a session starts from are the lab's to give: this machine has the game's files
   // of its own, and what else a run needs it takes from the lab. One that is here is left as it is.
@@ -144,7 +150,7 @@ export function startAgent(o: AgentOpts): Running {
   // A file that only grows (a log, the bot's record) is sent from where the last sending ended; any
   // other (a picture, a file written at the end) whole, once it has stood still a moment.
   const grows = (rel: string) => /\.(jsonl|log|txt)$/.test(rel);
-  function sender(id: number) {
+  function sender(id: number, kind = "jobs") {
     const sent = new Map<string, { size: number; mtime: number }>();
     const walk = (dir: string, rel: string, out: string[]) => {
       let list: fs.Dirent[];
@@ -168,7 +174,7 @@ export function startAgent(o: AgentOpts): Running {
         do {
           const buf = Buffer.alloc(Math.min(CHUNK, st.size - at));
           const n = buf.length ? fs.readSync(fd, buf, 0, buf.length, at) : 0;
-          await call("PUT", `${mine(id, "file")}?path=${encodeURIComponent(rel)}&offset=${at}`, undefined, buf.subarray(0, n));
+          await call("PUT", `${mine(id, "file", kind)}?path=${encodeURIComponent(rel)}&offset=${at}`, undefined, buf.subarray(0, n));
           at += n;
         } while (at < st.size);
       } finally {
@@ -191,6 +197,79 @@ export function startAgent(o: AgentOpts): Running {
     };
   }
 
+  // A command of the lab's own run to its end, its files sent as they are made and the lab asked
+  // meanwhile whether to stop. `st` is the run's state, which the caller reads after.
+  interface Driven { problem: string | null; code: number | null; signal: string | null; cancelled: boolean }
+  async function driveOne(x: { program: string; args: string[]; dir: string; said: string; st: Driven; send: () => Promise<void>; running: Record<string, number>; what: string }): Promise<void> {
+    const { st } = x;
+    const fd = fs.openSync(path.join(x.dir, x.said), "a");
+    const node = /\.(mjs|js|ts)$/.test(x.program);
+    const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, LAB_ROOT: root } });
+    fs.closeSync(fd);
+    child = c;
+    st.code = null; st.signal = null;
+    const over = new Promise<void>((done) => {
+      c.on("error", (e) => { st.problem = `${path.basename(x.program)} did not start: ${e.message}`; done(); });
+      c.on("close", (k, sg) => { st.code = k; st.signal = sg; done(); });
+    });
+    const group = (sig: NodeJS.Signals) => { try { if (c.pid) process.kill(-c.pid, sig); } catch { /* gone */ } };
+    let ended = false;
+    void over.then(() => { ended = true; });
+    let asked = 0;
+    while (!ended) {
+      await Promise.race([over, sleep(o.syncMs ?? 1500)]);
+      try {
+        await x.send();
+        if (Date.now() - asked > 3000 && !st.cancelled) {
+          asked = Date.now();
+          const a = await call("POST", "/api/agent/poll", { name: o.name, ...x.running });
+          if (a.cancel || stopped) {
+            st.cancelled = true;
+            log(`${x.what}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}`);
+            group("SIGTERM");
+            setTimeout(() => { if (!ended) group("SIGKILL"); }, 5000).unref();
+          }
+        }
+      } catch (e) {
+        log(`${x.what}: the lab was not reached (${(e as Error).message}); the run goes on`);
+      }
+    }
+    child = null;
+  }
+
+  // ---- a commit's test lanes (#210) ----
+  async function runTests(job: TestsJob): Promise<void> {
+    const dir = path.join(root, "build/lab/agent/tests", `${job.id}-${Date.now().toString(36)}`);
+    const send = sender(job.id, "tests");
+    const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
+    const what = `tests ${job.id}`;
+    log(`${what}: ${(job.lanes ?? []).join(", ")} at ${job.commit}`);
+    try {
+      if (typeof job.commit !== "string" || !/^[0-9a-f]{7,40}$/.test(job.commit)) throw new Error("commit: a hash");
+      // (Each a lane this checkout knows by name: the script refuses any other too.)
+      if (!Array.isArray(job.lanes) || !job.lanes.length || job.lanes.some((l) => typeof l !== "string" || !LANE_NAMES.includes(l)))
+        throw new Error(`lanes: some of ${LANE_NAMES.join(", ")}`);
+      fs.mkdirSync(dir, { recursive: true });
+      await driveOne({ program: o.testsCmd ?? process.env.LAB_TESTS_CMD ?? TESTS_SH, args: [job.commit, dir, ...job.lanes], dir, said: "runner.log", st, send: () => send([dir]), running: { running_tests: job.id }, what });
+    } catch (e) {
+      st.problem = (e as Error).message;
+      log(`${what}: ${st.problem}`);
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (fs.existsSync(dir)) await send([dir], true);
+        const d = await call("POST", mine(job.id, "done", "tests"), { code: st.code, signal: st.signal, problem: st.problem });
+        log(`${what}: ${d.status}`);
+        return;
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status === 404 || status === 409) { log(`${what}: the lab no longer wants it (${(e as Error).message})`); return; }
+        if (stopped && attempt >= 2) { log(`${what}: not brought to the lab (${(e as Error).message}); its files are in ${dir}`); return; }
+        await sleep(Math.min(30000, 2000 * (attempt + 1)));
+      }
+    }
+  }
+
   // ---- the commit the lab names ----
   const git = (...a: string[]) => execFileSync("git", ["-C", REPO_ROOT, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600000 }).trim();
   function ranNow(): { commit: string | null; dirty: boolean | null } {
@@ -200,10 +279,10 @@ export function startAgent(o: AgentOpts): Running {
     const dir = path.join(root, "build/lab/agent/jobs", `${job.id}-${Date.now().toString(36)}`);
     const live = path.join(root, "build/lab/run", `session-${path.basename(dir)}`);
     const send = sender(job.id);
-    let problem: string | null = null;
     let ranCommit: string | null = null;
-    let code: number | null = null, signal: string | null = null;
-    let cancelled = false;
+    const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
+    const drive = (program: string, args: string[], said: string) =>
+      driveOne({ program, args, dir, said, st, send: () => send([live, dir]), running: { running: job.id }, what: `experiment ${job.id}` });
     log(`experiment ${job.id}: ${job.profile} on ${job.target}, ${job.seconds} s${job.character ? `, the character ${job.character}` : ""}${job.commit ? `, at ${job.commit}` : ""}`);
     try {
       for (const [k, v] of Object.entries({ target: job.target, profile: job.profile, mode: job.mode, entry: job.entry, cia: job.cia, character: job.character }))
@@ -232,43 +311,6 @@ export function startAgent(o: AgentOpts): Running {
           fs.writeFileSync(path.join(to, f.path), Buffer.from(f.b64, "base64"));
         }
       }
-      // A command of the lab's own run to its end, its files sent as they are made and the lab asked
-      // meanwhile whether to stop.
-      const drive = async (program: string, args: string[], said: string): Promise<void> => {
-        const fd = fs.openSync(path.join(dir, said), "a");
-        const node = /\.(mjs|js|ts)$/.test(program);
-        const c = spawn(node ? process.execPath : program, node ? [program, ...args] : args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, LAB_ROOT: root } });
-        fs.closeSync(fd);
-        child = c;
-        code = null; signal = null;
-        const over = new Promise<void>((done) => {
-          c.on("error", (e) => { problem = `${path.basename(program)} did not start: ${e.message}`; done(); });
-          c.on("close", (k, sg) => { code = k; signal = sg; done(); });
-        });
-        const group = (sig: NodeJS.Signals) => { try { if (c.pid) process.kill(-c.pid, sig); } catch { /* gone */ } };
-        let ended = false;
-        void over.then(() => { ended = true; });
-        let asked = 0;
-        while (!ended) {
-          await Promise.race([over, sleep(o.syncMs ?? 1500)]);
-          try {
-            await send([live, dir]);
-            if (Date.now() - asked > 3000 && !cancelled) {
-              asked = Date.now();
-              const a = await call("POST", "/api/agent/poll", { name: o.name, running: job.id });
-              if (a.cancel || stopped) {
-                cancelled = true;
-                log(`experiment ${job.id}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}`);
-                group("SIGTERM");
-                setTimeout(() => { if (!ended) group("SIGKILL"); }, 5000).unref();
-              }
-            }
-          } catch (e) {
-            log(`experiment ${job.id}: the lab was not reached (${(e as Error).message}); the run goes on`);
-          }
-        }
-        child = null;
-      };
       // A commit the lab names: its package built beside this checkout (scripts/package-at.sh, in a
       // clone of its own), an hour and more the first time, then the session with that package.
       let cia = job.cia ? path.join("dist/cia", job.cia) : null;
@@ -277,8 +319,8 @@ export function startAgent(o: AgentOpts): Running {
         await drive(o.packageCmd ?? process.env.LAB_PACKAGE_CMD ?? PACKAGE_SH, [job.commit, dir], "runner.log");
         let built = "";
         try { built = fs.readFileSync(path.join(dir, "package-cia.txt"), "utf8").trim(); } catch { /* none */ }
-        if (cancelled) throw new Error("cancelled while the package was built");
-        if (code !== 0 || !built || !fs.existsSync(built)) throw new Error(`the package of ${job.commit} was not built (status ${code}; package.txt has what the build said)`);
+        if (st.cancelled) throw new Error("cancelled while the package was built");
+        if (st.code !== 0 || !built || !fs.existsSync(built)) throw new Error(`the package of ${job.commit} was not built (status ${st.code}; package.txt has what the build said)`);
         cia = built;
         ranCommit = job.commit;
       }
@@ -288,8 +330,8 @@ export function startAgent(o: AgentOpts): Running {
       if (job.character) args.push("--character", job.character, ...(job.fresh ? ["--fresh"] : []));
       await drive(cmd, args, "runner.log");
     } catch (e) {
-      problem = (e as Error).message;
-      log(`experiment ${job.id}: ${problem}`);
+      st.problem = (e as Error).message;
+      log(`experiment ${job.id}: ${st.problem}`);
     }
     // (What ran: the commit whose package it was, or this checkout as it stands.)
     const ran = ranCommit ? { commit: ranCommit, dirty: false } : ranNow();
@@ -298,7 +340,7 @@ export function startAgent(o: AgentOpts): Running {
     for (let attempt = 0; ; attempt++) {
       try {
         await send([live, dir], true);   // (also where it went wrong: what the build said is in the folder)
-        if (job.character && !problem && !cancelled) {
+        if (job.character && !st.problem && !st.cancelled) {
           const from = path.join(root, "build/lab/chars", job.character);
           const files: { path: string; b64: string }[] = [];
           const walk = (rel: string) => {
@@ -311,7 +353,7 @@ export function startAgent(o: AgentOpts): Running {
           if (fs.existsSync(path.join(from, "save"))) walk("");
           await call("POST", mine(job.id, "character"), { name: job.character, files });
         }
-        const d = await call("POST", mine(job.id, "done"), { code, signal, commit: ran.commit, dirty: ran.dirty, problem });
+        const d = await call("POST", mine(job.id, "done"), { code: st.code, signal: st.signal, commit: ran.commit, dirty: ran.dirty, problem: st.problem });
         log(`experiment ${job.id}: ${d.status}`);
         return;
       } catch (e) {
@@ -332,6 +374,11 @@ export function startAgent(o: AgentOpts): Running {
         if (a.job) {
           busy = true;
           try { await run(a.job as Job); } finally { busy = false; }
+          continue;
+        }
+        if (a.tests) {
+          busy = true;
+          try { await runTests(a.tests as TestsJob); } finally { busy = false; }
           continue;
         }
       } catch (e) {

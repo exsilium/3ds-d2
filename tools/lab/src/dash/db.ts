@@ -126,6 +126,26 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       ALTER TABLE sessions ADD COLUMN agent TEXT;           -- the machine it was measured on (null: not known)
     `);
   },
+  // Tests jobs (#210): a commit's test lanes, run by an agent. What each lane did is in the job's
+  // folder (results.jsonl and the lanes' own output), as an experiment's record is in its own.
+  (db) => {
+    db.exec(`
+      CREATE TABLE test_jobs (
+        id INTEGER PRIMARY KEY,
+        created INTEGER NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        agent TEXT NOT NULL,                      -- the machine it is for
+        commit_asked TEXT NOT NULL,               -- the commit whose lanes are run
+        lanes TEXT NOT NULL,                      -- JSON: the lanes' names (src/lanes.ts), in the order they run
+        status TEXT NOT NULL DEFAULT 'queued',    -- queued, running, done, failed, cancelled
+        started INTEGER,
+        ended INTEGER,
+        exit_status INTEGER,
+        out_dir TEXT,
+        error TEXT
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

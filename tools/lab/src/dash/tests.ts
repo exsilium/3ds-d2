@@ -1,0 +1,171 @@
+// Tests jobs (#210): a commit's test lanes, run by an agent while work goes on elsewhere. The lanes
+// are the cloud's CI's, by name (src/lanes.ts); a job is a commit and some of those names, and what
+// a name runs is the agent's own script's to say (scripts/tests-at.sh), not this side's.
+//
+// A job's folder (build/lab/tests/<id>) gets what the agent sends as it is made: results.jsonl, a
+// line as a lane begins and one as it ends, and each lane's own output. What is shown of a job is
+// read from there.
+import fs from "node:fs";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { AGENT_NAME, COMMIT, tailLines } from "./experiments.ts";
+import type { Core } from "./experiments.ts";
+import { putFile, SILENT_S } from "./agents.ts";
+import { Refused } from "./refused.ts";
+import { LANES, LANE_NAMES, readResults } from "../lanes.ts";
+import type { LaneResult } from "../lanes.ts";
+
+export interface TestsRow {
+  id: number; created: number; label: string; agent: string; commit_asked: string; lanes: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null;
+}
+/** What an agent is told of one: words, as with an experiment. */
+export interface TestsJob { id: number; commit: string; lanes: string[] }
+export type TestsShown = Omit<TestsRow, "lanes" | "out_dir"> & { lanes: string[]; results: LaneResult[]; passed: number; failed: number; all_passed: boolean };
+
+export interface Tests {
+  lanes(): typeof LANES;
+  list(): TestsShown[];
+  detail(id: number, lane: string | null, tail: number): { job: TestsShown; lane: string | null; log: string[] };
+  create(b: Record<string, unknown>): TestsShown;
+  cancel(id: number): { removed: boolean; job: TestsShown | null };
+  remove(id: number): { removed: boolean };
+  // ---- the agent's side (the caller has seen to its token and its name) ----
+  /** The oldest one waiting for this agent, now its to run. */
+  take(agent: string): TestsJob | null;
+  /** Whether the one it runs is to stop: cancelled here, or not its own any more. */
+  stopAsked(agent: string, id: number): boolean;
+  /** The agent began again: one it ran has ended there without a word. */
+  lost(agent: string): void;
+  file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
+  done(agent: string, id: number, b: Record<string, unknown>): { status: string };
+  stop(): void;
+}
+
+const SILENT = "the agent went silent";
+
+export function startTests(db: DatabaseSync, core: Core): Tests {
+  const row = (id: number) => (Number.isInteger(id) ? (db.prepare("SELECT * FROM test_jobs WHERE id = ?").get(id) as unknown as TestsRow | undefined) : undefined);
+  const set = (id: number, f: Partial<TestsRow>) => {
+    const keys = Object.keys(f);
+    if (keys.length) db.prepare(`UPDATE test_jobs SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((k) => (f as Record<string, string | number | null>)[k]), id);
+  };
+  const folder = (id: number) => path.join(core.root, "build/lab/tests", String(id));
+  const shown = (r: TestsRow): TestsShown => {
+    let lanes: string[] = [];
+    try { lanes = (JSON.parse(r.lanes) as string[]).filter((l) => LANE_NAMES.includes(l)); } catch { /* none */ }
+    let text = "";
+    if (r.out_dir) { try { text = fs.readFileSync(path.join(r.out_dir, "results.jsonl"), "utf8"); } catch { /* nothing has come yet */ } }
+    const over = r.status !== "queued" && r.status !== "running";
+    const results = readResults(text, lanes, over);
+    const passed = results.filter((x) => x.state === "pass").length, failed = results.filter((x) => x.state === "fail").length;
+    const { lanes: _l, out_dir: _o, ...rest } = r;
+    return { ...rest, lanes, results, passed, failed, all_passed: over && lanes.length > 0 && passed === lanes.length };
+  };
+  const mine = (agent: string, id: number): TestsRow => {
+    const r = row(id);
+    if (!r || r.agent !== agent) throw new Refused(404, `no tests job ${id} of ${agent}'s`);
+    const late = r.status === "failed" && r.error === SILENT;
+    if (r.status !== "running" && r.status !== "cancelled" && !late) throw new Refused(409, `tests job ${id} is ${r.status}`);
+    return r;
+  };
+
+  // An agent that stopped asking while it ran one: the job has failed. What it brings later is still taken.
+  const watch = setInterval(() => {
+    const rows = db.prepare(`
+      SELECT t.id FROM test_jobs t JOIN agents a ON a.name = t.agent
+      WHERE t.status = 'running' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number }[];
+    for (const r of rows) set(r.id, { status: "failed", ended: core.now(), error: SILENT });
+  }, 5000);
+  watch.unref();
+
+  return {
+    lanes: () => LANES,
+    list() {
+      return (db.prepare("SELECT * FROM test_jobs ORDER BY id DESC LIMIT 200").all() as unknown as TestsRow[]).map(shown);
+    },
+    detail(id, lane, tail) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no tests job ${id}`);
+      const job = shown(r);
+      if (lane != null && !job.lanes.includes(lane)) throw new Refused(404, `tests job ${id} has no lane ${lane.slice(0, 40)}`);
+      // One lane's own output, or what the agent's script said of the whole job.
+      const file = r.out_dir ? path.join(r.out_dir, lane ? `lane-${lane}.txt` : "tests.txt") : null;
+      return { job, lane, log: file && fs.existsSync(file) ? tailLines(file, tail) : [] };
+    },
+    create(b) {
+      if (typeof b.agent !== "string" || !AGENT_NAME.test(b.agent)) throw new Refused(400, "agent: the machine that is to run the lanes");
+      const a = db.prepare("SELECT local, can FROM agents WHERE name = ?").get(b.agent) as { local: number; can: string } | undefined;
+      if (!a) throw new Refused(404, `no agent ${b.agent} has registered`);
+      // (The lab's own machine is where the work is done that the lanes are taken away from.)
+      if (a.local) throw new Refused(409, `${b.agent} is the lab's own machine: a tests job is for another one`);
+      let can: { tests?: boolean; why_not?: Record<string, string> } = {};
+      try { can = JSON.parse(a.can); } catch { /* says nothing */ }
+      if (!can.tests) throw new Refused(409, `${b.agent} does not run tests jobs: ${can.why_not?.tests ?? "its checkout is from before them (pull, and start the agent again)"}`);
+      if (typeof b.commit !== "string" || !COMMIT.test(b.commit)) throw new Refused(400, "commit: the hash of a commit the agent can fetch (a pushed one)");
+      const asked = b.lanes == null ? LANES.filter((l) => l.usual).map((l) => l.name) : b.lanes;
+      if (!Array.isArray(asked) || !asked.length || asked.some((l) => typeof l !== "string" || !LANE_NAMES.includes(l)))
+        throw new Refused(400, `lanes: some of ${LANE_NAMES.join(", ")}`);
+      const lanes = LANE_NAMES.filter((l) => asked.includes(l));   // each once, in the order they run
+      const label = typeof b.label === "string" ? b.label.trim().slice(0, 80) : "";
+      const id = Number(db.prepare("INSERT INTO test_jobs (created, label, agent, commit_asked, lanes) VALUES (?, ?, ?, ?, ?)")
+        .run(core.now(), label, b.agent, b.commit, JSON.stringify(lanes)).lastInsertRowid);
+      return shown(row(id)!);
+    },
+    cancel(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no tests job ${id}`);
+      if (r.status === "queued") { db.prepare("DELETE FROM test_jobs WHERE id = ?").run(id); return { removed: true, job: null }; }
+      // (One that runs is the agent's to stop: it is told at its next asking, and says when it has.)
+      if (r.status === "running") set(id, { status: "cancelled", ended: core.now() });
+      return { removed: false, job: shown(row(id)!) };
+    },
+    remove(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no tests job ${id}`);
+      if (r.status === "queued" || r.status === "running") throw new Refused(409, `tests job ${id} is ${r.status}: cancel it first`);
+      db.prepare("DELETE FROM test_jobs WHERE id = ?").run(id);
+      // (Its folder is the lab's own, under build/lab/tests, by the job's number alone.)
+      if (r.out_dir && path.resolve(r.out_dir) === folder(id)) fs.rmSync(r.out_dir, { recursive: true, force: true });
+      return { removed: true };
+    },
+
+    take(agent) {
+      const next = db.prepare("SELECT * FROM test_jobs WHERE status = 'queued' AND agent = ? ORDER BY id LIMIT 1").get(agent) as unknown as TestsRow | undefined;
+      if (!next) return null;
+      const dir = folder(next.id);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      set(next.id, { status: "running", started: core.now(), out_dir: dir });
+      return { id: next.id, commit: next.commit_asked, lanes: JSON.parse(next.lanes) as string[] };
+    },
+    stopAsked(agent, id) {
+      const r = row(id);
+      return !r || r.agent !== agent || r.status === "cancelled";
+    },
+    lost(agent) {
+      for (const r of db.prepare("SELECT id FROM test_jobs WHERE status = 'running' AND agent = ?").all(agent) as { id: number }[])
+        set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+    },
+    file(agent, id, rel, offset, bytes) {
+      return putFile(mine(agent, id).out_dir!, rel, offset, bytes);
+    },
+    done(agent, id, b) {
+      const r = mine(agent, id);
+      const code = Number.isInteger(b.code) ? (b.code as number) : null;
+      if (r.status === "cancelled") return { status: "cancelled" };
+      if (typeof b.problem === "string" && b.problem) {
+        set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: ${b.problem.slice(0, 400)}` });
+        return { status: "failed" };
+      }
+      // Done: every lane asked for was run to its end, whatever each did (the lanes say that). A
+      // script that ended otherwise (the commit not there, stopped from outside) did not get there.
+      const all = shown({ ...r, status: "done" }).results.every((x) => x.state === "pass" || x.state === "fail");
+      if (all) set(id, { status: "done", ended: core.now(), exit_status: code, error: null });
+      else set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: the lanes were not all run (status ${code ?? "none"}; tests.txt has what the script said)` });
+      return { status: row(id)!.status };
+    },
+    stop() { clearInterval(watch); },
+  };
+}

@@ -21,6 +21,7 @@ export interface Spec {
   azahar: { path: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
   game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
+  dspfirm: boolean;                 // dist/dspfirm.cdc is there: the emulated console has sound
   gnu_sed: boolean;                 // scripts/measure-smoothness.sh edits Azahar's settings with it (a Mac's own sed is another)
   kolbot: boolean;                  // the bot's submodules are checked out (third_party/kolbot, third_party/d2bs)
   saves: string[];                  // the save folders of dist/save a session starts from, by name
@@ -132,6 +133,7 @@ export function spec(): Spec {
     azahar: azahar(),
     repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
+    dspfirm: fs.existsSync(path.join(REPO_ROOT, "dist/dspfirm.cdc")),
     gnu_sed: process.platform === "darwin" ? say("sh", ["-c", "command -v gsed"]) != null : true,
     kolbot: hasKolbot(),
     saves,

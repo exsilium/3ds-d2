@@ -240,6 +240,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if (p === "/api/agent/register" && post) return agents.register(await json());
     if (p === "/api/agent/poll" && post) return agents.poll(await json());
     if (p === "/api/agent/saves" && req.method === "GET") return agents.saves();
+    if ((m = /^\/api\/agent\/given\/([A-Za-z0-9._-]{1,64})$/.exec(p)) && req.method === "GET") return agents.given(m[1]);
     if ((m = /^\/api\/agent\/saves\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && req.method === "GET") return agents.save(m[1]);
     if ((m = /^\/api\/agent\/([^/]+)\/baseline$/.exec(p)) && post) return agents.baseline(m[1], await json());
     if ((m = /^\/api\/agent\/([^/]+)\/jobs\/(\d+)\/(file|character|done)$/.exec(p))) {

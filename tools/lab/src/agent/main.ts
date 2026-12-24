@@ -71,7 +71,18 @@ export function startAgent(o: AgentOpts): Running {
   async function bootstrap(): Promise<number> {
     const dir = path.join(root, "dist/save");
     let got = 0;
-    const { names } = (await call("GET", "/api/agent/saves")) as { names: string[] };
+    const { names, files } = (await call("GET", "/api/agent/saves")) as { names: string[]; files?: string[] };
+    // (And the single files the lab gives: the sound firmware for the emulated console.)
+    for (const name of files ?? []) {
+      const to = path.join(root, "dist", name);
+      if (!/^[A-Za-z0-9._-]{1,64}$/.test(name) || name.startsWith(".") || fs.existsSync(to)) continue;
+      const f = (await call("GET", `/api/agent/given/${name}`)) as { b64: string };
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.writeFileSync(`${to}.part`, Buffer.from(f.b64, "base64"));
+      fs.renameSync(`${to}.part`, to);
+      log(`${name} from the lab, into dist`);
+      got++;
+    }
     for (const name of names) {
       if (!/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(name) || fs.existsSync(path.join(dir, name))) continue;
       const t = (await call("GET", `/api/agent/saves/${name}`)) as { files: { path: string; b64: string }[] };

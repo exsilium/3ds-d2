@@ -25,6 +25,14 @@ const SILENT = "the agent went silent";
 const REL = /^[A-Za-z0-9._-][A-Za-z0-9._ -]{0,119}(\/[A-Za-z0-9._-][A-Za-z0-9._ -]{0,119}){0,5}$/;
 const FILE_MOST = 1 << 30, FOLDER_MOST = 4 * 2 ** 30, CHARACTER_MOST = 64 << 20;
 
+/**
+ * The single files of dist/ the lab gives an agent that has none, beside the saves: what a run needs
+ * and a clone does not have, which is the keeper's own and not the game's. dspfirm.cdc: the sound
+ * firmware an emulated console plays with (scripts/run-game-azahar.sh puts it on the card); without
+ * it the game there is silent and its sounds' figures say nothing.
+ */
+export const GIVEN = ["dspfirm.cdc"];
+
 export interface Job {
   id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
   entry: string | null; cia: string | null; character: string | null; fresh: boolean; commit: string | null;
@@ -44,7 +52,9 @@ export interface Agents {
   done(name: string, id: number, b: Record<string, unknown>): { status: string };
   baseline(name: string, b: Record<string, unknown>): { ok: true };
   /** The save folders a session starts from (dist/save here), by name; and one's files, for a machine that has none. */
-  saves(): { names: string[] };
+  saves(): { names: string[]; files: string[] };
+  /** One of the single files the lab gives beside the saves (GIVEN), from its dist/. */
+  given(name: string): { name: string; b64: string };
   save(name: string): CharacterFiles;
   stop(): void;
 }
@@ -254,11 +264,18 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
     // game's files of its own but not these, under the token and to no one else.
     saves() {
       const dir = path.join(core.root, "dist/save");
+      const files = GIVEN.filter((f) => fs.existsSync(path.join(core.root, "dist", f)));
       try {
-        return { names: fs.readdirSync(dir).filter((f) => CHARACTER.test(f) && fs.existsSync(path.join(dir, f, "save/registry.txt"))).sort() };
+        return { names: fs.readdirSync(dir).filter((f) => CHARACTER.test(f) && fs.existsSync(path.join(dir, f, "save/registry.txt"))).sort(), files };
       } catch {
-        return { names: [] };
+        return { names: [], files };
       }
+    },
+    given(name) {
+      if (!GIVEN.includes(name)) throw new Refused(404, `the lab gives no file ${name.slice(0, 60)}`);
+      const f = path.join(core.root, "dist", name);
+      if (!fs.existsSync(f) || fs.statSync(f).size > (16 << 20)) throw new Refused(404, `no ${name} here`);
+      return { name, b64: fs.readFileSync(f).toString("base64") };
     },
     save(name) {
       if (!CHARACTER.test(name)) throw new Refused(400, "a save folder's name");

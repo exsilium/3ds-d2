@@ -8,11 +8,13 @@
 //! - a function's start, as one more word on whether an address the game's code or data holds is
 //!   a function (main.rs, --all): the maps have every function, d2d's list has not;
 //! - a function's name and file: in what the recompiler says of it (the functions it refuses), in
-//!   a table of the compiled functions beside the C (aot_names.tsv), and in a comment over each
-//!   function's C. A comment and nothing else: no name of the maps' is in the C's code or its
-//!   tables, compiled or linked into a build. The comments are put in as the files are written,
-//!   after the functions are shared out between them (by size: counted in, they moved functions
-//!   from file to file), so the C is the same with the maps and without, but for those lines.
+//!   a table of the compiled functions beside the C (aot_names.tsv), and in a comment at the end
+//!   of the first line of each function's C. A comment and nothing else: no name of the maps'
+//!   is in the C's code or its tables, compiled or linked into a build. No line is added (the
+//!   build's debug lines are the same with the maps and without), and the comments are put in
+//!   as the files are written, after the functions are shared out between them (by size:
+//!   counted in, they moved functions from file to file). So a build is the same build with the
+//!   submodule and without it.
 //!
 //! Without the submodule there are no maps, and the recompiler does what it did without them.
 

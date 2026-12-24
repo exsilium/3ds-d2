@@ -118,7 +118,12 @@ SD="$SDMC/3ds/3ds-d2"
 if [ -n "$install" ]; then
     [ -f "$install/Game.exe" ] || die "no Game.exe in $install"
     mkdir -p "$SD/game"
-    cp -n "$install"/Game.exe "$install"/*.mpq "$SD/game/"
+    # (Each file that is not there yet. `cp -n` says it failed where it left a file alone, on a Mac,
+    # and the script ended there without a word: a lab session's second run on a machine, #195.)
+    for f in "$install"/Game.exe "$install"/*.mpq; do
+        [ -f "$f" ] || continue
+        [ -f "$SD/game/$(basename "$f")" ] || cp "$f" "$SD/game/"
+    done
 fi
 [ -f "$SD/game/Game.exe" ] || die "no game files in $SD/game (use --install <dir>)"
 # The DSP firmware for sound (dumped from a console): dist/dspfirm.cdc, when it is there.

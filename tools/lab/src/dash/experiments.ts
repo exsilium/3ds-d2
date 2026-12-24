@@ -16,7 +16,7 @@ import { ingestFile } from "./ingest.ts";
 import { mediaFile, readShots, shotOf } from "./shots.ts";
 import type { RawShot, Shot } from "./shots.ts";
 import { Refused } from "./refused.ts";
-import { CHARACTER, ownProfilesDir } from "./solo.ts";
+import { CHARACTER, listCharacters, ownProfilesDir } from "./solo.ts";
 
 const PROFILES = path.resolve(import.meta.dirname, "../../profiles");
 const SESSION_SH = path.resolve(import.meta.dirname, "../../scripts/session.sh");
@@ -593,6 +593,10 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       }
       // A character is one machine's at a time: the lab keeps it, a run takes it out and brings it back.
       if (a.character) {
+        // (And it is its profile's: another's settings are not run over its save, unless it begins anew.)
+        const kept = listCharacters(root).find((c) => c.id === a.character);
+        if (kept?.hasSave && !a.fresh && kept.profile && kept.profile !== a.profile)
+          throw new Refused(409, `character: ${a.character} was made with the profile ${kept.profile}, not ${a.profile}; that profile, or fresh to begin it anew`);
         const out = db.prepare("SELECT id, agent FROM experiments WHERE character = ? AND status IN ('queued', 'running') LIMIT 1").get(a.character) as { id: number; agent: string | null } | undefined;
         if (out) throw new Refused(409, `character: ${a.character} is out with experiment ${out.id}${out.agent ? ` on ${out.agent}` : ""}; it is back when that one has ended`);
       }

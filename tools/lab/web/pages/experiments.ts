@@ -276,7 +276,15 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
 
   // ---- a character of the lab's own: its save kept from run to run ----
   const NEW = "\u0000new";
-  const charSel = h("select", { onchange: () => { form.character = charSel.value; changed(); } });
+  // A kept character is its profile's: choosing it, by the list or by its row's button, chooses the
+  // profile it was made with and the lane, where it is played. In whatever order the form is filled.
+  const takeCharacter = (id: string) => {
+    form.character = id;
+    const c = characters.find((x) => x.id === id);
+    if (c?.profile && profiles.some((p) => p.name === c.profile)) { form.profile = c.profile; profileSel.value = c.profile; profileChosen = true; }
+    if (c) { form.target = "lane"; targetSel.value = "lane"; form.mode = "held"; modeSel.value = "held"; }
+  };
+  const charSel = h("select", { onchange: () => { takeCharacter(charSel.value); changed(); } });
   const charNew = h("input", { type: "text", placeholder: "a name for it here: labpal", maxLength: 32, spellcheck: false, value: form.newCharacter, oninput: () => { form.newCharacter = charNew.value.trim(); changed(); } });
   const freshIn = h("input", { type: "checkbox", checked: form.fresh, onchange: () => { form.fresh = freshIn.checked; changed(); } });
   const charSaid = h("div", { class: "dim" });
@@ -303,9 +311,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       h("td", null, c.area != null ? areaName(c.area) : "–"), h("td", { class: "n mono" }, String(c.runs)), h("td", { class: "n mono" }, mss(c.gameSeconds)),
       h("td", null, c.lastRun ? when(Math.floor(Date.parse(c.lastRun) / 1000)) : "–"),
       h("td", null, h("button", { type: "button", title: "Choose this character in the form above", onclick: () => {
-        form.character = c.id;
-        if (c.profile && profiles.some((p) => p.name === c.profile)) { form.profile = c.profile; profileSel.value = c.profile; profileChosen = true; }
-        form.target = "lane"; targetSel.value = "lane"; form.mode = "held"; modeSel.value = "held";
+        takeCharacter(c.id);
         fillCharacters();
         changed();
         formCard.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -502,7 +508,12 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     else if (cid) charLine = `${cid} is new: a level-1 ${pNow?.class ?? "character"}${pNow?.solo ? ` named ${pNow.solo.name}` : ""} made in the game's menus, and its save kept for the next run.`;
     else charLine = pNow?.solo ? "With no character of the lab's own, SoloPlay plays the save as it is (the end-game paladin), and nothing is kept." : "The save as it is; nothing is kept from the run.";
     charSaid.textContent = charLine;
-    const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane");
+    // (A kept character with a profile that is not its own: another class's or another build's
+    // settings over its save. Said, and not queued, unless it begins anew.)
+    const other = !!c && c.hasSave && !form.fresh && !!c.profile && c.profile !== form.profile;
+    if (other && form.target === "lane") charLine = `${c!.id} was made with the profile ${c!.profile}: choose that profile, another character, or begin it anew with this one.`;
+    charSaid.textContent = charLine;
+    const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane") || other;
     charSaid.classList.toggle("error", charBad);
     queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk)) || charBad || agentBad;
     // Why it cannot be queued, said beside the button itself: the reason is otherwise under the

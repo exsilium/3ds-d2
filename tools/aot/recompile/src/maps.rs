@@ -7,11 +7,12 @@
 //! recompiler takes of them:
 //! - a function's start, as one more word on whether an address the game's code or data holds is
 //!   a function (main.rs, --all): the maps have every function, d2d's list has not;
-//! - a function's name and file, for what the recompiler says of it (the functions it refuses)
-//!   and for a table of the compiled functions beside the C (aot_names.tsv). Not for the C: no
-//!   name of the maps' is in it, compiled or linked into a build, and the C is the same with the
-//!   maps and without (a comment over each function moved the functions between the C's files,
-//!   which are cut by size).
+//! - a function's name and file: in what the recompiler says of it (the functions it refuses), in
+//!   a table of the compiled functions beside the C (aot_names.tsv), and in a comment over each
+//!   function's C. A comment and nothing else: no name of the maps' is in the C's code or its
+//!   tables, compiled or linked into a build. The comments are put in as the files are written,
+//!   after the functions are shared out between them (by size: counted in, they moved functions
+//!   from file to file), so the C is the same with the maps and without, but for those lines.
 //!
 //! Without the submodule there are no maps, and the recompiler does what it did without them.
 
@@ -43,7 +44,18 @@ pub fn load(dir: &str) -> &'static Maps {
     })
 }
 
+/// The maps as load() read them (none before it has).
+pub fn get() -> &'static Maps {
+    static NONE: OnceLock<Maps> = OnceLock::new();
+    MAPS.get().unwrap_or_else(|| NONE.get_or_init(Maps::default))
+}
+
 impl Maps {
+    /// A function's label for a comment in C: nothing that could end the comment.
+    pub fn comment(&self, va: u32) -> Option<String> {
+        self.label(va).map(|l| l.replace("*/", "* /").replace(['\n', '\r'], " "))
+    }
+
     pub fn contains(&self, va: u32) -> bool {
         self.fns.contains_key(&va)
     }

@@ -1329,6 +1329,11 @@ fn write_out<'a>(
                 out.push(String::new());
             }
             for &va in part {
+                // Redivivus' name and file for the function, where its maps are there (maps.rs,
+                // issue #197): a comment, put in here, after the parts were cut.
+                if let Some(l) = crate::maps::get().comment(va) {
+                    out.push(format!("/* {:08x}: {} (Redivivus) */", va, l));
+                }
                 out.push(texts[&va].iter().find(|(m, _)| *m == mode).unwrap().1.clone());
                 out.push(String::new());
                 if mode == "sig" {

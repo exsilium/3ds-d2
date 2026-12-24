@@ -505,6 +505,14 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane");
     charSaid.classList.toggle("error", charBad);
     queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk)) || charBad || agentBad;
+    // Why it cannot be queued, said beside the button itself: the reason is otherwise under the
+    // field it is about, which may be a screen away.
+    const why = !control ? "" : !profiles.length ? "There is no profile to run."
+      : con && (!hostOk || !portOk) ? "The console's address and port are needed."
+      : charBad ? charLine
+      : agentBad ? agentSaid.textContent ?? "" : "";
+    if (queue.disabled && why) { formSaid.className = "error"; formSaid.textContent = `Not queued yet: ${why}`; formSaid.dataset.why = "1"; }
+    else if (formSaid.dataset.why) { formSaid.className = "said"; formSaid.textContent = ""; delete formSaid.dataset.why; }
   }
   changed();
 

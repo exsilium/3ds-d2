@@ -260,7 +260,7 @@ export function startAgent(o: AgentOpts): Running {
         child = null;
       };
       // A commit the lab names: its package built beside this checkout (scripts/package-at.sh, in a
-      // worktree of its own), an hour and more the first time, then the session with that package.
+      // clone of its own), an hour and more the first time, then the session with that package.
       let cia = job.cia ? path.join("dist/cia", job.cia) : null;
       if (job.commit) {
         log(`experiment ${job.id}: the package of ${job.commit} (built first where it is not yet)`);

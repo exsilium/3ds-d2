@@ -6,6 +6,17 @@
 //                          so: a slow frame rate still sees the spot hovered
 //   <ms> hover <x> <y>     put the cursor on game pixel x,y, without a click
 //   <ms> touch <x> <y> [ms] touch the bottom screen at x,y (its pixels) for ms (100)
+//   <ms> touchbtn <target> [ms]  touch a thing on the bottom screen by its name (second_screen.h's
+//                          target(): tab:info, info:profiler, checklist:frames, keys:inventory,
+//                          key:a...); a thing that is not on the screen as it is fails the run
+//   <ms> type <string>     touch the keyboard's keys for the string, one after another (Shift before a
+//                          capital); later events count from the last key
+//   <ms> drag <x0> <y0> <x1> <y1> [ms] [pad]  a touch that moves from one spot of the bottom screen
+//                          to the other in ms (500); "pad": as the touchpad's, whatever is shown
+//   <ms> padtap [ms]       a tap on the touchpad: a click where the cursor is
+//   <ms> expect <state>    the run fails unless <state> holds now (a wait before it gives the
+//                          screen time); every expect and every bottom: wait is a check, and the
+//                          script's end logs how many held
 //   <ms> press <button>    hold a button: A B X Y L R ZL ZR START SELECT UP DOWN LEFT RIGHT
 //   <ms> release <button>
 //   <ms> circle <x> <y>    circle pad position (-156..156, y up)
@@ -30,10 +41,14 @@
 //                          <state> (ui20: the waypoint's panel)
 //   <ms> goto <class>      walk towards the level's preset object of that class (the
 //                          circle pad held its way) until it is loaded and within 8
-//                          subtiles, then let go; later events count from there
+//                          subtiles, then let go; later events count from there.
+//                          tile:<class>: a way to another level instead (stairs, a door: "units all"
+//                          lists the level's), which "tapobject tile:<class> level<n>" then takes
 //   <ms> seek <name>       look for an object by its objects.txt name (Waypoint): walk to
 //                          the nearest room not loaded yet until one is loaded, then to
 //                          it, until within 8 subtiles; "tapobject last" then taps it
+//   <ms> pickitem <n>      pick up the n-th nearest item on the ground (0: the nearest),
+//                          through the item pickup helper (item_pick.h)
 //   <ms> units [all]       log the units and objects near the player (class, id, screen spot);
 //                          all: every one loaded, and the level's preset objects
 //   <ms> skipvideos        from then on, press A (a click) as each cinematic plays: skips it
@@ -43,7 +58,12 @@
 //   <ms> profile <names>   start a profiler run with these options (profiler.h's
 //                          names, comma-separated: frames,guest,...); "off" stops it
 //   states: textfield, ingame, menus, npcmenu, menuclosed, act1 to act5 (in a game, in that act),
-//           ui<n> (in a game, the game's UI entry n open: 8 an NPC's menu, 20 the waypoints)
+//           level<n> (in that level, levels.txt's number: 107 the River of Flame),
+//           ui<n> (in a game, the game's UI entry n open: 8 an NPC's menu, 20 the waypoints),
+//           bottom:<what> (the bottom screen, second_screen.h's is(): bottom:info, bottom:keyboard,
+//           bottom:profiling, bottom:ticked:checklist:frames, bottom:typed:5...), and any of them
+//           with "!" before it (that it does not hold). A wait for a bottom: state gives up after
+//           10 s and fails the run.
 //   # ...                  a comment line
 #ifndef D2_GAME_AUTOPLAY_H
 #define D2_GAME_AUTOPLAY_H
@@ -57,10 +77,26 @@
 
 namespace game {
 
+class SecondScreen;
+
 class Autoplay {
 public:
     void load(const std::string &script);
-    bool active() const { return next_ < events_.size() || !waiting_for_.empty() || pad_.held || pad_.touching || click_at_; }
+    // The bottom screen the script's touchbtn, type and bottom: states are about.
+    void set_bottom(const SecondScreen *bottom) { bottom_ = bottom; }
+    // The checks so far (expect, and waits for a bottom: state), and how many of them failed
+    // (a touchbtn or a key that was not there is one too).
+    uint32_t checks() const { return checks_; }
+    uint32_t failures() const { return failures_; }
+    // Once, when the script has run out: true, and its verdict is logged.
+    bool take_finished();
+    // A "pickitem <n>" event's row, once (-1: none).
+    int take_pick_item() { const int r = pick_item_; pick_item_ = -1; return r; }
+    bool active() const
+    {
+        return next_ < events_.size() || !waiting_for_.empty() || pad_.held || pad_.touching || click_at_ || !type_.empty() ||
+               drag_until_;
+    }
     // Applies the events due at now_ms to the scripted pad and returns it.
     // shot is set when a "shot" event fired.
     const Pad &step(uint64_t now_ms, Controls &controls, bool &shot, const GameState &state);
@@ -69,6 +105,19 @@ public:
     bool take_profile(std::string &arg) { return !profile_.empty() && (arg.swap(profile_), profile_.clear(), true); }
 
 private:
+    bool holds(const std::string &what, const GameState &state) const;
+    void fail(const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+    void touch(int x, int y, int ms, uint64_t now_ms, bool touchpad = false);
+
+    const SecondScreen *bottom_ = nullptr;
+    uint32_t checks_ = 0, failures_ = 0;
+    bool loaded_ = false, finished_ = false;
+    std::string type_;               // type: the characters still to touch
+    uint64_t type_next_ms_ = 0;
+    bool type_shifted_ = false;      // Shift was touched for the next one
+    uint64_t drag_from_ = 0, drag_until_ = 0;   // drag: the touch moving
+    int drag_x0_ = 0, drag_y0_ = 0, drag_x1_ = 0, drag_y1_ = 0;
+    uint64_t wait_until_ = 0;        // a bottom: wait gives up then
     std::vector<std::string> events_;
     size_t next_ = 0;
     Pad pad_;
@@ -81,6 +130,7 @@ private:
     uint32_t retry_unit_ = 0;        // tapunit, tapobject: the class tapped, where it is
     uint32_t retry_type_ = 1;        // its unit type: 1 monster or NPC, 2 object
     uint32_t goto_cls_ = 0;          // goto: the object class walked to
+    uint32_t goto_type_ = 2;         // its kind: 2 an object, 5 a tile (the way to another level)
     bool goto_near() const;          // goto: the object loaded and within 8 subtiles
     // seek: the object named, the rooms given up on, the one steered to.
     std::string seek_name_;
@@ -94,6 +144,7 @@ private:
     int retry_line_ = 0;             // tapmenu: the line
     uint64_t click_at_ = 0;          // a tap's click, after the cursor is in place
     uint64_t click_until_ = 0;       // a tap's click (A) is held until then
+    int pick_item_ = -1;
     bool skip_videos_ = false;       // skipvideos: A while a cinematic plays
     uint64_t skip_release_ms_ = 0, skip_next_ms_ = 0;
     bool close_panels_ = false;      // closepanels: START while a panel is open

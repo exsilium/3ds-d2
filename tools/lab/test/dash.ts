@@ -1,0 +1,552 @@
+// The dashboard, end to end: a log parsed, ingested into a database of its own, and served; and
+// experiments queued, run by a stand-in for the game's session (test/fake-session.mjs), ingested,
+// with the pictures that run leaves served while it goes and after.
+//   node test/dash.ts
+// The real logs under build/ are used where they are there (they are not in the repository); a
+// small log written here is used always, so the test says something on any machine.
+import fs from "node:fs";
+import os from "node:os";
+import http from "node:http";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { stripTypeScriptTypes } from "node:module";
+import { REPO_ROOT, SCHEMA_VERSION, getEvents, getSession, getWindows, openDb } from "../src/dash/db.ts";
+import { ingestFile, ingestPath } from "../src/dash/ingest.ts";
+import { parseLog, splitBuildId } from "../src/dash/parse.ts";
+import { played, stats, summarize } from "../src/dash/metrics.ts";
+import { startServer } from "../src/dash/server.ts";
+
+let failed = 0, passed = 0;
+function check(what: string, ok: boolean, got?: unknown): void {
+  if (ok) passed++;
+  else { failed++; console.log(`FAIL ${what}${got === undefined ? "" : `: got ${JSON.stringify(got)}`}`); }
+}
+function eq(what: string, got: unknown, want: unknown): void {
+  check(`${what} is ${JSON.stringify(want)}`, JSON.stringify(got) === JSON.stringify(want), got);
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-dash-"));
+const dbFile = path.join(tmp, "lab.db");
+
+// ---- a log written here: every kind of line the parser reads, and some it must pass over ----
+const block = (t: number, frames: number, slow: number) => [
+  `[rt] t=${t}s peeks=1 files=3 read=10KiB frames=${t * 25} heap=800/900KiB va=4000/5000KiB free=${20000 - t}KiB jit=0 host=9000KiB jitused=0KiB`,
+  `[rt] a line of a kind nobody has written yet: 12 of 34`,
+  `[rt] prof hitch: frames ${frames}, <=50ms ${frames - slow - 1}, <=100ms ${slow}, <=250ms 1, >250ms 0, longest 120 ms, sprites in 4 out 2, wait 10 ms, ready 20 ms, host 30 ms, heartbeat 5 ms, skipped 1, famine 0`,
+  `[rt] screen: 50 Hz, refresh 50.01 Hz measured; frames on it for 1 refresh 2, 2 234, 3 10, 4+ 0; held back a refresh 13; ready in a refresh's last 2 ms 15 (held 13); drawn 247 frames in 19.81 ms each, 247 of them 800 wide`,
+  `[rt] frame reads: 14 reads of 13 files, 332 KiB, waited 34 ms; tiles 3 (20 KiB, 33 ms)`,
+  `[rt] sound loads: 9 for a play, median 519 ms, 9 in 10 within 918 ms, longest 918 ms, 7 over 250 ms, 1 over 1 s; 2 ahead of a play, median 163 ms, longest 163 ms; 0 waited for, 0 loading; 0 freed before they came in, 0 kept from it; the sounds held 5110 of 5120 KiB at most`,
+  `[rt] sprite frames 44626/47552 KiB in 442 blocks, 1072 units asking 41101 KiB, blocks taken 458 given 16, over 256 KiB 12, to the pool 3`,
+  `[rt] sprite cache 44851/44992 KiB, 1251 sprites, in 4, out 2, decoded 3 in 150 ms`,
+  `[rt] system: free KiB app 428 sys 26296 base 11576 linear 6750 heap 3594, heap room 2524 low 2500, heap refused 0 (first 0 B), threads 10`,
+  `[rt] floor queue: 70000 frames, 4294999 tiles queued (1579270 drawn by the worker, 2265 over another), 0 at once, 70000 flushes, 0 by another native (at once: 0 interpolated light, 0 light past the copy); waited for the worker 0.19 ms a frame; drawn again 0, differed 0`,
+  `[rt] prof files: 363 reads (108 async), 346 hits, 163 fills, 0 direct, 363 seeks; disk 110 reads 2608 KiB in 696 ms; cache 3088 KiB; waited 1244 ms in 108 reads (frame thread 7 ms), stalled 0 ms; stdio 0 reads 0 ms`,
+  `[rt] prof frame thread 1: run 9641 ready 239 host 61 sleep 0 critsec 3 event 53 fileio 2 multi 0 thread 0 other 0 ms`,
+];
+const made = [
+  "3ds-d2: Diablo II on the 3DS",
+  "session: start 1797000000 build 3fba7444c48b-aot495cd2 version 0.6.0-dev",
+  "environment: console, Luma3DS 13.5.0",
+  "heap 97280 KiB at 08000000, linear 61184 KiB, app memory 182272 KiB",
+  "memory beyond the arena: 49152 KiB of linear memory (10982 KiB left)",
+  "frame drawing: core 2",
+  "[rt] cpu: CpuAot, a build with no Box86",
+  "[rt] sprite cache: 38848 KiB, with 49088 KiB beyond the arena for its frames",
+  "[rt] sound memory: 10240 KiB, with the sprites' frames beyond the arena",
+  "[rt] native FloorIsoFlat at 004f69b0 (bound, the image unchanged)",
+  ...block(10, 250, 3),
+  "[rt] autoplay: ingame reached",
+  "[lab] the run's first mark",
+  ...block(20, 240, 5),
+  "[rt] sprite cache limit 44992 KiB (pool free 14093 KiB, spare taken, working set 41101 KiB)",
+  "home: seen +0 ms, panel +38, hook +39, render wait 0, storage 26, restore after 7.0 s, reopen 578 ms",
+  ...block(40, 200, 9),
+  "[rt] heap rescue: 512 KiB wanted; the cache let go of 12 of its 1200 sprites (3 used in the last second, 1 in use or refused)",
+  "[rt] sprite frames: 131072 bytes to the pool system",
+  "[rt] t=50s peeks=1 frames=1300 heap=800/900KiB va=4000/5000KiB free=19000KiB host=9000KiB",
+  "[rt] game: fatal exit(-1), called from 004097be",
+  "session: closed",
+  "",
+].join("\n");
+const madeDir = path.join(tmp, "madeup");
+fs.mkdirSync(madeDir);
+const madeLog = path.join(madeDir, "game.log");
+fs.writeFileSync(madeLog, made);
+fs.writeFileSync(path.join(madeDir, "events.jsonl"),
+  '{"t": 15000, "kind": "bot", "text": "town reached", "area": 1}\nnot json\n{"t": 31000, "kind": "kill", "text": "Fallen"}\n');
+
+{
+  const p = parseLog(made);
+  eq("made log: build", p.build_id, "3fba7444c48b-aot495cd2");
+  eq("made log: source", p.source, "console");
+  eq("made log: ids", [p.source_id, p.aot_id, p.version, p.cpu], ["3fba7444c48b", "495cd2", "0.6.0-dev", "CpuAot"]);
+  eq("x86 build id", splitBuildId("3fba7444c48b"), { source_id: "3fba7444c48b", aot_id: null });
+  eq("made log: memory", [p.heap_kib, p.linear_kib, p.app_memory_kib, p.beyond_arena_kib, p.sprite_cache_kib, p.sound_memory_kib], [97280, 61184, 182272, 49152, 38848, 10240]);
+  eq("made log: blocks", p.windows.length, 4);
+  eq("made log: windows with frames", played(p.windows).length, 3);
+  const w = p.windows[1];
+  eq("made log: a window", [w.t, w.frames, w.f100, w.longest_ms, w.hitch_in, w.sprites_in, w.decode_ms, w.snd_over250, w.snd_held_kib, w.sys_linear, w.heap_room, w.frames_to_pool, w.file_wait_ft_ms, w.frame_read_wait_ms, w.floor_wait_ms, w.drawn_ms, w.pool_free, w.ft_fileio],
+    [20, 240, 5, 120, 4, 4, 150, 7, 5110, 6750, 2524, 3, 7, 34, 0.19, 19.81, 19980, 2]);
+  eq("made log: rescue in its window", p.windows[2].rescue_kib, 12);
+  eq("made log: event kinds", p.events.map((e) => `${e.t} ${e.kind}`),
+    ["10 autoplay", "10 lab", "20 cache-limit", "20 home", "40 heap-rescue", "40 pool-return", "50 fatal", "50 session"]);
+  eq("made log: home's data", p.events[3].data, { away_s: 7, reopen_ms: 578 });
+  eq("made log: outcome", p.outcome, "fatal exit");
+  eq("made log: a setting", p.settings["frame drawing"], "core 2");
+  check("made log: the natives are no setting", !Object.keys(p.settings).some((k) => k.startsWith("native")));
+  eq("median of an even count", stats([1, 2, 3, 10]).median, 2.5);
+  eq("a lane's err.txt", parseLog("[rt] cpu: CpuAot, x\n[rt] t=10s frames=1 free=5KiB\n", "err.txt").source, "lane");
+}
+
+// ---- the database ----
+const db = openDb(dbFile);
+eq("schema version", (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, SCHEMA_VERSION);
+
+const first = ingestFile(db, madeLog, { label: "made up" });
+eq("made log ingested", [first.status, first.summary?.windows, first.summary?.frames_median, first.events], ["new", 3, 240, 10]);
+eq("the same file again", ingestFile(db, madeLog).status, "same");
+eq("a bot's events beside the log", getEvents(db, first.id!).filter((e) => e.kind === "bot" || e.kind === "kill").map((e) => [e.t, e.text, e.data]),
+  [[15, "town reached", { area: 1 }], [31, "Fallen", null]]);
+// The log grows: the same path is the same session, and what a person wrote on it stays.
+db.prepare("UPDATE sessions SET notes = 'kept' WHERE id = ?").run(first.id);
+fs.appendFileSync(madeLog, block(60, 230, 2).join("\n") + "\n");
+const grown = ingestFile(db, madeLog);
+eq("the grown log replaces its session", [grown.status, grown.id, grown.summary?.windows, getSession(db, grown.id!)?.notes, getSession(db, grown.id!)?.label], ["again", first.id, 4, "kept", "made up"]);
+eq("one session, not two", (db.prepare("SELECT count(*) AS n FROM sessions").get() as { n: number }).n, 1);
+
+// ---- the real logs ----
+const sample = (rel: string) => {
+  const f = path.join(REPO_ROOT, rel);
+  if (fs.existsSync(f)) return f;
+  console.log(`skip: ${rel} is not here (the samples are not in the repository)`);
+  return null;
+};
+const long = sample("build/sentry/5d202e8b/game.log");
+const emu = sample("build/smooth/siege-on/game.log");
+let longId = 0, emuId = 0;
+if (long) {
+  const r = ingestPath(db, path.dirname(long))[0];
+  longId = r.id!;
+  const s = getSession(db, longId)!;
+  const w = getWindows(db, longId);
+  eq("5d202e8b: label from its folder", s.label, "5d202e8b");
+  eq("5d202e8b: source", s.source, "console");
+  eq("5d202e8b: build", [s.build_id, s.source_id, s.aot_id, s.version], ["91e18394337d-aot495cd2", "91e18394337d", "495cd2", "0.6.0-dev"]);
+  eq("5d202e8b: windows with a prof hitch line", played(w).length, 673);
+  eq("5d202e8b: the same count in SQL", (db.prepare("SELECT count(*) AS n FROM windows WHERE session_id = ? AND frames IS NOT NULL").get(longId) as { n: number }).n, 673);
+  eq("5d202e8b: median frames per window", summarize(w).frames_median, 249);
+  eq("5d202e8b: memory", [s.heap_kib, s.linear_kib, s.app_memory_kib, s.beyond_arena_kib, s.sprite_cache_kib], [97280, 61184, 182272, 49152, 40960]);
+  eq("5d202e8b: HOME suspends", getEvents(db, longId).filter((e) => e.kind === "home").length, 5);
+  // (The last block is the one cut short by the game's end: it has no files' line.)
+  check("5d202e8b: every whole window has the cache's, the system's and the files' lines", played(w).slice(0, -1).every((x) => x.cache_cap != null && x.sys_linear != null && x.file_wait_ft_ms != null));
+  eq("5d202e8b: file facts", [s.file_size, s.file_hash.length], [fs.statSync(long).size, 64]);
+}
+if (emu) {
+  emuId = ingestFile(db, emu).id!;
+  const s = getSession(db, emuId)!;
+  eq("siege-on: source", s.source, "azahar");
+  eq("siege-on: windows", played(getWindows(db, emuId)).length, 24);
+  check("siege-on: autoplay's steps are events", getEvents(db, emuId).some((e) => e.kind === "autoplay"));
+}
+const builds = db.prepare("SELECT build_id, sessions FROM builds ORDER BY build_id").all() as { build_id: string; sessions: number }[];
+check("builds view has the made log's build", builds.some((b) => b.build_id === "3fba7444c48b-aot495cd2" && b.sessions === 1), builds);
+db.close();
+
+// ---- the browser's files: each must lose its types cleanly and be JavaScript after ----
+const web = path.join(REPO_ROOT, "tools/lab/web");
+const webFiles = (fs.readdirSync(web, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
+check("web/ has TypeScript", webFiles.length >= 5, webFiles);
+check("web/pages/experiments.ts is among them", webFiles.some((f) => f.replace(/\\/g, "/") === "pages/experiments.ts"), webFiles);
+check("web/shots.ts (the pictures' part) is among them", webFiles.includes("shots.ts"), webFiles);
+for (const f of webFiles) {
+  try {
+    const js = path.join(tmp, f.replace(/[\\/]/g, "_").replace(/\.ts$/, ".mjs"));
+    fs.writeFileSync(js, stripTypeScriptTypes(fs.readFileSync(path.join(web, f), "utf8"), { mode: "strip" }));
+    const r = spawnSync(process.execPath, ["--check", js], { encoding: "utf8" });
+    check(`web/${f} is JavaScript once stripped`, r.status === 0, r.stderr.slice(0, 400));
+  } catch (e) {
+    check(`web/${f} strips`, false, (e as Error).message);
+  }
+}
+
+// ---- the server ----
+// (The experiments' runner is the stand-in, and their folders are under the test's own: nothing
+// here starts the game or writes under build/.)
+const fake = path.join(REPO_ROOT, "tools/lab/test/fake-session.mjs");
+let dash = await startServer({ port: 0, db: dbFile, sessionCmd: fake, root: tmp });
+let base = `http://127.0.0.1:${dash.port}`;
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Asks again until `f` gives something, for `ms` at most. */
+async function until<T>(what: string, f: () => Promise<T | null | undefined | false>, ms = 10000): Promise<T | null> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) { check(`${what}, within ${ms} ms`, false); return null; }
+    await sleep(50);
+  }
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const get = async (p: string) => {
+  const r = await fetch(base + p);
+  const text = await r.text();
+  let json: any = null;
+  try { json = JSON.parse(text); } catch { /* a page, not JSON */ }
+  return { status: r.status, type: r.headers.get("content-type") ?? "", text, json };
+};
+/** A picture asked for: its status, its headers, and whether what came is a PNG. */
+const picture = async (p: string) => {
+  const r = await fetch(base + p);
+  const bytes = Buffer.from(await r.arrayBuffer());
+  return { status: r.status, type: r.headers.get("content-type") ?? "", keep: r.headers.get("cache-control") ?? "", size: bytes.length, png: bytes.subarray(0, 8).toString("latin1") === "\x89PNG\r\n\x1a\n", animated: bytes.includes("acTL") };
+};
+/** The status of a path sent as it is written: fetch would work the `..` out of it before sending. */
+const raw = (p: string) => new Promise<number>((done) => {
+  http.get({ host: "127.0.0.1", port: dash.port, path: p }, (r) => { r.resume(); done(r.statusCode ?? 0); }).on("error", () => done(0));
+});
+const post = async (p: string, body: unknown, headers: Record<string, string> = {}) => {
+  const r = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  return { status: r.status, json: (await r.json()) as any };
+};
+try {
+  const meta = await get("/api/meta");
+  check("GET /api/meta", meta.status === 200 && meta.json.schema === SCHEMA_VERSION && meta.json.metrics.some((m: any) => m.key === "frames" && m.better === "higher"), meta.json);
+
+  const list = await get("/api/sessions");
+  const want = 1 + (long ? 1 : 0) + (emu ? 1 : 0);
+  check("GET /api/sessions", list.status === 200 && list.json.length === want && list.json.every((s: any) => s.summary && Array.isArray(s.spark) && !("settings" in s)), list.json?.length);
+  const madeId = list.json.find((s: any) => s.label === "made up").id;
+
+  const one = await get(`/api/sessions/${madeId}`);
+  check("GET /api/sessions/:id", one.status === 200 && one.json.windows.t.length === 5 && one.json.windows.frames[1] === 240 && one.json.events.length === 10 && one.json.session.settings["frame drawing"] === "core 2", one.json?.summary);
+  check("a column the log never had is left out", !("level" in one.json.windows));
+  eq("a session without pictures: none listed, none counted", [one.json.shots, list.json.find((s: any) => s.id === madeId).shots, list.json.find((s: any) => s.id === madeId).clips], [[], 0, 0]);
+  eq("GET a picture of a session that has none", (await picture(`/api/sessions/${madeId}/media/nothing.png`)).status, 404);
+  eq("GET a picture of a session that is not there", (await picture("/api/sessions/99999/media/0000150-area-109.png")).status, 404);
+  eq("GET a session that is not there", (await get("/api/sessions/99999")).status, 404);
+
+  if (longId) {
+    const big = await get(`/api/sessions/${longId}`);
+    check("GET the long session", big.status === 200 && big.json.summary.windows === 673 && big.json.summary.frames_median === 249, big.json?.summary);
+    const row = list.json.find((s: any) => s.id === longId);
+    check("its summary in the list", row.summary.frames_median === 249 && row.spark.length === 80 && row.summary.share50 > 90, row.summary);
+  }
+
+  const ids = [madeId, longId, emuId].filter(Boolean);
+  if (ids.length >= 2) {
+    const c = await get(`/api/compare?ids=${ids.join(",")}`);
+    const frames = c.json.metrics?.find((m: any) => m.key === "frames");
+    check("GET /api/compare", c.status === 200 && c.json.sessions.length === ids.length && frames.per.length === ids.length && frames.diff[0] === null &&
+      ["better", "worse", "same"].includes(frames.diff[1].verdict) && frames.hist.counts.length === ids.length, frames);
+    if (longId) check("compare: the long session's median", frames.per[ids.indexOf(longId)].median === 249, frames.per);
+  } else console.log("skip: a comparison wants a second session, and the samples are not here");
+  eq("a comparison of one", (await get(`/api/compare?ids=${madeId}`)).status, 400);
+
+  const b = await get("/api/builds");
+  check("GET /api/builds", b.status === 200 && b.json.length === builds.length && b.json.every((x: any) => x.sessions.length > 0 && x.summary), b.json?.length);
+
+  const edit = await post(`/api/sessions/${madeId}`, { label: "made up, renamed", notes: "a note", tags: ["a", "b", "a", " "] });
+  eq("POST a session's label, notes and tags", [edit.status, edit.json.session?.label, edit.json.session?.notes, edit.json.session?.tags], [200, "made up, renamed", "a note", ["a", "b"]]);
+  eq("and they are there after", (await get(`/api/sessions/${madeId}`)).json.session.tags, ["a", "b"]);
+  eq("POST from another site's page is refused", (await post(`/api/sessions/${madeId}`, { label: "x" }, { origin: "http://example.invalid" })).status, 403);
+
+  const again = await post("/api/ingest", { path: madeDir });
+  eq("POST /api/ingest, a directory", [again.status, again.json.ingested?.length, again.json.ingested?.[0]?.status], [200, 1, "same"]);
+  eq("POST /api/ingest, no such path", (await post("/api/ingest", { path: path.join(tmp, "nothing") })).status, 404);
+
+  const index = await get("/");
+  check("GET / is the page", index.status === 200 && index.type.startsWith("text/html") && index.text.includes("app.ts") && index.text.includes("Experiments"), index.type);
+  const ts = await get("/lib.ts");
+  check("GET /lib.ts is JavaScript, its types gone", ts.status === 200 && ts.type.startsWith("text/javascript") && ts.text.includes("export function mss(") && !/\binterface Summary\b/.test(ts.text) && !ts.text.includes("): string {"), ts.type);
+  check("GET /pages/session.ts", (await get("/pages/session.ts")).status === 200);
+  check("GET /style.css", (await get("/style.css")).type.startsWith("text/css"));
+  eq("GET a file that is not there", (await get("/nothing.js")).status, 404);
+  const out = (await get("/..%2f..%2fpackage.json")).status;
+  check("GET outside web/ is refused", out === 403 || out === 404, out);
+  check("GET /pages/experiments.ts", (await get("/pages/experiments.ts")).text.includes("export async function experimentsPage("));
+  check("the page's nav has Experiments as a link", index.text.includes('href="#/experiments"') && !index.text.includes('class="soon"'));
+
+  // ---- experiments: queued, run by the stand-in, ingested ----
+  {
+    eq("meta: experiments may be started from this machine", meta.json.control, true);
+    const profs = await get("/api/profiles");
+    const prof = profs.json?.find((x: any) => x.name === "hammerdin-baal");
+    check("GET /api/profiles", profs.status === 200 && !!prof && prof.about.includes("Baal") && prof.class === "Paladin" && prof.config["Scripts.Baal"] === true && Array.isArray(prof.append), profs.json?.map((x: any) => x.name));
+    eq("no experiments yet", (await get("/api/experiments")).json, []);
+
+    const ok = { profile: "hammerdin-baal", target: "lane" };
+    const refusals: [string, Record<string, unknown>][] = [
+      ["no target", { profile: "hammerdin-baal" }], ["a target that is none", { ...ok, target: "moon" }],
+      ["no profile", { target: "lane" }], ["a profile that is not there", { ...ok, profile: "nobody" }], ["a profile that is a path", { ...ok, profile: "../profiles/hammerdin-baal" }],
+      ["a mode that is none", { ...ok, mode: "wild" }], ["too few seconds", { ...ok, seconds: 29 }], ["too many seconds", { ...ok, seconds: 14401 }],
+      ["seconds as text", { ...ok, seconds: "600" }], ["half a second", { ...ok, seconds: 60.5 }], ["no runs", { ...ok, runs: 0 }], ["too many runs", { ...ok, runs: 51 }],
+      ["an entry with a folder", { ...ok, entry: "../default.dbj" }], ["an entry that is an option", { ...ok, entry: "--out" }],
+      ["a CIA for the lane", { ...ok, cia: madeLog }], ["a CIA that is not there", { ...ok, target: "azahar", cia: path.join(tmp, "no.cia") }],
+      ["a CIA that is not one", { ...ok, target: "azahar", cia: madeLog }], ["a label that is no text", { ...ok, label: 5 }], ["a label too long", { ...ok, label: "x".repeat(201) }],
+      ["a console with no address", { ...ok, target: "console" }], ["a console's address that is an option", { ...ok, target: "console", host: "--out" }],
+      ["a console's address with a space", { ...ok, target: "console", host: "10.0.0.5 ; id" }], ["a console's port that is none", { ...ok, target: "console", host: "10.0.0.5", port: 70000 }],
+      ["an address for the lane", { ...ok, host: "10.0.0.5" }],
+    ];
+    for (const [what, b] of refusals) {
+      const r = await post("/api/experiments", b);
+      check(`POST /api/experiments refuses ${what}`, r.status === 400 && typeof r.json.error === "string", [r.status, r.json]);
+    }
+    {
+      const { checkAsked, listProfiles } = await import("../src/dash/experiments.ts");
+      const con = checkAsked({ profile: "hammerdin-baal-free", target: "console", host: " 192.168.1.20 " }, listProfiles());
+      eq("a console: free unless said, the bot port's own number, its address in the label", [con.mode, con.host, con.port, con.label], ["free", "192.168.1.20", 4777, "hammerdin-baal-free · console 192.168.1.20 free · 10 min"]);
+      eq("a console by name, its port given", (({ host, port }) => [host, port])(checkAsked({ ...ok, target: "console", host: "n3ds.lan", port: 5000 }, listProfiles())), ["n3ds.lan", 5000]);
+    }
+    {
+      // kolbot-SoloPlay's builds, the lab's characters, and profiles made in the page.
+      const { soloInfo, saveProfile, removeProfile, listCharacters, ownProfilesDir } = await import("../src/dash/solo.ts");
+      const { checkAsked, listProfiles } = await import("../src/dash/experiments.ts");
+      const info = soloInfo();
+      if (info.available) {
+        const pal = info.classes.find((c) => c.name === "Paladin");
+        check("SoloPlay's classes and builds are read from its files", info.classes.length === 7 && !!pal?.builds.some((b) => b.name === "Hammerdin") && !pal.builds.some((b) => b.name === "Leveling"), info.classes.map((c) => `${c.name} ${c.builds.length}`));
+        eq("a build that needs the expansion is marked", pal?.builds.find((b) => b.name === "Torchadin")?.expansionOnly, true);
+      }
+      const root = path.join(tmp, "own");
+      const refuse = (what: string, body: Record<string, unknown>) => {
+        let status = 0;
+        try { saveProfile(body, ["hammerdin-baal"], root); } catch (e) { status = (e as { status?: number }).status ?? -1; }
+        check(`a profile made in the page is refused: ${what}`, status === 400 || status === 409, status);
+      };
+      const k = { kind: "kolbot", name: "my-baal", class: "Paladin" };
+      refuse("a name that is a path", { ...k, name: "../x" });
+      refuse("the name of one of the repository's", { ...k, name: "hammerdin-baal" });
+      refuse("a class that is none", { ...k, class: "Wizard" });
+      refuse("a setting that is script", { ...k, config: { "Config.TownHP; quit()": 1 } });
+      refuse("a setting's name with brackets", { ...k, config: { "Config.AttackSkill[0]": 1 } });
+      refuse("a value that is an object", { ...k, config: { "Config.TownHP": { a: 1 } } });
+      refuse("no kind", { name: "x1", class: "Paladin" });
+      if (info.available) {
+        refuse("a build of another class", { kind: "solo", name: "s1", class: "Paladin", build: "Blizzballer", charName: "Abc" });
+        refuse("a character's name with a digit", { kind: "solo", name: "s1", class: "Paladin", build: "Hammerdin", charName: "Abc1" });
+        refuse("a classic druid", { kind: "solo", name: "s1", class: "Druid", build: "Wind", charName: "Abc", classic: true });
+        saveProfile({ kind: "solo", name: "solo-sorc", class: "Sorceress", build: "Blizzballer", charName: "Frostine", hardcore: true, about: "x" }, [], root);
+      }
+      saveProfile({ ...k, config: { "Config.TownHP": 55, "Scripts.Baal": true, "Config.AttackSkill": [-1, 112] }, mode: "free" }, ["hammerdin-baal"], root);
+      const own = listProfiles(path.join(tmp, "none"), ownProfilesDir(root));
+      const mine = own.find((p) => p.name === "my-baal");
+      eq("a profile made in the page is listed, marked as made here, its settings kept", [mine?.own, mine?.mode, mine?.config["Config.TownHP"], mine?.append.length], [true, "free", 55, 0]);
+      if (info.available) eq("a SoloPlay profile made in the page", own.find((p) => p.name === "solo-sorc")?.solo, { build: "Blizzballer", prefix: "HCNL", name: "Frostine" });
+      eq("it is removed", [removeProfile("my-baal", root).removed, fs.existsSync(path.join(ownProfilesDir(root), "my-baal.json"))], [true, false]);
+      // a character of the lab's own
+      fs.mkdirSync(path.join(root, "build/lab/chars/labpal/save/Diablo II/Save"), { recursive: true });
+      fs.writeFileSync(path.join(root, "build/lab/chars/labpal/save/Diablo II/Save/Labpal.d2s"), "x");
+      fs.writeFileSync(path.join(root, "build/lab/chars/labpal/char.json"), JSON.stringify({ class: "paladin", name: "Labpal", build: "Hammerdin", runs: 3, level: 4, gameSeconds: 900 }));
+      fs.mkdirSync(path.join(root, "build/lab/chars/labpal.20261220T080000Z"), { recursive: true });
+      eq("the lab's characters (one put aside is not listed)", listCharacters(root).map((c) => [c.id, c.level, c.runs, c.hasSave]), [["labpal", 4, 3, true]]);
+      {
+        const { characterDetail, characterMedia } = await import("../src/dash/solo.ts");
+        const cdir = path.join(root, "build/lab/chars/labpal");
+        fs.writeFileSync(path.join(cdir, "sheet.json"), JSON.stringify({ name: "Labpal", level: 4, items: [{ name: "Short Sword", mode: 1, body: 4 }], quests: [0, 1] }));
+        fs.writeFileSync(path.join(cdir, "history.jsonl"), '{"when":"2026-12-20T08:00:00Z","level":2}\n{"when":"2026-12-20T09:00:00Z","level":4}\nhalf a li');
+        fs.mkdirSync(path.join(cdir, "maps"), { recursive: true });
+        fs.writeFileSync(path.join(cdir, "maps/3.png"), "png");
+        fs.writeFileSync(path.join(cdir, "portrait.png"), "png");
+        const cd = characterDetail("labpal", root);
+        eq("a character's sheet, its runs and its pictures", [(cd.sheet as { level: number }).level, cd.history.length, cd.maps.map((m) => m.area), !!cd.portrait, cd.last], [4, 2, [3], true, null]);
+        eq("a character's picture by its name, and nothing else of the folder", [!!characterMedia("labpal", "maps/3.png", root), !!characterMedia("labpal", "portrait.png", root), characterMedia("labpal", "sheet.json", root), characterMedia("labpal", "../labpal/portrait.png", root), characterMedia("labpal", "save/Diablo II/Save/Labpal.d2s", root)], [true, true, null, null, null]);
+        let st = 0;
+        try { characterDetail("nobody", root); } catch (e) { st = (e as { status?: number }).status ?? -1; }
+        eq("a character that is not there", st, 404);
+      }
+      const withChar = checkAsked({ ...ok, character: "labpal", fresh: true }, listProfiles());
+      eq("an experiment with a character, begun anew", [withChar.character, withChar.fresh], ["labpal", true]);
+      for (const [what, b2] of [["a character's name that is an option", { ...ok, character: "--out" }], ["a character outside the lane", { ...ok, target: "azahar", character: "labpal" }], ["anew, of nobody", { ...ok, fresh: true }]] as [string, Record<string, unknown>][]) {
+        let st = 0;
+        try { checkAsked(b2, listProfiles()); } catch (e) { st = (e as { status?: number }).status ?? -1; }
+        eq(`an experiment is refused: ${what}`, st, 400);
+      }
+    }
+    {
+      // Every file of the page parses: one that does not takes the whole page with it (it stays at "Loading...").
+      const { stripTypeScriptTypes } = await import("node:module");
+      const web = path.join(REPO_ROOT, "tools/lab/web");
+      const files = [...fs.readdirSync(web), ...fs.readdirSync(path.join(web, "pages")).map((f) => `pages/${f}`)].filter((f) => f.endsWith(".ts"));
+      const bad: string[] = [];
+      for (const f of files) {
+        try { stripTypeScriptTypes(fs.readFileSync(path.join(web, f), "utf8")); } catch (e) { bad.push(`${f}: ${(e as Error).message}`); }
+      }
+      eq(`the page's ${files.length} files parse`, bad, []);
+    }
+    eq("POST /api/experiments from another site's page", (await post("/api/experiments", ok, { origin: "http://example.invalid" })).status, 403);
+    eq("nothing was queued by any of them", (await get("/api/experiments")).json.length, 0);
+
+    // A runs for two seconds; B (ten runs: twenty seconds) waits behind it, and C behind B.
+    const a = await post("/api/experiments", { profile: "hammerdin-baal", target: "azahar", seconds: 60, label: "fake one" });
+    check("POST /api/experiments", a.status === 200 && a.json.id > 0 && a.json.label === "fake one" && a.json.mode === "free" && a.json.seconds === 60 && a.json.runs === 1 && ["queued", "running"].includes(a.json.status), a.json);
+    const b = await post("/api/experiments", { ...ok, runs: 10 });
+    eq("a second one waits, its mode and label made for it", [b.status, b.json.status, b.json.mode, b.json.seconds, b.json.label], [200, "queued", "held", 600, "hammerdin-baal · lane held · 10 min · 10 runs"]);
+    const c = await post("/api/experiments", { ...ok, mode: "free", entry: "default.dbj" });
+    eq("a third, its mode asked for", [c.json.status, c.json.mode, c.json.entry], ["queued", "free", "default.dbj"]);
+    eq("GET /api/experiments, the newest first", (await get("/api/experiments")).json.map((e: any) => e.id), [c.json.id, b.json.id, a.json.id]);
+
+    const live = await until("A runs and the bot's record is read as it grows", async () => {
+      const d = (await get(`/api/experiments/${a.json.id}`)).json;
+      return d.experiment.status === "running" && d.record.latest && d.log.length > 1 && d.shot ? d : null;
+    });
+    if (live) {
+      // (The stand-in's first picture is taken before the bot's first line; its second is a clip.)
+      check("the running one: the last picture that is no clip, with its address", live.shot.clip === false && live.shot.why.length > 0 && live.shot.width === 64 && live.shot.height === 48 &&
+        live.shot.url === `/api/experiments/${a.json.id}/media/${live.shot.file}` && live.shots.some((x: any) => x.url === live.shot.url) && live.shots.length <= 8, [live.shot, live.shots]);
+      const now = await picture(live.shot.url);
+      check("the running one: that picture is served from the controller's folder, and not to be kept", now.status === 200 && now.type === "image/png" && now.png && now.keep === "no-store" &&
+        fs.existsSync(path.join(tmp, "build/lab/run", `session-${a.json.id}`, "shots", live.shot.file)), now);
+      eq("the running one: a name that is none of its pictures", [(await picture(`/api/experiments/${a.json.id}/media/nothing.png`)).status, (await picture(`/api/experiments/${a.json.id}/media/..%2Fevents.jsonl`)).status], [404, 404]);
+      check("the running one: its row", live.experiment.started > 0 && live.experiment.out_dir === path.join(tmp, "build/lab/experiments", String(a.json.id)) && live.experiment.progress.elapsed_s >= 0, live.experiment);
+      check("the running one: lab.log's last lines", live.log[0].startsWith("[lab] hammerdin-baal") && /step \d+ of 10/.test(live.log[live.log.length - 1]), live.log);
+      check("the running one: the bot's latest line and the record so far", live.record.latest.area === 109 && live.record.latest.hpmax === 457 && live.record.run === 1 &&
+        live.record.series.t.length === live.record.lines && live.record.series.hp[0] === 100 && live.record.areas[0].area === 109, live.record);
+      const row = (await get("/api/experiments")).json.find((e: any) => e.id === a.json.id);
+      check("the list has the running one's progress, and one runs at a time", row.progress?.latest?.area === 109 && row.progress.run === 1 &&
+        (await get("/api/experiments")).json.filter((e: any) => e.status === "running").length === 1, row);
+      eq("DELETE of one that runs is refused", (await fetch(`${base}/api/experiments/${a.json.id}`, { method: "DELETE" })).status, 409);
+    }
+    const gone = await post(`/api/experiments/${c.json.id}/cancel`, {});
+    eq("cancelling one that waits takes it out of the queue", [gone.status, gone.json.removed, (await get(`/api/experiments/${c.json.id}`)).status], [200, true, 404]);
+
+    const done = await until("A is done", async () => {
+      const d = (await get(`/api/experiments/${a.json.id}?tail=2`)).json;
+      return d.experiment.status !== "running" && d.experiment.status !== "queued" ? d : null;
+    });
+    if (done) {
+      const e = done.experiment;
+      check("A: done and ingested", e.status === "done" && e.exit_status === 0 && e.session_id > 0 && e.session_there === true && e.ended >= e.started && e.error === null, e);
+      eq("A: the log's tail, as long as asked", done.log, ["[default.dbj] step 10 of 10", "[lab] the fake session is over"]);
+      eq("A: the whole record: its areas, its run", [done.record.lines, done.record.areas.map((x: any) => x.area), done.record.run, done.record.deaths, done.record.latest.kills], [5, [109, 129, 130], 1, 0, 6]);
+      for (const f of ["game.log", "lab.log", "events.jsonl", "session.json", "runner.log"]) check(`A: ${f} is in its folder`, fs.existsSync(path.join(e.out_dir, f)));
+      const s = (await get(`/api/sessions/${e.session_id}`)).json;
+      check("A: its session", s.session.label === "fake one" && s.session.source === "azahar" && ["bot", "hammerdin-baal", "free"].every((t) => s.session.tags.includes(t)) &&
+        s.session.file_path === path.join(e.out_dir, "game.log"), s.session);
+      check("A: the bot's record is among its session's events", s.events.filter((x: any) => x.kind === "bot" && x.data?.hpmax === 457).length === 5 && s.events.filter((x: any) => x.kind === "run").length === 2,
+        s.events.filter((x: any) => x.kind === "bot" || x.kind === "run").length);
+      eq("GET /api/experiments/:id, a tail that is none", (await get(`/api/experiments/${e.id}?tail=many`)).status, 400);
+
+      // ---- the run's pictures: listed by the session, served from shots/ beside its log ----
+      eq("A: its pictures, in time's order, a clip among them", s.shots.map((x: any) => [x.t, x.why, x.clip, x.frames, x.width, x.height]),
+        [[15, "area 109", false, null, 64, 48], [25, "boss", true, 3, 64, 48], [35, "boss killed", false, null, 64, 48], [45, "every 30 s", false, null, 64, 48]]);
+      check("A: each has its name and its address", s.shots.every((x: any) => /^[0-9]{7}-[a-z0-9-]+\.png$/.test(x.file) && x.url.startsWith(`/api/sessions/${e.session_id}/media/${x.file}?v=`)), s.shots.map((x: any) => x.url));
+      check("A: the pictures are not among the events the page is given", !s.events.some((x: any) => x.kind === "shot"));
+      const row = (await get("/api/sessions")).json.find((x: any) => x.id === e.session_id);
+      eq("A: its pictures and its clips counted in the list", [row.shots, row.clips], [4, 1]);
+      for (const x of s.shots) {
+        const got = await picture(x.url);
+        check(`A: ${x.file} is served, a PNG to be kept`, got.status === 200 && got.type === "image/png" && got.png && got.animated === x.clip && /immutable/.test(got.keep) &&
+          got.size === fs.statSync(path.join(e.out_dir, "shots", x.file)).size, got);
+      }
+      const media = `/api/sessions/${e.session_id}/media`, still = s.shots[0].file;
+      eq("A: a picture without the hash in its address is kept for less", (await picture(`${media}/${still}`)).keep, "private, max-age=3600");
+      // (Files that are there, to be sure it is the name that is refused and not the file that is missing.)
+      fs.writeFileSync(path.join(e.out_dir, "beside.png"), "not a picture of the run's");
+      fs.mkdirSync(path.join(e.out_dir, "shots", "deeper"));
+      fs.copyFileSync(path.join(e.out_dir, "shots", still), path.join(e.out_dir, "shots", "deeper", "in.png"));
+      fs.writeFileSync(path.join(e.out_dir, "shots", "words.txt"), "no picture");
+      fs.symlinkSync(path.join(e.out_dir, "game.log"), path.join(e.out_dir, "shots", "link.png"));
+      const refused = ["nothing.png", "words.txt", "..%2Fbeside.png", "%2E%2E%2Fbeside.png", "..%2Fgame.log", "deeper%2Fin.png", "deeper/in.png", "..%5Cbeside.png", "%00.png", ".", "", still.replace(/\.png$/, ""), `${still}%00`, "link.png", "%zz.png"];
+      for (const name of refused) eq(`A: the name ${JSON.stringify(name)} is no picture`, (await picture(`${media}/${name}`)).status, 404);
+      eq("A: a path that climbs out of shots/, sent as written", [await raw(`${media}/../beside.png`), await raw(`${media}/../shots/../beside.png`), await raw(`${media}/..%2f..%2fgame.log`), await raw(`${media}/${still}`)], [404, 404, 404, 200]);
+      eq("A: a picture is read, not written", (await fetch(`${base}${media}/${still}`, { method: "POST" })).status, 405);
+      const after = await picture(`/api/experiments/${e.id}/media/${still}`);
+      check("A: over, its pictures come from its own folder too", after.status === 200 && after.png && after.keep !== "no-store", after);
+      const over = (await get(`/api/experiments/${e.id}`)).json;
+      check("A: over, its last picture and its last few", over.shot?.why === "every 30 s" && over.shots.length === 4 && over.shots[1].clip === true && over.shots[1].frames === 3 && over.shots[1].width === 64, [over.shot, over.shots]);
+      eq("a picture of an experiment that is not there", (await picture(`/api/experiments/99999/media/${still}`)).status, 404);
+    }
+
+    // B started when A ended; cancelled, its process is gone.
+    const second = await until("B runs once A is over", async () => {
+      const d = (await get(`/api/experiments/${b.json.id}`)).json;
+      return d.experiment.status === "running" && fs.existsSync(path.join(d.experiment.out_dir, "pid")) ? d.experiment : null;
+    });
+    if (second) {
+      const pid = Number(fs.readFileSync(path.join(second.out_dir, "pid"), "utf8"));
+      check("B: its runner is a process", alive(pid), pid);
+      eq("cancelling from another site's page", (await post(`/api/experiments/${b.json.id}/cancel`, {}, { origin: "http://example.invalid" })).status, 403);
+      const x = await post(`/api/experiments/${b.json.id}/cancel`, {});
+      eq("POST /api/experiments/:id/cancel", [x.status, x.json.removed, x.json.experiment?.status], [200, false, "cancelled"]);
+      await until("B: its runner is gone", async () => !alive(pid), 4000);
+      const after = (await get(`/api/experiments/${b.json.id}`)).json.experiment;
+      eq("B: cancelled, and no session made of it", [after.status, after.session_id, fs.existsSync(path.join(after.out_dir, "session.json"))], ["cancelled", null, false]);
+      eq("cancelling it again", (await post(`/api/experiments/${b.json.id}/cancel`, {})).status, 409);
+    }
+    eq("cancelling one that is not there", (await post("/api/experiments/99999/cancel", {})).status, 404);
+
+    // A runner that ends badly and leaves no log.
+    const d = await post("/api/experiments", { ...ok, entry: "fail.dbj" });
+    const bad = await until("the failing one has ended", async () => {
+      const e = (await get(`/api/experiments/${d.json.id}`)).json.experiment;
+      return e.status !== "running" && e.status !== "queued" ? e : null;
+    });
+    if (bad) check("a runner's bad end is said", bad.status === "failed" && bad.exit_status === 3 && /status 3: fake-session: asked to fail; no game\.log/.test(bad.error) && bad.session_id === null, bad);
+    eq("DELETE /api/experiments/:id", [(await fetch(`${base}/api/experiments/${d.json.id}`, { method: "DELETE" })).status, (await get(`/api/experiments/${d.json.id}`)).status], [200, 404]);
+    eq("DELETE from another site's page", (await fetch(`${base}/api/experiments/${a.json.id}`, { method: "DELETE", headers: { origin: "http://example.invalid" } })).status, 403);
+    if (done) {
+      eq("a done one's row is removed", (await fetch(`${base}/api/experiments/${a.json.id}`, { method: "DELETE" })).status, 200);
+      eq("and its session stays", (await get(`/api/sessions/${done.experiment.session_id}`)).status, 200);
+      const kept = (await get(`/api/sessions/${done.experiment.session_id}`)).json.shots;
+      check("and its pictures stay, on the disk and served", kept.length === 4 && kept.every((x: any) => fs.existsSync(path.join(done.experiment.out_dir, "shots", x.file))) && (await picture(kept[0].url)).status === 200, kept);
+    }
+
+    // ---- the server's end and its next start ----
+    const f = await post("/api/experiments", { ...ok, runs: 10, label: "left running" });
+    const g = await post("/api/experiments", { ...ok, runs: 10, label: "left waiting" });
+    const left = await until("another runs", async () => {
+      const e = (await get(`/api/experiments/${f.json.id}`)).json.experiment;
+      return e.status === "running" && fs.existsSync(path.join(e.out_dir, "pid")) ? e : null;
+    });
+    await dash.close();
+    if (left) check("the server's end ends its runner", !alive(Number(fs.readFileSync(path.join(left.out_dir, "pid"), "utf8"))));
+    {
+      const db2 = openDb(dbFile);
+      const rows = db2.prepare("SELECT id, status, error FROM experiments ORDER BY id").all() as { id: number; status: string; error: string | null }[];
+      eq("the one running at the server's end is said to have failed; the one waiting waits", rows.map((r) => [r.status, r.error]), [["cancelled", null], ["failed", "the server stopped"], ["queued", null]]);
+      // (As a server that was killed leaves it: still "running", nobody waiting for it.)
+      db2.prepare("UPDATE experiments SET status = 'running', error = NULL, ended = NULL WHERE id = ?").run(f.json.id);
+      db2.close();
+    }
+    dash = await startServer({ port: 0, db: dbFile, sessionCmd: fake, root: tmp });
+    base = `http://127.0.0.1:${dash.port}`;
+    const back = (await get("/api/experiments")).json;
+    eq("the next server: the one left running has failed, the queue goes on", back.map((e: any) => [e.id, e.status, e.error]),
+      [[g.json.id, "running", null], [f.json.id, "failed", "the server stopped"], [b.json.id, "cancelled", null]]);
+    eq("and it is cancelled", (await post(`/api/experiments/${g.json.id}/cancel`, {})).json.experiment?.status, "cancelled");
+
+    // ---- a server that listens beyond this machine ----
+    // (Told so by its host; the address is still this machine's own, so the test opens nothing.)
+    for (const allow of [false, true]) {
+      const far = await startServer({ port: 0, db: path.join(tmp, `far-${allow}.db`), host: "::ffff:127.0.0.1", allowRemoteControl: allow, localControl: false, sessionCmd: fake, root: path.join(tmp, `far-${allow}`) });
+      const there = `http://127.0.0.1:${far.port}`;
+      const send = async (p: string, body: unknown) => {
+        const r = await fetch(there + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        return { status: r.status, json: (await r.json()) as any };
+      };
+      try {
+        const m = await (await fetch(`${there}/api/meta`)).json() as any;
+        eq(`beyond this machine${allow ? ", control allowed" : ""}: meta says so`, m.control, allow);
+        const q = await send("/api/experiments", { ...ok, runs: 10 });
+        if (!allow) {
+          check("beyond this machine: starting one is refused, and why", q.status === 403 && q.json.error.includes("--allow-remote-control"), q);
+          eq("beyond this machine: cancelling is refused", (await send("/api/experiments/1/cancel", {})).status, 403);
+          eq("beyond this machine: the queue can be read", [(await fetch(`${there}/api/experiments`)).status, (await fetch(`${there}/api/profiles`)).status], [200, 200]);
+        } else {
+          eq("with --allow-remote-control: one is started", [q.status, q.json.label], [200, "hammerdin-baal · lane held · 10 min · 10 runs"]);
+          eq("with --allow-remote-control: and cancelled or taken out", (await send(`/api/experiments/${q.json.id}/cancel`, {})).status, 200);
+        }
+      } finally {
+        await far.close();
+      }
+    }
+  }
+} catch (e) {
+  failed++;
+  console.log(`FAIL the server's checks threw: ${(e as Error).stack}`);
+}
+await dash.close();
+fs.rmSync(tmp, { recursive: true, force: true });
+
+console.log(`${failed ? "FAILED" : "ok"}: ${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

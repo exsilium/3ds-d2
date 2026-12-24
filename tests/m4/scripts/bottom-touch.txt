@@ -1,0 +1,79 @@
+# The bottom screen by touch (issue #67): each tab, the profiler run's checklist, the OPTIONS
+# and GAMEPLAY pages, HELP and back, and in the game a KEYS button and the panel it opens and
+# a line of chat on the keyboard. For a save with a character (the lane: M4_SAVE). Every wait for a bottom: state is a check: the run fails
+# if the screen does not come to show it. No pixels: the targets are second_screen.h's.
+#   M4_SAVE=dist/save/BeforeCh1End/save M4_SCRIPT="$(cat tests/m4/scripts/bottom-touch.txt)" \
+#       scripts/docker.sh test m4 dist/game 90000
+0 skipvideos
+20000 expect bottom:map
+# The tabs.
+20000 touchbtn tab:keys
+20100 wait bottom:keys
+20600 touchbtn tab:zoom
+20700 wait bottom:zoom
+21200 touchbtn tab:info
+21300 wait bottom:info
+# INFO's checklist: a tick, a run started and stopped by its button, the tick taken back.
+21800 touchbtn info:profiler
+21900 wait bottom:checklist
+22400 expect bottom:!ticked:checklist:frames
+22400 touchbtn checklist:frames
+22500 wait bottom:ticked:checklist:frames
+23000 touchbtn checklist:run
+23100 wait bottom:profiling
+23600 touchbtn checklist:run
+23700 wait bottom:!profiling
+24200 touchbtn checklist:frames
+24300 wait bottom:!ticked:checklist:frames
+24800 touchbtn checklist:back
+24900 wait bottom:info
+# OPTIONS, its GAMEPLAY page and that one's second page, and back.
+25400 touchbtn info:options
+25500 wait bottom:options
+26000 touchbtn options:gameplay
+26100 wait bottom:gameplay:1
+26600 touchbtn gameplay:next
+26700 wait bottom:gameplay:2
+27200 touchbtn gameplay:back
+27300 wait bottom:options
+27800 touchbtn options:back
+27900 wait bottom:info
+# HELP and back.
+28400 touchbtn tab:map
+28500 wait bottom:map
+29000 touchbtn map:help
+29100 wait bottom:help
+29600 touchbtn help:map
+29700 wait bottom:map
+# Into the game with the save's character.
+30200 tap 400 307
+36200 tapuntil ingame 690 555
+36300 wait ingame
+# A KEYS button opens the inventory, and the screen goes to its panel; another closes it.
+40300 touchbtn tab:keys
+40400 wait bottom:keys
+40900 touchbtn keys:inventory
+41000 wait ui1
+41100 wait bottom:panel
+41600 expect bottom:paneltab
+42100 touchbtn tab:keys
+42200 wait bottom:keys
+42700 touchbtn keys:closeall
+42800 wait bottom:!paneltab
+# The keyboard (R+Select: in the game, on the chat line): a line touched in, OK sends it.
+43300 press R
+43400 press SELECT
+43600 release SELECT
+43700 release R
+43800 wait bottom:keyboard
+44300 type Hello there
+44400 expect bottom:typed:12
+44900 touchbtn key:ok
+45000 wait bottom:!keyboard
+# A touchpad tap and a drag go to the game, not to the screen's own things.
+45500 touchbtn tab:map
+45600 wait bottom:map
+46100 padtap
+46600 drag 100 120 200 160 400
+47600 expect bottom:map
+47700 shot

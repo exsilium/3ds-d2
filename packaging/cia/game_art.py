@@ -39,7 +39,7 @@ LOD_COLUMNS = (240, 556)      # the lines (241-554); the scene has bright bits b
 LOD_HALO = (1, 170)           # a dark halo of this radius and alpha behind the letters
 MENU_FONT = "data\\local\\font\\latin\\font24.DC6"   # the main menu's gold face
 # A line under the subtitle, as far below it as the lines are apart. D2_BANNER_VERSION: the
-# CIA's own (docker.sh: "v1.14D-AOT", "v1.14D-X86", a banner a CPU backend; issue #116).
+# CIA's own (docker.sh: "v1.14D" for the AOT build, "v1.14D-X86", a banner a CPU backend; issue #116).
 VERSION_TEXT = os.environ.get("D2_BANNER_VERSION", "v1.14d")
 VERSION_LIGHTEN = 0.15  # the version's colour: the lines' gold, this much toward white
 VERSION_HALO = (1, 110)   # a thinner, lighter halo than the lines'

@@ -90,6 +90,12 @@ struct RunOptions {
     // blocks over pool_large_min that no free piece of the pool holds.
     uint32_t pool_large = 0;
     uint32_t pool_large_min = 256u << 10;
+    // Memory beyond the arena for the guest (issue #187: the 178 MB layout's linear memory, which the
+    // heap's window cannot hold): a block of the host's that the compiled game reaches at the guest
+    // addresses the arena's base gives it. A region of its own, in 64 KiB granules, for those who ask
+    // for it by name (ext_alloc: the sprites' frames); the pool and its faces know nothing of it.
+    void *ext_host = nullptr;
+    uint32_t ext_size = 0;
     // The scheduler's slice for every guest thread but the frame thread, in
     // instructions (0: the scheduler's quantum, 300000, for all). The
     // threads take turns on one core: a file loader decompressing for a
@@ -204,6 +210,8 @@ uint64_t frame_thread_wait_top(uint32_t &site, uint32_t &owner, uint32_t from[kW
 // Never back. Any thread.
 void advance_guest_clock(uint32_t us);
 uint32_t guest_clock_ahead_us();   // the total so far
+// Time that did not pass for the guest (the bot port's holds, issue #189): taken out of its clock.
+void hold_guest_clock(uint64_t us);
 // Long frames, sampled (the frame trace's stall column). note_present at
 // each present (the scheduler's thread). stall_probe from another host
 // thread every few ms: once the frame thread has gone `min_us` without a
@@ -402,6 +410,8 @@ void set_last_error(d2rt::Cpu &c, uint32_t err);
 // Calls guest code from inside a shim (window procedures, callbacks): builds the
 // frame below the caller's ESP, runs to the bridge sentinel, restores registers.
 uint32_t guest_call(d2rt::Cpu &c, uint32_t va, std::initializer_list<uint32_t> args);
+// The same with the arguments in an array, and edx as the callee left it (the bot port's calls).
+uint32_t guest_call_regs(d2rt::Cpu &c, uint32_t va, const uint32_t *args, uint32_t nargs, uint32_t *edx);
 // cpuid leaf 1's edx, as the CPU backend reports it to the game.
 uint32_t cpuid1_edx();
 // AOT (issue #115): guest_call's callee as compiled code, in C, instead of a
@@ -421,6 +431,9 @@ bool exit_requested();
 // Blocks the calling guest thread for `ms` (0: yields) from inside a shim,
 // running the other guest threads meanwhile, exactly as Sleep does.
 void sleep_guest(uint32_t ms);
+// Whether the guest's clock is the host's (the console, a lane run without M4_VIRTUAL_CLOCK). On the
+// virtual clock a sleeping thread wakes only when no thread can run.
+bool real_clock();
 // The guest's clock: the scheduler's (virtual or real), so GetTickCount, QPC,
 // Sleep and timed waits always agree.
 uint64_t now_ms();
@@ -454,6 +467,16 @@ wx86::GuestRegion &va_region();
 // RunOptions::pool_large_min comes from the pool's large-block zone when
 // that has room. And its return.
 uint32_t va_alloc(uint32_t bytes, uint32_t owner);
+// The extension (RunOptions::ext_host): its guest address and size (0: none), a block of it (0: no
+// room), a block's return, and what it holds.
+uint32_t ext_base();
+uint32_t ext_size();
+uint32_t ext_alloc(uint32_t bytes);
+void ext_free(uint32_t va);
+struct ExtStats {
+    uint32_t size = 0, held = 0, peak = 0, largest_free = 0, refused = 0;
+};
+ExtStats ext_stats();
 void va_free(uint32_t va);
 
 // Guest paths (rt_shims_files.cpp). A guest path ("C:\\Data\\x.mpq",
@@ -461,6 +484,9 @@ void va_free(uint32_t va);
 // read: the first root holding it (case-insensitive). write: under write_root,
 // creating missing parent directories and copying a data_root file up first.
 bool host_path(const std::string &guest, bool write, std::string &host);
+// A host file or folder that code outside the shims made or changed (PlugY's own files, src/plugy): the
+// shims keep what they found at each path, "absent" too, and look again only at a path they are told of.
+void host_path_changed(const std::string &host);
 bool read_guest_file(const std::string &guest, std::vector<uint8_t> &bytes);
 std::string guest_full_path(const std::string &guest);   // "C:\\..." form
 
@@ -521,6 +547,56 @@ bool install_lock_fast_path(d2rt::Cpu &cpu, d2rt::Bridge &br);
 void install_advapi32(d2rt::Bridge &br);
 void install_misc(d2rt::Bridge &br);
 void install_net(d2rt::Bridge &br);
+// The game's sockets (rt_shims_net.cpp, issue #178). Off, every socket call fails with "network down", as
+// before. On, they are the host's TCP sockets. trace_calls: each call in the log ("net: ..."). bring_up:
+// called once, at the first socket the game asks for, to bring the network up (the console's socInit);
+// false from it leaves the calls failing.
+void net_enable(bool on, bool trace_calls = false, std::function<bool()> bring_up = nullptr);
+bool net_enabled();
+// Local wireless (rt_net_link.h): with a carrier, the game's sockets are streams over it and none is the
+// host's (no access point is needed); the game is given 10.255.0.<node> for each console's address
+// (the carrier names this one's node; the one that hosts is 1). Null: the host's sockets again. Called
+// from the game's thread, or while no guest code runs; the carrier outlives its use.
+namespace link { struct Carrier; }
+void net_set_link(link::Carrier *carrier);
+// The heap's last resort. A HeapAlloc of a block over pool_large_min that found no room
+// anywhere is handed to `rescue` before it fails: it frees what it can of
+// the game's (the sprite cache's sprites not drawn of late), calling `retry` after each, until retry
+// gives the block or there is nothing more to free; it returns the block or 0. test: every such
+// request is handed to it first, as if it had found no room (a lane's check of the rescue itself).
+void set_heap_rescue(std::function<uint32_t(d2rt::Cpu &c, uint32_t bytes, const std::function<uint32_t()> &retry)> rescue);
+void set_heap_rescue_test(bool on);
+bool heap_rescue_test();
+// The large-block zone gives the pool room: a last resort of the game layer's (d2_memory.cpp's pool
+// blocks), on any thread. Only while the zone holds nothing: it is given back to the pool and taken
+// again smaller by `bytes` (512 KiB at least), or not at all once under 1 MiB. True if the pool has
+// that much more room now. test: the game layer asks for it at its first blocks, as if they had found
+// no room (a lane's check).
+bool large_zone_cede(uint32_t bytes);
+void set_zone_cede_test(bool on);
+bool zone_cede_test();
+// For a rescue of the game layer's own (d2_memory.cpp's pool blocks, on the frame's thread alone): the
+// allocators' refusals neither logged nor counted while a rescue asks again and again
+// (alloc_refusals_quiet), the one refusal that began it taken back if it ended well (alloc_refusal_served).
+void alloc_refusals_quiet(bool on);
+void alloc_refusal_served();
+// Whether a carrier given is used (true unless said otherwise): taken up when the game next has no
+// socket open, so a change shows at the TCP/IP menu, not in a game. From any thread.
+void net_link_wanted(bool on);
+// The sockets the game has open now: any, and a network game is on (hosted, joined or being joined).
+// From any thread.
+uint32_t net_sockets_open();
+// This console's part in a network game: 0 none, 1 it hosts (the game listens), 2 it joined another's.
+int net_role();
+// The hello: one line a host says of itself (set by the embedder; no newline in it) to a console about
+// to join, served beside the game's port. net_peer_hello: on a joined console, true once the host was
+// asked, with its line, empty for a host that is not this port. From any thread.
+void net_set_hello(const std::string &line);
+bool net_peer_hello(std::string *line);
+// No network game while on: the game is given no socket (it says it has no network). net_take_refusal:
+// true once after the game asked for one and was refused, for the embedder to say why.
+void net_refuse(bool on);
+bool net_take_refusal();
 void install_files(d2rt::Bridge &br);
 void install_user32(d2rt::Bridge &br);
 

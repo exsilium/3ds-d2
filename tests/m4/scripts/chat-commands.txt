@@ -1,0 +1,32 @@
+# Chat commands typed on the on-screen keyboard: R+Select opens the chat line and the
+# keyboard, the command is touched in key by key, OK sends it. First the game's own,
+# /players 8 (its answer, "players set to 8", is in the picture after it), then PlugY's
+# /save. PlugY's commands are a GAMEPLAY option of their own ("PlugY: chat commands",
+# D2_PLAY=stash,commands on the lane, where the game is compiled): with it on the log has
+# "plugy stash: ... 1 saves" and the line is not in the chat; with it off /save is a line
+# of chat like any other. For a save with a character.
+#   AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash,commands M4_FAST=1" \
+#       AOT_RUNS=chat-commands scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+43300 press R
+43400 press SELECT
+43600 release SELECT
+43700 release R
+43800 wait bottom:keyboard
+44300 type /players 8
+44400 touchbtn key:ok
+44500 wait bottom:!keyboard
+46500 shot
+47000 press R
+47100 press SELECT
+47300 release SELECT
+47400 release R
+47500 wait bottom:keyboard
+48000 type /save
+48100 touchbtn key:ok
+48200 wait bottom:!keyboard
+50200 shot
+50300 wait ingame

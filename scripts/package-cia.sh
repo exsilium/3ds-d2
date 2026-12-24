@@ -30,7 +30,7 @@ cpu="${D2_CIA_CPU:-x86}"
 # apart by the name and by the banner's version line (docker.sh). Both read
 # and write sdmc:/3ds/3ds-d2: one set of game files, saves and settings.
 case "$cpu" in
-aot) unique_id=0xD2D3D; product=CTR-H-D2DS; title_id=000400000D2D3D00; short="3ds-d2"; long="Diablo II LoD 1.14d on the n3DS (AOT)" ;;
+aot) unique_id=0xD2D3D; product=CTR-H-D2DS; title_id=000400000D2D3D00; short="3ds-d2"; long="Diablo II LoD 1.14d on the n3DS" ;;
 x86) unique_id=0xD2D3E; product=CTR-H-D2DX; title_id=000400000D2D3E00; short="3ds-d2 x86"; long="Diablo II LoD 1.14d on the n3DS (x86)" ;;
 *) echo "package-cia.sh: D2_CIA_CPU is x86 or aot" >&2; exit 1 ;;
 esac
@@ -69,7 +69,7 @@ cp "$tls" "$romfs/tls.bin"
 
 work=build/cia
 out=dist/cia
-version=0.5.0   # the title version FBI and the HOME menu show (major.minor.micro)
+version=0.6.0   # the title version FBI and the HOME menu show (major.minor.micro)
 mkdir -p "$out"
 python3 -I packaging/cia/make_art.py "$work"   # the drawn art, and a silent banner.wav
 smdh_flags=visible,allow3d,recordusage   # bannertool's default
@@ -101,13 +101,19 @@ name="3ds-d2-$cpu-${D2_VERSION:-$version-dev}-$id"
 case "$mode" in sdcard) cia="$out/$name.cia" ;; *) cia="$out/$name-$mode.cia" ;; esac
 size="$(du -shL "$romfs" | cut -f1)"
 echo "packing $cia ($mode, RomFS $size)..."
+# The New 3DS's memory layout (issue #187): 178 MB for the compiled game, whose sprites' frames live in
+# the linear memory it adds (the console restarts into it at the title's start and out of it at its
+# end; a suspended game leaves the HOME menu's heavier applets no room); 124 MB for the x86 build,
+# which has no use for more.
+case "$cpu" in aot) memory_ext=178MB ;; *) memory_ext=124MB ;; esac
 IFS=. read -r v_major v_minor v_micro <<EOF_VERSION
 $version
 EOF_VERSION
 makerom -f cia -o "$cia" -target t -elf "$elf" -rsf packaging/cia/3ds-d2.rsf \
     -ver $(( (v_major << 10) | (v_minor << 4) | v_micro )) \
     -icon "$work/icon.icn" -banner "$work/banner.bnr" \
-    -DAPP_TITLE=3ds-d2 -DAPP_PRODUCT_CODE="$product" -DAPP_UNIQUE_ID="$unique_id" -DAPP_ROMFS="$romfs"
+    -DAPP_TITLE=3ds-d2 -DAPP_PRODUCT_CODE="$product" -DAPP_UNIQUE_ID="$unique_id" -DAPP_ROMFS="$romfs" \
+    -DAPP_MEMORY_EXT="$memory_ext"
 # The console's AM hashes the whole content at the end of an install: check
 # the same hashes here, so a bad file is caught before it is copied.
 verify="$(ctrtool -p --verify "$cia" 2>&1)"
@@ -129,6 +135,6 @@ cp "$elf" "${cia%.cia}.elf"   # the exact code of this CIA: decodes its crash du
         ls -lL "$game" | awk 'NR>1 {printf "  %-14s %12s\n", $9, $5}'
     fi
     echo "title_id: $title_id"
-    echo "memory: New 3DS extended mode (124 MiB), 804 MHz, L2 cache"
+    echo "memory: New 3DS extended mode (${memory_ext%MB} MiB), 804 MHz, L2 cache"
 } > "$cia.txt"
 cat "$cia.txt"

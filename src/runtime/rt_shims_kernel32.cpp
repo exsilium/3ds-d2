@@ -5,6 +5,7 @@
 //
 // TLS values live in each thread's TEB (offset 0xE10, 64 slots), exactly where
 // Windows keeps them, so FS-relative guest code and the API agree.
+#include "runtime/rt_cpu_aot.h"
 #include "runtime/rt_host.h"
 #include "runtime/rt_layout.h"
 
@@ -692,6 +693,7 @@ void install_kernel32(Bridge &br)
         return wx86_handle_add(w);
     });
     K("ExitThread", 1, [](Cpu &c) {
+        d2rt::cpu_aot_thread_ends(c);
         if (ThreadScheduler *s = wx86_sched())
             s->exit_current(c.arg(0));
         return 0u;

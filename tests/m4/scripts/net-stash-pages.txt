@@ -1,0 +1,30 @@
+# PlugY's stash buttons and a chat command in a network game (issue #178),
+# D2_NET=1 and D2_PLAY=stash,commands: a TCP/IP game hosted with the
+# character plugy-stash-move.txt saved, then plugy-stash-pages.txt's steps.
+# The index marks, the steps by index and /ip all go to the server in
+# packets; the log's changes of page are single player's.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+55000 seek bank
+56000 tapobject last ui25
+59000 tap 150 60
+61000 shot
+62000 tap 255 400
+64000 shot
+65000 tap 159 400
+67000 shot
+68000 tap 223 400
+70000 shot
+71000 press R
+71100 press START
+71300 release START
+71400 release R
+72500 text /ip
+73500 press R
+73600 press START
+73800 release START
+73900 release R
+76000 shot

@@ -1,0 +1,15 @@
+# net-join-char.txt's way in, then the joined game left standing (issue #178)
+# while the host leaves or is lost: the log's game state after, and a shot.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 247
+48000 text 127.0.0.1
+51000 press R
+51100 press START
+51300 release START
+51400 release R
+60000 tapuntil ingame 690 555
+70000 shot
+200000 shot
+230000 shot

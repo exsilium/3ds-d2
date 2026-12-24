@@ -1,0 +1,30 @@
+# A TCP/IP game joined with the save's character (issue #178, test net's
+# NET_JOIN_SAVE=1 and NET_BIN's compiled code, D2_PLAY=stash on both), then
+# plugy-stash-move.txt's steps as the second player: an item of page 1 moved
+# to the next page, Save and Exit Game. The joiner's .d2x goes to the host and
+# comes back: its write folder then holds <name>.d2x with two pages.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 247
+48000 text 127.0.0.1
+51000 press R
+51100 press START
+51300 release START
+51400 release R
+60000 tapuntil ingame 690 555
+70000 seek bank
+71000 tapobject last ui25
+74000 shot
+75000 tap 147 240
+77000 tap 223 400
+79000 tap 90 97
+81000 shot
+82000 tap 191 400
+84000 shot
+85000 press START
+85200 release START
+87000 press START
+87200 release START
+89000 tap 320 200
+94000 shot

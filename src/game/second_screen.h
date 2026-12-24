@@ -41,8 +41,10 @@
 #include "game/controls.h"
 #include "game/d2_state.h"
 #include "game/osk.h"
+#include "game/play_options.h"
 #include "game/port_options.h"
 #include "game/profiler.h"
+#include "game/stereo.h"
 
 #include <cstdint>
 #include <string>
@@ -70,6 +72,20 @@ struct BottomView {
     int vx = 0, vy = 0, scroll_h = 0;
     // kMap: 320x222 indices into the frame's palette, 0 = nothing; empty
     // until the first capture.
+    // kMap: the item pickup helper's list over the map's right side (issue
+    // #174), nearest first; empty: no list.
+    struct ItemRow {
+        std::string name;
+        uint8_t quality = 2;   // the game's: 4 magic, 5 set, 6 rare, 7 unique, 8 crafted
+        bool grey = false, chosen = false;
+        int steps = 0;         // how far, subtiles
+        int row = 0;           // the helper's own row, for a tap (the list may leave some out)
+    };
+    std::vector<ItemRow> items;
+    // A notice over the view (SecondScreen::set_notice).
+    std::vector<std::string> notice;
+    // A choice over the view (SecondScreen::set_choice): its title, then a row each.
+    std::vector<std::string> choice;
     std::vector<uint8_t> map;
     int map_scale = 1;
     uint32_t map_ms = 500;            // the units' refresh (the button under the map)
@@ -84,6 +100,14 @@ struct BottomView {
     TraceWrites trace_writes = TraceWrites::Buffered;   // the checklist's last row
     bool options = false;             // kInfo: the OPTIONS page instead of the lines (port_options.h)
     uint32_t port = 0;                // its ticks
+    bool gameplay = false;            // kInfo: the GAMEPLAY page, reached from OPTIONS (play_options.h)
+    uint32_t play = 0;                // its ticks
+    PlayNumbers play_numbers;
+    int play_page = 0;                // which of its pages (SecondScreen::kPlayPageRows rows each)
+    int opt_page = 0;                 // which of OPTIONS' pages (SecondScreen::kOptPageRows rows each)
+    int stereo_mode = 0, stereo_max = 8;   // the 3D experiment's two rows, after the options' (stereo.h)
+    uint32_t port_note_bit = 0;       // an OPTIONS row whose note is the app's to say for now (the bot port's address) ...
+    char port_note[40] = {};          // ... and what it says
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -149,8 +173,45 @@ public:
     // A row: its box and label, the note under it (y+3 to y+23). 26 pixels
     // each, so that seven rows end above the buttons (issue #117).
     static constexpr int kOptRowY = kBarH + 20, kOptRowH = 26;
-    static_assert(kOptRowY + kPortOptionCount * kOptRowH <= kMapBtnY,
+    // Its rows are shown kOptPageRows at a time (issue #189: an eighth row came). The page has
+    // three buttons, where INFO's are: GAMEPLAY, the next of its pages (round to the first), back.
+    // Under the top screen's row, the 3D experiment's two (stereo.h): which depth, and the most of
+    // it. They are that row's, joined to it by lines and grey unless it is at 3D; a tap then steps
+    // each to its next choice, at once.
+    static constexpr int kOptPageRows = 7;
+    static constexpr int kStereoRows = 2, kOptRowCount = kPortOptionCount + kStereoRows;
+    static constexpr int opt_wide_row()
+    {
+        for (int i = 0; i < kPortOptionCount; i++)
+            if (kPortOptions[i].bit == kPortWide)
+                return i;
+        return kPortOptionCount - 1;
+    }
+    // A row of the page: an option's index, or -1 and -2 for the 3D rows; and an option's row.
+    static constexpr int opt_item(int row)
+    {
+        const int w = opt_wide_row();
+        return row <= w ? row : row <= w + kStereoRows ? w - row : row - kStereoRows;
+    }
+    static constexpr int opt_row(int option) { return option <= opt_wide_row() ? option : option + kStereoRows; }
+    static constexpr int kOptPages = (kOptRowCount + kOptPageRows - 1) / kOptPageRows;
+    int stereo_mode() const { return stereo_mode_; }
+    void set_stereo_mode(int mode);
+    int stereo_max() const { return stereo_max_; }
+    void set_stereo_max(int pixels);   // the nearest of kStereoMax
+    static_assert(kOptRowY + kOptPageRows * kOptRowH <= kMapBtnY,
                   "the OPTIONS page's rows run into the buttons under them");
+    // The GAMEPLAY page (issue #173): OPTIONS' left-hand button opens it,
+    // its rows are OPTIONS' in form, and its right-hand button goes back to
+    // OPTIONS.
+    // Its rows are shown kPlayPageRows at a time (issue #175: PlugY's rows
+    // are more than a screen); the left-hand button goes on to the next of
+    // its pages, round to the first.
+    static constexpr int kPlayPageRows = 7;
+    static constexpr int kPlayRowCount = kPlayOptionCount + kPlayNumberCount,
+                         kPlayPages = (kPlayRowCount + kPlayPageRows - 1) / kPlayPageRows;
+    static_assert(kOptRowY + kPlayPageRows * kOptRowH <= kMapBtnY,
+                  "the GAMEPLAY page's rows run into the buttons under them");
     bool profiling() const { return profiling_; }
     uint32_t profile_choice() const { return profile_; }
     void set_profile_choice(uint32_t bits);
@@ -161,6 +222,33 @@ public:
     void set_trace_writes(TraceWrites m);
     uint32_t port_options() const { return port_; }
     void set_port_options(uint32_t bits);
+    uint32_t play_options() const { return play_; }
+    // And its rows with a number, after the ticks.
+    const PlayNumbers &play_numbers() const { return play_numbers_; }
+    void set_play_numbers(const PlayNumbers &numbers);
+    // The item pickup helper's list (play_options.h's kPlayItemList): the
+    // rows to show on MAP, none for no list; a tap on a row, or on "pick
+    // nearest" (row 0), once (-1: none).
+    void set_item_rows(const std::vector<BottomView::ItemRow> &rows);
+    int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
+    static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
+    static constexpr int kNearBtnX = 2, kNearBtnW = 104;
+    // A notice over whatever the screen shows (a character PlugY's natives
+    // refused to load, src/plugy/stash.h): lines of 38 characters, until
+    // the screen is next touched. No lines: none.
+    void set_notice(const std::vector<std::string> &lines);
+    // A choice over whatever the screen shows (the local wireless games nearby, issue #178): a title
+    // and up to kChoiceRows rows of 36 characters. A touch on a row chooses it, one anywhere else
+    // gives the choice up; take_choice says which once (the row from 0, -2 given up, -1 nothing yet).
+    // No lines: the choice is taken away.
+    void set_choice(const std::vector<std::string> &lines);
+    int take_choice() { const int r = choice_tap_; choice_tap_ = -1; return r; }
+    static constexpr int kChoiceRows = 6, kChoiceRowH = 22, kChoiceTop = 20;
+    static int choice_y(int rows) { return kBarH + (kAreaH - (kChoiceTop + rows * kChoiceRowH + 16)) / 2; }
+    void set_play_options(uint32_t bits);
+    // A row's note said by the app in place of its own (the bot port's row: where it listens). Empty: its own.
+    // An OPTIONS row's note said by the app for now (the bot port's address); "" gives the row's own back.
+    void set_port_note(uint32_t bit, const char *note);
     // The buttons' shortcuts (Select + D-pad): the next or previous tab
     // along the bar (PANEL too while a panel is open), MAP, and MAP's size
     // (both showing the map, not HELP). Not while the keyboard is open.
@@ -193,6 +281,27 @@ public:
     void set_stats(std::vector<BottomView::Line> lines);
     void log(const char *s);
 
+    // For scripted runs (autoplay.h, issue #67). What the screen shows: keyboard, video, map, help,
+    // keys, zoom, panel, info, checklist, options, gameplay:<page from 1>.
+    std::string state() const;
+    // Whether `what` holds: a state's name; choice, notice (one is up); profiling, report (INFO's
+    // flags); paneltab (PANEL is offered); typed:<n> (the keyboard has taken n keys since it opened);
+    // ticked:<row> (a row named as target() names it has its tick). "!" before it: that it does not.
+    bool is(const std::string &what) const;
+    // The middle of a named thing on what the screen shows now, to touch; false, and why, when it is
+    // not there. From the layout's own constants, so a script holds no pixels:
+    //   tab:map|keys|zoom|info|panel
+    //   map:refresh|size|help|nearest   item:<n>      (the item list's row, from 1)
+    //   help:map
+    //   info:profiler|options|report
+    //   checklist:<name or n>|writes|run|back         (profiler.h's names)
+    //   options:<name or n>|gameplay|back             (port_options.h's)
+    //   gameplay:<name or n>|next|back                (play_options.h's; a row on the page shown)
+    //   keys:<n>|<label>                              (KEYS' buttons from 1; inventory, skill1, closeall...)
+    //   key:<label>                                   (the keyboard's: a, 1, space, ok, shift, close, del)
+    //   choice:<n>|none
+    bool target(const std::string &name, int &x, int &y, std::string &why) const;
+
     // At a present that will be drawn: fills `view` and says whether the
     // screen needs drawing (something changed, or the frame did and the view
     // shows it).
@@ -217,6 +326,19 @@ private:
     TraceWrites trace_writes_ = TraceWrites::Buffered;
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
+    int play_page_ = 0;
+    int opt_page_ = 0;
+    int stereo_mode_ = kStereoCutouts, stereo_max_ = 8;
+    uint32_t port_note_bit_ = 0;
+    char port_note_[40] = {};
+    bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
+    std::vector<BottomView::ItemRow> item_rows_;
+    std::vector<std::string> notice_;
+    std::vector<std::string> choice_;
+    int choice_tap_ = -1;
+    int item_tap_ = -1;
+    PlayNumbers play_numbers_;
+    uint32_t play_ = kPlayDefault;    // play_options.h's bits
     const Osk *osk_ = nullptr;
 
     // The cinematic playing.
@@ -241,7 +363,8 @@ private:
     Grip grip_ = Grip::None;
     int key_ = -1;                    // KEYS: the button held
     static constexpr int kKeyOptions = 99;   // INFO's OPTIONS button: under the OPTIONS rows' 100, over the checklist's
-    static_assert(5 + kProfileOptionCount < kKeyOptions, "a checklist row's key would be the OPTIONS button's");
+    static constexpr int kKeyOptMore = 98;   // the OPTIONS page's middle button: its next page
+    static_assert(5 + kProfileOptionCount < kKeyOptMore, "a checklist row's key would be an OPTIONS button's");
     int tx0_ = 0, ty0_ = 0, moved_ = 0;
     uint64_t t0_ = 0, moved_at_ = 0;
     bool long_fired_ = false, scrolled_ = false;

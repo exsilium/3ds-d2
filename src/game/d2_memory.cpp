@@ -57,6 +57,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <unordered_map>
 #include <utility>
@@ -70,6 +71,7 @@ namespace {
 constexpr uint32_t kFloorAt = 0x006cb644;    // the data dword the stub reads, in .text's slack
 constexpr uint32_t kFloorOwn = 0x01800000;   // the game's own floor
 constexpr uint32_t kSpriteCache = 0x0089db60;
+constexpr uint32_t kRecreatedLimit = 0x00800000;   // what a change of the video mode gives the cache
 
 // exit(code): push 0; push 0; push [esp+0xc]; call doexit (0x681d27);
 // add esp, 0xc; ret. Rewritten in place as
@@ -169,12 +171,15 @@ constexpr uint8_t kCountFramesOrig[] = {0x8b, 0x4e, 0x18, 0x6a, 0x00, 0x51};
 constexpr uint32_t kCountFile = 0x0060002d;
 constexpr uint8_t kCountFileOrig[] = {0x50, 0xe8, 0xfd, 0xf5, 0xff, 0xff};
 // The four stubs and the byte map, in .text's zero slack after the native
-// checks' (d2_native.cpp), up to .rdata.
+// checks' (d2_native.cpp), up to PlugY's stubs at 0x6cbd40 (0x6cc000 is
+// .rdata). The map is a byte a 64 KiB granule of the heap and the reserve:
+// 0x480 of them, 72 MiB (the AOT CIA's layout has 0x46f).
 constexpr uint32_t kFreeStub = 0x006cb820, kFramesBase = 0x006cb8b8, kFramesLen = 0x006cb8bc, kFramesMap = 0x006cb8c0,
-                   kFramesSlackEnd = 0x006cc000;
+                   kFramesSlackEnd = 0x006cbd40;   // the rest of the slack is PlugY's stubs' (src/plugy, issue #175)
 
 uint32_t g_fatal_caller = 0;
 SpriteGovernor g_governor;
+uint32_t g_rescue_let_go = 0;   // sprites heap_rescue had the cache let go of (the governor is told of a rescue)
 uint32_t g_inserted = 0;   // since the start, wrapping
 uint32_t g_decodes = 0;    // sprites decoded since the start, and the time it took
 uint64_t g_decode_us = 0;
@@ -448,21 +453,45 @@ void sprite_decode_totals(uint32_t &decodes, uint64_t &us)
 uint32_t govern_sprite_cache(d2rt::Cpu &c, uint32_t pool_free, bool spare_taken, uint32_t evicted, uint32_t reserve,
                              uint32_t min_limit)
 {
-    const uint32_t cur = c.read_u32(kSpriteCache + 4);
+    uint32_t cur = c.read_u32(kSpriteCache + 4);
     if (!cur)
         return 0;   // no cache yet
+    // A change of the video mode re-creates the cache with 8 MiB (the game's calls of 0x5ffd40 at
+    // 0x4f8f45, 0x4f9092 and 0x4f911e), and the game gives it its size again only when a game is next
+    // entered (0x457300, where the floor is). Until then a scene that needs more decodes its sprites over
+    // and over: on the console, 800x600 chosen in a game, 2 frames a second (issue #175's session
+    // 957a32af). The floor is put back at the beat that sees the game's 8 MiB, not at one of the
+    // governor's own limits.
+    static uint32_t last = 0;
+    const uint32_t floor = c.read_u32(kFloorAt);
+    if (cur != last && cur == kRecreatedLimit && floor > cur) {
+        c.write_u32(kSpriteCache + 4, floor);
+        rt::logf("sprite cache limit %u KiB: the floor, where the game re-created the cache with %u KiB", floor >> 10, cur >> 10);
+        cur = floor;
+    }
     // What the cache evicts goes back to the frames' blocks, which the pool
     // has back only once they empty: their free units count with its free
     // space, as the pool systems' would if they could be told apart.
-    if (g_frames)
+    // (Not with the frames in memory beyond the arena, issue #187: their blocks are not the pool's.)
+    if (g_frames && !rt::ext_size())
         pool_free += g_frames->stats().held - g_frames->stats().in_use;
-    const SpriteGovernor::Beat beat{cur, c.read_u32(kSpriteCache + 8), evicted, pool_free, spare_taken};
-    const uint32_t want = g_governor.step(beat, reserve, min_limit);
+    static uint32_t rescues_seen = 0;
+    const bool rescued = g_rescue_let_go != rescues_seen;   // (heap_rescue's count of sprites let go of)
+    rescues_seen = g_rescue_let_go;
+    const SpriteGovernor::Beat beat{cur, c.read_u32(kSpriteCache + 8), evicted, pool_free, spare_taken, rescued};
+    uint32_t want = g_governor.step(beat, reserve, min_limit);
+    // With the frames beyond the arena the cache is never raised past the size it was given (the
+    // floor: that memory less 4 MiB for what its blocks waste, 40 MiB at the most). The surge past
+    // the game's size took it to 45 MiB of 48 on the console, where three groups of 218 to 737 KiB
+    // found no block there and went to the pool (session 5d202e8b).
+    if (rt::ext_size() && floor && want > floor && want > cur)
+        want = std::max(cur, floor);
+    last = want;
     if (want == cur)
         return cur;
     c.write_u32(kSpriteCache + 4, want);
     rt::logf("sprite cache limit %u KiB (pool free %u KiB%s, working set %u KiB)", want >> 10, pool_free >> 10,
-             spare_taken ? ", spare taken" : "", g_governor.working_set() >> 10);
+             spare_taken ? (rescued ? ", spare taken after a rescue" : ", spare taken") : "", g_governor.working_set() >> 10);
     return want;
 }
 
@@ -474,6 +503,19 @@ bool install_fatal_exit(d2rt::Cpu &c)
     const uint32_t trap = rt::native_entry("FatalExit", 0, [](d2rt::Cpu &c) -> uint32_t {
         g_fatal_caller = c.read_u32(c.reg(d2rt::R_ESP));
         rt::logf("game: fatal exit(-1), called from %08x", g_fatal_caller);
+        // Its callers, by the frames' chain (those that keep one), and the registers.
+        char line[160];
+        int n = 0;
+        uint32_t bp = c.reg(d2rt::R_EBP);
+        for (int i = 0; i < 10 && bp && n < (int)sizeof line - 12; i++) {
+            const uint32_t next = c.read_u32(bp), ret = c.read_u32(bp + 4);
+            n += std::snprintf(line + n, sizeof line - n, " %08x", ret);
+            if (next <= bp)
+                break;
+            bp = next;
+        }
+        rt::logf("game: fatal exit's frames:%s; ecx %08x edx %08x ebx %08x esi %08x edi %08x", n ? line : " none",
+                 c.reg(d2rt::R_ECX), c.reg(d2rt::R_EDX), c.reg(d2rt::R_EBX), c.reg(d2rt::R_ESI), c.reg(d2rt::R_EDI));
         rt::request_exit(0xFFFFFFFFu);
         return 0;
     });
@@ -639,6 +681,134 @@ uint32_t big_room(d2rt::Cpu &c, uint32_t n, uint32_t pool)
     return va;
 }
 
+// The heap's last resort (rt::set_heap_rescue): a block over 256 KiB of the game's heap
+// that found no room in the zone, the heap or the spare. A boss's pictures are files of that size held
+// whole (Mephisto's: 866, 825, 640 and 621 KiB at once), and the game ends at the first that is
+// refused. The cache lets go of sprites not used in the last second (big_room's rule, for the same
+// reason), those with blocks of their own first, then the rest, the longest unused first, and the
+// block is asked for again after each, until it has room.
+uint32_t heap_rescue(d2rt::Cpu &c, uint32_t n, const std::function<uint32_t()> &retry)
+{
+    struct Old {
+        uint32_t entry, tick;
+        bool big;
+    };
+    std::vector<Old> old;
+    uint32_t newest = 0;
+    for (const uint32_t head : {0x1cu, 0x14u})
+        for (uint32_t e = c.read_u32(kSpriteCache + head), k = 0; e && k < 8192; e = c.read_u32(e + 0x14), k++) {
+            const uint32_t tick = c.read_u32(e + 0x10);
+            if ((int32_t)(tick - newest) > 0 || !newest)
+                newest = tick;
+            bool big = false;
+            for (const auto &b : g_big_entries)
+                big = big || b.second == e;
+            old.push_back({e, tick, big});
+        }
+    std::sort(old.begin(), old.end(), [&](const Old &x, const Old &y) {
+        return x.big != y.big ? x.big : newest - x.tick > newest - y.tick;
+    });
+    const uint32_t ecx = c.reg(d2rt::R_ECX), edx = c.reg(d2rt::R_EDX), eax = c.reg(d2rt::R_EAX);
+    uint32_t va = 0, gone = 0, recent = 0, refused = 0;
+    for (size_t i = 0; i < old.size() && !va; i++) {
+        if (newest - old[i].tick < kBigUnused) {
+            recent++;
+            continue;
+        }
+        const uint32_t entry = old[i].entry;
+        if (!c.read_u32(entry) || (c.read_u32(entry + 0xc) & 2)) {
+            refused++;
+            continue;
+        }
+        c.set_reg(d2rt::R_ECX, kSpriteCache);
+        c.set_reg(d2rt::R_EDX, entry);
+        if (!rt::guest_call(c, kCacheLetGo, {0})) {
+            refused++;
+            continue;
+        }
+        gone++;
+        if (old[i].big || gone % 8 == 0)   // (a small sprite's units leave no piece that large by themselves)
+            va = retry();
+    }
+    if (!va && gone)
+        va = retry();
+    c.set_reg(d2rt::R_ECX, ecx);
+    c.set_reg(d2rt::R_EDX, edx);
+    c.set_reg(d2rt::R_EAX, eax);
+    g_rescue_let_go += gone;
+    rt::logf("heap rescue: %u KiB wanted; the cache let go of %u of its %u sprites (%u used in the last second, %u in use "
+             "or refused)",
+             n >> 10, gone, (unsigned)old.size(), recent, refused);
+    return va;
+}
+
+// 0x409681, the pool system's VirtualAlloc for a new block of its own (64 to 512 KiB; four stack
+// arguments). The same last resort: with 5.4 MiB of the pool free in pieces of 367 KiB at most and the
+// spare taken, a block of 256 KiB was refused and the game ended ("va full", 3DS-D2 2026-12-06, 19 min
+// in, between areas after Mephisto). On the frame's thread a refused block has the cache let go as
+// heap_rescue does, asking again after each few. And when that gives nothing, the large-block zone
+// gives the pool room while it is empty (3DS-D2 2026-12-09:
+// 256 KiB refused with every piece of the pool under 124 KiB and the zone's 3 MiB empty).
+constexpr uint32_t kVirtualAllocSlot = 0x006cc21c;
+uint32_t g_block_rescues = 0, g_block_rescued = 0;
+uint32_t pool_block_alloc(d2rt::Cpu &c)
+{
+    const uint32_t a0 = c.arg(0), bytes = c.arg(1), a2 = c.arg(2), a3 = c.arg(3);
+    const uint32_t r[8] = {c.reg(0), c.reg(1), c.reg(2), c.reg(3), c.reg(4), c.reg(5), c.reg(6), c.reg(7)};
+    const uint32_t fn = c.read_u32(kVirtualAllocSlot);
+    auto ask = [&]() {
+        const uint32_t va = rt::guest_call(c, fn, {a0, bytes, a2, a3});
+        for (int i = 0; i < 8; i++)
+            c.set_reg(i, r[i]);
+        return va;
+    };
+    // On the frame's thread, and on the game's read thread: its loads' callback decodes the sprite group
+    // just read (0x5ff6e0, storm_reads.cpp) and asks here for its frames. The guest's threads take turns
+    // (one runs at a time), and the rescue lets go only of sprites not used in the last second, so a draw
+    // the frame's thread is in the middle of keeps its own.
+    const bool frame = rt::on_frame_thread();
+    const bool rescuable = true;
+    // (the zone's test: the first blocks asked for find no room, on any thread, and the cache is left alone)
+    static uint32_t zone_tests = 0;
+    if (rt::zone_cede_test() && zone_tests < 3) {
+        zone_tests++;
+        uint32_t va = 0;
+        if (rt::large_zone_cede(bytes))
+            va = ask();
+        rt::logf("pool block: the zone's test %u: %u KiB %s", zone_tests, bytes >> 10, va ? "served from what the zone gave" : "refused");
+        return va ? va : ask();
+    }
+    uint32_t va = rescuable && rt::heap_rescue_test() ? 0 : ask();
+    const bool refused = !va;
+    if (!va && rescuable) {
+        g_block_rescues++;
+        rt::alloc_refusals_quiet(true);
+        va = heap_rescue(c, bytes, ask);
+        rt::alloc_refusals_quiet(false);
+        if (va && !rt::heap_rescue_test())
+            rt::alloc_refusal_served();
+        if (va)
+            g_block_rescued++;
+        else
+            va = ask();   // (and its refusal said, as before)
+        if (!rt::heap_rescue_test() || !va)
+            rt::logf("pool block rescue: %u KiB had no room; %s", bytes >> 10, va ? "it has now" : "and it still has none");
+    }
+    // The last resort: the large-block zone, while it is empty, gives the pool room.
+    if (!va && rt::large_zone_cede(bytes)) {
+        rt::alloc_refusals_quiet(true);
+        va = ask();
+        rt::alloc_refusals_quiet(false);
+        if (va)
+            rt::alloc_refusal_served();
+        rt::logf("pool block: %u KiB had no room; %s", bytes >> 10, va ? "the zone gave it" : "and what the zone gave did not hold it");
+    }
+    if (refused && !frame && !rt::heap_rescue_test())
+        rt::logf("pool block: %u KiB asked for off the frame's thread (thread %d) had no room at first; %s", bytes >> 10,
+                 rt::current_thread_id(), va ? "it has now" : "and it still has none");
+    return va;
+}
+
 // 0x60c103: the group's frames, edx bytes, of the pool system in ecx; or,
 // with no block to be had, 0x40b430 as the game called it.
 uint32_t frames_alloc(d2rt::Cpu &c)
@@ -671,11 +841,24 @@ uint32_t frames_alloc(d2rt::Cpu &c)
 
 bool install_sprite_frames(d2rt::Cpu &c)
 {
+    rt::set_heap_rescue(heap_rescue);
+    if (const uint32_t block = rt::native_entry("PoolBlockAlloc", 4, pool_block_alloc))
+        if (!apply_sites(c, "pool_block_rescue", {{"PoolBlockAlloc", block}}))
+            rt::logf("pool block rescue: its site is not the game's bytes: none");
     // The pool the blocks come from: the map covers it in 64 KiB granules.
     const rt::Layout &L = rt::layout();
     const bool shared = L.heap_base + L.heap_size == L.va_base;
     g_map_base = (shared ? L.heap_base : L.va_base) & ~0xffffu;
-    const uint32_t map_len = L.va_base + L.va_size - g_map_base;
+    uint32_t map_len = L.va_base + L.va_size - g_map_base;
+    // With memory beyond the arena (rt::ext_alloc, issue #187: the 178 MB layout's linear memory) the
+    // frames' blocks all come from it and the map covers it alone: the pool is left to the game's
+    // other data, and the cache is as large as that memory instead of what the pool can spare. A
+    // group with no block there goes to the pool system, as one with no block in the pool did.
+    const bool beyond = rt::ext_size() != 0;
+    if (beyond) {
+        g_map_base = rt::ext_base();
+        map_len = rt::ext_size();
+    }
     static const uint8_t kZero[kFramesSlackEnd - kFreeStub] = {};
     if (!bytes_are(c, kFramesCall, kFramesCallOrig, sizeof kFramesCallOrig) ||
         !bytes_are(c, kPoolFree, kPoolFreeOrig, sizeof kPoolFreeOrig) ||
@@ -730,15 +913,22 @@ bool install_sprite_frames(d2rt::Cpu &c)
     });
     if (!alloc || !free || !destroy || !held)
         return false;
+    static bool from_beyond = false;
+    from_beyond = beyond;
+    if (beyond)
+        rt::logf("sprite frames: in the memory beyond the arena, %u KiB at %08x", map_len >> 10, g_map_base);
     g_frames = new FrameHeap({[](uint32_t bytes) -> uint32_t {
-                                  const uint32_t va = rt::va_alloc(bytes, kFramesCall + 5);
+                                  const uint32_t va = from_beyond ? rt::ext_alloc(bytes) : rt::va_alloc(bytes, kFramesCall + 5);
                                   if (va)
                                       mark_granules(va, bytes, 1);
                                   return va;
                               },
                               [](uint32_t va, uint32_t bytes) {
                                   mark_granules(va, bytes, 0);
-                                  rt::va_free(va);
+                                  if (from_beyond)
+                                      rt::ext_free(va);
+                                  else
+                                      rt::va_free(va);
                               }});
     // The stubs and their entries: native_sites_table.h, sprite_frames. The
     // free stub reads the granules' base and length from data.

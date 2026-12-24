@@ -31,6 +31,13 @@ bool cpu_aot_is_trap(Cpu &c, uint32_t va);
 // The running thread stops here until the scheduler runs it again (a yield or
 // a wait the trap just asked for); the registers are `c`'s on both sides.
 void cpu_aot_yield(Cpu &c);
+// The same from inside a shim, before it returns (a socket call waiting, rt_shims_net.cpp): the run
+// ends as a slice that ran out does, so the scheduler neither ends the thread nor changes what a wait
+// the shim asked for made of it, and the shim goes on from here when the thread is run again.
+void cpu_aot_yield_inside(Cpu &c);
+// ExitThread's: the running thread has made its last call. Its host stack is given back when the next
+// thread at the same TIB first runs (it can't be while the thread stands on it).
+void cpu_aot_thread_ends(Cpu &c);
 // Where the threads' host stacks come from and go back to (8-byte aligned);
 // set before a thread runs. Not set: the heap (the lane maps its own).
 void cpu_aot_set_stack_alloc(void *(*alloc)(size_t), void (*release)(void *));
@@ -41,6 +48,11 @@ void *cpu_aot_fpu(Cpu &c);
 bool cpu_aot_take_code_changed(Cpu &c);
 // The image's span: invalidate_code outside it changes no code (the heap reports its copies).
 void cpu_aot_set_code_span(Cpu &c, uint32_t lo, uint32_t hi);
+// Host memory beyond the arena made the guest's too (issue #187): `size` bytes at `host`, at the
+// guest address the arena's base gives them (host = guest + base, as everywhere). Returns that
+// address, rounded up to 64 KiB (the block is that much shorter, and its length rounded down to
+// 64 KiB), or 0 when it cannot be: the block under the arena, 2 GiB or more above it, or another CPU.
+uint32_t cpu_aot_set_extension(Cpu &c, void *host, uint32_t size);
 // After a trap that asked for no yield: whether the running thread's slice is
 // over (its share of trap calls made). True once; cpu_aot_yield then.
 bool cpu_aot_slice_over(Cpu &c);

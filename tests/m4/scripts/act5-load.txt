@@ -1,0 +1,37 @@
+# To Act V: the end of Act IV and the arrival in Harrogath. A character with Diablo dead
+# (dist/save/BeforeCh4End; its stash has PlugY's pages: D2_PLAY=stash where the lane has
+# it) into the game in the Pandemonium Fortress, Tyrael clicked (class 367: no menu, he
+# speaks and opens the portal, the object "Harrogath", class 566), his words closed with
+# START, the portal taken, the cinematic skipped, then walking loops in Harrogath while
+# its sprites and sounds load. The run fails unless the character ends in Act V.
+#   scripts/measure-smoothness.sh --save BeforeCh4End --setting play=stash --script tests/m4/scripts/act5-load.txt --seconds 330
+#   M4_SAVE=dist/save/BeforeCh4End/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 \
+#       M4_SCRIPT="$(cat tests/m4/scripts/act5-load.txt)" scripts/docker.sh test m4 dist/game 130000
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+41000 expect act4
+41000 profile frames
+42000 tapunit 367
+44500 press START
+44700 release START
+45000 wait menuclosed
+47000 tapobject 566 act5
+47500 wait act5
+# In Harrogath: 4 s standing, then walking loops; panels the walk clicks open closed with START.
+51500 shot
+51500 closepanels
+51500 circle 120 0
+55500 circle 0 120
+59500 circle -120 0
+63500 circle 0 -120
+67500 circle 120 120
+71500 circle -120 -120
+75500 circle 120 -120
+79500 circle -120 120
+83500 circle 0 0
+84000 units
+84500 expect act5
+85000 shot
+85500 profile off

@@ -16,7 +16,11 @@
 #                       a change that frees the game's core shows only below 100
 #                       (issue #80: 70 left the frame thread as short of time).
 #   --save <name>       the save to start from, dist/save/<name>/save (default BeforeCh1End: Act I;
-#                       DuringCh2Mid: Act II, Lut Gholein). The zips beside them restore them.
+#                       DuringCh2Mid: Act II, Lut Gholein; DuringCh4Mid: Act IV, the Pandemonium
+#                       Fortress (with --setting play=stash); BeforeCh2End: Act II finished, for
+#                       tests/m4/scripts/act3-load.txt; DuringCh5Mid: Act V, Harrogath with the Frigid
+#                       Highlands' waypoint, for tests/m4/scripts/act5-siege.txt). The zips beside them
+#                       restore them.
 #
 # Azahar is slower than the console per guest instruction, so its figures are
 # for comparing builds and settings with each other, not the console's own:
@@ -24,7 +28,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-cia="" out="" seconds=270 script=tests/m4/scripts/smooth-walk.txt save=BeforeCh1End cpu=100
+cia="" out="" seconds=270 script=tests/m4/scripts/smooth-walk.txt save=BeforeCh1End cpu=100 install="" renderer=""
 settings=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,6 +39,11 @@ while [ $# -gt 0 ]; do
     --script) script="$2"; shift 2 ;;
     --save) save="$2"; shift 2 ;;
     --cpu) cpu="$2"; shift 2 ;;
+    --install) install="$2"; shift 2 ;;
+    # Azahar's renderer from this run on: 0 software, 1 OpenGL, 2 Vulkan. Not given: as its settings have it.
+    # (An Intel Mac with an AMD GPU can use neither Vulkan nor OpenGL, docs/build-and-run.md: Vulkan
+    # there stood 16 minutes at its first buffer and the game never drew, a lab agent's first run.)
+    --renderer) renderer="$2"; shift 2 ;;   # the game's files into the emulated card first, where they are not yet (run-game-azahar.sh)
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -60,6 +69,10 @@ stop_azahar() {
     powershell -NoProfile -Command "Get-Process azahar -ErrorAction SilentlyContinue | Stop-Process -Force" || true
   else
     pkill -f azahar || true
+    # An instance that does not end at the first signal (seen on macOS: four were found hours later) is
+    # not left behind.
+    sleep 3
+    pkill -9 -f azahar || true
   fi
 }
 
@@ -81,11 +94,30 @@ set_cpu() {
          -e "s/^cpu_clock_percentage=[0-9]*/cpu_clock_percentage=$1/" "$config"
 }
 set_cpu "$cpu"
+if [ -n "$renderer" ]; then
+  [[ "$renderer" =~ ^[012]$ ]] || { echo "measure-smoothness.sh: --renderer is 0 (software), 1 (OpenGL) or 2 (Vulkan)" >&2; exit 2; }
+  if [ -f "$config" ] && grep -q '^graphics_api=' "$config"; then
+    "$SED" -b -i -e "s/^graphics_api\\\\default=[a-z]*/graphics_api\\\\default=false/" -e "s/^graphics_api=[0-9]*/graphics_api=$renderer/" "$config"
+  else   # no settings yet (the emulator is fetched by the runner below): its first ones
+    mkdir -p "$(dirname "$config")"
+    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n' "$renderer" >> "$config"
+  fi
+fi
 
 echo "measuring $cia for ${seconds} s (${settings[*]:-default settings}, cpu ${cpu}%) -> $out"
-scripts/run-game-azahar.sh --cia "$cia" --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1 &
+scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1 &
 runner=$!
-sleep "$seconds"
+# (The runner ends at once where it cannot start the game: said then, not after the run's whole time.
+# Copying the game's files into a new card is minutes, and it is alive meanwhile.)
+left="$seconds"
+while [ "$left" -gt 0 ]; do
+  sleep 5; left=$((left - 5))
+  if ! kill -0 "$runner" 2>/dev/null && ! grep -q "^started\|^starting\|^installed:" "$out/runner.txt" 2>/dev/null; then
+    echo "the game was not started: $(tail -1 "$out/runner.txt" 2>/dev/null)" >&2
+    set_cpu 100
+    exit 1
+  fi
+done
 stop_azahar
 wait "$runner" 2>/dev/null || true
 rm -f "$sdmc/settings.txt"

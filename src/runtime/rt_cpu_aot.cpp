@@ -55,6 +55,7 @@ struct Fiber {
     uint32_t tib = 0;
     uint32_t entry = 0;
     bool done = false;
+    bool ended = false;      // its thread called ExitThread: it isn't run again, and the next thread at its TIB starts afresh
     alignas(8) uint8_t fpu[416 + 128] = {};   // AotFpu (it holds doubles), then xmm0..7 (aot_rt.h's AotXmm)
 };
 
@@ -114,7 +115,11 @@ public:
         return true;
     }
     void *hostptr(uint32_t va, uint32_t n) override { return in(va, n) ? base_ + va : nullptr; }
-    bool mapped(uint32_t va) override { return va < span_; }
+    bool mapped(uint32_t va) override { return va < span_ || (va >= ext_lo_ && va < ext_hi_); }
+    // Host memory beyond the arena, at the guest addresses the same base gives it (rt_host.h's
+    // extension): reads, writes and host pointers there are as in the arena.
+    void set_extension(uint32_t lo, uint32_t hi) { ext_lo_ = lo, ext_hi_ = hi; }
+    uint8_t *base() const { return base_; }
     // Only a write into the image is a change of code (set_code_span): the
     // heap's HeapReAlloc reports every block it copies, and each report cost
     // the dispatcher a hash of all the compiled functions' bytes.
@@ -179,6 +184,13 @@ public:
         if (cur_)
             return g_dispatch(*this, eip, 0), true;
         std::unique_ptr<Fiber> &slot = fibers_[fs_];
+        // A thread that ended by ExitThread never returned from its fiber, which was still here when the
+        // next thread was given the same TIB: that thread then went on inside the old one's last call
+        // (a game hosted, left, then a game joined: "a shim that doesn't return came back").
+        if (slot && slot->ended) {
+            release_stack(*slot);
+            slot.reset();
+        }
         if (!slot) {
             slot.reset(new Fiber);
             Fiber *f = slot.get();
@@ -214,14 +226,7 @@ public:
         if (f->done) {
             rt::logf("cpu_aot: the thread at TIB %08x ended, %u KiB of its %u KiB host stack used", f->tib,
                      (unsigned)(used(*f) >> 10), (unsigned)(kFiberStack >> 10));
-#if defined(__linux__)
-            munmap(f->stack - 4096, kFiberStack + 4096);
-#else
-            if (g_stack_free)
-                g_stack_free(f->stack);
-            else
-                std::free(f->stack);
-#endif
+            release_stack(*f);
             fibers_.erase(fs_);
         }
         return true;
@@ -258,6 +263,27 @@ public:
             cpu_aot_stop("a yield outside a thread's fiber", regs_[R_EIP]);
         aot_ctx_switch(&f->sp, sched_sp_);
         cur_ = f;   // run() set it again; kept explicit
+    }
+    static void release_stack(Fiber &f)
+    {
+#if defined(__linux__)
+        munmap(f.stack - 4096, kFiberStack + 4096);
+#else
+        if (g_stack_free)
+            g_stack_free(f.stack);
+        else
+            std::free(f.stack);
+#endif
+    }
+    void thread_ends()
+    {
+        if (cur_)
+            cur_->ended = true;
+    }
+    void yield_inside()
+    {
+        hit_ = true;
+        yield();
     }
     // Each live thread's host stack: the most of it used so far.
     void lines(std::vector<std::string> &out)
@@ -302,7 +328,11 @@ private:
             k++;
         return kFiberStack - k;
     }
-    bool in(uint32_t va, uint32_t n) const { return (uint64_t)va + n <= span_; }
+    bool in(uint32_t va, uint32_t n) const
+    {
+        return (uint64_t)va + n <= span_ || (va >= ext_lo_ && (uint64_t)va + n <= ext_hi_);
+    }
+    uint32_t ext_lo_ = 0, ext_hi_ = 0;
 
     uint8_t *base_ = nullptr;
     uint32_t span_ = 0;
@@ -345,10 +375,34 @@ void cpu_aot_set_dispatch(CpuAotDispatch fn) { g_dispatch = fn; }
 bool cpu_aot_trap(Cpu &c, uint32_t va) { return static_cast<CpuAot &>(c).trap(va); }
 bool cpu_aot_is_trap(Cpu &c, uint32_t va) { return static_cast<CpuAot &>(c).is_trap(va); }
 void cpu_aot_yield(Cpu &c) { static_cast<CpuAot &>(c).yield(); }
+void cpu_aot_thread_ends(Cpu &c)
+{
+    if (cpu_is_aot(c))
+        static_cast<CpuAot &>(c).thread_ends();
+}
+void cpu_aot_yield_inside(Cpu &c)
+{
+    static_cast<CpuAot &>(c).yield_inside();
+}
 void cpu_aot_set_stack_alloc(void *(*alloc)(size_t), void (*release)(void *)) { g_stack_alloc = alloc, g_stack_free = release; }
 void *cpu_aot_fpu(Cpu &c) { return static_cast<CpuAot &>(c).fpu(); }
 bool cpu_aot_take_code_changed(Cpu &c) { return static_cast<CpuAot &>(c).take_code_changed(); }
 void cpu_aot_set_code_span(Cpu &c, uint32_t lo, uint32_t hi) { static_cast<CpuAot &>(c).set_code_span(lo, hi); }
+uint32_t cpu_aot_set_extension(Cpu &c, void *host, uint32_t size)
+{
+    // The guest address the arena's base gives the block: above the arena, under 2 GiB (the game's
+    // code compares addresses as signed numbers here and there), at a 64 KiB boundary.
+    CpuAot &a = static_cast<CpuAot &>(c);
+    const uintptr_t base = (uintptr_t)a.base(), at = (uintptr_t)host;
+    if (!host || at <= base || at - base >= 0x7f000000u)
+        return 0;
+    const uint32_t va = ((uint32_t)(at - base) + 0xffffu) & ~0xffffu;
+    const uint32_t lost = va - (uint32_t)(at - base);
+    if (!a.mapped(0x10000) || a.mapped(va) || size <= lost + 0x10000)
+        return 0;
+    a.set_extension(va, va + ((size - lost) & ~0xffffu));
+    return va;
+}
 bool cpu_aot_slice_over(Cpu &c) { return static_cast<CpuAot &>(c).slice_over(); }
 Cpu::IntrinNoGilFn cpu_aot_intrinsic(Cpu &c, uint32_t va) { return static_cast<CpuAot &>(c).intrinsic(va); }
 bool cpu_aot_code_changed(Cpu &c) { return static_cast<CpuAot &>(c).code_changed(); }
@@ -388,10 +442,13 @@ void cpu_aot_set_dispatch(CpuAotDispatch) {}
 bool cpu_aot_trap(Cpu &, uint32_t) { return false; }
 bool cpu_aot_is_trap(Cpu &, uint32_t) { return false; }
 void cpu_aot_yield(Cpu &) {}
+void cpu_aot_yield_inside(Cpu &) {}
+void cpu_aot_thread_ends(Cpu &) {}
 void cpu_aot_set_stack_alloc(void *(*)(size_t), void (*)(void *)) {}
 void *cpu_aot_fpu(Cpu &) { return nullptr; }
 bool cpu_aot_take_code_changed(Cpu &) { return false; }
 void cpu_aot_set_code_span(Cpu &, uint32_t, uint32_t) {}
+uint32_t cpu_aot_set_extension(Cpu &, void *, uint32_t) { return 0; }
 bool cpu_aot_slice_over(Cpu &) { return false; }
 Cpu::IntrinNoGilFn cpu_aot_intrinsic(Cpu &, uint32_t) { return nullptr; }
 bool cpu_aot_code_changed(Cpu &) { return false; }

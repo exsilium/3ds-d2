@@ -1,0 +1,8 @@
+# The bot's run (issue #189): into the save's game, and nothing more. The controller (tools/lab)
+# plays from there through the bot port (D2_BOT_PORT). With DuringCh5Mid: Harrogath, every waypoint.
+#   AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot \
+#       AOT_ENV="M4_LAYOUT=ctr D2_PLAY=stash M4_FAST=1" scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame

@@ -9,7 +9,7 @@ The mapping lives in `src/game/controls.cpp`. It follows the ideas D2Vita proved
 
 | Screen | Shows |
 | --- | --- |
-| Top | The whole 800×600 frame stretched over all 400×240 (2:1 across, 2.5:1 down), each pixel averaging a 2×2 block. **Select** switches to a 1:1 400×240 window that follows the cursor, for reading text. |
+| Top | The whole frame stretched over the screen, filtered: 640×480 in play (the port's default) and 800×600 in the menus. Normally it is drawn over 400×240 (640×480: 1.6:1 across, 2:1 down; 800×600: 2:1 and 2.5:1). With **top screen 800 wide** on (INFO → OPTIONS), it is drawn over the screen's 800 half-width columns, so every column of the frame is shown and text is much easier to read; the 240 rows are the same. **Select** switches to a 1:1 400×240 window that follows the cursor, for reading small text; it looks the same in both modes. The original 2DS has no wide mode. A second tap on that row (its box turns blue) puts the screen in **3D** instead, 400 columns an eye, by the console's 3D slider: the ground leans away, what stands on it is upright, and the HUD and text stay on the glass. Two rows under it, grey unless the row is at 3D, choose the **3D depth** (0 flat check: both eyes the same picture; 1 tilt: the ground only; 2 cut-outs, the default: characters, monsters, walls and roofs at their own depth; 3 full: labels, text and the cursor over the world at their row's depth too; 4 the depth tags shown in colour) and **3D at most** (4, 8 or 12 pixels between the eyes' pictures with the slider at its top). 3D costs three to four times the drawing of a frame ([#193](https://github.com/exsilium/3ds-d2/issues/193)). In `settings.txt`: `port=…,stereo`, `stereomode=`, `stereomax=`. |
 | Bottom | A row of tabs (MAP, KEYS, ZOOM, INFO, and PANEL while a panel is open) over a 320×222 area. See [Bottom screen](#bottom-screen) below. Until the game shows its first frame, it shows the startup messages. |
 
 ## Buttons
@@ -89,6 +89,58 @@ The panels are found from the UI table at `0x7A27C0` (see [Telling menus from th
 
 On the Linux lane, `M4_BOTTOM=map|help|keys|zoom|info` picks the starting tab. The script event `<ms> touch <x> <y> [ms]` touches the bottom screen, and each `shot` also saves the bottom screen as `b<ms>.png`.
 
+
+### The bot port (OPTIONS, page 2)
+
+The OPTIONS page (INFO → **options**) holds how the port runs, not how the game plays. Its rows are on two pages, seven to a page; the bottom row has three buttons: **gameplay**, **more (1/2)** to the next page and round to the first, and **back to INFO**.
+
+On its second page is **test: bot port, this session only**, for testing ([bot-lab.md](bot-lab.md), issue #189). While it is on the game listens on TCP port 4777 and a controller on the network can read the game's memory and play the character; the row's note shows the address to connect to. Nobody is asked who they are, so turn it on only on a network that is yours. It is never saved: the game's next start has it off.
+
+## Gameplay options
+
+Changes to how the game plays, for those who want more than the game as it was made. They are apart from the engine's options and **all off unless you switch them on**; with all of them off the game is the vanilla one.
+
+- **Where:** INFO → **options** → **gameplay** (the left-hand button, lit while any gameplay option is on). Tap a row to switch it, at once; **back to OPTIONS** returns. The rows are on several pages, seven to a page: **more (1/5)** in the bottom row goes on to the next.
+- **Rows with a number** (PlugY's points a level and `/players`): a tap steps to the next value, round to the first, which is the game's own.
+- **A greyed row** needs another row on to do anything; its note says which ("needs: stash pages").
+- **Saved** in `settings.txt` as `play=` (the names of those on, a number as `name:value`, or `-`).
+- **In the log:** `gameplay options: ...` at the start and at each change, so a problem report shows whether the session was the vanilla game.
+- **Saves** are not changed by the first three: a character played with them loads in the vanilla game. PlugY's stash keeps its pages in files of its own beside the save (below).
+
+| Row | What it does |
+| --- | --- |
+| **item pickup with Y** | Picks one item out of a heap. Hold **Y** (show items): every label shows, as always. **D-pad left / right** choose an item, nearest first: from then on only the chosen item's label shows, under the cursor. **B** picks it up (B with nothing chosen yet: the nearest). Let go of **Y** to cancel. While Y is held in the game world, D-pad left and right are not belt potions 4 and 2 and B is not the right skill. Stand still while choosing: the circle pad moves the cursor too. |
+| **item list on the map** | The five nearest items as rows on the right of the MAP tab, nearest first, each name in its quality's colour with the distance in steps; a long name takes two lines. Tap a row to pick that item up. **pick nearest** in the bottom row picks the first. The list shows only while items are near; it covers part of the map, which is why it is a row of its own. With both rows on, the row of the item chosen with the D-pad is framed. Gold is left out while **gold pickup** is on. |
+| **gold pickup** | Gold on the ground within three tiles of the character is picked up without walking onto it, five times a second. It goes through the game's own pickup: the limit on carried gold, what is left over and the sound are the game's. A pile behind a wall is left, as the game would make you walk round. Gold you drop yourself from the inventory is left where it falls until you have walked out of its reach and come back. |
+
+### PlugY's rows
+
+The rows named **PlugY: ...** are the features of PlugY, The Survival Kit (v14.03), written for this port (`src/plugy/README.md` has the whole list, what differs from PlugY and what has been run). They are the AOT build's alone: the x86 build has none of them. Single player.
+
+| Row | What it does, and its controls |
+| --- | --- |
+| **stash pages** | More pages of a character's own stash, kept in `<name>.d2x` beside its save in PlugY's format (a save goes between this port and a PC with PlugY). Read when a character enters a game. PlugY's own buttons are in the stash panel, beside the game's close button: previous and next index, previous and next page (a new page past the last). Click them with the cursor or touch them on the bottom screen's PANEL view. With **L** held: the first page, the last page with an item, the main indexes. The page's name is where the game writes the gold limit; a click on it marks the page an index, a main index, or neither (the name's colour says which). With the row off a character plays with the game's own stash; its pages are kept. |
+| **shared stash** | One more list of pages that all your characters share (`_LOD_SharedStashSave.sss`; hardcore characters share another, `_LOD_HC_SharedStashSave.sss`), with gold of its own. The chest button goes between the character's pages and the shared ones; the two buttons beside the gold put the character's gold in and take it out. Needs **stash pages**. |
+| **stash opens on shared**, **pages named by content**, **most pages of one's own**, **most shared pages** | The shared pages are shown first in a game. A page with no name of its own is named after what it holds, where that is one unique item, one set or one plain kind. The two numbers limit how many pages a list may have (0: no limit). |
+| **big stash, 10 by 10** | The stash is ten squares by ten. Read when the game starts. With items in the new squares and the row off, the character is **not loaded**: the game would destroy those items without a word, so the port goes back to the menu and says why on the bottom screen. To go back to the small stash, load with the row on and move the items out of the extra squares first. |
+| **stat points back** | On the character's page hold **Y**: the four stat buttons become PlugY's, there even with no points to spend (greyed for a stat at the class's own). A click takes a point back; with **L** held too, five. |
+| **L gives five stat points** | L held on one of the game's own stat buttons spends five points, not all. |
+| **skill points back** | On the skill tree, PlugY's button in the place of "Skill Choices Remaining" takes back every skill point; click it twice. **a point back a skill level** gives one point for each level, whatever the level cost. |
+| **stat points a level**, **skill points a level** | Numbers: how many points a level gained gives. |
+| **/players at a game's start** | A number: monsters as for so many players, set when a game starts. |
+| **item level shown** | An item's level in its description. |
+| **life and mana shown** | Their numbers over the globes always. |
+| **a new map each game** | Single player's maps are not kept from game to game. |
+| **cow portal always**, **Nihlathak's portal stays** | The cow level can be opened though the Cow King was killed; Nihlathak's portal is not closed after the quest. |
+| **ladder rune words**, **full experience past 70**, **Cain by Harrogath's waypoint** | Read when the game starts. |
+| **more character pages** | PlugY's arrow button on the character's page opens its pages, drawn over the character's page: the stats the game's page leaves out (two pages), the class's and the mercenaries' breakpoints, the rune words. Under each: previous page, next page, and close. |
+| **chat commands** | PlugY's commands typed into the chat (R+Select opens the chat line and the keyboard, OK sends): `/save`, `/renamechar <name>`, `/renamepage <name>`, `/setindex`, `/setmainindex`, `/resetindex`, `/insertpage` (an empty page after this one), `/deletepage` (this page, if it is empty), `/swappage <n>`, `/togglepage <n>`, `/page <n>`, `/dlm`, `/listcube` (the cube's recipes, to `cube.txt` in the save folder). |
+| **World Event** | Stones of Jordan count as sold (your own, and others' as time passes); in a Hell game, once enough are sold, Diablo's clone walks. |
+| **Uber Quest** | In a Hell game the keys' and the organs' cube recipes open the red portals in Harrogath. |
+| **Battle.net button off** | The main menu's Battle.net button does nothing. |
+
+How they work, and what was checked: `src/game/item_pick.h`, `src/game/gold_pickup.h`, `src/plugy/README.md`. The item helper works at 640×480 in play (the port's default) with no panel open.
+
 ## Screenshots
 
 **L + R + Select** saves what the game is showing into the console's Camera album, the way L + R does in Animal Crossing: New Leaf. Hold L and R, then press Select. `src/app/ctr_screenshot.cpp` writes the file.
@@ -146,12 +198,34 @@ On the Linux lane, `M4_SCRIPT` drives the same `game::Controls` with scripted pa
 
 The events are listed in `src/game/autoplay.h`. Besides taps, buttons and text, a script can wait for a state (`ingame`, `menus`, `textfield`, `npcmenu`, `menuclosed`, `act1` to `act5`). `tapunit <npc>` clicks an NPC where it stands, read from the game's units (`warriv`, or a monstats class number), and keeps clicking until its menu opens. `tapmenu <line>` then picks a line of that menu, and `units` logs the units near the player. Every tap puts the cursor on its spot 300 ms before it presses, so a slow frame rate still sees the spot hovered. `skipvideos` presses A as each cinematic starts, which skips it. `tests/m4/scripts/act2-east.txt` uses them to go from Act I to Act II.
 
+### The bottom screen in a script (issue #67)
+
+A script touches the bottom screen's own things by name, and the run fails if one is not where the script expects it.
+
+- **Named targets:** `touchbtn <target>` touches the middle of a thing on the screen as it is now. `SecondScreen::target` (`src/game/second_screen.h`) resolves the name from the layout's own constants, so scripts hold no pixels. Examples: `tab:info`, `map:help`, `info:profiler`, `checklist:frames`, `options:gameplay`, `gameplay:next`, `keys:inventory`, `key:a`, `choice:2`.
+- **Waits:** `wait bottom:<state>` holds the script until the screen shows `map`, `help`, `keys`, `zoom`, `panel`, `info`, `checklist`, `options`, `gameplay:<page>`, `keyboard` or `video`. It also takes `profiling`, `report`, `paneltab`, `choice`, `notice`, `typed:<n>` and `ticked:<row>`, and any of them with `!` in front.
+- **Checks:** every `wait bottom:` is a check that gives up after 10 s, and `expect <state>` checks at once. A target that is not on the screen is a failure too.
+- **Typing:** `type <string>` touches the keyboard's keys one after another, with Shift before a capital.
+- **Touch kinds:** `padtap` is a touchpad tap (a click where the cursor is); `drag <x0> <y0> <x1> <y1> [ms] [pad]` is a touch that moves.
+- **The verdict:** when the script runs out, the log has `autoplay: script done: <n> checks, <m> failed: PASS` (or `FAIL`), on the lane, in Azahar and on the console alike. On the lane the run also ends with `RESULT script PASS` or `FAIL`, and a failure is the run's exit code. A script cut off before its end has not passed.
+
+`tests/m4/scripts/bottom-touch.txt` goes through every tab, starts and stops a profiler run from INFO's checklist, visits OPTIONS, GAMEPLAY and HELP, opens the inventory from KEYS and types a line of chat, with a check after each step. It needs a save with a character:
+
+```sh
+M4_SAVE=dist/save/BeforeCh1End/save M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 \
+    M4_SCRIPT="$(cat tests/m4/scripts/bottom-touch.txt)" scripts/docker.sh test m4 dist/game 90000
+```
+
+In Azahar the same file is the `--autoplay` script of `scripts/run-game-azahar.sh`; on the console it is `sdmc:/3ds/3ds-d2/autoplay.txt`.
+
 ## On-screen keyboard
 
 When the game focuses a text field, such as the hero name box, a keyboard takes over the bottom screen, under the diagnostics. R + Select opens it at any time. `src/game/osk.cpp` holds the layout and behaviour.
 
 - **Typing:** tap the keys, or click them with the mouse in Azahar. Characters go to the game as `WM_CHAR`.
 - **Keys:** `<-` deletes, `Shift` capitalises the next letter, `OK` sends Enter and closes, `Close` just closes.
+- **The chat and its commands** (`/players 8`, PlugY's `/save`): in the game world **R + Select** opens the game's chat line and the keyboard together; type the line (`/` is beside Space) and tap **OK**, which sends it. (R + Start alone is Enter.)
+  - PlugY's commands are taken only with the GAMEPLAY page's "PlugY: chat commands" on; without it a line such as `/dp` is sent as chat. Its page commands (`/dp`, `/ip`, `/setindex`, `/swappage` …) also need the stash open. `tests/m4/scripts/chat-commands.txt` types `/players 8` and `/save` on the keyboard.
 - **Buttons while it is open:** B deletes, Y is shift, Start is OK, Select closes. The button that closed the keyboard is held back from the game until it is released.
 - **Field detection:** D2Win's focused-control pointer at `0x7D55C8`; type 1 at the control is an edit box. The field's text is never read: on Battle.net it can be a password.
 

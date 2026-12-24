@@ -30,7 +30,7 @@ const Key kKeys[] = {
     {'h', 2, 5, 1, "h"}, {'j', 2, 6, 1, "j"}, {'k', 2, 7, 1, "k"}, {'l', 2, 8, 1, "l"}, {kBack, 2, 9, 1, "<-"},
     {'z', 3, 0, 1, "z"}, {'x', 3, 1, 1, "x"}, {'c', 3, 2, 1, "c"}, {'v', 3, 3, 1, "v"}, {'b', 3, 4, 1, "b"},
     {'n', 3, 5, 1, "n"}, {'m', 3, 6, 1, "m"}, {'-', 3, 7, 1, "-"}, {'_', 3, 8, 1, "_"}, {'.', 3, 9, 1, "."},
-    {kShift, 4, 0, 2, "Shift"}, {' ', 4, 2, 4, "Space"}, {kEnter, 4, 6, 2, "OK"}, {kClose, 4, 8, 2, "Close"},
+    {kShift, 4, 0, 2, "Shift"}, {' ', 4, 2, 3, "Space"}, {'/', 4, 5, 1, "/"}, {kEnter, 4, 6, 2, "OK"}, {kClose, 4, 8, 2, "Close"},
 };
 constexpr int kKeyCount = sizeof kKeys / sizeof kKeys[0];
 
@@ -43,6 +43,7 @@ void Osk::open()
     open_ = true;
     shift_ = false;
     dirty_ = true;
+    taken_ = 0;
 }
 
 void Osk::open_text(std::string *text)
@@ -53,6 +54,7 @@ void Osk::open_text(std::string *text)
 
 void Osk::press(int code)
 {
+    taken_++;
     if (text_) {
         switch (code) {
         case kBack:
@@ -105,6 +107,31 @@ void Osk::press(int code)
         break;
     }
     dirty_ = true;
+}
+
+void OskPump::step(Osk &osk, Pad &pad, uint32_t edit_focus, uint64_t now_ms, int osk_y)
+{
+    if (edit_focus && edit_focus != last_focus_ && !osk.is_open())
+        osk.open();
+    last_focus_ = edit_focus;
+    const uint32_t pressed = pad.held & ~prev_held_;
+    prev_held_ = pad.held;
+    const bool touch_down = pad.touching && !prev_touch_;
+    prev_touch_ = pad.touching;
+    osk.tick(now_ms);
+    if (osk.is_open()) {
+        osk.buttons(pressed);
+        if (touch_down)
+            osk.tap(pad.touch_x, pad.touch_y - osk_y);
+        if (!osk.is_open())
+            wait_release_ = true;
+        pad = Pad();
+    } else if (wait_release_) {
+        if (pad.held || pad.touching)
+            pad = Pad();
+        else
+            wait_release_ = false;
+    }
 }
 
 bool Osk::tap(int x, int y)

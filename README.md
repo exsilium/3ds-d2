@@ -4,7 +4,9 @@ Diablo II: Lord of Destruction 1.14d on the New 3DS.
 
 ![Diablo II on a New 3DS XL: the Rogue Encampment on the top screen, the town automap on the bottom screen](docs/evidence/3ds-d2-banner.jpeg)
 
-3ds-d2 runs the unmodified Windows `Game.exe` of Diablo II 1.14d on a New 3DS. The x86 code runs through an ARMv6 port of the Box86 dynamic recompiler (from the WinVita engine) or as an AOT package. The Windows APIs the game calls come from 3ds-d2's own runtime. The hottest drawing routines run as native ARM code. The game itself is not included: you need your own copy of Diablo II and Lord of Destruction, patched to 1.14d.
+3ds-d2 runs the unmodified Windows `Game.exe` of Diablo II 1.14d on a New 3DS. The original x86 code runs as an ARM AOT package. The Windows APIs the game calls come from 3ds-d2's own runtime. The hottest drawing routines run as native ARM code. An optional autostereoscopic 3D mode builds both eye images from the game's one flat frame, using a ground depth that each draw call tags its pixels with.
+
+The game itself is not included: you need your own copy of Diablo II and Lord of Destruction, patched to 1.14d.
 
 ## Status & the Journey
 
@@ -13,6 +15,7 @@ This port evolves as I play the game. It is quite something that a full computer
 - `v0.3.2`: a rough road, used up to the end of Act I
 - `v0.4.0`: brought us to the middle of Act II
 - `v0.5.0`: marks the fall of Duriel and the end of Act II
+- `v0.6.0`: Mephisto, Diablo, Baal - all dead. Sanctuary has been saved.. in Normal difficulty!
 
 ## Requirements
 
@@ -77,7 +80,7 @@ If you set up your console with the 3ds.hacks.guide, you may have done this alre
 
 ### 3. Install the app
 
-Build the CIA as described under [Building the CIA](#building-the-cia), then install `3ds-d2-x86-<version>-<build-id>.cia` with FBI. Either copy it to the SD card and pick it in FBI under *SD*, or use FBI's *Remote Install*. The HOME menu then shows a **3ds-d2 x86** icon (title ID `000400000D2D3E00`), its banner marked `v1.14D-X86`. The `3ds-d2-aot-...` CIA is a title of its own, **3ds-d2** (`000400000D2D3D00`, the ID of every release up to v0.5.0, so it installs over one), marked `v1.14D-AOT`. Both can be installed at once; they use the same game files, saves and settings in `/3ds/3ds-d2`.
+Build the CIA as described under [Building the CIA](#building-the-cia), then install `3ds-d2-x86-<version>-<build-id>.cia` with FBI. Either copy it to the SD card and pick it in FBI under *SD*, or use FBI's *Remote Install*. The HOME menu then shows a **3ds-d2 x86** icon (title ID `000400000D2D3E00`), its banner marked `v1.14D-X86`. The `3ds-d2-aot-...` CIA is a title of its own, **3ds-d2** (`000400000D2D3D00`, the ID of every release up to v0.6.0, so it installs over one), marked `v1.14D`. Both can be installed at once; they use the same game files, saves and settings in `/3ds/3ds-d2`.
 
 The CIA holds only the app, about 2 MB. A new version is a quick reinstall over the old one, and the game files on the SD card stay where they are.
 
@@ -138,7 +141,7 @@ The rest of the Camera album is never offered. A pair is sent as `screenshot-<n>
 
 In Sentry, reports are grouped by what happened, not by your description, so the same crash lands in one issue however it's described. The groups: a crash the app caught (the fault, and where in Game.exe); a Luma3DS dump (the crashed process and exception, and outside 3ds-d2 its address); a fatal error by its kind; a session that didn't end; a report you asked for, by its title. Your description goes with each report as its `note`.
 
-A report you ask for (or a profiler run's) is titled by the version, which you can't change, and an optional topic you add with **R**: `v0.5.0` alone, or `v0.5.0 #24`. Reports with the same title are one Sentry issue; the topic ignores case and extra spaces. The topic is remembered (`/3ds/3ds-d2/report-topic.txt`) for every later report until you change it, and goes with crash reports too, as the `topic` tag, without changing how they group. Builds not made from a release's tag carry `-dev` in their version (`v0.5.0-dev`), in the CIA's name and in Sentry, so testing never mixes with a release's reports.
+A report you ask for (or a profiler run's) is titled by the version, which you can't change, and an optional topic you add with **R**: `v0.6.0` alone, or `v0.6.0 #24`. Reports with the same title are one Sentry issue; the topic ignores case and extra spaces. The topic is remembered (`/3ds/3ds-d2/report-topic.txt`) for every later report until you change it, and goes with crash reports too, as the `topic` tag, without changing how they group. Builds not made from a release's tag carry `-dev` in their version (`v0.6.0-dev`), in the CIA's name and in Sentry, so testing never mixes with a release's reports.
 
 On a report's screen:
 
@@ -158,7 +161,7 @@ Nothing is sent unless you press A or X. Up to 32 reports wait to be sent; of th
 
 Everything builds inside Docker containers with a pinned toolchain (devkitARM, libctru, makerom). The host needs only **Docker** and **git**: Docker Desktop on macOS (Apple Silicon or Intel) or Windows, or Docker Engine on Linux. You don't need the game files to build the app.
 
-1. **Get the source with its submodules.** The CPU backend (WinVita, with Box86) is a git submodule, so clone recursively. This also fetches d2decomped (`third_party/d2d`, about 60 MB with its history), which only the tests use, and the diablo-2-recompilation spec (`third_party/d2spec`, about 30 MB), a reference that nothing builds from:
+1. **Get the source with its submodules.** The CPU backend (WinVita, with Box86) is a git submodule, so clone recursively. This also fetches d2decomped (`third_party/d2d`, about 60 MB with its history), which only the tests use, the diablo-2-recompilation spec (`third_party/d2spec`, about 30 MB), a reference that nothing builds from, and Redivivus (`third_party/redivivus`, about 200 MB with its history), whose address maps the recompiler and the tools read where it is there:
 
    ```sh
    git clone --recursive https://github.com/exsilium/3ds-d2.git
@@ -174,6 +177,7 @@ Everything builds inside Docker containers with a pinned toolchain (devkitARM, l
    git -C 3ds-d2/third_party/winx86 config core.autocrlf false
    git -C 3ds-d2/third_party/d2d config core.autocrlf false
    git -C 3ds-d2/third_party/d2spec config core.autocrlf false
+   git -C 3ds-d2/third_party/redivivus config core.autocrlf false
    ```
 
 2. **Build the toolchain images, once.** This downloads and builds the pinned tools, and takes a few minutes the first time:
@@ -192,7 +196,7 @@ Everything builds inside Docker containers with a pinned toolchain (devkitARM, l
 
    ```
    cia: 3ds-d2-x86-<version>-<build-id>.cia
-   version: 0.5.0
+   version: 0.6.0
    sha256: ...
    ```
 
@@ -226,6 +230,7 @@ Projects this one builds on, learned from or uses.
 - [D2Vita](https://github.com/Franckrst/D2Vita) (GPL-3.0): Diablo II 1.14d on the PlayStation Vita, built on WinVita. It proved the approach on this exact executable. It was used only as a behavioural reference, for game facts such as memory addresses and the sprite-cache sizing, and for its control ideas. None of its code is in this project.
 - [d2decomped](https://github.com/psi29a/d2decomped) (GPL-3.0-or-later): a behaviour-matching reimplementation of Diablo II 1.14d, checked against Game.exe in an emulator. It is the submodule `third_party/d2d`, used only by tests and tools: its test cases check our natives, and its maps name the game's functions in our profile tools. None of its code is in the 3DS builds.
 - [diablo-2-recompilation](https://github.com/IgorKonovalov/diablo-2-recompilation) (documentation CC BY 4.0, tools MIT) by Igor Konovalov: a reimplementation-grade specification of Diablo II: LoD 1.14d, reverse-engineered from Game.exe with evidence-tagged claims: item generation, monster spawning, level generation, and the server's frame, its tick and its client messages. It is the submodule `third_party/d2spec`. Its function and data names and its account of the game's behaviour guide our own implementation of the game's code paths. It is documentation only: it holds no game data, and nothing of it is built into the 3DS builds.
+- [Redivivus](https://github.com/jaenster/redivivus) ([redivivus.app](https://redivivus.app), MIT) by the Redivivus contributors: Diablo II: LoD 1.14d's Game.exe recovered as C++ source that builds; on its `byte-match` branch every function compiles to the bytes of the shipped executable. It is the submodule `third_party/redivivus`. We use its `.cpp.map` address maps, which tie every function, line by line, to its address in 1.14d Game.exe: as a list of function starts for the AOT recompiler, and to name an address by function, source file and line in the profile and session tools. Where a tool's output carries those names, they are Redivivus'. None of its source is compiled or linked into the 3DS builds, and none of it is copied into this repository.
 - [DOSBox-3DS](https://github.com/MrHuu/dosbox-3ds) (GPL-2.0): read to confirm how a 3DS homebrew app makes JIT memory executable (`svcControlProcessMemory`). None of its code is used.
 - [DOSBox-X](https://dosbox-x.com/) and [M-HT/SR](https://github.com/M-HT/SR) (static recompilation of DOS and Windows games): evaluated as alternative CPU approaches while planning.
 

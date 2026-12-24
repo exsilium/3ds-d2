@@ -1,0 +1,23 @@
+# A TCP/IP game joined (issue #178, scripts/docker.sh test net): Other
+# Multiplayer, TCP/IP Game, Join Game, the host's address typed (the same
+# machine's in the lane), a new character made.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 247
+48000 text 127.0.0.1
+51000 press R
+51100 press START
+51300 release START
+51400 release R
+59000 shot
+60000 tap 115 500
+65000 tap 400 290
+70000 text Joiner
+72000 press R
+72100 press START
+72300 release START
+72400 release R
+73000 wait ingame
+75000 shot
+84000 shot

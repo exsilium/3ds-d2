@@ -1,0 +1,54 @@
+# net-join-char.txt's way in, then the item pickup helper's steps as the
+# second player (issue #178; test net with NET_BIN, NET_JOIN_SAVE=1,
+# D2_PLAY=items,itemlist): five items dropped, two picked with the helper.
+# The joiner's list is its own client's, with no server under it.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 247
+48000 text 127.0.0.1
+51000 press R
+51100 press START
+51300 release START
+51400 release R
+60000 tapuntil ingame 690 555
+70000 press X
+70200 release X
+71500 hover 355 275
+72000 press Y
+72200 release Y
+74000 hover 385 275
+74500 press Y
+74700 release Y
+76500 hover 413 275
+77000 press Y
+77200 release Y
+79000 hover 441 275
+79500 press Y
+79700 release Y
+81500 hover 470 275
+82000 press Y
+82200 release Y
+84000 shot
+85000 press START
+85200 release START
+87000 press Y
+88500 shot
+89000 press RIGHT
+89200 release RIGHT
+90500 shot
+91000 press RIGHT
+91200 release RIGHT
+92500 shot
+93000 press LEFT
+93200 release LEFT
+94500 shot
+95000 press RIGHT
+95200 release RIGHT
+96000 press B
+96200 release B
+98500 shot
+99000 release Y
+101000 shot
+102000 touch 200 30
+105000 shot

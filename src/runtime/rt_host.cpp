@@ -88,10 +88,11 @@ uint64_t g_t0_ms = 0;   // real clock at run start: guest time starts at 0 in bo
 // grows, so the guest's clock never runs back. 32 bits: a lock at its most
 // (2000 ppm) takes 25 days to wrap it.
 std::atomic<uint32_t> g_clock_ahead_us{0};
+std::atomic<uint64_t> g_clock_held_us{0};
 // The real clock's guest time for a host clock read (wx86_now_us).
 inline uint64_t guest_us_at(uint64_t host_us)
 {
-    return host_us - g_t0_ms * 1000ull + g_clock_ahead_us.load(std::memory_order_relaxed);
+    return host_us - g_t0_ms * 1000ull + g_clock_ahead_us.load(std::memory_order_relaxed) - g_clock_held_us.load(std::memory_order_relaxed);
 }
 // GetTickCount and timeGetTime as the in-line intrinsic serves them (issue
 // #39): on the real clock, the clock at the start of the current slice,
@@ -181,6 +182,9 @@ wx86::GuestRegion g_large;
 uint32_t g_large_base = 0, g_large_size = 0, g_large_takes = 0, g_large_missed = 0;
 uint32_t g_large_heap = 0;   // of g_large_takes: the heap's blocks (heap_alloc)
 bool in_large(uint32_t va) { return g_large_size && va - g_large_base < g_large_size; }
+// RunOptions::ext_host: memory beyond the arena, a region of its own.
+wx86::GuestRegion g_ext;
+uint32_t g_ext_base = 0, g_ext_size = 0, g_ext_refused = 0;
 
 // VirtualAlloc blocks by the guest code that allocated them (the return
 // address of its VirtualAlloc call), so an allocation failure can say who
@@ -342,10 +346,15 @@ bool va_fits(uint32_t bytes)
 // filled again. Such a block now takes the zone first, as the sprite frames
 // do. Only then: a heap block the pool holds stays there, so long-lived ones
 // do not keep the zone from the frames.
+//
+// The pool's map is not the heap's last word: with a 512 KiB piece on the map, the heap, 192 KiB at most
+// in one piece of its own, turned down 445 KiB while the zone had 1728 KiB free, and the game ended
+// (3DS-D2, 2026-12-05, 27 min in, on the way to Mephisto). So the zone also takes the block when the
+// heap itself has no piece for it.
 uint32_t heap_alloc(uint32_t n)
 {
     if (g_large_size && g_pool_size && n > g_opt.pool_large_min &&
-        !pool_fits_bottom(g_pool.used_map(), g_pool.base(), g_pool_size, n, 16))
+        (!pool_fits_bottom(g_pool.used_map(), g_pool.base(), g_pool_size, n, 16) || g_heap.largest_free() < n + 64))
         if (const uint32_t a = g_large.alloc(n)) {
             g_large_takes++;
             g_large_heap++;
@@ -357,6 +366,10 @@ bool heap_free(uint32_t a) { return in_large(a) ? g_large.free(a) : g_heap.free(
 uint32_t heap_size(uint32_t a) { return in_large(a) ? g_large.size_of(a) : g_heap.size_of(a); }
 
 // WinVita's heap shims (win32_shims_memory.cpp) again, through heap_alloc:
+std::function<uint32_t(Cpu &, uint32_t, const std::function<uint32_t()> &)> g_heap_rescue;
+bool g_heap_rescue_test = false, g_refusals_quiet = false;
+uint32_t g_heap_rescues = 0, g_heap_rescued = 0;
+
 // registered after them, these win.
 void install_heap(Bridge &br)
 {
@@ -369,8 +382,29 @@ void install_heap(Bridge &br)
         br.register_shim("KERNEL32.dll", name, s);
     };
     K("HeapAlloc", 3, [](Cpu &c) {
-        const uint32_t n = c.arg(2), a = heap_alloc(n);
-        if (a && (c.arg(1) & 0x8u))   // HEAP_ZERO_MEMORY
+        const uint32_t n = c.arg(2), flags = c.arg(1);
+        uint32_t a = 0;
+        // (on any of the guest's threads: they take turns, and the rescue lets go only of what was not used
+        // in the last second. The game's read thread asks too, decoding the sprite group it has just read.)
+        const bool rescuable = g_heap_rescue && n > g_opt.pool_large_min && g_sched && g_sched->current();
+        if (!(rescuable && g_heap_rescue_test))
+            a = heap_alloc(n);
+        if (!a && rescuable) {
+            g_heap_rescues++;
+            g_refusals_quiet = true;
+            a = g_heap_rescue(c, n, [n] { return heap_alloc(n); });
+            g_refusals_quiet = false;
+            if (a) {
+                g_heap_rescued++;
+                if (g_stats.alloc_failures && !g_heap_rescue_test)
+                    g_stats.alloc_failures--;   // the heap's own refusal, counted before the rescue: served after all
+            }
+            else if (g_heap_rescue_test)
+                a = heap_alloc(n);
+            if (!g_heap_rescue_test || !a)
+                logf("heap rescue: %u KiB had no room; %s", n >> 10, a ? "it has now" : "and it still has none");
+        }
+        if (a && (flags & 0x8u))   // HEAP_ZERO_MEMORY
             wx86_gzero(c, a, n);
         return a;
     });
@@ -426,6 +460,57 @@ void init_teb(Cpu &cpu, uint32_t teb, uint32_t stack_top, uint32_t stack_limit)
 
 }  // namespace
 
+void set_heap_rescue(std::function<uint32_t(Cpu &, uint32_t, const std::function<uint32_t()> &)> rescue)
+{
+    g_heap_rescue = std::move(rescue);
+}
+void set_heap_rescue_test(bool on) { g_heap_rescue_test = on; }
+
+namespace {
+bool g_zone_cede_test = false;
+uint32_t g_zone_ceded = 0;
+}
+void set_zone_cede_test(bool on) { g_zone_cede_test = on; }
+bool zone_cede_test() { return g_zone_cede_test; }
+bool large_zone_cede(uint32_t bytes)
+{
+    // The zone is one block of the pool, kept for blocks over pool_large_min. With every piece of the pool
+    // under 256 KiB and the spare taken, the pool system's next block of 256 KiB was refused and the game
+    // ended, the zone's 3 MiB empty beside it (3DS-D2 2026-12-09, 45 min in, the Chaos Sanctuary as Diablo
+    // came). Its blocks cannot be lent one by one: the game frees a pool block with VirtualFree, which
+    // knows the zone only as that one block.
+    if (!g_large_size || g_large.cur())
+        return false;
+    const uint32_t was = g_large_size;
+    uint32_t step = (bytes + 0xffff) & ~0xffffu;
+    if (step < (512u << 10))
+        step = 512u << 10;
+    const uint32_t keep = was > step ? was - step : 0;
+    g_va_owner.erase(g_large_base);
+    g_va.free(g_large_base);
+    g_large_base = g_large_size = 0;
+    if (keep >= (1024u << 10)) {
+        if (const uint32_t a = g_va.alloc(keep)) {
+            g_large = wx86::GuestRegion();
+            g_large.init(a, keep, 0x10000, "large");
+            g_large_base = a;
+            g_large_size = keep;
+            g_va_owner[a] = 0x1a26e;
+        }
+    }
+    g_zone_ceded += was - g_large_size;
+    logf("pool large zone: empty, and the pool had no room for %u KiB: %u of its %u KiB given to the pool (%u KiB so far), %u KiB kept",
+         bytes >> 10, (was - g_large_size) >> 10, was >> 10, g_zone_ceded >> 10, g_large_size >> 10);
+    return true;
+}
+bool heap_rescue_test() { return g_heap_rescue_test; }
+void alloc_refusals_quiet(bool on) { g_refusals_quiet = on; }
+void alloc_refusal_served()
+{
+    if (g_stats.alloc_failures)
+        g_stats.alloc_failures--;
+}
+
 const RunOptions &options() { return g_opt; }
 const Layout &layout() { return *g_opt.layout; }
 wx86::GuestRegion &va_region() { return g_va; }
@@ -459,6 +544,31 @@ uint32_t va_alloc(uint32_t bytes, uint32_t owner)
         g_va_owner[a] = owner;
     return a;
 }
+uint32_t ext_base() { return g_ext_base; }
+uint32_t ext_size() { return g_ext_size; }
+uint32_t ext_alloc(uint32_t bytes)
+{
+    if (!g_ext_size || g_ext.largest_free() < bytes)   // (asked first: a refusal there is not the pool's)
+        return g_ext_refused += g_ext_size != 0, 0;
+    return g_ext.alloc(bytes);
+}
+void ext_free(uint32_t va)
+{
+    if (g_ext_size && va - g_ext_base < g_ext_size)
+        g_ext.free(va);
+}
+ExtStats ext_stats()
+{
+    ExtStats s;
+    if (g_ext_size) {
+        s.size = g_ext_size;
+        s.held = g_ext.cur();
+        s.peak = g_ext.peak();
+        s.largest_free = g_ext.largest_free();
+        s.refused = g_ext_refused;
+    }
+    return s;
+}
 void va_free(uint32_t va)
 {
     if (in_large(va)) {
@@ -471,7 +581,8 @@ void va_free(uint32_t va)
 Stats &stats() { return g_stats; }
 bool guest_read(uint32_t va, void *out, uint32_t n)
 {
-    if (!g_br || !g_opt.layout || (uint64_t)va + n > g_opt.layout->span || va < 0x10000)
+    const bool ext = g_ext_size && va >= g_ext_base && (uint64_t)va + n <= (uint64_t)g_ext_base + g_ext_size;
+    if (!g_br || !g_opt.layout || (((uint64_t)va + n > g_opt.layout->span || va < 0x10000) && !ext))
         return false;
     return g_br->cpu()->read(va, out, n);
 }
@@ -711,13 +822,17 @@ void set_guest_direct(GuestDirectFn fn) { g_guest_direct = fn; }
 
 uint32_t guest_call(Cpu &c, uint32_t va, std::initializer_list<uint32_t> args)
 {
+    return guest_call_regs(c, va, args.begin(), (uint32_t)args.size(), nullptr);
+}
+
+uint32_t guest_call_regs(Cpu &c, uint32_t va, const uint32_t *args, uint32_t nargs, uint32_t *edx)
+{
     X86Context saved;
     c.save_context(saved);
     uint32_t esp = (c.reg(R_ESP) - 0x100) & ~15u;   // below the caller's frame
-    for (auto it = args.end(); it != args.begin();) {
-        --it;
+    for (uint32_t i = nargs; i--;) {
         esp -= 4;
-        c.write_u32(esp, *it);
+        c.write_u32(esp, args[i]);
     }
     esp -= 4;
     c.write_u32(esp, g_br->sentinel());
@@ -727,12 +842,16 @@ uint32_t guest_call(Cpu &c, uint32_t va, std::initializer_list<uint32_t> args)
         c.regs_gp(r);
         if (g_guest_direct(c, va, r)) {
             c.load_context(saved);
+            if (edx)
+                *edx = r[R_EDX];
             return r[0];
         }
     }
     const char *fault = nullptr;
     const bool ok = c.run(va, &fault);
     const uint32_t ret = c.reg(R_EAX);
+    if (edx)
+        *edx = c.reg(R_EDX);
     c.load_context(saved);
     if (!ok)
         logf("guest_call %08x faulted: %s at %08x", va, fault ? fault : "?", c.fault_addr());
@@ -895,9 +1014,16 @@ void sample_frame_thread()
 // The scheduler's slice sink (its thread).
 void stall_capture(uint32_t tid);
 
+// Each guest thread's running time, by its id: which one has the core while the frame's thread waits to run.
+uint64_t g_thread_run_us[16], g_thread_run_from;
+
 void on_slice(uint32_t tid, bool start)
 {
     const uint64_t us = charge_frame_thread();
+    if (start)
+        g_thread_run_from = us;
+    else if (tid < 16 && g_thread_run_from)
+        g_thread_run_us[tid] += us - g_thread_run_from;
     if (!start)
         stall_capture(tid);
     if (start)
@@ -950,6 +1076,15 @@ void log_frame_thread()
         g_frame_mark[i] = g_frame_us[i];
     }
     logf("%s ms", line);
+    {
+        char runs[160];
+        size_t at = 0;
+        for (uint32_t i = 0; i < 16 && at < sizeof runs; i++)
+            if (g_thread_run_us[i] >= 1000)
+                at += std::snprintf(runs + at, sizeof runs - at, " %u: %llu", (unsigned)i, (unsigned long long)(g_thread_run_us[i] / 1000));
+        logf("prof threads' running time, ms:%s", runs);
+        std::memset(g_thread_run_us, 0, sizeof g_thread_run_us);
+    }
     // The sites it waited longest from (200 ms or more).
     std::vector<std::pair<uint64_t, uint32_t>> top;
     for (const auto &w : g_frame_wait_at)
@@ -1301,6 +1436,7 @@ std::atomic<int> g_stall_n{0};
 }  // namespace
 
 void advance_guest_clock(uint32_t us) { g_clock_ahead_us.fetch_add(us, std::memory_order_relaxed); }
+void hold_guest_clock(uint64_t us) { g_clock_held_us.fetch_add(us, std::memory_order_relaxed); }
 uint32_t guest_clock_ahead_us() { return g_clock_ahead_us.load(std::memory_order_relaxed); }
 
 void note_present() { g_present_us.store(wx86_now_us(), std::memory_order_release); }
@@ -1432,6 +1568,8 @@ uint64_t last_prof_report_us() { return g_prof_report_us; }
 void log_pool_pieces(const char *why) { pool_pieces(why); }
 
 void count_lock_site(uint32_t ret) { g_lock_sites.count(ret); }
+
+bool real_clock() { return g_opt.real_clock; }
 
 uint64_t now_ms()
 {
@@ -1592,6 +1730,7 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
     g_next_beat = g_opt.heartbeat_ms;
     g_t0_ms = wx86_now_ms();
     g_clock_ahead_us.store(0, std::memory_order_relaxed);
+    g_clock_held_us.store(0, std::memory_order_relaxed);
     g_last_service_ms = g_t0_ms;
     struct RunsGuest {
         RunsGuest() { t_runs_guest = true; }
@@ -1664,7 +1803,7 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
         // The large-block zone turning a block down is not a failure: it goes
         // to the pool (va_alloc logs it). Counted, those misses ended a
         // session with "ran out of memory" and nothing refused (3DS-D2-14).
-        if (std::strcmp(f.name, "large") == 0)
+        if (std::strcmp(f.name, "large") == 0 || std::strcmp(f.name, "ext") == 0 || g_refusals_quiet)
             return;
         static unsigned n = 0;
         g_stats.alloc_failures++;
@@ -1690,6 +1829,18 @@ RunResult run_exe(std::vector<uint8_t> exe, const RunOptions &opt)
             if (g_pool.set_spare(g_spare, g_opt.pool_spare, 0x10000))
                 g_spare_size = g_spare.largest_free();   // all of it, still unused
             logf("pool spare: %u KiB%s", g_opt.pool_spare >> 10, g_spare_size ? "" : " does not fit, none");
+        }
+        g_ext_base = g_ext_size = g_ext_refused = 0;
+        if (g_opt.ext_host && g_opt.ext_size) {
+            if (const uint32_t va = d2rt::cpu_aot_set_extension(*g_br->cpu(), g_opt.ext_host, g_opt.ext_size)) {
+                const uint32_t lost = va - (uint32_t)((uintptr_t)g_opt.ext_host - ((uintptr_t)g_br->cpu()->hostptr(L.heap_base, 1) - L.heap_base));
+                g_ext_base = va;
+                g_ext_size = (g_opt.ext_size - lost) & ~0xffffu;
+                g_ext = wx86::GuestRegion();
+                g_ext.init(g_ext_base, g_ext_size, 0x10000, "ext");
+            }
+            logf("memory beyond the arena: %u KiB at %08x%s", g_ext_size >> 10, g_ext_base,
+                 g_ext_size ? "" : ": not reachable from the arena's base (or not the compiled game), none");
         }
         g_large_size = g_large_base = g_large_takes = g_large_missed = g_large_heap = 0;
         if (g_opt.pool_large) {

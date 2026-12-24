@@ -7,11 +7,13 @@
 //!     recompile Game.exe --survey
 //!     recompile Game.exe --all --modes sig --out build/aot/spike   (every function on --functions' list)
 //!     ... --loose   (for a build without Box86: a function refused only for its stack compiled loose)
+//!     recompile --bridge   (what this port changes in the game, by Redivivus' function and file: bridge.rs)
 //!
 //! The output is Game.exe in another form: it goes under build/ and into
 //! the CIA (docs/aot.md's Distribution), never into the repository.
 
 mod analysis;
+mod bridge;
 mod census;
 mod cs;
 mod driver;
@@ -20,6 +22,7 @@ mod flags;
 mod func;
 mod image;
 mod json;
+mod maps;
 mod omap;
 mod ordlookup;
 mod program;
@@ -41,6 +44,9 @@ struct Args {
     compile: Vec<String>,
     tree: Vec<String>,
     functions: String,
+    maps: String,
+    maps_starts: bool,
+    bridge: bool,
     modes: String,
     callees: usize,
     no_callouts: bool,
@@ -55,7 +61,7 @@ struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: recompile EXE [--out DIR] [--root VA[:NAME]] [--compile VA,...] [--tree VA:DEPTH] [--functions TSV] \
+        "usage: recompile EXE [--out DIR] [--root VA[:NAME]] [--compile VA,...] [--tree VA:DEPTH] [--functions TSV] [--maps DIR] [--maps-starts] \
          [--modes sig,ctx] [--callees N] [--no-callouts] [--loose] [--survey] [--census] [--all] [--hot LOG] [--explain VA,...] [--src-root DIR]"
     );
     std::process::exit(2);
@@ -69,6 +75,9 @@ fn parse_args() -> Args {
         compile: Vec::new(),
         tree: Vec::new(),
         functions: "third_party/d2d/docs/research/re/game-functions.tsv".to_string(),
+        maps: "third_party/redivivus".to_string(),
+        maps_starts: false,
+        bridge: false,
         modes: "sig,ctx".to_string(),
         callees: 0,
         no_callouts: false,
@@ -97,13 +106,15 @@ fn parse_args() -> Args {
             Some((n, v)) => (n.to_string(), Some(v.to_string())),
             None => (s.clone(), None),
         };
-        let flag = |n: &str| ["--no-callouts", "--loose", "--survey", "--census", "--all"].contains(&n);
+        let flag = |n: &str| ["--no-callouts", "--loose", "--survey", "--census", "--all", "--maps-starts", "--bridge"].contains(&n);
         if flag(&name) {
             match name.as_str() {
                 "--no-callouts" => a.no_callouts = true,
                 "--loose" => a.loose = true,
                 "--survey" => a.survey = true,
                 "--all" => a.all = true,
+                "--maps-starts" => a.maps_starts = true,
+                "--bridge" => a.bridge = true,
                 _ => a.census = true,
             }
             continue;
@@ -124,6 +135,7 @@ fn parse_args() -> Args {
             "--compile" => a.compile.push(v),
             "--tree" => a.tree.push(v),
             "--functions" => a.functions = v,
+            "--maps" => a.maps = v,
             "--modes" => a.modes = v,
             "--callees" => a.callees = v.trim().parse().unwrap_or_else(|_| usage()),
             "--hot" => a.hot.push(v),
@@ -132,7 +144,8 @@ fn parse_args() -> Args {
             _ => usage(),
         }
     }
-    a.exe = exe.unwrap_or_else(|| usage());
+    // (--bridge reads the port's own tables and Redivivus' maps: no Game.exe.)
+    a.exe = if a.bridge { exe.unwrap_or_default() } else { exe.unwrap_or_else(|| usage()) };
     a
 }
 
@@ -162,6 +175,11 @@ fn modes(s: &str) -> Vec<&'static str> {
 
 fn main() {
     let a = parse_args();
+    if a.bridge {
+        let out = if a.out == "build/aot/spike" { "build/redivivus" } else { a.out.as_str() };
+        bridge::bridge(maps::load(&a.maps), &a.src_root, out, "tools/aot/hot_functions.txt");
+        return;
+    }
     let callouts = !a.no_callouts;
     let img = image::Image::load(std::path::Path::new(&a.exe), std::path::Path::new(&a.src_root)).unwrap_or_else(|e| {
         eprintln!("recompile: {}", e);
@@ -173,6 +191,16 @@ fn main() {
         img.sites.iter().map(|s| s.2).sum::<usize>(),
         if img.sites_skipped.is_empty() { String::new() } else { format!("; not: {}", img.sites_skipped.join(", ")) }
     );
+    // Redivivus' address maps, where the submodule is there (maps.rs, issue #197).
+    let rdv = maps::load(&a.maps);
+    if !rdv.fns.is_empty() {
+        println!(
+            "aot: Redivivus' maps: {} functions in {} files ({}; https://github.com/jaenster/redivivus, MIT)",
+            rdv.fns.len(),
+            rdv.files,
+            a.maps
+        );
+    }
     let mut starts = driver::load_starts(&a.functions);
     let site_calls = img.site_call_targets();
     starts.extend(site_calls.iter().copied());
@@ -216,6 +244,8 @@ fn main() {
         let mut have: HashSet<u32> = extra.iter().chain(roots.iter()).copied().collect();
         let mut inside: HashSet<u32> = HashSet::new();
         let mut found: BTreeSet<u32> = BTreeSet::new();
+        // (Those taken on the maps' word, with or without the rules below: counted at the end.)
+        let mut by_maps: BTreeSet<u32> = BTreeSet::new();
         let mut insn_at: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
         for &va in &extra {
             let f = prog.func(va);
@@ -243,11 +273,18 @@ fn main() {
                                 let g = prog.func(t);
                                 g.refused.is_none() && !g.rets.is_empty()
                             };
+                            // ... or where Redivivus' maps start a function (issue
+                            // #197): they have every function of the game's.
                             if (t % 16 == 0 && (pad == 0xcc || pad == 0x90))
                                 || (ret && stored)
                                 || (t % 16 == 0 && stored && decodes())
                             {
                                 found.insert(t);
+                            } else if rdv.contains(t) {
+                                by_maps.insert(t);
+                                if a.maps_starts {
+                                    found.insert(t);
+                                }
                             }
                         }
                     }
@@ -283,8 +320,14 @@ fn main() {
                     let f = prog.func(t);
                     f.refused.is_none() && !f.rets.is_empty()
                 };
+                // ... or where Redivivus' maps start a function.
                 if (t % 16 == 0 && (pad == 0xcc || pad == 0x90)) || (ret && !within) || (t % 16 == 0 && !within && decodes()) {
                     found.insert(t);
+                } else if rdv.contains(t) && !within {
+                    by_maps.insert(t);
+                    if a.maps_starts {
+                        found.insert(t);
+                    }
                 }
             }
         }
@@ -347,6 +390,11 @@ fn main() {
                                     || (t % 16 == 0 && stored && decodes())
                                 {
                                     found.insert(t);
+                                } else if rdv.contains(t) {
+                                    by_maps.insert(t);
+                                    if a.maps_starts {
+                                        found.insert(t);
+                                    }
                                 }
                             }
                         }
@@ -375,6 +423,19 @@ fn main() {
             }
         }
         println!("aot: {} more from the immediates of those found", more);
+        if !rdv.fns.is_empty() {
+            // An address the game's code or data holds, which the rules above do not take for a
+            // function and Redivivus' maps start one at. Compiled with --maps-starts; named either
+            // way (in the whole list of 1.14d: 50, the C++ exception handlers of 50 functions,
+            // which a frame names and nothing calls).
+            let taken: Vec<u32> = by_maps.iter().copied().filter(|t| a.maps_starts == have.contains(t) && !inside.contains(t)).collect();
+            println!(
+                "aot: {} addresses the game holds are functions on the word of Redivivus' maps alone, {}{}",
+                taken.len(),
+                if a.maps_starts { "compiled (--maps-starts)" } else { "not compiled (--maps-starts compiles them)" },
+                if taken.is_empty() { String::new() } else { format!(": {}", taken.iter().take(60).map(|t| format!("{:08x}", t)).collect::<Vec<_>>().join(" ")) }
+            );
+        }
         extra.retain(|v| !within_site(*v));
     }
     let intr = intrinsics();
@@ -484,9 +545,38 @@ fn main() {
             n("calls_across")
         );
     }
+    if !rdv.fns.is_empty() {
+        // The maps against what was compiled: a function of theirs that is no entry here is inside
+        // another's code as this build cut it, or nothing the build compiled refers to it.
+        let entries = rdv.fns.keys().filter(|v| rep.prog.compiled.contains(v)).count();
+        let listed: HashSet<u32> = extra.iter().chain(roots.iter()).copied().collect();
+        let only_here = rep.prog.compiled.iter().filter(|v| !rdv.contains(**v)).count();
+        println!(
+            "aot: of Redivivus' {} functions {} are compiled as functions here, {} are not (inside another's code as cut here, or referred to by nothing compiled); {} compiled here start where the maps start none ({} on the list given)",
+            rdv.fns.len(),
+            entries,
+            rdv.fns.len() - entries,
+            only_here,
+            listed.len()
+        );
+        // The compiled functions by Redivivus' names, beside the C (build/, never the repository;
+        // no name of theirs is in the C's tables or in a build).
+        let mut rows: Vec<String> = rep
+            .prog
+            .compiled
+            .iter()
+            .filter_map(|v| rdv.fns.get(v).map(|f| format!("{:08x}\t{}\t{}", v, f.name, f.file)))
+            .collect();
+        rows.sort();
+        let text = format!("# Redivivus' names for the compiled functions (https://github.com/jaenster/redivivus, MIT)\naddress\tname\tfile\n{}\n", rows.join("\n"));
+        let _ = std::fs::write(std::path::Path::new(&a.out).join("aot_names.tsv"), text);
+    }
     let mut left: Vec<(&u32, &String)> = rep.refused.iter().collect();
     left.sort();
     for (k, v) in left {
-        println!("  left to Box86: {:08x}: {}", k, v);
+        match rdv.label(*k) {
+            Some(l) => println!("  left to Box86: {:08x} ({}): {}", k, l, v),
+            None => println!("  left to Box86: {:08x}: {}", k, v),
+        }
     }
 }

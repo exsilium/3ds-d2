@@ -16,7 +16,7 @@ CXX   := arm-linux-gnueabi-g++
 ARCH  := -marm -march=armv6k -mtune=mpcore -mfpu=vfp -mfloat-abi=softfp
 INC   := -I$(ROOT)/src -I$(W)/src -I$(W)/src/dynarec86 -I$(W)/src/dynarec86/shim \
          -I$(W)/third_party/box86-dynarec/include -I$(W)/third_party/box86-dynarec
-SRCS  := game_main.cpp $(wildcard $(ROOT)/src/runtime/rt_*.cpp) $(wildcard $(ROOT)/src/game/*.cpp) \
+SRCS  := game_main.cpp $(wildcard $(ROOT)/src/runtime/rt_*.cpp) $(wildcard $(ROOT)/src/game/*.cpp) $(wildcard $(ROOT)/src/plugy/*.cpp) \
          $(wildcard $(ROOT)/src/game/bink/*.cpp)
 # M4_QEMU_FLAGS=-one-insn-per-tb makes qemu slow enough that the game is
 # CPU-bound, as on the 3DS: frames per second then compare the work per frame.
@@ -78,7 +78,9 @@ define RUN_GAME
 	@status=0; timeout $(TIMEOUT) $(QEMU) $(HOST) $(GAME) $(OUT)/write $(MS) "$(CMD)" \
 	   > $(OUT)/out.txt 2> $(OUT)/err.txt || status=$$?; \
 	 echo "exit status $$status"; grep -E '^\[rt\]' $(OUT)/err.txt | head -150; \
-	 echo "--- stdout:"; tail -40 $(OUT)/out.txt; echo "--- write root:"; find $(OUT)/write -type f | head -40; echo "--- shots:"; ls $(OUT)/shots
+	 echo "--- stdout:"; tail -40 $(OUT)/out.txt; echo "--- write root:"; find $(OUT)/write -type f | head -40; echo "--- shots:"; ls $(OUT)/shots; \
+	 grep -E '^\[rt\] RESULT script' $(OUT)/err.txt; \
+	 if grep -q '^\[rt\] RESULT script FAIL' $(OUT)/err.txt; then exit 4; fi   # a script's checks (autoplay.h, issue #67)
 endef
 
 run: $(HOST)
@@ -103,10 +105,10 @@ $(AOTDIR)/n/%.o: $(AOT)/%.c $(ROOT)/src/game/aot_rt.h
 $(AOTDIR)/j/%.o: $(AOT)/%.c $(ROOT)/src/game/aot_rt.h
 	@mkdir -p $(@D); $(AOTCC) -DAOT_JOURNAL -c $< -o $@
 
-$(HOST): $(SRCS) png.h $(wildcard $(ROOT)/src/runtime/rt_*.h) $(wildcard $(ROOT)/src/game/*.h) \
+$(HOST): $(SRCS) png.h $(wildcard $(ROOT)/src/runtime/rt_*.h) $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/plugy/*.h) \
                $(wildcard $(ROOT)/src/game/bink/*.h) $(LIB) $(AOTOBJ)
 	@mkdir -p $(BIN_OUT)
-	$(CXX) -std=gnu++17 -O2 -g $(ARCH) $(CPUDEF) $(PROFDEF) -Wall -Wextra -Wno-unused-parameter $(INC) \
+	$(CXX) -std=gnu++17 -O2 -g $(ARCH) $(CPUDEF) $(PROFDEF) -Wall -Wextra -Wno-unused-parameter $(INC) -Wa,-I$(ROOT) \
 	  -static -Wl,-Map=$@.map -o $@ $(SRCS) $(AOTOBJ) $(LIB) -lpthread -lm
 
 clean:

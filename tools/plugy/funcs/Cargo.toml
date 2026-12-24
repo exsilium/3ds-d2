@@ -1,0 +1,10 @@
+[package]
+name = "plugy-funcs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "The game's functions and variables PlugY names, at their 1.14d addresses, from its D2Funcs.h (issue #175)"
+license = "BSD-2-Clause"
+publish = false
+
+[dependencies]

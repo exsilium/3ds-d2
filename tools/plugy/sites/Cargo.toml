@@ -1,0 +1,10 @@
+[package]
+name = "plugy-sites"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "PlugY's patch sites on Game.exe 1.14d, read from its source and checked against the game's bytes (issue #175)"
+license = "BSD-2-Clause"
+publish = false
+
+[dependencies]

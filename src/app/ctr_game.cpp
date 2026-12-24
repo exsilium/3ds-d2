@@ -6,10 +6,13 @@
 //   sdmc:/3ds/3ds-d2/logs/   game.log (runtime diagnostics), a profiler run's traces
 //   sdmc:/3ds/3ds-d2/reports/  a crashed or reported session's files (ctr_report.cpp)
 //
-// Display: the game draws an 800x600 8-bit frame. The top screen shows all of
-// it stretched over the full 400x240 (2:1 across, 2.5:1 down, filtered), or a
-// 1:1 400x240 window that follows the cursor, for reading text; Select
-// switches. The bottom screen (game::SecondScreen) has tabs: the automap,
+// Display: the game draws an 8-bit frame, 640x480 in play (this port's
+// default) and 800x600 in the menus. The top screen shows all of it stretched
+// over the full screen, filtered: over 400x240 (640x480: 1.6:1 across, 2:1
+// down; 800x600: 2:1 and 2.5:1), or, with the OPTIONS page's wide row, over
+// the screen's 800 half-width columns (640: 1.25 columns a source column;
+// 800: one each), 240 rows either way. Or a 1:1 400x240 window that follows
+// the cursor, for reading text; Select switches. The bottom screen (game::SecondScreen) has tabs: the automap,
 // touch buttons for the hotkeys, a 1:1 view around the cursor, diagnostics
 // (frame rate, memory, the runtime's messages), and an open panel at 1:1 to
 // touch directly; it is also the touchpad. When the game focuses a text
@@ -23,6 +26,7 @@
 // to fit the screen with their aspect ratio; their sound is ctr_audio.cpp's.
 #include "app/ctr_writer.h"
 #include "game/autoplay.h"
+#include "game/bot_port.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
 #include "game/controls.h"
@@ -30,14 +34,29 @@
 #include "game/d2_memory.h"
 #include "game/aot_spike.h"
 #include "game/d2_native.h"
+#include "game/depth_tags.h"
+#include "game/stereo_draw.h"
 #include "game/d2_state.h"
 #include "game/d2_units.h"
 #include "game/draw_census.h"
 #include "game/dcc_native.h"
 #include "game/frame_reads.h"
+#include "game/draw_miss.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
+#include "game/play_options.h"
 #include "game/player_modes.h"
+#include "game/gold_pickup.h"
+#include "game/item_pick.h"
+#include "plugy/extras.h"
+#include "plugy/commands.h"
+#include "plugy/pages.h"
+#include "plugy/panel_ui.h"
+#include "plugy/points.h"
+#include "plugy/stash.h"
+#include "plugy/stash_ui.h"
+#include "plugy/uber_quest.h"
+#include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
@@ -316,8 +335,20 @@ bool offer_one(const Host &host, const std::string &dir);
 bool offer_pending(const Host &host);
 }  // namespace report
 
+namespace tls {
+int console_sockets_acquire();   // ctr_tls.cpp
+}
+namespace uds {
+void enable();     // ctr_uds.cpp
+void shutdown();
+std::vector<std::string> choice_lines();
+void choose(int row);
+}
+
 namespace {
 
+std::atomic<uint32_t> g_play_now{0};        // GAMEPLAY's rows as they are in effect (fewer in a network game)
+std::atomic<bool> g_net_rows_off{false};    // some were turned off for a network game: the bottom screen says so
 const char kRoot[] = "sdmc:/3ds/3ds-d2";
 const char kGameDir[] = "sdmc:/3ds/3ds-d2/game";
 const char kSpriteHeaders[] = "sdmc:/3ds/3ds-d2/sprite-headers.bin";   // game/sprite_headers.h
@@ -337,6 +368,50 @@ uint16_t g_pal565[256];
 // so four entries sum in plain adds without carries between channels: the
 // 2x2 filter then costs four table loads and three adds per output pixel.
 uint32_t g_pal_wide[256];
+std::atomic<bool> g_wide_want{false};   // the top screen's 800-column mode asked for (the OPTIONS page, issue #170)
+
+// The time one frame took to draw (both screens and the swap's wait): the
+// INFO tab's, and game.log's "[rt] screen:" line, which says for how many
+// frames and whether in wide mode (issue #170: off against on, on a console).
+std::atomic<uint32_t> g_draw_log_us{0}, g_draw_log_frames{0}, g_draw_log_wide{0};
+void note_draw(uint64_t us);
+
+// The 3D experiment (game/stereo.h, draw_stereo below): the top screen's 3D
+// mode asked for (the wide row's second state), which depth and the most of
+// it (the OPTIONS page's two rows), and whether the frame is the world with
+// no panel over it: menus and panels are flat. The render thread's: the
+// slider as last read (smoothed, 0..256), and the frames it drew in 3D.
+std::atomic<bool> g_stereo_want{false}, g_stereo_world{false};
+std::atomic<int> g_stereo_mode{game::kStereoCutouts}, g_stereo_max{8};
+std::atomic<uint32_t> g_draw_log_stereo{0}, g_stereo_slider{0};
+
+// The console's model, read once (0xFF: not known).
+u8 system_model()
+{
+    static int model = -1;
+    if (model < 0) {
+        u8 m = 0xFF;
+        if (R_SUCCEEDED(cfguInit())) {
+            if (R_FAILED(CFGU_GetSystemModel(&m)))
+                m = 0xFF;
+            cfguExit();
+        }
+        model = m;
+    }
+    return (u8)model;
+}
+
+// The original 2DS has no 800-column mode (libctru's gfxSetWide does not check).
+bool wide_possible()
+{
+    return system_model() != CFG_MODEL_2DS;
+}
+
+// Neither 2DS has a 3D screen.
+bool stereo_possible()
+{
+    return system_model() != CFG_MODEL_2DS && system_model() != CFG_MODEL_N2DSXL;
+}
 
 // ---- bottom screen -------------------------------------------------------------------
 //
@@ -364,6 +439,7 @@ uint32_t g_prof_refused = 0;   // options that would not start: not again in thi
 uint32_t g_prof_used = 0;      // options that ran: the session's report is offered for them
 std::string g_bench_path;      // the SD card benchmark's file (the game's d2data.mpq)
 game::Autoplay g_autoplay;
+game::ItemPicker g_item_picker;   // the item pickup helper (item_pick.h, issue #174)
 bool g_autoplay_on = false;   // sdmc:/3ds/3ds-d2/autoplay.txt, until the first physical input
 
 struct Timing {
@@ -485,6 +561,17 @@ void update_stats()
     g_timing.worst_gap_us = 0;
 }
 
+void note_draw(uint64_t us)
+{
+    g_timing.draw_us += us;
+    g_draw_log_us.fetch_add((uint32_t)us, std::memory_order_relaxed);
+    g_draw_log_frames.fetch_add(1, std::memory_order_relaxed);
+    if (g_stereo_want.load(std::memory_order_relaxed))
+        g_draw_log_stereo.fetch_add(1, std::memory_order_relaxed);
+    else if (g_wide_want.load(std::memory_order_relaxed))
+        g_draw_log_wide.fetch_add(1, std::memory_order_relaxed);
+}
+
 // game.log: its lines go to a ring that the writer thread writes to the SD
 // card (ctr_writer.h, issue #71). Written from the game's thread, the
 // heartbeat's ~11 KiB held the game ~213 ms every 10 s while profiling, and
@@ -497,6 +584,7 @@ void log_flush() { app::writer_kick(); }
 
 void logline(const char *s)
 {
+    game::bot_port_log(s);   // issue #189: a controller on another machine reads the log over the port
     if (g_log) {
         std::fprintf(g_log, "%s\n", s);
         app::writer_kick();
@@ -588,6 +676,7 @@ void report_meta_reserve()
 // One of the heartbeat's lines: written with the rest at its end.
 void logline_held(const char *s)
 {
+    game::bot_port_log(s);
     if (g_log)
         std::fprintf(g_log, "%s\n", s);
 }
@@ -764,18 +853,125 @@ void draw_stretched(uint16_t *fb, const rt::Frame &f)
     }
 }
 
-// A 400x240 window of the frame at 1:1, centred on the cursor.
-void draw_window(uint16_t *fb, const rt::Frame &f, int cx, int cy)
+// The same over the screen's 800 columns (its wide mode, issue #170: pixel
+// (x, y) of 800x240 at [x * 240 + (239 - y)], each half as wide as it is
+// tall). Down, the two source rows at the pixel's position are averaged, as
+// above; a 600-row frame has all of its rows weighed in (above, two rows in
+// five are passed over). Across, an 800 wide frame goes column for column; a narrower one
+// is blended between its two nearest columns in quarters (640: the 5:4 step
+// is s0, (s0 + 3 s1) / 4, (s1 + s2) / 2, (3 s2 + s3) / 4, s3). A row's
+// column sums are made once (two table loads a source pixel), then spread.
+// Eight rows are made at a time and then written a column at a time: the
+// screen's memory is column-major, so a band's eight pixels of a column
+// lie together in it, where row by row each pixel is in a cache line of
+// its own (192,000 of them a frame).
+void draw_stretched_wide(uint16_t *fb, const rt::Frame &f)
+{
+    constexpr int kBand = 8;   // 240 = 30 bands
+    static uint16_t idx[800];
+    static uint8_t wgt[800];
+    static uint32_t sums[801];
+    static uint16_t rows[kBand][800];
+    static uint32_t for_width = 0;
+    const int w = (int)f.width < 800 ? (int)f.width : 800;
+    const bool five = f.height == 600;   // 2.5 rows a screen row: the menus, and the game at 800x600
+    if (for_width != f.width) {
+        for_width = f.width;
+        for (int x = 0; x < 800; x++) {
+            // The source position of the pixel's middle, in eighths of a column.
+            int pos = ((2 * x + 1) * w * 4) / 800 - 4;
+            pos = pos < 0 ? 0 : pos;
+            int i = pos / 8, q = ((pos % 8) + 1) / 2;   // quarters, rounded
+            if (q == 4)
+                i++, q = 0;
+            if (i >= w - 1)
+                i = w - 1, q = 0;
+            idx[x] = (uint16_t)i;
+            wgt[x] = (uint8_t)q;
+        }
+    }
+    for (int y0 = 0; y0 < 240; y0 += kBand) {
+        for (int r = 0; r < kBand; r++) {
+            if (five) {
+                // 600 rows: screen row y is source rows [2.5 y, 2.5 y + 2.5), so
+                // two whole rows and half of a third, in fifths (2, 2, 1 or 1,
+                // 2, 2). A channel's sum is up to 5 * 255: red and blue in one
+                // word and green in another, then each times 2/5 into the form
+                // of the two-row sum.
+                const int y = y0 + r, k = (5 * y) / 2;
+                const uint8_t *s0 = f.pixels + (ptrdiff_t)k * f.stride, *s1 = s0 + f.stride, *s2 = s1 + f.stride;
+                const uint32_t w0 = (y & 1) ? 1 : 2, w2 = 3 - w0;
+                for (int i = 0; i < w; i++) {
+                    const uint32_t a = g_pal_wide[s0[i]], b = g_pal_wide[s1[i]], c = g_pal_wide[s2[i]];
+                    const uint32_t rb = (a & 0x0FF000FF) * w0 + (b & 0x0FF000FF) * 2 + (c & 0x0FF000FF) * w2;
+                    const uint32_t g = ((a >> 10) & 0xFF) * w0 + ((b >> 10) & 0xFF) * 2 + ((c >> 10) & 0xFF) * w2;
+                    sums[i] = ((((rb >> 20) * 13108) >> 15) << 20) | (((g * 13108) >> 15) << 10) |
+                              (((rb & 0x7FF) * 13108) >> 15);
+                }
+            } else {
+                const int sy = (y0 + r) * (int)f.height / 240;
+                const uint8_t *r0 = f.pixels + (ptrdiff_t)sy * f.stride;
+                const uint8_t *r1 = sy + 1 < (int)f.height ? r0 + f.stride : r0;
+                for (int i = 0; i < w; i++)
+                    sums[i] = g_pal_wide[r0[i]] + g_pal_wide[r1[i]];   // 2r << 20 | 2g << 10 | 2b
+            }
+            sums[w] = sums[w - 1];
+            uint16_t *out = rows[r];
+            if (w == 800) {
+                for (int x = 0; x < 800; x++) {
+                    const uint32_t s = sums[x];
+                    out[x] = (uint16_t)(((s >> 13) & 0xF800) | ((s >> 8) & 0x07E0) | ((s >> 4) & 0x001F));
+                }
+                continue;
+            }
+            for (int x = 0; x < 800; x++) {
+                // Red and blue in one word and green in another: times four, a
+                // field is 11 bits and would run into its neighbour.
+                const uint32_t a = sums[idx[x]], b = sums[idx[x] + 1], q = wgt[x];
+                const uint32_t rb = (a & 0x3FF003FF) * (4 - q) + (b & 0x3FF003FF) * q;
+                const uint32_t g = (a & 0x000FFC00) * (4 - q) + (b & 0x000FFC00) * q;
+                out[x] = (uint16_t)(((rb >> 15) & 0xF800) | ((g >> 10) & 0x07E0) | ((rb >> 6) & 0x001F));
+            }
+        }
+        uint16_t *col = fb + (239 - (y0 + kBand - 1));   // pixel (0, the band's last row): the band's lowest address
+        for (int x = 0; x < 800; x++, col += 240)
+            for (int r = 0; r < kBand; r++)
+                col[kBand - 1 - r] = rows[r][x];
+    }
+}
+
+// A 400x240 window of the frame at 1:1, centred on the cursor. In wide mode
+// (issue #170) each column is written twice: a source pixel as wide as it
+// is tall is two of the screen's, so 1:1 has nothing to gain from them.
+void draw_window(uint16_t *fb, const rt::Frame &f, int cx, int cy, bool wide)
 {
     int left = cx - 200, top = cy - 120;
     left = left < 0 ? 0 : left > (int)f.width - 400 ? (int)f.width - 400 : left;
     top = top < 0 ? 0 : top > (int)f.height - 240 ? (int)f.height - 240 : top;
     for (int x = 0; x < 400; x++) {
-        uint16_t *col = fb + x * 240 + 239;
+        uint16_t *const first = fb + (wide ? 2 * x : x) * 240;
+        uint16_t *col = first + 239;
         const uint8_t *src = f.pixels + (ptrdiff_t)top * f.stride + left + x;
         for (int y = 0; y < 240; y++, src += f.stride)
             *col-- = g_pal565[*src];
+        if (wide)
+            std::memcpy(first + 240, first, 240 * sizeof(uint16_t));
     }
+}
+
+// The 3D experiment: the frame for an eye each of 400x240 (game/stereo_draw.h
+// has the scaler, so that the lane draws the same pictures). `depth` is how
+// far apart the frame's top row is, in 1/256 of a screen pixel. `right`
+// null: one picture, for both eyes. `tags`: the frame's depth tags, for the
+// cut-out modes (null: none).
+void draw_stereo(uint16_t *left, uint16_t *right, const rt::Frame &f, int mode, int depth, const game::StereoTags *tags)
+{
+    const game::StereoFrame sf{f.pixels, (int)f.width, (int)f.height, (ptrdiff_t)f.stride};
+    if (game::stereo_draw(left, right, sf, g_pal_wide, mode, depth, tags))
+        return;
+    draw_stretched(left, f);   // a frame of another size: as the 400-column mode draws it, flat
+    if (right)
+        std::memcpy(right, left, 400 * 240 * sizeof(uint16_t));
 }
 
 // A cinematic's YUV 4:2:0 frame, scaled to fit the screen with its aspect
@@ -804,20 +1000,39 @@ struct YuvTables {
 };
 
 void draw_yuv(uint16_t *fb, const uint8_t *const plane[3], const uint32_t stride[3], uint32_t width, uint32_t height,
-              uint32_t display_height)
+              uint32_t display_height, bool wide)
 {
     static const YuvTables t;
-    static int sx[400];
-    std::memset(fb, 0, 400 * 240 * sizeof(uint16_t));
-    // Fit width x display_height into 400x240.
-    int ow = 400, oh = (int)(display_height * 400 / width);
+    static uint16_t sx[800];
+    static uint8_t sq[800];
+    // The screen's columns: 800 in wide mode (issue #170), each half as wide.
+    const int cols = wide ? 800 : 400;
+    std::memset(fb, 0, (size_t)cols * 240 * sizeof(uint16_t));
+    // Fit width x display_height into the screen's 400x240 (5:3).
+    int ow = cols, oh = (int)(display_height * 400 / width);
     if (oh > 240)
-        oh = 240, ow = (int)(width * 240 / display_height);
-    const int x0 = (400 - ow) / 2, y0 = (240 - oh) / 2;
+        oh = 240, ow = (int)(width * 240 / display_height) * (cols / 400);
+    const int x0 = (cols - ow) / 2, y0 = (240 - oh) / 2;
     for (int x = 0; x < ow; x++) {
-        sx[x] = x * (int)width / ow;
-        if (sx[x] + 1 >= (int)width)
-            sx[x] = (int)width - 2;
+        if (ow > (int)width) {
+            // More columns than the luma has (640 over 800): between its two
+            // nearest, in quarters, as draw_stretched_wide does.
+            int pos = ((2 * x + 1) * (int)width * 4) / ow - 4;
+            pos = pos < 0 ? 0 : pos;
+            int i = pos / 8, q = ((pos % 8) + 1) / 2;
+            if (q == 4)
+                i++, q = 0;
+            if (i + 1 >= (int)width)
+                i = (int)width - 2, q = 4;
+            sx[x] = (uint16_t)i;
+            sq[x] = (uint8_t)q;
+        } else {
+            int i = x * (int)width / ow;   // fewer: the two under the pixel, averaged
+            if (i + 1 >= (int)width)
+                i = (int)width - 2;
+            sx[x] = (uint16_t)i;
+            sq[x] = 2;
+        }
     }
     for (int y = 0; y < oh; y++) {
         const int sy = y * (int)height / oh;
@@ -826,8 +1041,8 @@ void draw_yuv(uint16_t *fb, const uint8_t *const plane[3], const uint32_t stride
         const uint8_t *u = plane[1] + (size_t)(sy >> 1) * stride[1], *v = plane[2] + (size_t)(sy >> 1) * stride[2];
         uint16_t *out = fb + (size_t)x0 * 240 + (239 - (y0 + y));
         for (int x = 0; x < ow; x++, out += 240) {
-            const int i = sx[x], c = i >> 1;
-            const int yy = t.y[(r0[i] + r0[i + 1] + r1[i] + r1[i + 1] + 2) >> 2];
+            const int i = sx[x], q = sq[x], c = (i + (q > 2)) >> 1;
+            const int yy = t.y[((r0[i] + r1[i]) * (4 - q) + (r0[i + 1] + r1[i + 1]) * q + 4) >> 3];
             const int cu = u[c], cv = v[c];
             *out = (uint16_t)(t.r[512 + ((yy + t.rv[cv]) >> 8)] | t.g[512 + ((yy + t.gu[cu] + t.gv[cv]) >> 8)] |
                               t.b[512 + ((yy + t.bu[cu]) >> 8)]);
@@ -854,6 +1069,8 @@ struct Staged {
     bool shot = false;   // also save this frame to the Camera album
     game::BottomView bottom;   // the second screen, drawn after the top when bottom_draw
     bool bottom_draw = false;
+    game::StereoTags tags;     // the 3D experiment: the frame's depth tags (depth_tags.h), when has_tags
+    bool has_tags = false;
 };
 Staged g_staged;
 LightEvent g_render_go;
@@ -968,28 +1185,39 @@ void save_staged_shot()
 // game's end get 413 back (apt_hook, main), and a return gets 50 Hz again.
 constexpr u32 kPdcTopVTotal = 0x400424;
 constexpr u32 kVTotal60 = 413, kVTotal50 = 494;
+// The wide mode's own (issue #170), as read on a New 3DS XL (event
+// 982c0e69): 827, and 989 for 50 Hz by the same ratio (827 * 494 / 413 =
+// 989.2; 989 lines are 19,987 us where 494 of the 400-column mode's are
+// 19,991). A value that is none of the four is left alone and logged.
+constexpr u32 kVTotalWide60 = 827, kVTotalWide50 = 989;
 constexpr uint64_t kRefresh60Us = 16713, kRefresh50Us = 19983;
-u32 g_vtotal_read = 0;            // VTotal as first read (0: not yet, ~0: the read failed)
+u32 g_vtotal_read = 0;            // VTotal as last read (0: not yet, ~0: the read failed)
 std::atomic<bool> g_screen50{false};   // the screen runs at 50 Hz now
 bool g_screen50_want = false;     // the option, as present last applied it
 LightLock g_screen_lock;          // the game's thread and APT's
 
-// 1: as asked; 0: left as it was (VTotal is not the console's own); -1: GSP refused.
+// 1: as asked; 0: left as it was (VTotal is none of the values known); -1: GSP refused.
+// The register is read each time: GSP writes the mode's own timing again
+// when the top screen's mode changes (400 or 800 columns), so what was
+// written last is not what is there (3DS-D2-1F's event 142ab11b: 50.01 Hz
+// measured, then 59.5 Hz from the switch to 800 columns on, and after the
+// switch back). And 413 written into the 800-column mode, for the HOME menu
+// or at the end, left the top screen fading to grey.
 int screen_hz_set(bool fifty)
 {
     LightLock_Lock(&g_screen_lock);
-    if (!g_vtotal_read) {
-        u32 v = 0;
-        g_vtotal_read = R_SUCCEEDED(GSPGPU_ReadHWRegs(kPdcTopVTotal, &v, 4)) ? v : ~0u;
-    }
+    u32 v = 0;
+    g_vtotal_read = R_SUCCEEDED(GSPGPU_ReadHWRegs(kPdcTopVTotal, &v, 4)) ? v : ~0u;
+    const u32 own = (v == kVTotal60 || v == kVTotal50)           ? kVTotal60
+                    : (v == kVTotalWide60 || v == kVTotalWide50) ? kVTotalWide60
+                                                                 : 0;
     int r = 0;
-    if (g_vtotal_read == kVTotal60 && fifty != g_screen50.load(std::memory_order_relaxed)) {
-        u32 v = fifty ? kVTotal50 : kVTotal60;
-        r = R_SUCCEEDED(GSPGPU_WriteHWRegs(kPdcTopVTotal, &v, 4)) ? 1 : -1;
-        if (r > 0)
-            g_screen50.store(fifty, std::memory_order_release);
-    } else if (g_vtotal_read == kVTotal60) {
-        r = 1;
+    if (g_vtotal_read != ~0u && own) {
+        u32 want = !fifty ? own : own == kVTotal60 ? kVTotal50 : kVTotalWide50;
+        r = v == want || R_SUCCEEDED(GSPGPU_WriteHWRegs(kPdcTopVTotal, &want, 4)) ? 1 : -1;
+        g_screen50.store(r > 0 ? fifty : v != own, std::memory_order_release);
+    } else {
+        g_screen50.store(false, std::memory_order_release);   // the mode's own rate, as far as is known
     }
     LightLock_Unlock(&g_screen_lock);
     return r;
@@ -1031,6 +1259,13 @@ std::atomic<bool> g_lock_on{false};
 // would put them a quarter second apart.
 std::atomic<bool> g_lock_in_game{false};
 bool g_lock_test = false;
+void bot_port_follow(bool want);   // the OPTIONS page's row (below)
+uint32_t g_bot_port = 0;     // botport=<n> in settings.txt: a controller plays the game through that port (issue #189); a measurement's, never kept
+uint32_t g_beyond_mb = ~0u;  // beyondmb=<MiB> in settings.txt: so much linear memory for the guest at the most (0: none), issue #187
+uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
+bool g_sound_first = true;   // soundfirst=0 in settings.txt: a sound's read queued by its place in the archive, as the game does (issue #190)
+bool g_class_ahead = true;   // classahead=0 in settings.txt: a class's sprites loaded before its monsters come read at once, as the game does (issue #190)
+bool g_draw_miss = true;     // drawmiss=0 in settings.txt: a sprite missing at its draw read there, as the game does (issue #183)
 bool g_monster_pace = true;  // monsterpace=0 in settings.txt: a monster's modes asked for at once, as the game does (issue #153)
 uint64_t g_archives_sig = 0;    // the archives' sizes, for the kept headers to be this copy's
 void note_archives(const std::string &game_dir)
@@ -1202,13 +1437,55 @@ bool draw_staged_bottom()
 void draw_staged()
 {
     const Staged &st = g_staged;
+    // The OPTIONS page's wide row (issue #170): the mode is the next
+    // present's, and both of the screen's buffers already hold 800 columns
+    // (libctru allocates them for the stereo pair).
+    // The 3D experiment: libctru's top screen is 400 columns, 800 or 3D, one
+    // of the three (gfxSetWide(false) would end 3D too), so only the setter
+    // of the mode wanted is called. In 3D the right eye's 400 columns are the
+    // buffer's second half.
+    const bool stereo = g_stereo_want.load(std::memory_order_relaxed);
+    const bool wide = !stereo && g_wide_want.load(std::memory_order_relaxed);
+    if (stereo != gfxIs3D() || wide != gfxIsWide()) {
+        if (stereo)
+            gfxSet3D(true);
+        else
+            gfxSetWide(wide);
+    }
     uint16_t *top = (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, nullptr, nullptr);
+    uint16_t *right = stereo ? (uint16_t *)gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, nullptr, nullptr) : nullptr;
+    if (right == top)
+        right = nullptr;
+    // What the 3D draws with: the slider (0..256, eased by half a frame: it
+    // is a potentiometer), and the depth's share (0..256), which goes to
+    // nothing over five frames (200 ms) for a menu, a panel, a cinematic or
+    // the 1:1 view, and back, so that the world does not jump.
+    static int slider = 0, share = 0;
+    int stereo_mode = game::kStereoFlat, depth = 0;
+    if (right) {
+        const int raw = (int)(osGet3DSliderState() * 256.0f + 0.5f);
+        slider += (raw - slider) / 2 + ((raw - slider) % 2);
+        g_stereo_slider.store((uint32_t)slider, std::memory_order_relaxed);
+        stereo_mode = g_stereo_mode.load(std::memory_order_relaxed);
+        const bool world = !st.yuv && !st.zoom && g_stereo_world.load(std::memory_order_relaxed);
+        const int to = world && stereo_mode != game::kStereoFlat ? 256 : 0;
+        share += to - share > 52 ? 52 : to - share < -52 ? -52 : to - share;
+        depth = g_stereo_max.load(std::memory_order_relaxed) * slider * share / 256;   // 1/256 of a pixel
+    } else {
+        slider = share = 0;
+    }
+    // One picture for both eyes: drawn for the left, then copied.
+    const auto both_eyes = [&] {
+        if (right)
+            std::memcpy(right, top, 400 * 240 * sizeof(uint16_t));
+    };
     if (st.yuv) {
         const uint32_t cw = (st.width + 1) / 2, ch = (st.height + 1) / 2;
         const uint8_t *planes[3] = {st.pixels.data(), st.pixels.data() + (size_t)st.width * st.height,
                                     st.pixels.data() + (size_t)st.width * st.height + (size_t)cw * ch};
         const uint32_t strides[3] = {st.width, cw, cw};
-        draw_yuv(top, planes, strides, st.width, st.height, st.display_height);
+        draw_yuv(top, planes, strides, st.width, st.height, st.display_height, wide);
+        both_eyes();
         const bool bottom_drawn = draw_staged_bottom();
         gfxFlushBuffers();
         swap_screens(bottom_drawn);
@@ -1225,10 +1502,24 @@ void draw_staged()
     f.height = st.height;
     f.stride = (int32_t)st.width;
     f.palette = st.palette;
-    if (st.zoom)
-        draw_window(top, f, st.cursor_x, st.cursor_y);
-    else
+    if (st.zoom) {
+        draw_window(top, f, st.cursor_x, st.cursor_y, wide);
+        both_eyes();
+    } else if (right) {
+        // The flat check draws each eye, to cost what a depth does; with no
+        // depth otherwise (the slider down, a menu) one picture is drawn.
+        const game::StereoTags *tags = st.has_tags ? &st.tags : nullptr;
+        if (stereo_mode == game::kStereoFlat || depth > 0) {
+            draw_stereo(top, right, f, stereo_mode, depth, tags);
+        } else {
+            draw_stereo(top, nullptr, f, stereo_mode, 0, tags);
+            both_eyes();
+        }
+    } else if (wide) {
+        draw_stretched_wide(top, f);
+    } else {
         draw_stretched(top, f);
+    }
     const bool bottom_drawn = draw_staged_bottom();
     gfxFlushBuffers();
     swap_screens(bottom_drawn);
@@ -1254,7 +1545,7 @@ void render_main(void *)
             svcSleepThread(100000);   // the game's thread copying it (copy_wait): ~1 ms
         const uint64_t t0 = host_us();
         draw_staged();
-        g_timing.draw_us += host_us() - t0;
+        note_draw(host_us() - t0);
         save_staged_shot();
         __atomic_store_n(&g_render_busy, false, __ATOMIC_RELEASE);
         await_shown();
@@ -1446,6 +1737,9 @@ void present(const rt::Frame &f)
     if (g_guest_cpu) {   // issue #89: the tiles the next frames will load, read ahead (the OPTIONS row)
         game::set_tile_prefetch((g_ss.port_options() & game::kPortTilePrefetch) != 0);
         game::tiles_ahead_scan(*g_guest_cpu);
+        game::draw_miss_frame(*g_guest_cpu);   // issue #183: how long a piece asked for in the background is left out
+        if (!f.yuv[0])
+            game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
     }   // issue #89: the tiles the next frames will load
     copy_wait();   // the last frame's copy, should the game not have drawn since
     const uint64_t t0 = host_us();
@@ -1462,6 +1756,7 @@ void present(const rt::Frame &f)
     if (!f.yuv[0]) {   // a cinematic's size is not the game's: the cursor keeps the game's frame
         g_controls.set_frame((int)f.width, (int)f.height);
         g_ss.set_frame((int)f.width, (int)f.height);
+        g_item_picker.set_frame((int)f.width, (int)f.height);
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
         game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
     }
@@ -1472,16 +1767,126 @@ void present(const rt::Frame &f)
     if (game::set_floor_queue_on(core2_draw()) && game::frame_trace_on())
         game::frame_trace_note(core2_draw() ? "floor queue: on" : "floor queue: off");
     const bool fifty = (g_ss.port_options() & game::kPortScreen50) != 0;
-    if (fifty != g_screen50_want) {   // the OPTIONS page's screen row
-        g_screen50_want = fifty;
-        const int r = screen_hz_set(fifty);
-        char line[160];
-        std::snprintf(line, sizeof line, "screen: %s (the top LCD's VTotal read %u)%s",
-                      g_screen50.load() ? "50 Hz" : "59.83 Hz", (unsigned)g_vtotal_read,
-                      r == 0 ? ", not the console's own 413: left alone" : r < 0 ? ", GSP refused the write" : "");
-        logline(line);
-        if (game::frame_trace_on())
-            game::frame_trace_note(g_screen50.load() ? "screen: 50 Hz" : "screen: 60 Hz");
+    {   // the OPTIONS page's screen row, and once a second what the screen's mode left of it (screen_hz_set)
+        static uint32_t since = 0, logged_vtotal = 0;
+        static bool logged_fifty = false;
+        const bool asked = fifty != g_screen50_want;
+        if (asked || ++since >= 25) {
+            since = 0;
+            g_screen50_want = fifty;
+            const int r = screen_hz_set(fifty);
+            const bool now50 = g_screen50.load();
+            if (asked || g_vtotal_read != logged_vtotal || now50 != logged_fifty) {
+                logged_vtotal = g_vtotal_read;
+                logged_fifty = now50;
+                char line[160];
+                std::snprintf(line, sizeof line, "screen: %s (the top LCD's VTotal read %u)%s",
+                              now50 ? "50 Hz" : "59.83 Hz", (unsigned)g_vtotal_read,
+                              r == 0 ? ", not a value known: left alone" : r < 0 ? ", GSP refused the write" : "");
+                logline(line);
+                if (game::frame_trace_on())
+                    game::frame_trace_note(now50 ? "screen: 50 Hz" : "screen: 60 Hz");
+            }
+        }
+    }
+    {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
+        static uint32_t said = ~0u;
+        static game::PlayNumbers said_numbers;
+        // In a network game the rows that are this console's own server's are off (kPlayNetworkOff),
+        // and said so once at each game.
+        static int said_role = 0;
+        const int role = rt::net_role();
+        const uint32_t set = g_ss.play_options();
+        const game::PlayNumbers numbers = g_ss.play_numbers();
+        // Joined to another's game: the host's rows for what the server decides (its hello), none of
+        // those if it said nothing. Hosting: this console's rows are what its own hello says.
+        static uint32_t told = ~0u, host_said = ~0u;
+        static game::PlayNumbers told_numbers;
+        if (set != told || numbers != told_numbers) {
+            told = set;
+            told_numbers = numbers;
+            rt::net_set_hello(game::play_hello(set, numbers));
+        }
+        uint32_t host_bits = 0;
+        std::string hello;
+        if (role == 2 && rt::net_peer_hello(&hello)) {
+            const bool ours = game::play_of_hello(hello, &host_bits);
+            if (host_bits != host_said || !ours) {
+                if (host_said != host_bits + (ours ? 0u : 0x80000000u))
+                    logline(ours ? ("network game: the host's rows: " + game::play_names(host_bits)).c_str()
+                                 : "network game: the host is not this port (no hello): PlugY's rows are off in it");
+                host_said = host_bits + (ours ? 0u : 0x80000000u);
+            }
+        } else if (role != 2) {
+            host_said = ~0u;
+        }
+        const uint32_t play = game::play_in_network(set, role, host_bits);
+        g_play_now.store(play, std::memory_order_relaxed);
+        if (role != said_role) {
+            said_role = role;
+            if (role && (set & game::kPlayNetworkOff)) {
+                logline(("network game (" + std::string(role == 1 ? "hosting" : "joined") + "): off until it is left: " +
+                         game::play_names(set & game::kPlayNetworkOff)).c_str());
+                g_net_rows_off.store(true, std::memory_order_relaxed);
+            }
+        }
+        bot_port_follow((g_ss.port_options() & game::kPortBotPort) != 0);
+        if (play != said || numbers != said_numbers) {
+            rt::net_link_wanted((set & game::kPlayWireless) != 0);
+            said = play;
+            said_numbers = numbers;
+            const std::string names = game::play_names(play, numbers);
+            logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
+            plugy::set_extras(plugy::extras_of(play, numbers.v));
+            game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+            game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+            plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+#ifndef D2RT_CPU_AOT
+            if (game::play_names(play, numbers).find_first_of(':') != std::string::npos || (play & ~(game::kPlayGoldPickup | game::kPlayItemButtons | game::kPlayItemList)))
+                logline("PlugY's rows do nothing in the x86 build: they are the AOT build's");
+#endif
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
+                              (play & game::kPlayPlugySkillOneForOne) != 0);
+            plugy::set_stash_limits(numbers.v[game::kPlayOwnPages], numbers.v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
+                                    (play & game::kPlayPlugyAutoNames) != 0);
+            plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
+            plugy::set_pages((play & game::kPlayPlugyPages) != 0);
+            plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
+            plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
+        }
+    }
+    {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
+        // The 3D experiment: the row's second state, and the page's two rows.
+        const bool stereo_asked = (g_ss.port_options() & game::kPortStereo) != 0;
+        const bool stereo = stereo_asked && stereo_possible();
+        static bool said_no_3d = false;
+        if (stereo_asked && !stereo && !said_no_3d) {
+            said_no_3d = true;
+            logline("top screen: 3D asked for, and this console has no 3D screen: 400 columns");
+        }
+        const int mode = g_ss.stereo_mode(), most = g_ss.stereo_max();
+        if (stereo != g_stereo_want.load(std::memory_order_relaxed) ||
+            (stereo && (mode != g_stereo_mode.load(std::memory_order_relaxed) ||
+                        most != g_stereo_max.load(std::memory_order_relaxed)))) {
+            char line[160];
+            std::snprintf(line, sizeof line, "top screen: 3D, an eye each of 400 columns: depth %d (%s), at most %d pixels apart, slider %u%%",
+                          mode, game::kStereoModeNames[mode], most, (unsigned)(osGet3DSliderState() * 100.0f + 0.5f));
+            logline(stereo ? line : "top screen: 3D off");
+            if (game::frame_trace_on())
+                game::frame_trace_note(stereo ? "top screen: 3D" : "top screen: not 3D");
+        }
+        g_stereo_mode.store(mode, std::memory_order_relaxed);
+        g_stereo_max.store(most, std::memory_order_relaxed);
+        g_stereo_want.store(stereo, std::memory_order_relaxed);
+        // The cut-out modes' tags (depth_tags.h): written only while one of them is on.
+        game::depth_tags_want(stereo && game::stereo_uses_tags(mode) ? (mode == game::kStereoFull ? 2 : 1) : 0);
+        const bool wide = (g_ss.port_options() & game::kPortWide) != 0 && wide_possible();
+        if (wide != g_wide_want.load(std::memory_order_relaxed)) {
+            g_wide_want.store(wide, std::memory_order_relaxed);
+            logline(wide ? "top screen: 800 columns (wide mode)" : "top screen: 400 columns");
+            if (game::frame_trace_on())
+                game::frame_trace_note(wide ? "top screen: wide" : "top screen: not wide");
+        }
     }
     {   // the OPTIONS page's frame lock (issue #86)
         const bool lock = (g_ss.port_options() & game::kPortFrameLock) != 0;
@@ -1545,10 +1950,17 @@ void present(const rt::Frame &f)
 
     const uint64_t t_trace = host_us();   // the frame trace's sample: not present's own work
     t_copy = t_bottom = t_trace;
+    // The 3D experiment's depth tags: their natives placed or removed (before
+    // the renderer guard below), and this frame's tags handed on with it if
+    // the frame is taken.
+    game::depth_tags_present();
     if (__atomic_load_n(&g_render_busy, __ATOMIC_ACQUIRE)) {
         g_frames_skipped++;   // the screen is still showing/drawing the last one
+        game::StereoTags none;
+        game::depth_tags_take(none, false);
     } else if (f.yuv[0]) {
         Staged &st = g_staged;
+        st.has_tags = game::depth_tags_take(st.tags, false);
         const uint32_t cw = (f.width + 1) / 2, ch = (f.height + 1) / 2;
         st.yuv = true;
         st.width = f.width;
@@ -1572,7 +1984,7 @@ void present(const rt::Frame &f)
             LightEvent_Signal(&g_render_go);
         } else {
             draw_staged();
-            g_timing.draw_us += host_us() - t0;
+            note_draw(host_us() - t0);
             save_staged_shot();
         }
     } else {
@@ -1580,6 +1992,7 @@ void present(const rt::Frame &f)
         st.yuv = false;
         st.width = f.width;
         st.height = f.height;
+        st.has_tags = game::depth_tags_take(st.tags, true);
         st.pixels.resize((size_t)f.width * f.height);
         g_copy_src = f.pixels;
         g_copy_stride = f.stride;
@@ -1608,7 +2021,7 @@ void present(const rt::Frame &f)
             LightEvent_Signal(&g_render_go);
         } else {
             draw_staged();
-            g_timing.draw_us += host_us() - t0;
+            note_draw(host_us() - t0);
             save_staged_shot();
         }
     }
@@ -1622,8 +2035,6 @@ void present(const rt::Frame &f)
 
 // ---- on-screen keyboard (drawn by the second screen) ------------------------------
 
-bool g_wait_release = false;         // after the keyboard closes: ignore buttons until all are up
-uint32_t g_last_focus = 0;           // the last focused edit box seen (auto-open on a new one)
 
 // ---- settings: the bottom screen's tab and map size -------------------------------------
 
@@ -1666,6 +2077,8 @@ uint32_t g_stall_ms = 150;
 // -1: the backend's default. A measurement's, from settings.txt.
 int g_dyn_callret = -1, g_dyn_nopend = -1, g_dyn_budgettail = -1, g_dyn_forward = -1;
 
+bool g_net_trace = false;
+
 void load_settings()
 {
     FILE *f = std::fopen(kSettings, "r");
@@ -1674,7 +2087,7 @@ void load_settings()
         g_ss.take_settings_changed();
         return;
     }
-    char line[64], value[32];
+    char line[512], value[32];   // play= names every gameplay row that is on (PlugY's are many)
     while (std::fgets(line, sizeof line, f)) {
         game::BottomTab tab;
         if (std::sscanf(line, "bottom=%31s", value) == 1 && game::bottom_tab_from_name(value, tab))
@@ -1685,6 +2098,10 @@ void load_settings()
             g_ss.set_map_ms((uint32_t)std::atoi(value));
         else if (std::sscanf(line, "maphelp=%31s", value) == 1)
             g_ss.set_map_help(std::atoi(value) != 0);
+        else if (std::sscanf(line, "stereomode=%31s", value) == 1)   // the 3D experiment's two (game/stereo.h)
+            g_ss.set_stereo_mode(std::atoi(value));
+        else if (std::sscanf(line, "stereomax=%31s", value) == 1)
+            g_ss.set_stereo_max(std::atoi(value));
         else if (std::strncmp(line, "profile=", 8) == 0)   // the profiler run's checklist ("" = nothing ticked)
             g_ss.set_profile_choice(game::profile_bits(line + 8));
         else if (std::strncmp(line, "tracewrites=", 12) == 0)   // ...and how its traces are written (issue #66)
@@ -1720,6 +2137,16 @@ void load_settings()
             g_storm_direct = std::atoi(line + 12) != 0;
         else if (std::strncmp(line, "port=", 5) == 0)   // the OPTIONS page's ticks (port_options.h)
             g_ss.set_port_options(game::port_bits(line + 5));
+        else if (std::strncmp(line, "play=", 5) == 0)   // the GAMEPLAY page's (play_options.h)
+        {
+            g_ss.set_play_options(game::play_bits(line + 5));
+            g_ss.set_play_numbers(game::play_numbers(line + 5));
+        }
+        else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
+            g_net_trace = std::atoi(line + 9) != 0;
+        else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)
+            g_ss.set_play_options(std::atoi(line + 9) ? g_ss.play_options() | game::kPlayWireless
+                                                      : g_ss.play_options() & ~game::kPlayWireless);
         else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
             g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
                                                        : g_ss.port_options() & ~game::kPortCore2Draw);
@@ -1729,6 +2156,18 @@ void load_settings()
             game::set_big_room_test(std::atoi(line + 12) != 0);
         else if (std::strncmp(line, "monsterpace=", 12) == 0)   // issue #153: 0 for a run to compare
             g_monster_pace = std::atoi(line + 12) != 0;
+        else if (std::strncmp(line, "botport=", 8) == 0)
+            g_bot_port = (uint32_t)std::atoi(line + 8);
+        else if (std::strncmp(line, "beyondmb=", 9) == 0)
+            g_beyond_mb = (uint32_t)std::atoi(line + 9);
+        else if (std::strncmp(line, "spritemb=", 9) == 0)
+            g_sprite_mb = (uint32_t)std::atoi(line + 9);
+        else if (std::strncmp(line, "drawmiss=", 9) == 0)
+            g_draw_miss = std::atoi(line + 9) != 0;
+        else if (std::strncmp(line, "soundfirst=", 11) == 0)
+            g_sound_first = std::atoi(line + 11) != 0;
+        else if (std::strncmp(line, "classahead=", 11) == 0)
+            g_class_ahead = std::atoi(line + 11) != 0;
         else if (std::strncmp(line, "playermodes=", 12) == 0)   // issue #153: 0, 1 or 2
             g_player_modes = std::atoi(line + 12);
         else if (std::strncmp(line, "spritekeep=", 11) == 0)
@@ -1737,6 +2176,10 @@ void load_settings()
             g_sprites_ahead = std::atoi(line + 13) != 0;
         else if (std::strncmp(line, "spriteheaders=", 14) == 0)   // issue #153: 0 for a run to compare
             g_sprite_headers = std::atoi(line + 14) != 0;
+        else if (std::strncmp(line, "soundprotect=", 13) == 0)   // 0: a sound still loading freed for another's room, as the game does
+            game::set_sound_protect(std::atoi(line + 13) != 0);
+        else if (std::strncmp(line, "soundkib=", 9) == 0)   // a measurement's: the game's sound memory this small
+            game::set_sound_limit_test((uint32_t)std::atoi(line + 9) << 10);
         else if (std::strncmp(line, "sounddefer=", 11) == 0)   // issue #153: 0 for a run to compare
             g_sound_defer = std::atoi(line + 11) != 0;
         else if (std::strncmp(line, "stoptest=", 9) == 0)   // a stop as a test (issue #139)
@@ -1754,10 +2197,12 @@ void load_settings()
 void save_settings()
 {
     if (FILE *f = std::fopen(kSettings, "w")) {
-        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\n",
+        std::fprintf(f, "stereomode=%d\nstereomax=%d\n", g_ss.stereo_mode(), g_ss.stereo_max());
+        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\nplay=%s\n",
                      game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
                      g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
-                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str());
+                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
+                     game::play_names(g_ss.play_options(), g_ss.play_numbers()).c_str());
         std::fclose(f);
     }
 }
@@ -1842,10 +2287,30 @@ void log_home_trip()
     logline(line);
 }
 
+// A network game (issue #178): while the game has a socket open the console neither sleeps nor leaves
+// for the HOME menu. Either would stop this console's part of the game for the others (a host's stops
+// everyone's), and local wireless does not outlast them at all. A HOME press then is answered by a
+// notice on the bottom screen; a closed lid leaves the game running.
+bool g_net_hold = false;
+std::atomic<bool> g_home_refused{false};
+void net_hold_service()
+{
+    const bool net = rt::net_sockets_open() != 0;
+    if (net != g_net_hold) {
+        g_net_hold = net;
+        aptSetSleepAllowed(!net);
+        aptSetHomeAllowed(!net);
+        logline(net ? "network game: sleep and the HOME menu are off until it is left" : "network game over: sleep and the HOME menu are back");
+    }
+    if (net && aptCheckHomePressRejected())
+        g_home_refused.store(true, std::memory_order_relaxed);
+}
+
 bool apt_service()
 {
     svcGetThreadId(&g_apt_thread, CUR_THREAD_HANDLE);
     trace_writes_service();
+    net_hold_service();
     // libctru takes the system's signals (the HOME press among them) on its
     // APT thread, priority 0x31 on core 0, below this thread (0x30), which
     // runs the game there and seldom blocks: a press waited seconds for it
@@ -2076,52 +2541,126 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
             }
         }
     }
-    // A newly focused text field (the hero name box, a game name) opens the keyboard.
-    if (gs.edit_focus && gs.edit_focus != g_last_focus && !g_osk.is_open())
-        g_osk.open();
-    g_last_focus = gs.edit_focus;
-
-    static uint32_t prev_held = 0;
-    static bool prev_touch = false;
-    const uint32_t pressed = pad.held & ~prev_held;
-    prev_held = pad.held;
-    const bool touch_down = pad.touching && !prev_touch;
-    prev_touch = pad.touching;
-    g_osk.tick(now);
-    if (g_osk.is_open()) {
-        // The keyboard has the touch screen and its buttons; the game gets
-        // an idle pad, which also releases anything that was held.
-        g_osk.buttons(pressed);
-        if (touch_down)
-            g_osk.tap(pad.touch_x, pad.touch_y - game::SecondScreen::kOskY);
-        if (!g_osk.is_open())
-            g_wait_release = true;   // the button that closed it must not reach the game
-        pad = game::Pad();
-    } else if (g_wait_release) {
-        if (pad.held || pad.touching)
-            pad = game::Pad();
-        else
-            g_wait_release = false;
-    }
+    g_autoplay.take_finished();   // a script's verdict in the log, once (issue #67)
+    // The keyboard's part (osk.h's OskPump, the lane's too): opened by a newly focused text field,
+    // and while open it has the touch screen and the buttons.
+    static game::OskPump osk_pump;
+    osk_pump.step(g_osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
     g_ss.update(pad, gs, g_controls.cursor_x(), g_controls.cursor_y(), now);
     if (g_ss.take_settings_changed())
         save_settings();
     g_controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
     g_lock_in_game.store(gs.in_game, std::memory_order_relaxed);
+    g_stereo_world.store(gs.in_game && !gs.panel_open, std::memory_order_relaxed);   // the 3D experiment: depth only there
     g_controls.update(pad, now);
     if (g_controls.take_zoom_toggle())
         g_zoom = !g_zoom;
     g_ss.request(g_controls.take_bottom_request());   // Select + D-pad
-    if (g_controls.take_keyboard_request())   // R+Select
+    {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
+        game::ItemPicker &picker = g_item_picker;
+        const uint32_t play = g_play_now.load(std::memory_order_relaxed);
+        const bool buttons = (play & game::kPlayItemButtons) != 0, list = (play & game::kPlayItemList) != 0;
+        picker.set_options(buttons, list);
+        g_controls.set_item_buttons(buttons);
+        const int script_row = g_autoplay.take_pick_item(), tapped = g_ss.take_item_tap();
+        if (script_row >= 0 || tapped >= 0)
+            picker.pick_row(script_row >= 0 ? script_row : tapped);
+        picker.step(g_controls, gs, now);
+        std::vector<game::BottomView::ItemRow> rows;
+        if (list) {
+            const std::vector<game::GroundItem> items = picker.rows();
+            const bool no_gold = (play & game::kPlayGoldPickup) != 0;   // gold picks itself up
+            for (size_t i = 0; i < items.size(); i++) {
+                if (items[i].gold && no_gold)
+                    continue;
+                game::BottomView::ItemRow r;
+                r.name = items[i].name;
+                r.quality = items[i].quality;
+                r.grey = items[i].grey;
+                r.chosen = (int)i == picker.chosen();
+                r.steps = (int)(items[i].distance + 0.5f);
+                r.row = (int)i;
+                rows.push_back(r);
+            }
+        }
+        g_ss.set_item_rows(rows);
+    }
+    {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
+        g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
+        g_ss.set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
+        if (const int row = g_ss.take_choice(); row != -1)
+            uds::choose(row);
+        if (g_net_rows_off.exchange(false, std::memory_order_relaxed))
+            g_ss.set_notice({"Network game: PlugY's shared stash is", "off until you leave it.", "",
+                             "Its pages are single player's. Your", "own pages, points, gold pickup and", "the rest follow the host's rows."});
+        if (rt::net_take_refusal())
+            g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
+                             "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
+        if (g_home_refused.exchange(false, std::memory_order_relaxed))
+            g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
+                             "Leave the game first (Save and Exit", "Game), then press HOME."});
+    }
+    if (g_controls.take_keyboard_request()) {   // R+Select
+        // In the game world with no chat line open (the game's panel 5), the chat line first: one
+        // shortcut writes a line of chat or a command (issue #175). OK sends it.
+        if (gs.in_game && !(gs.ui >> 5 & 1) && !g_osk.is_open()) {
+            rt::input_key(0x0D, true);
+            rt::input_key(0x0D, false);
+        }
         g_osk.open();
+    }
     if (g_controls.take_screenshot_request())   // L+R+Select
         g_shot_request = true;
+}
+
+// The OPTIONS page's bot port row (port_options.h, kPortBotPort): the port listens while the row is
+// on, and the row's note says where. Nobody is asked who they are: for a test's run on a network
+// that is one's own, and off again at the game's next start.
+void bot_port_follow(bool want)
+{
+    static bool on = false, tried = false;
+    if (want == on && (want || !tried))
+        return;
+    if (!want) {
+        game::bot_port_stop();
+        g_ss.set_port_note(game::kPortBotPort, "");
+        on = tried = false;
+        return;
+    }
+    if (tried)
+        return;
+    tried = true;
+    game::bot_port_set_thread_start([](void (*main)()) {
+        static void (*entry)() = nullptr;
+        entry = main;
+        s32 prio = 0x30;
+        svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+        for (int core : {2, 1})
+            if (threadCreate([](void *) { entry(); }, nullptr, 32 * 1024, prio + 2, core, true))
+                return true;
+        return false;
+    });
+    const uint16_t port = (uint16_t)(g_bot_port ? g_bot_port : 4777);
+    if (tls::console_sockets_acquire() || !game::bot_port_listen(port)) {
+        logline("bot port: not listening (the socket service, or the port)");
+        g_ss.set_port_note(game::kPortBotPort, "no network: not listening");
+        return;
+    }
+    on = true;
+    const u32 ip = (u32)gethostid();
+    char note[40];
+    std::snprintf(note, sizeof note, "listening: %u.%u.%u.%u:%u", (unsigned)(ip & 255), (unsigned)(ip >> 8 & 255),
+                  (unsigned)(ip >> 16 & 255), (unsigned)(ip >> 24), (unsigned)port);
+    g_ss.set_port_note(game::kPortBotPort, note);
+    logline((std::string("bot port: ") + note + " (the OPTIONS page's row; this session only)").c_str());
 }
 
 void poll()
 {
     if (!apt_service())
         return;
+    if (g_guest_cpu && game::bot_port_listening())
+        game::bot_port_pump(*g_guest_cpu);   // issue #189
     if (!g_input_thread)
         g_pad_history.push(read_pad(), osGetTime());
     static std::vector<game::PadSample> samples;
@@ -2488,13 +3027,31 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
     g_glass = Glass{};
     LightLock_Unlock(&g_glass_lock);
     const uint32_t hz100 = g.span_us ? (uint32_t)(100000000ull * g.refreshes / g.span_us) : 0;
-    std::snprintf(line, sizeof line,
+    const uint32_t drawn = g_draw_log_frames.exchange(0), drawn_us = g_draw_log_us.exchange(0);
+    const uint32_t drawn_wide = g_draw_log_wide.exchange(0), drawn_stereo = g_draw_log_stereo.exchange(0);
+    const uint32_t draw100 = drawn ? (uint32_t)((uint64_t)drawn_us / 10 / drawn) : 0;   // hundredths of a ms
+    int n = std::snprintf(line, sizeof line,
                   "[rt] screen: %s, refresh %u.%02u Hz measured; frames on it for 1 refresh %u, 2 %u, 3 %u, "
-                  "4+ %u; held back a refresh %u; ready in a refresh's last 2 ms %u (held %u)",
+                  "4+ %u; held back a refresh %u; ready in a refresh's last 2 ms %u (held %u); "
+                  "drawn %u frames in %u.%02u ms each, %u of them 800 wide",
                   g_screen50.load() ? "50 Hz" : "59.83 Hz", (unsigned)(hz100 / 100), (unsigned)(hz100 % 100),
                   (unsigned)g.shown[0], (unsigned)g.shown[1], (unsigned)g.shown[2], (unsigned)g.shown[3],
-                  (unsigned)g.held, (unsigned)g.edge, (unsigned)g.edge_held);
+                  (unsigned)g.held, (unsigned)g.edge, (unsigned)g.edge_held, (unsigned)drawn,
+                  (unsigned)(draw100 / 100), (unsigned)(draw100 % 100), (unsigned)drawn_wide);
     logline_held(line);
+    if (drawn_stereo) {   // the 3D experiment: a line of its own (the screen's fills a log line), only while it is on
+        n = std::snprintf(line, sizeof line, "[rt] 3D: %u of %u frames drawn for two eyes in %u.%02u ms each (mode %d, %s, at most %d pixels; slider %u%%)",
+                          (unsigned)drawn_stereo, (unsigned)drawn, (unsigned)(draw100 / 100), (unsigned)(draw100 % 100),
+                          g_stereo_mode.load(), game::kStereoModeNames[g_stereo_mode.load()],
+                          g_stereo_max.load(), (unsigned)(g_stereo_slider.load() * 100 / 256));
+        // The depth tags' work on the game's thread in the window (counts read as they are, not exact).
+        uint32_t worlds, calls, runs;
+        game::depth_tags_stats(worlds, calls, runs);
+        if (worlds && n > 0 && n < (int)sizeof line)
+            std::snprintf(line + n, sizeof line - n, "; depth tags: %u world draws, %u tagged calls and %u runs each",
+                          (unsigned)worlds, (unsigned)(calls / worlds), (unsigned)(runs / worlds));
+        logline_held(line);
+    }
     // The frame lock (issue #86): where in a refresh the swaps fell, and how
     // far the game's clock has been moved ahead.
     static uint32_t pushes_mark = 0;
@@ -2533,9 +3090,17 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
         logline_held(l.c_str());
     for (const std::string &l : game::dcc_frame_lines())
         logline_held(l.c_str());
+    for (const std::string &l : game::draw_miss_lines())
+        logline_held(l.c_str());
     for (const std::string &l : game::monster_pace_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::player_modes_lines())
+        logline_held(l.c_str());
+    for (const std::string &l : game::gold_pickup_lines())
+        logline_held(l.c_str());
+    for (const std::string &l : game::item_pick_lines())
+        logline_held(l.c_str());
+    for (const std::string &l : plugy::stash_lines())
         logline_held(l.c_str());
     for (const std::string &l : game::sprite_headers_lines())
         logline_held(l.c_str());
@@ -2669,6 +3234,7 @@ int main()
     consoleInit(GFX_BOTTOM, &g_log_con);   // all 40 x 30 of it: text from the top, scrolling once full
     consoleSelect(&g_log_con);
     g_ss.set_keyboard(&g_osk);
+    g_autoplay.set_bottom(&g_ss);
     mkdir("sdmc:/3ds", 0777);
     mkdir(kRoot, 0777);
     mkdir(kSaveDir, 0777);
@@ -2758,6 +3324,12 @@ int main()
     g_bench_path = game_dir + "/d2data.mpq";
 
     load_settings();
+    // PlugY's options that change a table as the game reads it are asked for before the game starts.
+    plugy::set_extras(plugy::extras_of(g_ss.play_options(), g_ss.play_numbers().v));
+    // The big stash is read here once and changes the stash's size for the whole run: a console with it
+    // and one without do not agree about a character's stash, so no network game with it until that is
+    // settled between them (issue #178).
+    rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {
@@ -2788,6 +3360,24 @@ int main()
     opt.total_phys_mb = 64;   // the game's own 24 MiB sprite-cache floor
     opt.pool_spare = game::kCtrPoolSpare;
     opt.pool_large = game::kCtrPoolLarge;
+#if defined(D2_CIA) && defined(D2RT_CPU_AOT)
+    // The 178 MB layout (issue #187): what the heap's window could not take came as linear memory
+    // (the linear heap, 60 MiB of it in place of 2). All but 10 MiB of what is free goes to the guest,
+    // beyond its arena, for the sprites' frames: the tile store and the read cache take 3.5 MiB of the
+    // rest after this, and with 6 MiB kept 2.6 MiB was left in play (Azahar). `beyondmb=0` in
+    // settings.txt: none of it (to compare).
+    if (g_beyond_mb && linearSpaceFree() > (26u << 20)) {
+        uint32_t want = ((uint32_t)linearSpaceFree() - (10u << 20)) & ~0xFFFFFu;
+        if (g_beyond_mb != ~0u && want > g_beyond_mb << 20)
+            want = g_beyond_mb << 20;
+        if (void *p = linearMemAlign(want, 0x10000)) {
+            opt.ext_host = p;
+            opt.ext_size = want;
+            status("memory beyond the arena: %u KiB of linear memory (%u KiB left)", (unsigned)(want >> 10),
+                   (unsigned)(linearSpaceFree() >> 10));
+        }
+    }
+#endif
     opt.background_quantum = g_background_quantum;
     rt::set_dynarec_knobs(g_dyn_callret, g_dyn_nopend, g_dyn_budgettail, g_dyn_forward);
     opt.background_slice_us = g_background_slice_us;
@@ -2829,9 +3419,10 @@ int main()
         static uint32_t storm_mark[2] = {};
         uint32_t storm[2];
         game::storm_direct_counts(storm[0], storm[1]);
-        if (storm[0] != storm_mark[0] || storm[1] != storm_mark[1]) {
-            std::snprintf(line, sizeof line, "[rt] storm reads: %u read by their caller, %u queued (the read thread reading)",
-                          (unsigned)(storm[0] - storm_mark[0]), (unsigned)(storm[1] - storm_mark[1]));
+        const uint32_t sound_first = game::storm_sound_reads();
+        if (storm[0] != storm_mark[0] || storm[1] != storm_mark[1] || sound_first) {
+            std::snprintf(line, sizeof line, "[rt] storm reads: %u read by their caller, %u queued (the read thread reading); %u of sounds queued to be taken next",
+                          (unsigned)(storm[0] - storm_mark[0]), (unsigned)(storm[1] - storm_mark[1]), (unsigned)sound_first);
             logline_held(line);
             storm_mark[0] = storm[0];
             storm_mark[1] = storm[1];
@@ -2904,19 +3495,51 @@ int main()
     // blocks of their own, in finer classes (issue #44).
     opt.install_native = [](d2rt::Cpu &c) {
         g_guest_cpu = &c;
-        game::set_sprite_cache_floor(c, game::kCtrSpriteCacheFloor);
+        // With the sprites' frames in memory beyond the arena (issue #187), the cache is as large as
+        // that memory less 10 MiB for what its blocks waste, 40 MiB at the most: with 4 MiB allowed and
+        // the cache full at 40 MiB, the blocks held 45 to 47 MiB of the 47.9 there (13 to 15% over the
+        // sprites in them) and three groups in an hour found no block (the console, session 13b55f5f).
+        const uint32_t beyond = rt::ext_size();
+        const uint32_t floor = !beyond ? game::kCtrSpriteCacheFloor
+                                       : std::min<uint32_t>(beyond > (26u << 20) ? beyond - (10u << 20) : game::kCtrSpriteCacheFloor, 40u << 20);
+        game::set_sprite_cache_floor(c, g_sprite_mb ? g_sprite_mb << 20 : floor);
+        if (beyond)
+            rt::logf("sprite cache: %u KiB, with %u KiB beyond the arena for its frames", floor >> 10, beyond >> 10);
+        // And the pool, without the frames, has room for more of the game's sounds than its 5 MiB.
+        if (beyond && !game::sound_limit_is_set()) {
+            game::set_sound_limit_test(10u << 20);
+            rt::logf("sound memory: 10240 KiB, with the sprites' frames beyond the arena");
+        }
         game::install_sprite_cache_counter(c);
         game::install_sprite_decode_timer(c);
         game::install_sprite_trace(c);
         game::install_dcc_native(c, native_dcc() ? game::DccMode::Offload : game::DccMode::Off);
+        game::set_storm_sound_first(g_sound_first);
         game::install_storm_read_priority(c);
         if (g_storm_direct)
             game::install_storm_direct_reads(c);
         game::install_frame_reads(c);
         game::install_sound_defer(c, g_sound_defer);
         game::install_monster_pace(c, g_monster_pace);
+        game::set_class_ahead(g_class_ahead);
+        game::install_draw_miss(c, g_draw_miss);
+        game::install_bot_packets(c);   // issue #189: what the client receives, for the bot port's controller
         game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
         game::install_player_modes(c, g_player_modes);
+#ifdef D2RT_CPU_AOT
+        // PlugY's features (src/plugy, issue #175) are the compiled build's alone. Many of its natives
+        // call a long routine of the game's from inside one of the game's calls, and Box86 cuts such a
+        // call short where it waits (a page's items read with five missing, a table compiled empty): in
+        // the x86 build none of its sites is applied, and the game is as it was without them.
+        plugy::install_extras(c);
+        plugy::install_world_event(c);
+        plugy::install_stash_ui(c);
+        plugy::install_panel_ui(c);
+        plugy::install_commands(c);
+        plugy::install_uber_quest(c);
+        plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
+#endif
+        game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
         game::set_sprites_ahead(g_sprites_ahead);
         if (g_sprite_keep_kib) {
             void *keep = memalign(64, g_sprite_keep_kib << 10);
@@ -3019,7 +3642,28 @@ int main()
 #ifdef AOT_SAMPLE_ON
     start_aot_sampler();
 #endif
+#ifdef D2RT_CPU_AOT
+    // The game's sockets are the console's (issue #178; the AOT build's alone). The socket service and its
+    // 1 MiB buffer are taken at the first socket the game asks for, which is the TCP/IP menu's: a game
+    // played alone pays nothing.
+    rt::net_enable(true, g_net_trace, [] {
+        const int r = tls::console_sockets_acquire();
+        if (r)
+            logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
+        return r == 0;
+    });
+    // The bot port (issue #189): the OPTIONS page's row, on for the session it is turned on in
+    // (bot_port_follow, at each change of the rows). botport=<n> in settings.txt, a measurement's
+    // line, turns the row on at the start with that port.
+    if (g_bot_port)
+        g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
+    uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
+    rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
+#endif
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
+    uds::shutdown();
+    aptSetSleepAllowed(true);   // a network game's hold (net_hold_service), should the game have ended in one
+    aptSetHomeAllowed(true);
     stop_input_sampler();
     join_io_thread();
     join_floor_thread();

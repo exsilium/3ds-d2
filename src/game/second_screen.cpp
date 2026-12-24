@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace game {
 namespace {
@@ -166,6 +167,262 @@ BottomView::Kind SecondScreen::shown_kind() const
     return BottomView::kInfo;
 }
 
+// --- For scripted runs (issue #67): what is shown, and where its things are. ---
+
+std::string SecondScreen::state() const
+{
+    switch (shown_kind()) {
+    case BottomView::kKeyboard: return "keyboard";
+    case BottomView::kVideo: return "video";
+    case BottomView::kHelp: return "help";
+    case BottomView::kMap: return "map";
+    case BottomView::kKeys: return "keys";
+    case BottomView::kViewport: return shown_tab() == BottomTab::Panel ? "panel" : "zoom";
+    case BottomView::kInfo:
+        if (checklist_)
+            return "checklist";
+        if (options_ && gameplay_)
+            return "gameplay:" + std::to_string(play_page_ + 1);
+        // (OPTIONS' first page is "options", as it was when there was one; the others say which.)
+        return options_ ? (opt_page_ ? "options:" + std::to_string(opt_page_ + 1) : "options") : "info";
+    default: return "none";
+    }
+}
+
+namespace {
+
+// "skill 1" and "Close all" as skill1 and closeall.
+std::string plain(const char *label)
+{
+    std::string out;
+    for (const char *c = label; *c; c++)
+        if (std::isalnum((unsigned char)*c))
+            out += (char)std::tolower((unsigned char)*c);
+    return out;
+}
+
+// A row's number: "3" (from 1), or the name one of `count` rows has; -1 if neither.
+template <typename Name> int row_of(const std::string &what, int count, Name name)
+{
+    if (!what.empty() && std::isdigit((unsigned char)what[0])) {
+        const int n = std::atoi(what.c_str());
+        return n >= 1 && n <= count ? n - 1 : -1;
+    }
+    for (int i = 0; i < count; i++)
+        if (what == name(i))
+            return i;
+    return -1;
+}
+
+int play_row_of(const std::string &what)
+{
+    return row_of(what, SecondScreen::kPlayRowCount, [](int i) {
+        return std::string(i < kPlayOptionCount ? kPlayOptions[i].name : kPlayNumbers[i - kPlayOptionCount].name);
+    });
+}
+
+}  // namespace
+
+bool SecondScreen::is(const std::string &what) const
+{
+    if (!what.empty() && what[0] == '!')
+        return !is(what.substr(1));
+    if (what == "choice")
+        return choice_.size() > 1;
+    if (what == "notice")
+        return !notice_.empty();
+    if (what == "profiling")
+        return profiling_;
+    if (what == "report")
+        return report_;
+    if (what == "paneltab")
+        return panel_sides_ != 0;
+    if (what.compare(0, 6, "typed:") == 0)
+        return osk_ && osk_->taken() == (uint32_t)std::atoi(what.c_str() + 6);
+    if (what.compare(0, 7, "ticked:") == 0) {
+        const std::string row = what.substr(7);
+        const size_t colon = row.find(':');
+        const std::string page = row.substr(0, colon), name = colon == std::string::npos ? "" : row.substr(colon + 1);
+        if (page == "checklist") {
+            const int i = row_of(name, kProfileOptionCount, [](int k) { return std::string(kProfileOptions[k].name); });
+            return i >= 0 && (profile_ & kProfileOptions[i].bit);
+        }
+        if (page == "options") {
+            const int i = row_of(name, kPortOptionCount, [](int k) { return std::string(kPortOptions[k].name); });
+            return i >= 0 && (port_ & kPortOptions[i].bit);
+        }
+        if (page == "gameplay") {
+            const int i = play_row_of(name);
+            return i >= 0 && i < kPlayOptionCount && (play_ & kPlayOptions[i].bit);
+        }
+        return false;
+    }
+    return what == state();
+}
+
+bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &why) const
+{
+    const size_t colon = name.find(':');
+    const std::string group = name.substr(0, colon), what = colon == std::string::npos ? "" : name.substr(colon + 1);
+    const BottomView::Kind kind = shown_kind();
+    const std::string shown = state();
+    const auto not_shown = [&](const char *wanted) {
+        why = std::string("the screen shows ") + shown + ", not " + wanted;
+        return false;
+    };
+    const auto no_such = [&] {
+        why = "no such thing as " + name;
+        return false;
+    };
+    const int strip_y = kMapBtnY + kMapBtnH / 2;
+    if (group == "key") {   // the keyboard's
+        if (kind != BottomView::kKeyboard)
+            return not_shown("keyboard");
+        const std::string want = what == "ok" ? "OK" : what == "shift" ? "Shift" : what == "close" ? "Close" : what == "space" ? "Space"
+                                 : what == "del" ? "<-" : what;
+        for (const Osk::KeyView &k : osk_->keys()) {
+            std::string label = k.label;
+            if (label.size() == 1)
+                label[0] = (char)std::tolower((unsigned char)label[0]);
+            if (label == want) {
+                x = k.x + k.w / 2;
+                y = kOskY + k.y + k.h / 2;
+                return true;
+            }
+        }
+        return no_such();
+    }
+    if (kind == BottomView::kKeyboard || kind == BottomView::kVideo)
+        return not_shown(group.c_str());
+    if (group == "choice") {
+        if (choice_.size() <= 1)
+            return not_shown("a choice");
+        const int rows = (int)choice_.size() - 1, y0 = choice_y(rows) + kChoiceTop;
+        x = kW / 2;
+        if (what == "none") {
+            y = kBarH + 2;   // anywhere off the rows gives it up
+            return true;
+        }
+        const int n = std::atoi(what.c_str());
+        if (n < 1 || n > rows)
+            return no_such();
+        y = y0 + (n - 1) * kChoiceRowH + kChoiceRowH / 2;
+        return true;
+    }
+    if (group == "tab") {
+        BottomTab t;
+        if (!bottom_tab_from_name(what.c_str(), t))
+            return no_such();
+        const int n = panel_sides_ ? 5 : 4;
+        if ((int)t >= n) {
+            why = "PANEL is not offered: no panel is open";
+            return false;
+        }
+        x = ((int)t * 2 + 1) * kW / (2 * n);
+        y = kBarH / 2;
+        return true;
+    }
+    if (group == "map" || group == "item") {
+        if (kind != BottomView::kMap)
+            return not_shown("map");
+        y = strip_y;
+        if (group == "map" && what == "help") {
+            x = kHelpBtnX + kHelpBtnW / 2;
+            return true;
+        }
+        if (!gs_.in_game) {
+            why = "the map's buttons are there in a game only";
+            return false;
+        }
+        if (group == "map" && what == "refresh")
+            x = kMsBtnX + kMsBtnW / 2;
+        else if (group == "map" && what == "size")
+            x = kScaleBtnX + kScaleBtnW / 2;
+        else if (group == "map" && what == "nearest" && !item_rows_.empty())
+            x = kNearBtnX + kNearBtnW / 2;
+        else if (group == "item" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)item_rows_.size()) {
+            x = kItemRowX + kItemRowW / 2;
+            y = kItemRowY + (std::atoi(what.c_str()) - 1) * kItemRowH + kItemRowH / 2;
+        } else if (group == "item" || what == "nearest") {
+            why = "the item list has " + std::to_string(item_rows_.size()) + " rows";
+            return false;
+        } else {
+            return no_such();
+        }
+        return true;
+    }
+    if (group == "help") {
+        if (kind != BottomView::kHelp)
+            return not_shown("help");
+        if (what != "map")
+            return no_such();
+        x = kHelpBtnX + kHelpBtnW / 2;
+        y = strip_y;
+        return true;
+    }
+    if (group == "keys") {
+        if (kind != BottomView::kKeys)
+            return not_shown("keys");
+        const int i = row_of(what, kKeyCount, [](int k) { return plain(kKeys[k].label); });
+        if (i < 0)
+            return no_such();
+        x = (i % kKeyCols) * kKeyW + kKeyW / 2;
+        y = kBarH + (i / kKeyCols) * kKeyH + kKeyH / 2;
+        return true;
+    }
+    if (group == "info" || group == "checklist" || group == "options" || group == "gameplay") {
+        if (shown.compare(0, group.size(), group) != 0)
+            return not_shown(group.c_str());
+        y = strip_y;
+        const int left = kInfoBtnX0 + kInfoBtnW / 2, right = kInfoBtnX2 + kInfoBtnW / 2;
+        if (group == "info") {
+            x = what == "profiler" ? left : what == "options" ? kInfoBtnX1 + kInfoBtnW / 2 : what == "report" ? right : -1;
+            return x >= 0 || no_such();
+        }
+        if (group == "options") {   // its three buttons, where INFO's are
+            if (what == "gameplay" || what == "more" || what == "next" || what == "back") {
+                x = what == "gameplay" ? left : what == "back" ? right : kInfoBtnX1 + kInfoBtnW / 2;
+                return true;
+            }
+        }
+        if (what == "back") {
+            x = kReportBtnX + kReportBtnW / 2;
+            return true;
+        }
+        if ((group == "checklist" && what == "run") || (group == "options" && what == "gameplay") ||
+            (group == "gameplay" && what == "next")) {
+            x = kProfBtnX + kProfBtnW / 2;
+            return true;
+        }
+        x = kW / 2;
+        int row = -1;
+        if (group == "checklist") {
+            row = what == "writes" ? kProfileOptionCount
+                                   : row_of(what, kProfileOptionCount, [](int k) { return std::string(kProfileOptions[k].name); });
+            y = kProfRowY + row * kProfRowH + kProfRowH / 2;
+        } else if (group == "options") {
+            row = row_of(what, kPortOptionCount, [](int k) { return std::string(kPortOptions[k].name); });
+            row = row >= 0 ? opt_row(row) : row;
+            if (row >= 0 && row / kOptPageRows != opt_page_) {
+                why = name + " is on the OPTIONS page's page " + std::to_string(row / kOptPageRows + 1) + ", and page " +
+                      std::to_string(opt_page_ + 1) + " is shown";
+                return false;
+            }
+            y = kOptRowY + (row % kOptPageRows) * kOptRowH + kOptRowH / 2;
+        } else {
+            row = play_row_of(what);
+            if (row >= 0 && row / kPlayPageRows != play_page_) {
+                why = name + " is on the GAMEPLAY page's page " + std::to_string(row / kPlayPageRows + 1) + ", and page " +
+                      std::to_string(play_page_ + 1) + " is shown";
+                return false;
+            }
+            y = kOptRowY + (row % kPlayPageRows) * kOptRowH + kOptRowH / 2;
+        }
+        return row >= 0 || no_such();
+    }
+    return no_such();
+}
+
 bool SecondScreen::wants_automap() const { return gs_.in_game && shown_kind() == BottomView::kMap; }
 
 void SecondScreen::step_tab(int dir)
@@ -216,12 +473,92 @@ void SecondScreen::set_profiling(bool on)
     dirty_ = true;
 }
 
+void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
+{
+    bool same = rows.size() == item_rows_.size();
+    for (size_t i = 0; same && i < rows.size(); i++)
+        same = rows[i].name == item_rows_[i].name && rows[i].chosen == item_rows_[i].chosen &&
+               rows[i].steps == item_rows_[i].steps && rows[i].quality == item_rows_[i].quality;
+    if (same)
+        return;
+    item_rows_ = rows;
+    if ((int)item_rows_.size() > kItemRows)
+        item_rows_.resize(kItemRows);
+    dirty_ = true;
+}
+
+void SecondScreen::set_notice(const std::vector<std::string> &lines)
+{
+    if (lines.empty() || lines == notice_)
+        return;
+    notice_ = lines;
+    dirty_ = true;
+}
+
+void SecondScreen::set_choice(const std::vector<std::string> &lines)
+{
+    std::vector<std::string> kept(lines.begin(), lines.begin() + std::min<size_t>(lines.size(), 1 + kChoiceRows));
+    if (kept == choice_)
+        return;
+    choice_ = std::move(kept);
+    dirty_ = true;
+}
+
+void SecondScreen::set_play_numbers(const PlayNumbers &numbers)
+{
+    if (numbers != play_numbers_)
+        settings_changed_ = true;
+    play_numbers_ = numbers;
+    dirty_ = true;
+}
+
+void SecondScreen::set_port_note(uint32_t bit, const char *note)
+{
+    char next[sizeof port_note_] = {};
+    std::snprintf(next, sizeof next, "%s", note ? note : "");
+    if (bit == port_note_bit_ && std::strcmp(next, port_note_) == 0)
+        return;
+    port_note_bit_ = next[0] ? bit : 0;
+    std::memcpy(port_note_, next, sizeof port_note_);
+    dirty_ = true;
+}
+
+void SecondScreen::set_play_options(uint32_t bits)
+{
+    bits &= kPlayAll;
+    if (bits != play_)
+        settings_changed_ = true;
+    play_ = bits;
+    dirty_ = true;
+}
+
 void SecondScreen::set_port_options(uint32_t bits)
 {
     bits &= kPortAll;
     if (bits != port_)
         settings_changed_ = true;
     port_ = bits;
+    dirty_ = true;
+}
+
+void SecondScreen::set_stereo_mode(int mode)
+{
+    mode = mode < 0 || mode >= kStereoModeCount ? kStereoFlat : mode;
+    if (mode != stereo_mode_)
+        settings_changed_ = true;
+    stereo_mode_ = mode;
+    dirty_ = true;
+}
+
+void SecondScreen::set_stereo_max(int pixels)
+{
+    int best = kStereoMax[0];
+    for (int c : kStereoMax)
+        if (std::abs(c - pixels) < std::abs(best - pixels))
+            best = c;
+    if (best != stereo_max_)
+        settings_changed_ = true;
+    stereo_max_ = best;
     dirty_ = true;
 }
 
@@ -381,8 +718,22 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
     cy_ = cursor_y;
     panel_geometry();
     const BottomView::Kind kind = shown_kind();
-    const bool down = pad.touching && !prev_touch_, up = !pad.touching && prev_touch_;
+    bool down = pad.touching && !prev_touch_;
+    const bool up = !pad.touching && prev_touch_;
     prev_touch_ = pad.touching;
+    if (down && choice_.size() > 1 && !pad.touchpad && kind != BottomView::kKeyboard && kind != BottomView::kVideo) {
+        // A choice: the touch is its own, on a row or not.
+        const int rows = (int)choice_.size() - 1, y0 = choice_y(rows) + kChoiceTop;
+        const int row = pad.touch_y >= y0 ? (pad.touch_y - y0) / kChoiceRowH : -1;
+        choice_tap_ = row >= 0 && row < rows ? row : -2;
+        choice_.clear();
+        dirty_ = true;
+        down = false;
+    }
+    if (down && !notice_.empty() && !pad.touchpad) {   // a notice: the touch that reads it takes it away
+        notice_.clear();
+        dirty_ = true;
+    }
 
     if (kind == BottomView::kKeyboard || kind == BottomView::kVideo || pad.touchpad) {
         // The keyboard has the touch screen (the platform gives it the
@@ -410,6 +761,15 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 dirty_ = true;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
+            } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
+                       pad.touch_x < kItemRowX + kItemRowW && pad.touch_y >= kItemRowY &&
+                       pad.touch_y < kItemRowY + (int)item_rows_.size() * kItemRowH) {
+                grip_ = Grip::MapButton;
+                key_ = 300 + (pad.touch_y - kItemRowY) / kItemRowH;   // a row of the item list
+            } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_y >= kMapBtnY &&
+                       pad.touch_x >= kNearBtnX && pad.touch_x < kNearBtnX + kNearBtnW) {
+                grip_ = Grip::MapButton;
+                key_ = 300;   // "pick nearest": the first row
             } else if ((kind == BottomView::kMap || kind == BottomView::kHelp) &&
                        map_button(pad.touch_x, pad.touch_y, kind == BottomView::kMap && gs_.in_game) >= 0) {
                 grip_ = Grip::MapButton;
@@ -420,6 +780,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 // OPTIONS is 99: 5 and up are the checklist's rows, and its third
                 // (5 + 2) used to open OPTIONS instead of ticking the file-read trace.
                 key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyOptions : 3;
+            } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && options_ && !gameplay_) {
+                // OPTIONS' three: GAMEPLAY, its next page, back to INFO.
+                grip_ = Grip::MapButton;
+                key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyOptMore : 3;
             } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && pad.touch_x >= kReportBtnX) {
                 grip_ = Grip::MapButton;
                 key_ = 3;   // the checklist's and the OPTIONS page's way back
@@ -431,10 +795,16 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                        pad.touch_y < kProfRowY + kProfRows * kProfRowH) {
                 grip_ = Grip::MapButton;
                 key_ = 5 + (pad.touch_y - kProfRowY) / kProfRowH;   // a row of the checklist
-            } else if (kind == BottomView::kInfo && options_ && pad.touch_y >= kOptRowY &&
-                       pad.touch_y < kOptRowY + kPortOptionCount * kOptRowH) {
+            } else if (kind == BottomView::kInfo && options_ && gameplay_ && pad.touch_y >= kOptRowY &&
+                       pad.touch_y < kOptRowY + kPlayPageRows * kOptRowH) {
                 grip_ = Grip::MapButton;
-                key_ = 100 + (pad.touch_y - kOptRowY) / kOptRowH;   // a row of the OPTIONS page
+                const int row = play_page_ * kPlayPageRows + (pad.touch_y - kOptRowY) / kOptRowH;
+                key_ = row < kPlayRowCount ? 200 + row : 499;   // a row of the GAMEPLAY page
+            } else if (kind == BottomView::kInfo && options_ && !gameplay_ && pad.touch_y >= kOptRowY &&
+                       pad.touch_y < kOptRowY + kOptPageRows * kOptRowH) {
+                grip_ = Grip::MapButton;
+                const int row = opt_page_ * kOptPageRows + (pad.touch_y - kOptRowY) / kOptRowH;
+                key_ = row < kOptRowCount ? 100 + row : 499;   // a row of the OPTIONS page (499: under its last)
             } else {
                 grip_ = Grip::Pad;
             }
@@ -483,16 +853,53 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             // INFO's ask for a report, or take the request back; its
             // profiler run's checklist, where the ticks change only between
             // runs, and a run starts only with something ticked.
-            if (key_ == 3 && (checklist_ || options_)) {
+            if (key_ == 3 && gameplay_) {
+                gameplay_ = false;   // back to OPTIONS
+                dirty_ = true;
+            } else if (key_ == 3 && (checklist_ || options_)) {
                 checklist_ = options_ = false;
                 dirty_ = true;
             } else if (key_ == kKeyOptions) {
                 options_ = true;
+                gameplay_ = false;
+                opt_page_ = 0;
                 dirty_ = true;
+            } else if (key_ == kKeyOptMore) {
+                opt_page_ = (opt_page_ + 1) % kOptPages;
+                dirty_ = true;
+            } else if (key_ >= 300) {
+                if (key_ - 300 < (int)item_rows_.size())
+                    item_tap_ = item_rows_[key_ - 300].row;
+            } else if (key_ >= 200) {
+                if (key_ - 200 < kPlayOptionCount) {
+                    set_play_options(play_ ^ kPlayOptions[key_ - 200].bit);   // at once
+                } else {
+                    PlayNumbers n = play_numbers_;
+                    const int row = key_ - 200 - kPlayOptionCount;
+                    n.v[row] = play_number_next(row, n.v[row]);
+                    set_play_numbers(n);
+                }
+            } else if (key_ >= 100 && opt_item(key_ - 100) < 0) {   // the 3D experiment's two rows: the next choice
+                if (!(port_ & kPortStereo)) {
+                    // Grey: the top screen is not at 3D.
+                } else if (opt_item(key_ - 100) == -1) {
+                    set_stereo_mode((stereo_mode_ + 1) % kStereoModeCount);
+                } else {
+                    int i = 0;
+                    while (i < kStereoMaxCount && kStereoMax[i] != stereo_max_)
+                        i++;
+                    set_stereo_max(kStereoMax[(i + 1) % kStereoMaxCount]);
+                }
             } else if (key_ >= 100) {
-                set_port_options(port_option_tap(port_, kPortOptions[key_ - 100]));   // at once
+                set_port_options(port_option_tap(port_, kPortOptions[opt_item(key_ - 100)]));   // at once
             } else if (key_ == 4 && options_) {
-                // the OPTIONS page has no left-hand button
+                if (!gameplay_) {   // OPTIONS' left-hand button: the GAMEPLAY page
+                    gameplay_ = true;
+                    play_page_ = 0;
+                } else {            // the GAMEPLAY page's: its next page
+                    play_page_ = (play_page_ + 1) % kPlayPages;
+                }
+                dirty_ = true;
             } else if (key_ == 3) {
                 report_ = !report_;
                 dirty_ = true;
@@ -622,11 +1029,16 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     v.tab = tab;
     v.panel_tab = panel_sides_ != 0;
     v.note.clear();
+    v.notice = notice_;
+    v.choice = choice_;
     v.lines.clear();
     v.osk_keys.clear();
+    v.items.clear();
     switch (kind) {
     case BottomView::kMap: {
         v.map_scale = map_scale_;
+        if (gs_.in_game)
+            v.items = item_rows_;
         v.map_ms = map_ms_;
         const uint64_t state = gs_.in_game ? automap_state(map_scale_) : 0;
         if (!gs_.in_game) {
@@ -683,6 +1095,15 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.trace_writes = trace_writes_;
             v.options = options_;
             v.port = port_;
+            v.gameplay = options_ && gameplay_;
+            v.play_page = play_page_;
+            v.play = play_;
+            v.opt_page = opt_page_;
+            v.stereo_mode = stereo_mode_;
+            v.stereo_max = stereo_max_;
+            v.port_note_bit = port_note_bit_;
+            std::memcpy(v.port_note, port_note_, sizeof v.port_note);
+            v.play_numbers = play_numbers_;
             const int rows = (kAreaH - kMapBtnH) / 8 - (int)stats_.size();
             const uint32_t n = log_head_ < (uint32_t)kLogLines ? log_head_ : (uint32_t)kLogLines;
             const uint32_t show = rows > 0 ? ((uint32_t)rows < n ? (uint32_t)rows : n) : 0;
@@ -779,9 +1200,9 @@ void draw_bar(const Canvas &cv, const BottomView &v)
 }
 
 // A button in the strip under the map.
-void draw_map_button(const Canvas &cv, int x, int w, const char *label)
+void draw_map_button(const Canvas &cv, int x, int w, const char *label, int y = SecondScreen::kMapBtnY)
 {
-    const int y = SecondScreen::kMapBtnY, h = SecondScreen::kMapBtnH;
+    const int h = SecondScreen::kMapBtnH;
     cv.fill(x + 1, y + 1, w - 2, h - 2, kBarBg);
     cv.fill(x + 1, y, w - 2, 1, kHint);
     cv.centred(x, y + 4, w, label, kBarText);
@@ -855,6 +1276,44 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             draw_map_button(cv, SecondScreen::kScaleBtnX, SecondScreen::kScaleBtnW, v.map_scale == 1 ? "x1" : "x1/2");
             draw_map_button(cv, SecondScreen::kHelpBtnX, SecondScreen::kHelpBtnW, "?");
         }
+        if (!v.items.empty()) {
+            // The item pickup helper's list (issue #174): a row an item,
+            // nearest first, the name in its quality's colour, the
+            // distance in steps; the chosen one framed. And "pick nearest".
+            const int x = SecondScreen::kItemRowX, w = SecondScreen::kItemRowW, h = SecondScreen::kItemRowH;
+            for (size_t i = 0; i < v.items.size(); i++) {
+                const BottomView::ItemRow &r = v.items[i];
+                const int y = SecondScreen::kItemRowY + (int)i * h;
+                const uint16_t ink = r.grey           ? rgb(120, 120, 120)
+                                     : r.quality == 4 ? rgb(110, 110, 255)
+                                     : r.quality == 5 ? rgb(0, 200, 0)
+                                     : r.quality == 6 ? rgb(255, 255, 100)
+                                     : r.quality == 7 ? kGold
+                                     : r.quality == 8 ? rgb(255, 168, 0)
+                                                      : rgb(230, 230, 230);
+                cv.fill(x, y, w, h - 1, r.chosen ? kGold : kHint);
+                cv.fill(x + 1, y + 1, w - 2, h - 3, kKeyBg);
+                cv.fill(x + 3, y + 3, 3, h - 7, ink);
+                char steps[8];
+                std::snprintf(steps, sizeof steps, "%d", r.steps);
+                // 19 characters of the name beside a distance of one digit,
+                // 18 of two; a longer name goes on at a space on a second line.
+                const size_t fit = (size_t)(w - 20 - 8 * (int)std::strlen(steps)) / 8;
+                std::string first = r.name, second;
+                if (first.size() > fit) {
+                    size_t cut = first.rfind(' ', fit);
+                    if (cut == std::string::npos || cut == 0)
+                        cut = fit;
+                    second = first.substr(first[cut] == ' ' ? cut + 1 : cut, (size_t)(w - 16) / 8);
+                    first.resize(cut);
+                }
+                cv.text(x + 10, y + (second.empty() ? 8 : 3), first.c_str(), ink);
+                if (!second.empty())
+                    cv.text(x + 10, y + 12, second.c_str(), ink);
+                cv.text(x + w - 6 - 8 * (int)std::strlen(steps), y + 8, steps, kHint);
+            }
+            draw_map_button(cv, SecondScreen::kNearBtnX, SecondScreen::kNearBtnW, "pick nearest");
+        }
         break;
     case BottomView::kHelp: {
         cv.fill(0, kBarH, kW, kAreaH, kBg);
@@ -922,26 +1381,106 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 cv.text(32, y + 3, w.label, w.mode == TraceWrites::Buffered ? rgb(230, 220, 200) : kGold);
                 cv.text(32, y + 15, w.note, kHint);
             }
+        } else if (v.gameplay) {
+            // The gameplay options (play_options.h), in OPTIONS' form: all
+            // off is the vanilla game.
+            cv.text(4, kBarH + 6, "GAMEPLAY: off, the game as it was made", kGold);
+            for (int i = v.play_page * SecondScreen::kPlayPageRows;
+                 i < SecondScreen::kPlayRowCount && i < (v.play_page + 1) * SecondScreen::kPlayPageRows; i++) {
+                const int y = SecondScreen::kOptRowY + (i - v.play_page * SecondScreen::kPlayPageRows) * SecondScreen::kOptRowH + 3;
+                if (i >= kPlayOptionCount) {   // a number: its value where a tick's box is
+                    const PlayNumberInfo &n = kPlayNumbers[i - kPlayOptionCount];
+                    const uint8_t value = v.play_numbers.v[i - kPlayOptionCount];
+                    char text[8];
+                    std::snprintf(text, sizeof text, "%d", value);
+                    // Its row must be on (play_options.h's needs): greyed, and the note says which.
+                    const bool idle = n.needs && !(v.play & n.needs);
+                    char needs[48];
+                    std::snprintf(needs, sizeof needs, "needs: %s", play_label(n.needs));
+                    cv.centred(2, y + 3, 28, text, idle ? kHint : value != n.values[0] ? kGold : rgb(230, 220, 200));
+                    cv.text(32, y + 3, n.label, idle ? kHint : rgb(230, 220, 200));
+                    cv.text(32, y + 15, idle ? needs : n.note, kHint);
+                    continue;
+                }
+                const PlayOptionInfo &o = kPlayOptions[i];
+                const bool idle = o.needs && !(v.play & o.needs);
+                const uint16_t ink = idle ? kHint : rgb(230, 220, 200);
+                char needs[48];
+                std::snprintf(needs, sizeof needs, "needs: %s", play_label(o.needs));
+                cv.fill(8, y, 14, 14, ink);
+                cv.fill(10, y + 2, 10, 10, (v.play & o.bit) ? (idle ? kHint : kGold) : kBg);
+                cv.text(32, y + 3, o.label, ink);
+                cv.text(32, y + 15, idle ? needs : o.note, kHint);
+            }
         } else if (v.options) {
             // The port's options: a box, its name, and under it what it
             // does; never greyed (a profiler run can compare them).
             cv.text(4, kBarH + 6, "OPTIONS: tap one to switch it, at once", kGold);
-            for (int i = 0; i < kPortOptionCount; i++) {
-                const PortOptionInfo &o = kPortOptions[i];
-                const int y = SecondScreen::kOptRowY + i * SecondScreen::kOptRowH + 3;
+            for (int row = v.opt_page * SecondScreen::kOptPageRows;
+                 row < SecondScreen::kOptRowCount && row < (v.opt_page + 1) * SecondScreen::kOptPageRows; row++) {
+                const int at = row - v.opt_page * SecondScreen::kOptPageRows;
+                const int y = SecondScreen::kOptRowY + at * SecondScreen::kOptRowH + 3;
                 const uint16_t ink = rgb(230, 220, 200);
+                const int i = SecondScreen::opt_item(row);
+                if (i < 0) {
+                    // The 3D experiment's two rows (stereo.h), the top screen's row's own: a line down
+                    // from its box and across to each, no box; grey unless that row is at 3D.
+                    const int k = -1 - i;
+                    const bool on = (v.port & kPortStereo) != 0;
+                    const uint16_t line = on ? rgb(120, 170, 230) : kHint;
+                    const int from = at == 0 ? y - 3 : k == 0 ? y - 12 : y - 18;
+                    cv.fill(14, from, 2, y + 8 - from, line);
+                    cv.fill(14, y + 6, 12, 2, line);
+                    char label[48];
+                    if (k == 0)
+                        std::snprintf(label, sizeof label, "3D depth: %d, %s", v.stereo_mode,
+                                      kStereoModeNames[v.stereo_mode < kStereoModeCount ? v.stereo_mode : 0]);
+                    else
+                        std::snprintf(label, sizeof label, "3D at most: %d pixels apart", v.stereo_max);
+                    cv.text(32, y + 3, label, on ? ink : kHint);
+                    cv.text(32, y + 15,
+                            !on ? "needs: the top screen at 3D"
+                                : k == 0 ? "tap: next of five (2, 3: cut-outs)" : "tap: 4, 8, 12 (slider at its top)",
+                            kHint);
+                    continue;
+                }
+                const PortOptionInfo &o = kPortOptions[i];
                 cv.fill(8, y, 14, 14, ink);
                 const bool alt = (v.port & o.alt) != 0;   // the row's second state: a box of another colour
                 cv.fill(10, y + 2, 10, 10, (v.port & o.bit) ? kGold : alt ? rgb(120, 170, 230) : kBg);
                 cv.text(32, y + 3, o.label, ink);
-                cv.text(32, y + 15, alt ? o.alt_note : o.note, kHint);
+                // (A note of the app's for now: where the bot port listens.)
+                const bool said = o.bit == v.port_note_bit && v.port_note[0];
+                cv.text(32, y + 15, said ? v.port_note : alt ? o.alt_note : o.note, said ? kGold : kHint);
             }
         } else {
             for (size_t i = 0; i < v.lines.size() && (int)i < (kAreaH - SecondScreen::kMapBtnH) / 8; i++)
                 cv.text(0, kBarH + 1 + (int)i * 8, v.lines[i].text.c_str(), v.lines[i].color);
         }
         if (v.checklist || v.options) {
-            draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW, "back to INFO");
+            if (v.options && !v.gameplay) {
+                // OPTIONS' three buttons, where INFO's are: GAMEPLAY (lit while a gameplay option
+                // is on: the game is not the vanilla one), its next page, back.
+                const int x = SecondScreen::kInfoBtnX0, w = SecondScreen::kInfoBtnW, y = SecondScreen::kMapBtnY;
+                if (v.play) {
+                    cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
+                    cv.centred(x, y + 4, w, "gameplay", kBg);
+                } else {
+                    draw_map_button(cv, x, w, "gameplay");
+                }
+                char more[24];
+                std::snprintf(more, sizeof more, "more (%d/%d)", v.opt_page + 1, SecondScreen::kOptPages);
+                draw_map_button(cv, SecondScreen::kInfoBtnX1, w, more);
+                draw_map_button(cv, SecondScreen::kInfoBtnX2, w, "back to INFO");
+            } else {
+                draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW,
+                                v.gameplay ? "back to OPTIONS" : "back to INFO");
+            }
+            if (v.gameplay && SecondScreen::kPlayPages > 1) {
+                char more[24];
+                std::snprintf(more, sizeof more, "more (%d/%d)", v.play_page + 1, SecondScreen::kPlayPages);
+                draw_map_button(cv, SecondScreen::kProfBtnX, SecondScreen::kProfBtnW, more);
+            }
             if (v.checklist && v.profiling) {
                 const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;
                 cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
@@ -971,6 +1510,29 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         break;
     default:
         break;
+    }
+    if (!v.notice.empty() && v.kind != BottomView::kKeyboard && v.kind != BottomView::kVideo) {
+        // A notice: a framed box in the middle, over the view.
+        const int h = (int)v.notice.size() * 10 + 22, y = kBarH + (kAreaH - h) / 2;
+        cv.fill(4, y, kW - 8, h, kGold);
+        cv.fill(5, y + 1, kW - 10, h - 2, kBg);
+        for (size_t i = 0; i < v.notice.size(); i++)
+            cv.text(8, y + 6 + (int)i * 10, v.notice[i].substr(0, 38).c_str(), i == 0 ? kGold : rgb(230, 220, 200));
+        cv.centred(0, y + h - 12, kW, "(touch to close)", kHint);
+    }
+    if (v.choice.size() > 1 && v.kind != BottomView::kKeyboard && v.kind != BottomView::kVideo) {
+        // A choice: a framed box, its title, a row to touch for each.
+        const int rows = (int)v.choice.size() - 1, y = SecondScreen::choice_y(rows);
+        const int h = SecondScreen::kChoiceTop + rows * SecondScreen::kChoiceRowH + 16;
+        cv.fill(4, y, kW - 8, h, kGold);
+        cv.fill(5, y + 1, kW - 10, h - 2, kBg);
+        cv.text(8, y + 6, v.choice[0].substr(0, 38).c_str(), kGold);
+        for (int i = 0; i < rows; i++) {
+            const int ry = y + SecondScreen::kChoiceTop + i * SecondScreen::kChoiceRowH;
+            cv.fill(8, ry, kW - 16, SecondScreen::kChoiceRowH - 2, rgb(52, 44, 36));
+            cv.text(12, ry + 6, v.choice[i + 1].substr(0, 36).c_str(), rgb(230, 220, 200));
+        }
+        cv.centred(0, y + h - 12, kW, "(touch a game; elsewhere: none)", kHint);
     }
 }
 

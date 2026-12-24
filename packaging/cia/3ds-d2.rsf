@@ -1,8 +1,8 @@
 # makerom specification for the 3ds-d2 game CIA (scripts/package-cia.sh).
 #
 # What matters for the game:
-#   SystemModeExt 124MB    New 3DS extended memory: ~124 MiB of application
-#                          memory instead of ~96 (src/app/ctr_game.cpp, D2_CIA)
+#   SystemModeExt          New 3DS extended memory, set by package-cia.sh: 178 MB for the
+#                          compiled game (issue #187), 124 MB for the x86 build; ~96 without
 #   CpuSpeed 804MHz, L2    the New 3DS's full speed
 #   SystemCallAccess       includes ControlProcessMemory (0x70), which makes
 #                          the JIT's code chunks executable on hardware
@@ -17,7 +17,7 @@
 BasicInfo:
   Title                   : "$(APP_TITLE)"
   ProductCode             : "$(APP_PRODUCT_CODE)"
-  Logo                    : Homebrew
+  Logo                    : Nintendo
 
 RomFs:
   RootPath                : "$(APP_ROMFS)"
@@ -55,7 +55,7 @@ AccessControlInfo:
     - 1f000000-1f5fffff:r
   MemoryType             : Application
   SystemMode              : 64MB
-  SystemModeExt           : 124MB
+  SystemModeExt           : $(APP_MEMORY_EXT)
   CpuSpeed                : 804MHz
   EnableL2Cache           : true
   IdealProcessor          : 0

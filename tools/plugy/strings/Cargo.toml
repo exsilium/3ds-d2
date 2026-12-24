@@ -1,0 +1,10 @@
+[package]
+name = "plugy-strings"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "PlugY's own strings in English, from its LocalizedStrings.ini (issue #175)"
+license = "BSD-2-Clause"
+publish = false
+
+[dependencies]

@@ -1,0 +1,23 @@
+# Gold pickup in a network game (issue #178), D2_NET=1 and D2_PLAY=gold: a
+# TCP/IP game hosted, the inventory opened, 100 gold dropped from it, the
+# inventory closed. The host's server scans for every player; this console's
+# client tells it of the open panel in a packet, so the pile is "the
+# player's own drop" in the log's count and stays on the ground. With
+# D2_PLAY_GOLD_OWN=0 the same pile is picked up at once ("1 piles picked up").
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+54000 press X
+54200 release X
+56000 tap 413 401
+58500 text 100
+60000 press R
+60100 press START
+60300 release START
+60400 release R
+62000 shot
+63000 press START
+63200 release START
+66000 shot

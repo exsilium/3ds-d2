@@ -46,6 +46,7 @@ struct Use {
 };
 
 std::unordered_map<std::string, Use> g_files;   // the window's, by name
+FILE *g_trace = nullptr;                         // set_frame_reads_trace
 std::string g_last;                              // the game thread's last read, its wait not yet charged
 uint64_t g_last_kind[4] = {};
 // The same by who read (issue #153): the read's caller and four frames up
@@ -144,6 +145,10 @@ uint32_t on_read(d2rt::Cpu &c)
     Use &u = g_files[g_last];
     u.reads++;
     u.bytes += bytes;
+    // Each read by its name and the game's clock (set_frame_reads_trace): beside a bot's record of
+    // where it was and what it first saw then, which files an area and a kind of monster need.
+    if (g_trace)
+        std::fprintf(g_trace, "%llu %u %s\n", (unsigned long long)rt::now_ms(), (unsigned)bytes, name);
     const Class cls = class_of(g_last);
     // A missile's, an overlay's or an object's sprite (issue #153), which
     // the draw loads a direction at a time: the rest of the file read ahead.
@@ -174,6 +179,8 @@ uint32_t on_read(d2rt::Cpu &c)
 }
 
 }  // namespace
+
+void set_frame_reads_trace(FILE *f) { g_trace = f; }
 
 bool install_frame_reads(d2rt::Cpu &c)
 {

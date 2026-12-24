@@ -38,11 +38,25 @@
 
 #include "game/dcc_native.h"
 #include "game/frame_reads.h"
+#include "game/draw_miss.h"
 #include "game/monster_pace.h"
 #include "game/sound_defer.h"
+#include "game/play_options.h"
 #include "game/player_modes.h"
+#include "game/gold_pickup.h"
+#include "game/item_pick.h"
+#include "plugy/extras.h"
+#include "plugy/commands.h"
+#include "plugy/pages.h"
+#include "plugy/panel_ui.h"
+#include "plugy/points.h"
+#include "plugy/stash.h"
+#include "plugy/stash_ui.h"
+#include "plugy/uber_quest.h"
+#include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/autoplay.h"
+#include "game/bot_port.h"
 #include "game/d2_units.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
@@ -51,10 +65,18 @@
 #include "runtime/rt_cpu_aot.h"
 #include "game/aot_spike.h"
 #include "game/d2_native.h"
+#include "game/depth_tags.h"
+#include "game/stereo_draw.h"
 #include "game/d2_state.h"
+#include "game/osk.h"
 #include "game/second_screen.h"
 #include "game/sprite_trace.h"
 #include "game/storm_reads.h"
+#include "runtime/rt_net_link.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
 #include "runtime/rt_host.h"
 #include "ctru_font.h"
 #include "png.h"
@@ -91,11 +113,13 @@ int d2rt_meta_may_grow(size_t bytes)
 }
 }
 
+static game::ItemPicker g_item_picker;   // the item pickup helper (item_pick.h)
 static bool shot_now = false;   // M4_SCRIPT "shot": save the next frame
 
 // The 3DS app's bottom screen (game::SecondScreen), driven by the scripted
 // pad; each "shot" also saves it, as the console would show it, as b<ms>.png.
 static game::SecondScreen second_screen;
+static game::Autoplay *g_autoplay = nullptr;   // the script, for its verdict at the end
 static game::BottomView bottom_view;
 
 // The cinematics' sound on the lane: a consumer that plays in real time on
@@ -198,6 +222,17 @@ int main(int argc, char **argv)
         auto knob = [](const char *n) { const char *v = std::getenv(n); return v ? std::atoi(v) : -1; };
         rt::set_dynarec_knobs(knob("M4_CALLRET"), knob("M4_NOPEND"), knob("M4_BUDGETTAIL"), knob("M4_FORWARD"));
     }
+    // M4_BEYOND_MB=<MiB>: memory beyond the arena for the sprites' frames, as the console's 178 MB
+    // layout gives the compiled game (issue #187), so that a lane's long run (the bot's, issue #189)
+    // has the released build's room. High in the address space, above where the arena comes.
+    if (const char *mb = std::getenv("M4_BEYOND_MB")) {
+        const size_t n = (size_t)std::atoi(mb) << 20;
+        void *p = n ? mmap((void *)0x70000000, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+        if (p != MAP_FAILED) {
+            opt.ext_host = p;
+            opt.ext_size = (uint32_t)n;
+        }
+    }
     if (const char *mb = std::getenv("M4_PHYS_MB"))   // override the RAM the game is told about
         opt.total_phys_mb = (uint32_t)std::atoi(mb);
     opt.virtual_tick_us = 250;   // used only under M4_VIRTUAL_CLOCK
@@ -228,6 +263,7 @@ int main(int argc, char **argv)
     // switch, so faster menu code changes the moment the game is created and
     // with it the map seed; installed late, both runs share the same world.
     static d2rt::Cpu *g_cpu = nullptr;
+    static d2rt::Cpu *g_bot_cpu = nullptr;   // the bot port's (issue #189)
     static const bool native_late = std::getenv("M4_NATIVE") && std::string(std::getenv("M4_NATIVE")) == "late";
     static const bool native_now = !native_late && (!std::getenv("M4_NATIVE") || std::string(std::getenv("M4_NATIVE")) != "0");
     static const bool video = std::getenv("M4_VIDEO") && std::string(std::getenv("M4_VIDEO")) != "0";
@@ -250,19 +286,56 @@ int main(int argc, char **argv)
         game::install_dcc_native(c, game::DccMode::Off);
         // Storm serving a waiting caller first, as on the console (M4_STORM_PRIO=0: as the game does).
         if (!std::getenv("M4_STORM_PRIO") || std::string(std::getenv("M4_STORM_PRIO")) != "0")
+        {
+            game::set_storm_sound_first(!std::getenv("D2_SOUND_FIRST") || std::string(std::getenv("D2_SOUND_FIRST")) != "0");   // issue #190
             game::install_storm_read_priority(c);
+        }
         // The read thread's rate limit (M4_STORM_RATE_KB: KiB/s; the default otherwise).
         game::set_storm_read_rate(c, std::getenv("M4_STORM_RATE_KB") ? (uint32_t)std::atoi(std::getenv("M4_STORM_RATE_KB")) << 10 : 0);
         // ...and reading it itself while the read thread is not reading (M4_STORM_DIRECT=0: queued).
         if (!std::getenv("M4_STORM_DIRECT") || std::string(std::getenv("M4_STORM_DIRECT")) != "0")
             game::install_storm_direct_reads(c);
         game::install_frame_reads(c);
+        if (const char *reads = std::getenv("M4_FRAME_READS"))   // each of the game thread's reads, by name (frame_reads.h)
+            game::set_frame_reads_trace(std::fopen(reads, "w"));
         // Sounds read off the game thread at their first play (D2_SOUND_DEFER=0: as the game does).
         game::set_big_room_test(std::getenv("D2_BIG_ROOM_TEST") != nullptr);
+        rt::set_zone_cede_test(std::getenv("D2_ZONE_CEDE_TEST") != nullptr);   // the pool system's first blocks by way of what the zone gives
+        rt::set_heap_rescue_test(std::getenv("D2_HEAP_RESCUE_TEST") != nullptr);   // every heap block over 256 KiB by way of the rescue
         game::install_sound_defer(c, !std::getenv("D2_SOUND_DEFER") || std::string(std::getenv("D2_SOUND_DEFER")) != "0");
         game::install_monster_pace(c, !std::getenv("D2_MONSTER_PACE") || std::string(std::getenv("D2_MONSTER_PACE")) != "0");
+        // A sprite missing at its draw asked for in the background (issue #183; D2_DRAW_MISS=0: read there, as the game does).
+        game::set_class_ahead(!std::getenv("D2_CLASS_AHEAD") || std::string(std::getenv("D2_CLASS_AHEAD")) != "0");   // issue #190
+        game::install_draw_miss(c, !std::getenv("D2_DRAW_MISS") || std::string(std::getenv("D2_DRAW_MISS")) != "0");
+        game::install_bot_packets(c);   // issue #189
         // The player's eight modes asked for again (D2_PLAYER_MODES=0: as the game does; 2: the other six too).
         game::install_player_modes(c, std::getenv("D2_PLAYER_MODES") ? std::atoi(std::getenv("D2_PLAYER_MODES")) : 1);
+        // Gameplay options (play_options.h; D2_PLAY=gold): off, the vanilla game.
+        plugy::install_stash(c);   // PlugY's stash (D2_PLAY=stash,shared)
+        plugy::install_world_event(c);
+        plugy::install_stash_ui(c);
+        plugy::install_panel_ui(c);
+        plugy::install_commands(c);
+        plugy::install_uber_quest(c);
+        plugy::install_extras(c);  // and its extra options (D2_PLAY=ilvl,lifemana,statlvl:7,...)
+        {
+            const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
+            plugy::set_extras(plugy::extras_of(play, game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v));
+            plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
+                              (play & game::kPlayPlugySkillOneForOne) != 0);
+            plugy::set_stash_limits(game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v[game::kPlayOwnPages], game::play_numbers(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "").v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
+                                    (play & game::kPlayPlugyAutoNames) != 0);
+            plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
+            plugy::set_pages((play & game::kPlayPlugyPages) != 0);
+            plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
+            plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
+        }
+        game::install_gold_pickup(c);
+        game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &
+                             (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+        game::set_gold_own_rule(!std::getenv("D2_PLAY_GOLD_OWN") || std::string(std::getenv("D2_PLAY_GOLD_OWN")) != "0");
+        game::set_gold_pickup((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayGoldPickup) != 0);
         // DCC headers kept (D2_SPRITE_HEADERS=0: each read; D2_SPRITE_HEADERS_FILE: kept there between runs).
         game::install_sprite_headers(c, std::getenv("D2_SPRITE_HEADERS_FILE"), 1,
                                      !std::getenv("D2_SPRITE_HEADERS") || std::string(std::getenv("D2_SPRITE_HEADERS")) != "0");
@@ -277,6 +350,11 @@ int main(int argc, char **argv)
         }
         if (native_late)
             g_cpu = &c;
+        g_bot_cpu = &c;
+        if (const char *port = std::getenv("D2_BOT_PORT")) {   // issue #189: a controller plays the game
+            game::bot_port_set_thread_start([](void (*main)()) { std::thread(main).detach(); return true; });
+            game::bot_port_listen((uint16_t)std::atoi(port));
+        }
         if (native_now)
             game::install_d2_native(c);
         if (video)
@@ -312,9 +390,17 @@ int main(int argc, char **argv)
             rt::logf("%s", l.c_str() + (l.compare(0, 5, "[rt] ") == 0 ? 5 : 0));
         for (const std::string &l : game::dcc_frame_lines())
             rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : game::draw_miss_lines())
+            rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::monster_pace_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::player_modes_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : game::gold_pickup_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : game::item_pick_lines())
+            rt::logf("%s", l.c_str() + 5);
+        for (const std::string &l : plugy::stash_lines())
             rt::logf("%s", l.c_str() + 5);
         for (const std::string &l : game::sprite_headers_lines())
             rt::logf("%s", l.c_str() + 5);
@@ -485,7 +571,57 @@ int main(int argc, char **argv)
             return;
         }
         last_yuv = false;
+        // M4_STEREO=<mode>[:<most>] (the 3D experiment, game/stereo.h): the depth tags written as on the
+        // console, and with each screenshot the two eyes' pictures as its scaler draws them at the
+        // slider's top (-L, -R), the two as a red and cyan picture (-3d), and the tags (-tags).
+        static const char *stereo_env = std::getenv("M4_STEREO");
+        static const int stereo_mode = stereo_env ? std::atoi(stereo_env) : 0;
+        static const int stereo_most = stereo_env && std::strchr(stereo_env, ':') ? std::atoi(std::strchr(stereo_env, ':') + 1) : 8;
+        game::StereoTags stereo_tags;
+        bool stereo_has_tags = false;
+        if (stereo_env) {
+            game::depth_tags_want(game::stereo_uses_tags(stereo_mode) ? (stereo_mode == game::kStereoFull ? 2 : 1) : 0);
+            game::depth_tags_present();
+            stereo_has_tags = game::depth_tags_take(stereo_tags, true);
+        }
+        auto save_stereo = [&](const char *name) {
+            if (!stereo_env)
+                return;
+            static uint32_t pal_wide[256];
+            for (int i = 0; i < 256; i++) {
+                const uint32_t p = f.palette[i];
+                pal_wide[i] = (((p >> 16) & 0xFF) << 20) | (((p >> 8) & 0xFF) << 10) | (p & 0xFF);
+            }
+            static uint16_t eye[3][400 * 240];
+            const game::StereoFrame sf{f.pixels, (int)f.width, (int)f.height, (ptrdiff_t)f.stride};
+            const game::StereoTags *tags = stereo_has_tags ? &stereo_tags : nullptr;
+            if (!game::stereo_draw(eye[0], eye[1], sf, pal_wide, stereo_mode, stereo_most * 256, tags))
+                return;
+            game::stereo_draw(eye[2], nullptr, sf, pal_wide, game::kStereoTagView, 0, tags);
+            std::vector<uint8_t> rgb(400 * 240 * 3);
+            const std::string base = shots + "/" + std::string(name).substr(0, std::strlen(name) - 4);
+            for (int k = 0; k < 4; k++) {   // left, right, the tags, then the two as red and cyan
+                for (int y = 0; y < 240; y++)
+                    for (int x = 0; x < 400; x++) {
+                        const uint16_t c = eye[k < 3 ? k : 0][x * 240 + 239 - y], d = eye[1][x * 240 + 239 - y];
+                        uint8_t *o = &rgb[(y * 400 + x) * 3];
+                        o[0] = (uint8_t)((c >> 11) << 3);
+                        o[1] = (uint8_t)((((k < 3 ? c : d) >> 5) & 63) << 2);
+                        o[2] = (uint8_t)(((k < 3 ? c : d) & 31) << 3);
+                    }
+                static const char *const suffix[4] = {"-L.png", "-R.png", "-tags.png", "-3d.png"};
+                png::write_rgb(base + suffix[k], rgb.data(), 400, 240);
+            }
+            uint32_t worlds, calls, runs;
+            game::depth_tags_stats(worlds, calls, runs);
+            std::fprintf(stderr, "[rt] stereo %s: mode %d (%s), at most %d pixels, tags %s; since the last: %u world draws, %u tagged calls, %u runs\n",
+                         name, stereo_mode, game::kStereoModeNames[stereo_mode < game::kStereoModeCount ? stereo_mode : 0], stereo_most,
+                         stereo_has_tags ? "yes" : "none", (unsigned)worlds, (unsigned)calls, (unsigned)runs);
+        };
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
+        game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
+        if (guest_cpu)
+            game::draw_miss_frame(*guest_cpu);   // issue #183
         if (framehash) {
             static unsigned n = 0;
             uint32_t h = 2166136261u;
@@ -548,6 +684,7 @@ int main(int argc, char **argv)
         std::memcpy(last_pal, f.palette, sizeof last_pal);
         const uint64_t now = rt::now_ms();
         second_screen.set_frame((int)f.width, (int)f.height);
+        g_item_picker.set_frame((int)f.width, (int)f.height);
         second_screen.stage(bottom_view, now);
         game::set_automap_capture(second_screen.wants_automap(), second_screen.map_ms(), second_screen.map_scale());
         if (shot_now) {
@@ -555,6 +692,7 @@ int main(int argc, char **argv)
             char name[32];
             std::snprintf(name, sizeof name, "s%06llu.png", (unsigned long long)now);
             save(name);
+            save_stereo(name);
             uint16_t pal[256];
             for (int i = 0; i < 256; i++) {
                 const uint32_t p = f.palette[i];
@@ -566,6 +704,7 @@ int main(int argc, char **argv)
             char name[32];
             std::snprintf(name, sizeof name, "t%03llu.png", (unsigned long long)(now / 1000));
             save(name);
+            save_stereo(name);
             next_shot = next_shot < 15000 ? 15000 : next_shot < 30000 ? 30000 : next_shot + 30000;
         }
     };
@@ -579,6 +718,12 @@ int main(int argc, char **argv)
     static game::Autoplay autoplay;
     if (const char *sc = std::getenv("M4_SCRIPT"))
         autoplay.load(sc);
+    autoplay.set_bottom(&second_screen);
+    g_autoplay = &autoplay;
+    // The on-screen keyboard, as the console app has it (issue #67): a script touches its keys.
+    static game::Osk osk;
+    static game::OskPump osk_pump;
+    second_screen.set_keyboard(&osk);
     static game::Controls controls;
     opt.poll_input = [] {
         const uint64_t now = rt::now_ms();
@@ -605,13 +750,54 @@ int main(int argc, char **argv)
             reset_done = true;
             std::fprintf(stderr, "[rt] hotprof: counting from here (in game)\n");
         }
+        if (g_bot_cpu)
+            game::bot_port_pump(*g_bot_cpu);   // issue #189: D2_BOT_PORT
         game::Pad pad = autoplay.step(now, controls, shot, gs);
         if (shot)
             shot_now = true;
+        autoplay.take_finished();   // its verdict in the log, once
+        osk_pump.step(osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
         second_screen.update(pad, gs, controls.cursor_x(), controls.cursor_y(), now);
         controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
         controls.update(pad, now);
         second_screen.request(controls.take_bottom_request());
+        if (controls.take_keyboard_request()) {   // R+Select, as the console app: in the game, the chat line first
+            if (gs.in_game && !(gs.ui >> 5 & 1) && !osk.is_open()) {
+                rt::input_key(0x0D, true);
+                rt::input_key(0x0D, false);
+            }
+            osk.open();
+        }
+        {   // the item pickup helper (item_pick.h; D2_PLAY=items,itemlist): a script's "pickitem <n>" too
+            game::ItemPicker &picker = g_item_picker;
+            static const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
+            picker.set_options((play & game::kPlayItemButtons) != 0, (play & game::kPlayItemList) != 0);
+            controls.set_item_buttons((play & game::kPlayItemButtons) != 0);
+            const int row = autoplay.take_pick_item(), tapped = second_screen.take_item_tap();
+            if (row >= 0 || tapped >= 0)
+                picker.pick_row(row >= 0 ? row : tapped);
+            picker.step(controls, gs, now);
+            std::vector<game::BottomView::ItemRow> rows;
+            if (play & game::kPlayItemList) {
+                const std::vector<game::GroundItem> items = picker.rows();
+                for (size_t i = 0; i < items.size(); i++) {
+                    if (items[i].gold && (play & game::kPlayGoldPickup))
+                        continue;
+                    game::BottomView::ItemRow r;
+                    r.name = items[i].name;
+                    r.quality = items[i].quality;
+                    r.grey = items[i].grey;
+                    r.chosen = (int)i == picker.chosen();
+                    r.steps = (int)(items[i].distance + 0.5f);
+                    r.row = (int)i;
+                    rows.push_back(r);
+                }
+            }
+            second_screen.set_item_rows(rows);
+        }
+        {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
+            second_screen.set_notice(plugy::take_load_notice());
+        }
     };
     // M4_ASYNCIO=1 (real clock only): asynchronous file reads with a worker
     // thread, as on the console. Not deterministic; off by default.
@@ -664,6 +850,56 @@ int main(int argc, char **argv)
         }
     });
 #endif
+    // The game's sockets as the host's (issue #178): D2_NET=1, and D2_NET_TRACE=1 for each call in the log.
+    if (std::getenv("D2_NET")) {
+        rt::net_enable(true, std::getenv("D2_NET_TRACE") != nullptr);
+        const char *play = std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "";   // what a host says of its rows (the hello)
+        rt::net_set_hello(game::play_hello(game::play_bits(play), game::play_numbers(play)));
+    }
+    // Local wireless stood in for (D2_NET_LINK=<node>, a test aid): the streams' datagrams go over UDP on
+    // this machine, node n at port 47000+n; D2_NET_LINK_LOSE=<per thousand> loses some on the way out.
+    if (const char *node = std::getenv("D2_NET_LINK")) {
+        struct UdpCarrier : rt::link::Carrier {
+            int fd = -1;
+            unsigned lose = 0, seed = 1;
+            uint16_t me = 0;
+            uint16_t node() override { return me; }
+            bool send(uint16_t to, const uint8_t *p, size_t n) override
+            {
+                seed = seed * 1664525u + 1013904223u;
+                if ((seed >> 8) % 1000 < lose)
+                    return true;
+                sockaddr_in a{};
+                a.sin_family = AF_INET;
+                a.sin_port = htons((uint16_t)(47000 + to));
+                a.sin_addr.s_addr = htonl(0x7f000001);
+                ::sendto(fd, p, n, 0, (sockaddr *)&a, sizeof a);
+                return true;
+            }
+            size_t recv(uint16_t *from, uint8_t *buf, size_t cap) override
+            {
+                sockaddr_in a{};
+                socklen_t len = sizeof a;
+                const ssize_t n = ::recvfrom(fd, buf, cap, MSG_DONTWAIT, (sockaddr *)&a, &len);
+                if (n <= 0)
+                    return 0;
+                *from = (uint16_t)(ntohs(a.sin_port) - 47000);
+                return (size_t)n;
+            }
+        };
+        static UdpCarrier carrier;
+        const uint16_t me = carrier.me = (uint16_t)std::atoi(node);
+        carrier.fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        carrier.lose = std::getenv("D2_NET_LINK_LOSE") ? (unsigned)std::atoi(std::getenv("D2_NET_LINK_LOSE")) : 0;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)(47000 + me));
+        a.sin_addr.s_addr = htonl(0x7f000001);
+        if (carrier.fd < 0 || ::bind(carrier.fd, (sockaddr *)&a, sizeof a) != 0)
+            std::fprintf(stderr, "D2_NET_LINK: no UDP port %u\n", 47000u + me);
+        else
+            rt::net_set_link(&carrier);
+    }
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     game::stop_floor_worker();
     if (g_floor_thread.joinable())
@@ -689,6 +925,19 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "[rt] %s\n", l.c_str());
     std::fprintf(stderr, "[rt] RESULT exited=%d timed_out=%d code=%u %s\n", r.exited, r.timed_out, r.exit_code,
                  r.error.c_str());
+    // A script with checks (expect, waits for the bottom screen; issue #67): its verdict, and the
+    // run's exit code. One cut off before its end has not passed.
+    if (g_autoplay && (g_autoplay->checks() || g_autoplay->failures())) {
+        const bool cut = g_autoplay->active();
+        const bool pass = !g_autoplay->failures() && !cut;
+        std::fprintf(stderr, "[rt] RESULT script %s: %u checks, %u failed%s\n", pass ? "PASS" : "FAIL", (unsigned)g_autoplay->checks(),
+                     (unsigned)g_autoplay->failures(), cut ? ", cut off before its end" : "");
+        if (!pass) {
+            std::fflush(stderr);
+            std::fflush(stdout);
+            std::_Exit(4);
+        }
+    }
     std::fflush(stdout);
     std::_Exit(0);
 }

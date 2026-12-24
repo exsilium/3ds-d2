@@ -1,0 +1,50 @@
+/**
+ * The lab's stand-in for kolbot-SoloPlay's starter (issue #189). SoloPlay's own (kolbot's
+ * D2BotSoloPlay.dbj, libs/SoloPlay/OOG/SoloEntry.js) logs in through D2Bot#, makes the character
+ * and keeps the profile's data; in a game, kolbot's default.dbj loads SoloPlay when a script of
+ * this name runs. Here the game is entered by the lab, so what is left for this script is the
+ * character's data: made when it is not there, with the build the lab's profile names, as
+ * SoloPlay's starter does it from a D2Bot# profile's info tag. Then it stays, to be found.
+ */
+include("critical.js");
+includeSystemLibs();
+include("SoloPlay/critical.js");
+
+function main () {
+  var dir = "libs/SoloPlay/.soloplay/" + me.profile + "/";
+  var asked = { tag: "" };
+  try {
+    asked = JSON.parse(FileAction.read(dir + "lab.json"));
+  } catch (e) {
+    console.warn("D2BotSoloPlay (the lab's): no lab.json for " + me.profile);
+  }
+  var tag = String(asked.tag || "").trim();
+  tag = tag ? tag.charAt(0).toUpperCase() + tag.slice(1).toLowerCase() : "";
+
+  !FileTools.exists(CharData.filePath) && CharData.create();
+  !FileTools.exists(CharData.login.filePath) && CharData.login.create();
+  typeof DataFile !== "undefined" && DataFile.init && DataFile.init();
+
+  var stats = CharData.getStats();
+  var update = false;
+  if (!stats.finalBuild) {
+    stats.finalBuild = tag;
+    CharData.updateData("me", stats);
+  } else if (tag && stats.finalBuild !== tag) {
+    stats.finalBuild = tag;
+    update = true;
+  }
+  if (stats.currentBuild !== stats.finalBuild && ["Start", "Stepping", "Leveling"].indexOf(stats.currentBuild) === -1) {
+    stats.currentBuild = "Leveling";
+    update = true;
+  }
+  if (update) {
+    stats.charms = {};
+    CharData.updateData("me", stats);
+  }
+  console.log("D2BotSoloPlay (the lab's): " + me.profile + ", final build " + stats.finalBuild + ", now " + stats.currentBuild);
+
+  while (true) {
+    delay(1000);
+  }
+}

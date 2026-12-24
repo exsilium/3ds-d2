@@ -1,0 +1,31 @@
+# PlugY's points (issue #175), D2_PLAY=statpts,skillpts,pages: the
+# character's page opened (R+A); with Y (Alt) held its stat buttons are
+# PlugY's "take back" buttons: a click on strength's, one on vitality's,
+# then with L (Shift) too five from vitality. Then the skills' page (R+B)
+# with PlugY's button in the place of "Skill Choices Remaining".
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+43000 press R
+43100 press A
+43300 release A
+43400 release R
+45000 shot
+46000 press Y
+47000 hover 300 300
+48000 shot
+49000 tap 140 95
+51000 tap 140 243
+53000 press L
+54000 tap 140 243
+56000 release L
+57000 hover 140 95
+58000 shot
+59000 release Y
+60000 press START
+60200 release START
+62000 press R
+62100 press B
+62300 release B
+62400 release R
+64000 shot

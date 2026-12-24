@@ -7,11 +7,13 @@
 //!     recompile Game.exe --survey
 //!     recompile Game.exe --all --modes sig --out build/aot/spike   (every function on --functions' list)
 //!     ... --loose   (for a build without Box86: a function refused only for its stack compiled loose)
+//!     recompile --bridge   (what this port changes in the game, by Redivivus' function and file: bridge.rs)
 //!
 //! The output is Game.exe in another form: it goes under build/ and into
 //! the CIA (docs/aot.md's Distribution), never into the repository.
 
 mod analysis;
+mod bridge;
 mod census;
 mod cs;
 mod driver;
@@ -44,6 +46,7 @@ struct Args {
     functions: String,
     maps: String,
     maps_starts: bool,
+    bridge: bool,
     modes: String,
     callees: usize,
     no_callouts: bool,
@@ -74,6 +77,7 @@ fn parse_args() -> Args {
         functions: "third_party/d2d/docs/research/re/game-functions.tsv".to_string(),
         maps: "third_party/redivivus".to_string(),
         maps_starts: false,
+        bridge: false,
         modes: "sig,ctx".to_string(),
         callees: 0,
         no_callouts: false,
@@ -102,7 +106,7 @@ fn parse_args() -> Args {
             Some((n, v)) => (n.to_string(), Some(v.to_string())),
             None => (s.clone(), None),
         };
-        let flag = |n: &str| ["--no-callouts", "--loose", "--survey", "--census", "--all", "--maps-starts"].contains(&n);
+        let flag = |n: &str| ["--no-callouts", "--loose", "--survey", "--census", "--all", "--maps-starts", "--bridge"].contains(&n);
         if flag(&name) {
             match name.as_str() {
                 "--no-callouts" => a.no_callouts = true,
@@ -110,6 +114,7 @@ fn parse_args() -> Args {
                 "--survey" => a.survey = true,
                 "--all" => a.all = true,
                 "--maps-starts" => a.maps_starts = true,
+                "--bridge" => a.bridge = true,
                 _ => a.census = true,
             }
             continue;
@@ -139,7 +144,8 @@ fn parse_args() -> Args {
             _ => usage(),
         }
     }
-    a.exe = exe.unwrap_or_else(|| usage());
+    // (--bridge reads the port's own tables and Redivivus' maps: no Game.exe.)
+    a.exe = if a.bridge { exe.unwrap_or_default() } else { exe.unwrap_or_else(|| usage()) };
     a
 }
 
@@ -169,6 +175,11 @@ fn modes(s: &str) -> Vec<&'static str> {
 
 fn main() {
     let a = parse_args();
+    if a.bridge {
+        let out = if a.out == "build/aot/spike" { "build/redivivus" } else { a.out.as_str() };
+        bridge::bridge(maps::load(&a.maps), &a.src_root, out, "tools/aot/hot_functions.txt");
+        return;
+    }
     let callouts = !a.no_callouts;
     let img = image::Image::load(std::path::Path::new(&a.exe), std::path::Path::new(&a.src_root)).unwrap_or_else(|e| {
         eprintln!("recompile: {}", e);

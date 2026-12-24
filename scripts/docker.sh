@@ -26,6 +26,7 @@
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
 #   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
+#   scripts/docker.sh redivivus-bridge        what the port changes in Game.exe, by Redivivus' function and file: build/redivivus/ (issue #197)
 #   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
 #   scripts/docker.sh plugy-strings            PlugY's own strings in English: src/plugy/strings.inc (issue #175)
 #   scripts/docker.sh repro              two clean release builds must match byte-for-byte
@@ -664,6 +665,12 @@ sdcard-folder)   # [--full] <game-dir>: dist/sdcard/3ds/3ds-d2/game/ to copy onc
     echo "copy dist/sdcard/3ds onto the SD card root (it merges into the existing 3ds folder),"
     echo "then install the CIA from: scripts/docker.sh package-cia"
     ;;
+redivivus-bridge)   # (issue #197): what this port changes in Game.exe (the natives' sites, the functions replaced
+               # whole), by the function and the source file of Redivivus each is in: build/redivivus/bridge.tsv and
+               # bridge.md. From the port's own tables and third_party/redivivus' address maps: no game files.
+    [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-bridge: no third_party/redivivus (git submodule update --init third_party/redivivus)"
+    aot_recompiler_build
+    run_in "$HOSTTEST_IMAGE" "$AOT_RECOMPILER" --bridge ;;
 plugy-sites)   # <game-dir> (issue #175): PlugY's patch sites on Game.exe 1.14d, read from third_party/PlugY's
                # source and checked against the game's bytes (tools/plugy/sites, Rust): src/plugy/SITES.md
     [ -n "${1:-}" ] && [ -f "$1/Game.exe" ] || die "plugy-sites <game-dir with Game.exe>"

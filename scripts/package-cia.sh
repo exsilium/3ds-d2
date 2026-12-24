@@ -21,19 +21,15 @@
 # needs the SMDH's extendedbanner flag.
 set -eu
 cd /work
-# D2_CIA_CPU (docker.sh): the CPU backend this CIA is built with, x86 (Box86)
-# or aot (CpuAot, no Box86), in its name; its code is in D2_CIA_ELF_DIR.
-cpu="${D2_CIA_CPU:-x86}"
-# A title of its own each (issue #116), so both install side by side: the
-# build without Box86 keeps the ID the app has always had (an install of it
-# updates in place), the Box86 build has the next. The HOME menu tells them
-# apart by the name and by the banner's version line (docker.sh). Both read
-# and write sdmc:/3ds/3ds-d2: one set of game files, saves and settings.
-case "$cpu" in
-aot) unique_id=0xD2D3D; product=CTR-H-D2DS; title_id=000400000D2D3D00; short="3ds-d2"; long="Diablo II LoD 1.14d on the n3DS" ;;
-x86) unique_id=0xD2D3E; product=CTR-H-D2DX; title_id=000400000D2D3E00; short="3ds-d2 x86"; long="Diablo II LoD 1.14d on the n3DS (x86)" ;;
-*) echo "package-cia.sh: D2_CIA_CPU is x86 or aot" >&2; exit 1 ;;
-esac
+# The CIA is the AOT build's (CpuAot, the game's code compiled ahead, no Box86):
+# "aot" is in its name, and its code is in D2_CIA_ELF_DIR. Until 0.6.0 a second
+# one was built with Box86 as the title 0xD2D3E, "3ds-d2 x86" (issue #116); it
+# is gone (issue #205), and an install of it is not touched by this one: it
+# reads and writes the same sdmc:/3ds/3ds-d2 and can be deleted from the HOME
+# menu's settings.
+cpu="${D2_CIA_CPU:-aot}"
+[ "$cpu" = aot ] || { echo "package-cia.sh: the CIA is the AOT build's (D2_CIA_CPU=aot); the x86 one is no longer built (issue #205)" >&2; exit 1; }
+unique_id=0xD2D3D; product=CTR-H-D2DS; title_id=000400000D2D3D00; short="3ds-d2"; long="Diablo II LoD 1.14d on the n3DS"
 elf="${D2_CIA_ELF_DIR:-build/cpu/ctr}/3ds-d2-game-cia.elf"
 [ -f "$elf" ] || { echo "package-cia.sh: $elf missing" >&2; exit 1; }
 mode="${D2_CIA_MODE:-sdcard}"
@@ -103,9 +99,8 @@ size="$(du -shL "$romfs" | cut -f1)"
 echo "packing $cia ($mode, RomFS $size)..."
 # The New 3DS's memory layout (issue #187): 178 MB for the compiled game, whose sprites' frames live in
 # the linear memory it adds (the console restarts into it at the title's start and out of it at its
-# end; a suspended game leaves the HOME menu's heavier applets no room); 124 MB for the x86 build,
-# which has no use for more.
-case "$cpu" in aot) memory_ext=178MB ;; *) memory_ext=124MB ;; esac
+# end; a suspended game leaves the HOME menu's heavier applets no room).
+memory_ext=178MB
 IFS=. read -r v_major v_minor v_micro <<EOF_VERSION
 $version
 EOF_VERSION

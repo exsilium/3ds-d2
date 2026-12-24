@@ -2,12 +2,13 @@
 
 ## How it works today
 
-The game is the user's own Diablo II 1.14d `Game.exe`. It runs unmodified, inside a Win32 runtime, on a New 3DS. `scripts/docker.sh package-cia <game-dir>` builds two apps from it, which differ only in how the game's x86 code becomes ARM code. Both can be installed at once:
+The game is the user's own Diablo II 1.14d `Game.exe`. It runs unmodified, inside a Win32 runtime, on a New 3DS. `scripts/docker.sh package-cia <game-dir>` builds the app from it:
 
 | CIA | Title | How the x86 code runs |
 | --- | --- | --- |
-| `3ds-d2-aot-…` | **3ds-d2** (`000400000D2D3D00`, the ID of every release up to v0.4.0) | Compiled ahead of time on the user's machine. No Box86, no JIT. |
-| `3ds-d2-x86-…` | **3ds-d2 x86** (`000400000D2D3E00`) | Translated at run time by the Box86 port. |
+| `3ds-d2-aot-…` | **3ds-d2** (`000400000D2D3D00`, the ID of every release) | Compiled ahead of time on the user's machine. No Box86, no JIT. |
+
+Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00`), in which the Box86 port translated the game's code at run time on the console. It had fallen behind the AOT build (no PlugY, no network play, nothing that calls into the game from a native) and is no longer built (issue #205). Box86 is still what the lanes run the game with on the host, and what every compiled function is checked against (`scripts/docker.sh test aot`).
 
 | Layer | What it is | Where |
 | --- | --- | --- |

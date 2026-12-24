@@ -56,7 +56,11 @@ for lane in $KNOWN; do
   case "$lane" in
   host|x86|cpu|m3|governor|tls)
     ( cd "$wt" && scripts/docker.sh test "$lane" ) > "$log" 2>&1; code=$?
-    line="$(result_of 'RESULT' "$log")" ;;
+    line="$(result_of 'RESULT' "$log")"
+    # (The cpu lane's last line sets the backend against the x86 golden file, where upstream
+    # Box86's known gaps always differ: tests/cpu/baseline. The lane's status is its verdict.)
+    [ "$lane" != cpu ] || line="status $code; against the golden file, upstream's known gaps included: $(printf '%s' "$line" | sed 's/^RESULT cpu.compare [A-Z]* //')"
+    [ "$lane" != governor ] || line="$(result_of '^governor:' "$log")" ;;
   release)
     ( cd "$wt" && scripts/docker.sh build release ) > "$log" 2>&1; code=$?
     line="$(result_of '^built\|RESULT' "$log")" ;;

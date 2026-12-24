@@ -41,8 +41,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      # The submodules a build reads. third_party/redivivus (a reference: its address maps, for the tools
+      # and for a word on function starts, issue #197) is not fetched: no lane here needs it, and the
+      # recompiler writes the same C without it. kolbot and d2bs are the lab's (update = none).
+      - name: Submodules
+        run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY
       - name: Images
         run: scripts/docker.sh image
       - name: test host
@@ -72,8 +75,11 @@ jobs:
       S3_BASE: ${{ vars.S3_BASE }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      # The submodules a build reads. third_party/redivivus (a reference: its address maps, for the tools
+      # and for a word on function starts, issue #197) is not fetched: no lane here needs it, and the
+      # recompiler writes the same C without it. kolbot and d2bs are the lab's (update = none).
+      - name: Submodules
+        run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY
       - name: Test data
         env:
           S3_SECRET: ${{ secrets.S3_SECRET }}
@@ -119,8 +125,11 @@ jobs:
       S3_BASE: ${{ vars.S3_BASE }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      # The submodules a build reads. third_party/redivivus (a reference: its address maps, for the tools
+      # and for a word on function starts, issue #197) is not fetched: no lane here needs it, and the
+      # recompiler writes the same C without it. kolbot and d2bs are the lab's (update = none).
+      - name: Submodules
+        run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY
       - name: Test data
         env:
           S3_SECRET: ${{ secrets.S3_SECRET }}
@@ -152,8 +161,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      # The submodules a build reads. third_party/redivivus (a reference: its address maps, for the tools
+      # and for a word on function starts, issue #197) is not fetched: no lane here needs it, and the
+      # recompiler writes the same C without it. kolbot and d2bs are the lab's (update = none).
+      - name: Submodules
+        run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY
       - name: Test data
         env:
           S3_SECRET: ${{ secrets.S3_SECRET }}

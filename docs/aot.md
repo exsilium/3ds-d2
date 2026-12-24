@@ -16,6 +16,11 @@ All counts are for 1.14d's Game.exe, measured on 2026-11-13.
 | Function starts, ours | 13,170 | `tools/profile_report.py`'s `Binary` (call targets, relocated pointers, the natives' sites) |
 | Functions with sizes, d2d's | 13,048, 2,600,618 bytes in all (median 106 bytes, the largest 15,513) | `third_party/d2d/docs/research/re/game-functions.tsv` at `0a70175` |
 | In both lists / only ours / only d2d's | 11,365 / 1,805 / 1,683 | `tools/function_starts.py` (#107) |
+| Functions in Redivivus' maps | 14,979 in 489 files, all in `.text` | `third_party/redivivus` at `1aa0735`, its `.cpp.map` files (#197; measured 2026-12-24) |
+| In all three lists | 10,567 | `tools/function_starts.py` (#197) |
+| In two: ours and d2d's / ours and Redivivus' / d2d's and Redivivus' | 798 / 1,209 / 1,589 | the same |
+| In one only: ours / d2d's / Redivivus' | 596 / 94 / 1,614 | the same |
+| In any of the three | 16,467 | the same |
 | Instructions in d2d's functions | 878,540 (2.96 bytes on average) | linear disassembly with Capstone, function by function |
 | Direct calls, indirect calls, `ret`s | 72,481 / 4,622 / 22,243 | the same pass |
 | Indirect `jmp`s, of them through a `[reg*4 + table]` | 710 / 550 | the same pass |
@@ -46,6 +51,12 @@ The recompiler needs to know where functions start, where they end, and which by
   - 1,357 are the immediate of a `push` or `mov` in `.text`: callbacks and thread entries passed as arguments.
   - The other 5,926 relocated words in `.text` that point into `.text` are mostly switch-table entries (below). They are jump targets inside a function, not function starts.
 - **d2d's list (#107).** Its 13,048 functions come with sizes, which our finder doesn't have. The recompiler reads `game-functions.tsv` from the submodule at build time when it is there. It never copies it into our tree.
+- **Redivivus' maps (#197).** [Redivivus](https://github.com/jaenster/redivivus) (MIT, the Redivivus contributors) is Game.exe recovered as C++ source; its `.cpp.map` files give every function of 1.14d its name, its file and its start: 14,979 of them. The recompiler reads them from the submodule `third_party/redivivus` when it is there (`maps.rs`), and never copies them.
+  - Against what the whole build compiles (14,508 functions): 13,464 of the maps' functions are compiled as functions. Of the 1,515 that are not, 77 are inside another function's code as the build cuts it, 14 are called or jumped to only from code that is not compiled itself, 57 have their address somewhere in the file, and 1,367 are referred to by nothing in the file (47 KB of x86 in all): code the linker kept and the game cannot reach.
+  - So the maps add little to the list, and say that the list was whole: of the addresses the game's code or data holds that our rules do not take for a function, the maps start a function at 50, each the C++ exception handler of a function (`_ehhandler$…`, named by a frame and called by nothing). `--maps-starts` compiles them (1,215 bytes of x86 more); without it the C is byte for byte what it is without the maps, and that is the build.
+  - The 892 starts of d2d's that the maps have not are in the middle of one of the maps' functions: 745 after a `ret` or padding, 147 at a label. The 2,823 of the maps' that d2d's list has not are functions d2d's has none for (2,809; the recompiler compiles 1,308 of them, found by its own rules) or the second half of one d2d reads as one (14).
+  - The maps give a function's start, not its end and not its lines' addresses (one line a function, at its start, on `main` and on `byte-match` alike): they cannot check what the recompiler marks as data after a function.
+  - The names go beside the C, not into it: `aot_names.tsv` in the recompiler's output folder (address, name, file) for the compiled functions, and the name of a function the recompiler refuses in what it prints. No name of the maps' is in the C's tables or in a build.
 - **What the game was seen to run.** The lane's block counts (`WX86_HOTPROF`) and Box86's jump tables after a session list the entry points that actually ran, indirect targets included.
 - **The cross-check.** A start that only one source has is reported (`tools/function_starts.py`, #107), and checked by hand while the coverage grows (#115).
   - Of d2d's 1,683 starts that ours lacks, 245 are reached through a relocated pointer in a `mov [mem], imm32`, which our finder doesn't take yet, and 185 only by a `jmp`. The recompiler's finder should take both.

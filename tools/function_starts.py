@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Function starts in Game.exe: our finder against d2decomped's list (issue
-#107).
+#107), and both against Redivivus' maps (issue #197).
 
 Our finder (tools/profile_report.py's Binary) takes a start at every target
 of a direct call (E8) in .text, and at each pointer into .text that the
@@ -15,10 +15,15 @@ side has, and where they fall:
 - d2d's only: functions reached by no direct call and no relocated pointer
   (through a jump table, a computed address, or never), or by a jump only.
 
+With the third_party/redivivus submodule there (https://github.com/jaenster/redivivus,
+MIT: Game.exe recovered as C++ source, whose .cpp.map files give every
+function's start; credit to the Redivivus contributors), a third list: how
+many starts all three have, how many each pair, and which only one has.
+
     python3 -I tools/function_starts.py dist/game/Game.exe [--tsv build/function-starts.tsv] [--list 20]
 
-The TSV has one row per start either side has: address, ours (0/1), d2d's
-size (empty if not in d2d's list), the name if known. It is made from the
+The TSV has one row per start any side has: address, ours (0/1), d2d's
+size (empty if not in d2d's list), Redivivus' (0/1), the name if known. It is made from the
 user's Game.exe: keep it outside the repository.
 """
 import argparse
@@ -53,7 +58,7 @@ def main():
 
     inside, between = [], []
     for a in ours_only:
-        (inside if names.containing(a) is not None else between).append(a)
+        (inside if names.in_d2d(a) is not None else between).append(a)
     outside_text = [a for a in theirs_only if not exe.lo <= a < exe.hi]
 
     print(f"Game.exe .text {exe.lo:#x}-{exe.hi:#x}; {names.summary()}")
@@ -70,7 +75,6 @@ def main():
     # Ours inside d2d's functions: how far in, and whether the byte before is
     # a ret or padding (a function d2d merged into the one before) or not.
     def kind(a):
-        f = names.containing(a)
         prev = exe.byte_at(a - 1)
         if prev in (b"\xc3", b"\xcc", b"\x90") or (exe.byte_at(a - 3, 1) == b"\xc2"):
             return "after a ret or padding (d2d may have merged two functions)"
@@ -129,11 +133,69 @@ def main():
             end = f"`{starts[i] + theirs[starts[i]]:#x}`" if i >= 0 else ""
             print(f"| `{a:#x}` | {end} |")
 
+    # ---- the third list: Redivivus' maps (issue #197) ----
+    rdv = set(names.rdv)
+    if rdv:
+        d2d = set(theirs)
+        print(f"\nThree lists: ours, d2d's, and Redivivus' maps ({len(rdv)} functions; https://github.com/jaenster/redivivus):\n")
+        print("| Starts | Count |\n| --- | --- |")
+        print(f"| in all three | {len(ours & d2d & rdv)} |")
+        print(f"| ours and d2d's, not Redivivus' | {len((ours & d2d) - rdv)} |")
+        print(f"| ours and Redivivus', not d2d's | {len((ours & rdv) - d2d)} |")
+        print(f"| d2d's and Redivivus', not ours | {len((d2d & rdv) - ours)} |")
+        print(f"| ours only | {len(ours - d2d - rdv)} |")
+        print(f"| d2d's only | {len(d2d - ours - rdv)} |")
+        print(f"| Redivivus' only | {len(rdv - ours - d2d)} |")
+        print(f"| in any | {len(ours | d2d | rdv)} |")
+
+        rstarts = names.rdv_starts
+
+        def in_rdv(a):
+            """Redivivus' function whose start is the last at or before `a`."""
+            i = bisect.bisect_right(rstarts, a) - 1
+            return rstarts[i] if i >= 0 else None
+
+        # d2d's that Redivivus has not: a start of its own in Redivivus' reading is the middle of a function.
+        miss = sorted(d2d - rdv)
+        where = collections.Counter(
+            "outside .text" if not exe.lo <= a < exe.hi
+            else "after a ret or padding, in the middle of one of Redivivus' functions (it reads two as one, or the bytes are no function)"
+            if exe.byte_at(a - 1) in (b"\xc3", b"\xcc", b"\x90") or exe.byte_at(a - 3, 1) == b"\xc2"
+            else "in the middle of one of Redivivus' functions (a label d2d's list starts a function at)" for a in miss)
+        print(f"\nd2d's starts that Redivivus' maps have not ({len(miss)}):\n")
+        print("| Where | Count | Of them ours too |\n| --- | --- | --- |")
+        for k, c in where.most_common():
+            sel = [a for a in miss if (
+                "outside .text" if not exe.lo <= a < exe.hi
+                else "after a ret or padding, in the middle of one of Redivivus' functions (it reads two as one, or the bytes are no function)"
+                if exe.byte_at(a - 1) in (b"\xc3", b"\xcc", b"\x90") or exe.byte_at(a - 3, 1) == b"\xc2"
+                else "in the middle of one of Redivivus' functions (a label d2d's list starts a function at)") == k]
+            print(f"| {k} | {c} | {sum(1 for a in sel if a in ours)} |")
+
+        # Redivivus' that d2d has not: inside one of d2d's functions (d2d reads two as one), or where d2d has none.
+        new = sorted(rdv - d2d)
+        ins = [a for a in new if names.in_d2d(a) is not None]
+        out = [a for a in new if names.in_d2d(a) is None]
+        print(f"\nRedivivus' starts that d2d's list has not ({len(new)}):\n")
+        print("| Where | Count | Of them ours too |\n| --- | --- | --- |")
+        print(f"| inside one of d2d's functions (d2d reads two as one) | {len(ins)} | {sum(1 for a in ins if a in ours)} |")
+        print(f"| where d2d's list has no function | {len(out)} | {sum(1 for a in out if a in ours)} |")
+        by_dir = collections.Counter("/".join(names.rdv[a][2].split("/")[:2]) for a in out)
+        print(f"\nThose where d2d's list has no function, by Redivivus' folder (first {args.list}):\n")
+        print("| Folder | Functions |\n| --- | --- |")
+        for k, c in by_dir.most_common(args.list):
+            print(f"| {k} | {c} |")
+        only = sorted(rdv - ours - d2d)
+        print(f"\nRedivivus' only (first {args.list} of {len(only)}):\n")
+        print("| Start | File |\n| --- | --- |")
+        for a in only[:args.list]:
+            print(f"| {names.label(a)} | {names.where(a)} |")
+
     if args.tsv:
         with open(args.tsv, "w") as f:
-            f.write("address\tours\td2d_size\tname\n")
-            for a in sorted(ours | set(theirs)):
-                f.write(f"{a:08x}\t{int(a in ours)}\t{theirs.get(a, '')}\t{names.name(a) or ''}\n")
+            f.write("address\tours\td2d_size\tredivivus\tname\n")
+            for a in sorted(ours | set(theirs) | rdv):
+                f.write(f"{a:08x}\t{int(a in ours)}\t{theirs.get(a, '')}\t{int(a in rdv)}\t{names.name(a) or ''}\n")
         print(f"\nwrote {args.tsv}")
     return 0
 

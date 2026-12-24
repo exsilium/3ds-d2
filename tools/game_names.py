@@ -190,6 +190,13 @@ class Names:
             return s0
         return None
 
+    def in_d2d(self, addr):
+        """d2d's function that holds `addr` by its size (its start), or None."""
+        i = bisect.bisect_right(self.starts, addr) - 1
+        if i >= 0 and addr < self.starts[i] + self.extents[self.starts[i]]:
+            return self.starts[i]
+        return None
+
     def where(self, start):
         """Redivivus' file and line for the function at `start`: "Source/…/File.cpp:257", the file alone
         where the line was not found, "" without one."""

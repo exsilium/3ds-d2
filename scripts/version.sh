@@ -7,7 +7,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 version="$(sed -n 's/^version=\([0-9.]*\).*/\1/p' scripts/package-cia.sh)"
-if [ "$(git describe --exact-match --tags HEAD 2>/dev/null)" = "v$version" ] &&
+# (Whether the tag v<version> is at HEAD, among whatever tags are there: `git describe` names one
+# tag, and the commit a release is made of may carry the "dev" pre-release's too, which CI puts on
+# development's newest commit. v0.6.0's release run read "dev" there and refused the build.)
+if git tag --points-at HEAD 2>/dev/null | grep -qx "v$version" &&
     [ -z "$(git status --porcelain 2>/dev/null || echo unknown)" ]; then
     echo "$version"
 else

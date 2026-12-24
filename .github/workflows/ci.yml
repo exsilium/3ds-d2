@@ -48,6 +48,8 @@ jobs:
         run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY
       - name: Images
         run: scripts/docker.sh image
+      - name: test version (the release's tag among others on its commit)
+        run: sh tests/version/run.sh
       - name: test host
         run: scripts/docker.sh test host
       - name: test x86

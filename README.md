@@ -159,7 +159,7 @@ Nothing is sent unless you press A or X. Up to 32 reports wait to be sent; of th
 
 Everything builds inside Docker containers with a pinned toolchain (devkitARM, libctru, makerom). The host needs only **Docker** and **git**: Docker Desktop on macOS (Apple Silicon or Intel) or Windows, or Docker Engine on Linux. You don't need the game files to build the app.
 
-1. **Get the source with its submodules.** The CPU backend (WinVita, with Box86) is a git submodule, so clone recursively. This also fetches d2decomped (`third_party/d2d`, about 60 MB with its history), which only the tests use, and the diablo-2-recompilation spec (`third_party/d2spec`, about 30 MB), a reference that nothing builds from:
+1. **Get the source with its submodules.** The CPU backend (WinVita, with Box86) is a git submodule, so clone recursively. This also fetches d2decomped (`third_party/d2d`, about 60 MB with its history), which only the tests use, the diablo-2-recompilation spec (`third_party/d2spec`, about 30 MB), a reference that nothing builds from, and Redivivus (`third_party/redivivus`, about 200 MB with its history), whose address maps the recompiler and the tools read where it is there:
 
    ```sh
    git clone --recursive https://github.com/exsilium/3ds-d2.git
@@ -175,6 +175,7 @@ Everything builds inside Docker containers with a pinned toolchain (devkitARM, l
    git -C 3ds-d2/third_party/winx86 config core.autocrlf false
    git -C 3ds-d2/third_party/d2d config core.autocrlf false
    git -C 3ds-d2/third_party/d2spec config core.autocrlf false
+   git -C 3ds-d2/third_party/redivivus config core.autocrlf false
    ```
 
 2. **Build the toolchain images, once.** This downloads and builds the pinned tools, and takes a few minutes the first time:
@@ -227,6 +228,7 @@ Projects this one builds on, learned from or uses.
 - [D2Vita](https://github.com/Franckrst/D2Vita) (GPL-3.0): Diablo II 1.14d on the PlayStation Vita, built on WinVita. It proved the approach on this exact executable. It was used only as a behavioural reference, for game facts such as memory addresses and the sprite-cache sizing, and for its control ideas. None of its code is in this project.
 - [d2decomped](https://github.com/psi29a/d2decomped) (GPL-3.0-or-later): a behaviour-matching reimplementation of Diablo II 1.14d, checked against Game.exe in an emulator. It is the submodule `third_party/d2d`, used only by tests and tools: its test cases check our natives, and its maps name the game's functions in our profile tools. None of its code is in the 3DS builds.
 - [diablo-2-recompilation](https://github.com/IgorKonovalov/diablo-2-recompilation) (documentation CC BY 4.0, tools MIT) by Igor Konovalov: a reimplementation-grade specification of Diablo II: LoD 1.14d, reverse-engineered from Game.exe with evidence-tagged claims: item generation, monster spawning, level generation, and the server's frame, its tick and its client messages. It is the submodule `third_party/d2spec`. Its function and data names and its account of the game's behaviour guide our own implementation of the game's code paths. It is documentation only: it holds no game data, and nothing of it is built into the 3DS builds.
+- [Redivivus](https://github.com/jaenster/redivivus) ([redivivus.app](https://redivivus.app), MIT) by the Redivivus contributors: Diablo II: LoD 1.14d's Game.exe recovered as C++ source that builds; on its `byte-match` branch every function compiles to the bytes of the shipped executable. It is the submodule `third_party/redivivus`. We use its `.cpp.map` address maps, which tie every function, line by line, to its address in 1.14d Game.exe: as a list of function starts for the AOT recompiler, and to name an address by function, source file and line in the profile and session tools. Where a tool's output carries those names, they are Redivivus'. None of its source is compiled or linked into the 3DS builds, and none of it is copied into this repository.
 - [DOSBox-3DS](https://github.com/MrHuu/dosbox-3ds) (GPL-2.0): read to confirm how a 3DS homebrew app makes JIT memory executable (`svcControlProcessMemory`). None of its code is used.
 - [DOSBox-X](https://dosbox-x.com/) and [M-HT/SR](https://github.com/M-HT/SR) (static recompilation of DOS and Windows games): evaluated as alternative CPU approaches while planning.
 

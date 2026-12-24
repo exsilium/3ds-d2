@@ -18,3 +18,6 @@
 	path = third_party/d2bs
 	url = https://github.com/blizzhackers/d2bs.git
 	update = none
+[submodule "third_party/redivivus"]
+	path = third_party/redivivus
+	url = https://github.com/jaenster/redivivus.git

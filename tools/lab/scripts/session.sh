@@ -173,7 +173,8 @@ azahar)
   # (The emulator is given a quarter more than the run and four minutes: the run is counted on the
   # game's clock, which stands while the game is held, and the game's start is before it. Given two
   # minutes more only, a run of twenty lost its game a minute before its end.)
-  scripts/measure-smoothness.sh --cia "$cia" --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
+  # (--install: the game's files into the emulated card where they are not yet, an agent's first run.)
+  scripts/measure-smoothness.sh --cia "$cia" --install dist/game --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
       --seconds "$((seconds + seconds / 4 + 240))" --setting maphelp=0 --setting play=stash --setting botport=4777 ${more[@]+"${more[@]}"} > "$out/azahar.txt" 2>&1 &
   emu_pid=$!
   # The emulator's script ends at once where the machine lacks something it needs (GNU sed on a Mac):
@@ -183,7 +184,12 @@ azahar)
     echo "session.sh: the emulator's script ended at once: $(tail -1 "$out/azahar.txt" 2>/dev/null)" >&2
     exit 1
   fi
+  # (And where it ends later without a game, the fetching of the emulator or the copying of the
+  # game's files done: the controller is ended with it.)
+  ( while kill -0 "$emu_pid" 2>/dev/null; do sleep 5; done
+    grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null && pkill -TERM -f "src/run.ts .*--profile $profile( |$)" ) &
   ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
+  grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null && { echo "session.sh: $(grep "^the game was not started" "$out/azahar.txt" | tail -1)" >&2; exit 1; }
   wait || true
   kill_azahar
   cp "$out/azahar/game.log" "$out/game.log" 2>/dev/null || true

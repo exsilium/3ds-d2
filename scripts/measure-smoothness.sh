@@ -28,7 +28,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-cia="" out="" seconds=270 script=tests/m4/scripts/smooth-walk.txt save=BeforeCh1End cpu=100
+cia="" out="" seconds=270 script=tests/m4/scripts/smooth-walk.txt save=BeforeCh1End cpu=100 install=""
 settings=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,6 +39,7 @@ while [ $# -gt 0 ]; do
     --script) script="$2"; shift 2 ;;
     --save) save="$2"; shift 2 ;;
     --cpu) cpu="$2"; shift 2 ;;
+    --install) install="$2"; shift 2 ;;   # the game's files into the emulated card first, where they are not yet (run-game-azahar.sh)
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -91,9 +92,19 @@ set_cpu() {
 set_cpu "$cpu"
 
 echo "measuring $cia for ${seconds} s (${settings[*]:-default settings}, cpu ${cpu}%) -> $out"
-scripts/run-game-azahar.sh --cia "$cia" --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1 &
+scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1 &
 runner=$!
-sleep "$seconds"
+# (The runner ends at once where it cannot start the game: said then, not after the run's whole time.
+# Copying the game's files into a new card is minutes, and it is alive meanwhile.)
+left="$seconds"
+while [ "$left" -gt 0 ]; do
+  sleep 5; left=$((left - 5))
+  if ! kill -0 "$runner" 2>/dev/null && ! grep -q "^started\|^starting\|^installed:" "$out/runner.txt" 2>/dev/null; then
+    echo "the game was not started: $(tail -1 "$out/runner.txt" 2>/dev/null)" >&2
+    set_cpu 100
+    exit 1
+  fi
+done
 stop_azahar
 wait "$runner" 2>/dev/null || true
 rm -f "$sdmc/settings.txt"

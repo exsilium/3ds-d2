@@ -69,6 +69,11 @@ function azahar(): Spec["azahar"] {
       if (hit) own.push({ path: path.relative(REPO_ROOT, hit), version });
     }
   } catch { /* none here */ }
+  // The version the project's scripts run (scripts/measure-smoothness.sh names its folder), which they
+  // fetch themselves where it is not there yet: that one is the lab's Azahar, whatever else is beside it.
+  let pinned: string | null = null;
+  try { pinned = /build\/azahar\/([0-9][0-9.]*)\//.exec(fs.readFileSync(path.join(REPO_ROOT, "scripts/measure-smoothness.sh"), "utf8"))?.[1] ?? null; } catch { /* no such script */ }
+  if (!process.env.AZAHAR && pinned) return own.find((x) => x.version === pinned) ?? { path: `build/azahar/${pinned} (fetched at the first run)`, version: pinned };
   if (!process.env.AZAHAR && own.length) return own[0];
   const places = process.platform === "darwin"
     ? ["/Applications/Azahar.app", path.join(os.homedir(), "Applications/Azahar.app")]

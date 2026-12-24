@@ -345,6 +345,37 @@ def report(rows):
           f"{sum(1 for a, b in zip(rows, rows[1:]) if a['sprite_limit_kib'] != b['sprite_limit_kib'])}")
 
 
+TEXT_LO, TEXT_HI = 0x401000, 0x6cc000   # 1.14d Game.exe's .text
+ENDING = re.compile(r"^crash: |\[rt\] FATAL|^FATAL|cpu_aot: STOP at|\[rt\] RESULT .*(stopped|code=[1-9])")
+
+
+def ending(path):
+    """How the session ended, where its log says: a crash's lines, a stop of the compiled code, a fatal
+    exit; each address of Game.exe's in them named (the function, and with Redivivus' maps its file and
+    line: a guest thread's entry, the function the game stopped in). [] for a session that just ended."""
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not ENDING.search(line):
+                    continue
+                out.append(line[:300])
+                seen = []
+                for word in re.findall(r"(?<![0-9a-fA-F])(?:0x)?([0-9a-fA-F]{6,8})(?![0-9a-fA-F])", line):
+                    a = int(word, 16)
+                    if TEXT_LO <= a < TEXT_HI and a not in seen:
+                        seen.append(a)
+                if NAMES is not None:
+                    for a in seen[:12]:
+                        label = NAMES.label(a, code=False)
+                        if label != f"{a:#x}":
+                            out.append(f"    {label}")
+    except OSError:
+        pass
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("log")
@@ -359,6 +390,11 @@ def main():
         rows, how = profile_windows.select(rows, args.windows)
         print(how)
     report(rows)
+    end = ending(args.log)
+    if end:
+        print("\nhow it ended, as the log has it (Game.exe's addresses named):")
+        for line in end:
+            print(f"  {line}")
     if args.csv:
         with open(args.csv, "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=FIELDS)

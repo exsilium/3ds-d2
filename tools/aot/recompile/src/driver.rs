@@ -1329,7 +1329,23 @@ fn write_out<'a>(
                 out.push(String::new());
             }
             for &va in part {
-                out.push(texts[&va].iter().find(|(m, _)| *m == mode).unwrap().1.clone());
+                // Redivivus' name and file for the function, where its maps are there (maps.rs,
+                // issue #197): a comment at the end of the function's first line. Not a line of
+                // its own: the C has the same lines with the maps and without, so what is compiled
+                // of it, its debug lines too, is the same build wherever it is made. Put in here,
+                // after the parts were cut (by size).
+                let text = &texts[&va].iter().find(|(m, _)| *m == mode).unwrap().1;
+                match crate::maps::get().comment(va) {
+                    Some(l) => {
+                        let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+                        if first.starts_with('#') || first.ends_with('\\') || first.contains("//") {
+                            out.push(text.clone());
+                        } else {
+                            out.push(format!("{} /* {:08x}: {} (Redivivus) */{}{}", first, va, l, if rest.is_empty() { "" } else { "\n" }, rest));
+                        }
+                    }
+                    None => out.push(text.clone()),
+                }
                 out.push(String::new());
                 if mode == "sig" {
                     for t in resume_texts.get(&va).into_iter().flatten() {

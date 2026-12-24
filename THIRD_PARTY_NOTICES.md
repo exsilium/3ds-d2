@@ -59,6 +59,11 @@ The repository holds the code that extracts them, never the artwork. Without a g
   - Its documentation, `re/symbols.csv` and `re/types/` are licensed CC BY 4.0 (Copyright (c) 2026 Igor Konovalov); its tools MIT (`LICENSE-CODE`).
   - This project uses it as a reference: its names for the game's functions and data, and what it documents of the game's behaviour, inform our own implementation (the natives, the AOT work, the profile tools). What is taken from it is credited where it is used, as CC BY 4.0 asks.
   - Its files stay in the submodule and are read from there, not copied into this repository. Nothing of it is built or linked into the CIA or the `.3dsx`.
+- **Redivivus** ([jaenster/redivivus](https://github.com/jaenster/redivivus), [redivivus.app](https://redivivus.app)) is the git submodule `third_party/redivivus`, pinned at `1aa0735` of its `main` (issue #197).
+  - It is Diablo II: Lord of Destruction 1.14d's Game.exe recovered as C++ source that builds. Beside each source file it keeps a `.cpp.map` file that ties every function, line by line, to its address in 1.14d Game.exe.
+  - Its licence is MIT (Copyright (c) 2026 the Redivivus contributors, `LICENSE`); its vendored `3rdparty/libbacktrace` keeps its own. The maps are part of the work under the same licence, and its README asks that whoever uses them credit Redivivus and link to it: this project does so here, in the README, and in the tools' own output where the names are used.
+  - This project uses the maps only: as function starts for the AOT recompiler beside d2d's list and our own, and to name addresses (function, source file, line) in the profile and session tools. They are read at build and tool time from the submodule.
+  - Its files stay in the submodule and are read from there, not copied into this repository. None of its source is compiled or linked into the CIA or the `.3dsx`; a CIA carries no file of it.
 - The AOT recompiler `tools/aot/recompile` (Rust, issue #144) is built in the `hosttest` image from the crates its `Cargo.lock` pins, each checked against the lock's sha256 when the image is built:
   - capstone-sys 0.18.0 (MIT), which bundles Capstone 5.0.6 (BSD-3-Clause, `capstone/LICENSE.TXT` in the crate);
   - for building it only: cc 1.11.2, find-msvc-tools 0.1.15 and shlex 2.0.1 (MIT OR Apache-2.0).
@@ -74,6 +79,7 @@ The repository holds the code that extracts them, never the artwork. Without a g
 - D2Vita: GPL-3.0.
 - d2d: GPL-3.0-or-later. Used only by tests and tools (above).
 - d2spec: CC BY 4.0 (documentation and symbols) and MIT (tools). A reference (above); attribution where its facts are used.
+- Redivivus: MIT. A reference (above): its address maps are read, its source is not built. Credit and a link where the maps are used.
 - WinVita: MIT (`LICENSE`); see also its `THIRD-PARTY-NOTICES.md`.
 - DOSBox-3DS: GPL-2.0-or-later. Its `ctr_memory.c` (credited to PicoDrive) was only read, to confirm how `svcControlProcessMemory` is called. None of its code is used.
 - D2Vita (GPL-3.0) was used only as a behavioural reference for the 1.14d game, read inside the measurement image. No D2Vita source is copied or translated into this repository; the few game facts taken from it (memory addresses, behaviour) are documented where they are used.

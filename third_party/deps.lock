@@ -1,6 +1,8 @@
 # Upstream revisions: pinned at plan validation (2026-10-16), and since then the
-# three submodules (third_party/winx86 is WinVita, third_party/d2d is d2d,
-# third_party/d2spec is diablo-2-recompilation) at the
+# submodules (third_party/winx86 is WinVita, third_party/d2d is d2d,
+# third_party/d2spec is diablo-2-recompilation, third_party/redivivus is
+# Redivivus; PlugY, kolbot and d2bs have their own lines below or in the
+# notices) at the
 # commits they point at, repinned to their latest upstream whenever possible.
 # The rest are references, not vendored. Format: name url branch commit license-as-reported
 #
@@ -16,3 +18,4 @@ libctru     https://github.com/devkitPro/libctru.git     master  9b55eda44cf80b9
 citro3d     https://github.com/devkitPro/citro3d.git     master  9f21cf7b380ce6f9e01a0420f19f0763e5443ca7  Zlib; the build uses the 1.7.1 package in the pinned image
 d2d         https://github.com/psi29a/d2decomped.git     main    fb6d799d0d08ed53d4c000a44a59688677a12216  GPL-3.0-or-later; the submodule third_party/d2d (repinned 2026-11-15, #106), for tests and tools only, not linked into the CIA
 d2spec      https://github.com/IgorKonovalov/diablo-2-recompilation.git  main  a2912c1bdf55b1701d81da29fcc52831ef617038  CC-BY-4.0 (docs, re/symbols.csv, re/types; LICENSE) and MIT (its tools; LICENSE-CODE); the submodule third_party/d2spec (pinned 2026-11-21), a reference: read, not built or linked
+redivivus   https://github.com/jaenster/redivivus.git  main  1aa07350f355e06252a015a102bebfdbda62972e  MIT (LICENSE; its 3rdparty/libbacktrace keeps its own); the submodule third_party/redivivus (pinned 2026-12-24, #197), a reference: its .cpp.map address maps are read by the recompiler and the tools, nothing of it is copied, built or linked

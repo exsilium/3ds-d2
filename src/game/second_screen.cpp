@@ -402,6 +402,7 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
             y = kProfRowY + row * kProfRowH + kProfRowH / 2;
         } else if (group == "options") {
             row = row_of(what, kPortOptionCount, [](int k) { return std::string(kPortOptions[k].name); });
+            row = row >= 0 ? opt_row(row) : row;
             if (row >= 0 && row / kOptPageRows != opt_page_) {
                 why = name + " is on the OPTIONS page's page " + std::to_string(row / kOptPageRows + 1) + ", and page " +
                       std::to_string(opt_page_ + 1) + " is shown";
@@ -537,6 +538,27 @@ void SecondScreen::set_port_options(uint32_t bits)
     if (bits != port_)
         settings_changed_ = true;
     port_ = bits;
+    dirty_ = true;
+}
+
+void SecondScreen::set_stereo_mode(int mode)
+{
+    mode = mode < 0 || mode >= kStereoModeCount ? kStereoFlat : mode;
+    if (mode != stereo_mode_)
+        settings_changed_ = true;
+    stereo_mode_ = mode;
+    dirty_ = true;
+}
+
+void SecondScreen::set_stereo_max(int pixels)
+{
+    int best = kStereoMax[0];
+    for (int c : kStereoMax)
+        if (std::abs(c - pixels) < std::abs(best - pixels))
+            best = c;
+    if (best != stereo_max_)
+        settings_changed_ = true;
+    stereo_max_ = best;
     dirty_ = true;
 }
 
@@ -782,7 +804,7 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                        pad.touch_y < kOptRowY + kOptPageRows * kOptRowH) {
                 grip_ = Grip::MapButton;
                 const int row = opt_page_ * kOptPageRows + (pad.touch_y - kOptRowY) / kOptRowH;
-                key_ = row < kPortOptionCount ? 100 + row : 499;   // a row of the OPTIONS page (499: under its last)
+                key_ = row < kOptRowCount ? 100 + row : 499;   // a row of the OPTIONS page (499: under its last)
             } else {
                 grip_ = Grip::Pad;
             }
@@ -857,8 +879,19 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                     n.v[row] = play_number_next(row, n.v[row]);
                     set_play_numbers(n);
                 }
+            } else if (key_ >= 100 && opt_item(key_ - 100) < 0) {   // the 3D experiment's two rows: the next choice
+                if (!(port_ & kPortStereo)) {
+                    // Grey: the top screen is not at 3D.
+                } else if (opt_item(key_ - 100) == -1) {
+                    set_stereo_mode((stereo_mode_ + 1) % kStereoModeCount);
+                } else {
+                    int i = 0;
+                    while (i < kStereoMaxCount && kStereoMax[i] != stereo_max_)
+                        i++;
+                    set_stereo_max(kStereoMax[(i + 1) % kStereoMaxCount]);
+                }
             } else if (key_ >= 100) {
-                set_port_options(port_option_tap(port_, kPortOptions[key_ - 100]));   // at once
+                set_port_options(port_option_tap(port_, kPortOptions[opt_item(key_ - 100)]));   // at once
             } else if (key_ == 4 && options_) {
                 if (!gameplay_) {   // OPTIONS' left-hand button: the GAMEPLAY page
                     gameplay_ = true;
@@ -1066,6 +1099,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.play_page = play_page_;
             v.play = play_;
             v.opt_page = opt_page_;
+            v.stereo_mode = stereo_mode_;
+            v.stereo_max = stereo_max_;
             v.port_note_bit = port_note_bit_;
             std::memcpy(v.port_note, port_note_, sizeof v.port_note);
             v.play_numbers = play_numbers_;
@@ -1381,11 +1416,35 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             // The port's options: a box, its name, and under it what it
             // does; never greyed (a profiler run can compare them).
             cv.text(4, kBarH + 6, "OPTIONS: tap one to switch it, at once", kGold);
-            for (int i = v.opt_page * SecondScreen::kOptPageRows;
-                 i < kPortOptionCount && i < (v.opt_page + 1) * SecondScreen::kOptPageRows; i++) {
-                const PortOptionInfo &o = kPortOptions[i];
-                const int y = SecondScreen::kOptRowY + (i - v.opt_page * SecondScreen::kOptPageRows) * SecondScreen::kOptRowH + 3;
+            for (int row = v.opt_page * SecondScreen::kOptPageRows;
+                 row < SecondScreen::kOptRowCount && row < (v.opt_page + 1) * SecondScreen::kOptPageRows; row++) {
+                const int at = row - v.opt_page * SecondScreen::kOptPageRows;
+                const int y = SecondScreen::kOptRowY + at * SecondScreen::kOptRowH + 3;
                 const uint16_t ink = rgb(230, 220, 200);
+                const int i = SecondScreen::opt_item(row);
+                if (i < 0) {
+                    // The 3D experiment's two rows (stereo.h), the top screen's row's own: a line down
+                    // from its box and across to each, no box; grey unless that row is at 3D.
+                    const int k = -1 - i;
+                    const bool on = (v.port & kPortStereo) != 0;
+                    const uint16_t line = on ? rgb(120, 170, 230) : kHint;
+                    const int from = at == 0 ? y - 3 : k == 0 ? y - 12 : y - 18;
+                    cv.fill(14, from, 2, y + 8 - from, line);
+                    cv.fill(14, y + 6, 12, 2, line);
+                    char label[48];
+                    if (k == 0)
+                        std::snprintf(label, sizeof label, "3D depth: %d, %s", v.stereo_mode,
+                                      kStereoModeNames[v.stereo_mode < kStereoModeCount ? v.stereo_mode : 0]);
+                    else
+                        std::snprintf(label, sizeof label, "3D at most: %d pixels apart", v.stereo_max);
+                    cv.text(32, y + 3, label, on ? ink : kHint);
+                    cv.text(32, y + 15,
+                            !on ? "needs: the top screen at 3D"
+                                : k == 0 ? "tap: next of five (2, 3: cut-outs)" : "tap: 4, 8, 12 (slider at its top)",
+                            kHint);
+                    continue;
+                }
+                const PortOptionInfo &o = kPortOptions[i];
                 cv.fill(8, y, 14, 14, ink);
                 const bool alt = (v.port & o.alt) != 0;   // the row's second state: a box of another colour
                 cv.fill(10, y + 2, 10, 10, (v.port & o.bit) ? kGold : alt ? rgb(120, 170, 230) : kBg);

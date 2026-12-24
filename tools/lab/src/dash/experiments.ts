@@ -566,10 +566,10 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       });
       pump();   // a queue left by that server goes on
     },
-    profiles: () => listProfiles(),
+    profiles: () => listProfiles(PROFILES, ownProfilesDir(root)),
     list: () => (db.prepare("SELECT * FROM experiments ORDER BY id DESC").all() as unknown as Experiment[]).map(listed),
     create(body) {
-      const profiles = listProfiles();
+      const profiles = listProfiles(PROFILES, ownProfilesDir(root));
       const a = checkAsked(body, profiles);
       // The machine it is for: the server's own unless another is named, and then one that has
       // registered and can run the target.
@@ -581,13 +581,14 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         const can = parse<{ targets?: string[]; why_not?: Record<string, string> }>(row.can, {});
         if (a.target === "console") throw new Refused(400, "agent: a console is reached from the lab's own machine");
         if (!(can.targets ?? []).includes(a.target)) throw new Refused(409, `agent: ${body.agent} cannot run ${a.target}${can.why_not?.[a.target] ? ` (${can.why_not[a.target]})` : ""}`);
-        if (profiles.find((p) => p.name === a.profile)?.own) throw new Refused(409, `agent: ${a.profile} is a profile made in this page, which another machine does not have yet; one of the repository's`);
         agent = body.agent;
       }
       let commit: string | null = null;
       if (body.commit != null && body.commit !== "") {
         if (typeof body.commit !== "string" || !COMMIT.test(body.commit)) throw new Refused(400, "commit: a commit's hash, seven to forty of 0-9 and a-f");
         if (agent === localName) throw new Refused(400, "commit: for another machine; this one runs its checkout as it stands");
+        if (a.target !== "azahar") throw new Refused(400, "commit: a commit's package is built for a run in Azahar; the lane runs the machine's checkout as it stands");
+        if (a.cia) throw new Refused(400, "commit: the package is the commit's own; no CIA beside it");
         commit = body.commit;
       }
       // A character is one machine's at a time: the lab keeps it, a run takes it out and brings it back.

@@ -15,20 +15,25 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { capabilities, hasKolbot, spec } from "./spec.ts";
+import { checkOwnProfile } from "../dash/solo.ts";
 
 export const PROTOCOL = 1;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../../../..");
 const SESSION_SH = path.resolve(HERE, "../../scripts/session.sh");
+const PACKAGE_SH = path.resolve(HERE, "../../scripts/package-at.sh");
 
 interface Job {
   id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
   entry: string | null; cia: string | null; character: string | null; fresh: boolean; commit: string | null;
+  profile_def?: Record<string, unknown> | null;
 }
 export interface AgentOpts {
   server: string; name: string; token: string;
   /** Where build/lab is (the repository, or a test's folder) and the runner in place of session.sh. */
   root?: string; cmd?: string;
+  /** The builder of a named commit's package in place of scripts/package-at.sh (LAB_PACKAGE_CMD says the same). */
+  packageCmd?: string;
   /** What this machine is, in place of asking it (a test's). */
   described?: { spec: Record<string, unknown>; can: Record<string, unknown> };
   /** Whether the lab's save folders are fetched where this machine has none (yes, unless a test says what the machine is). */
@@ -181,22 +186,12 @@ export function startAgent(o: AgentOpts): Running {
   function ranNow(): { commit: string | null; dirty: boolean | null } {
     try { return { commit: git("rev-parse", "HEAD"), dirty: execFileSync("git", ["--no-optional-locks", "-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().length > 0 }; } catch { return { commit: null, dirty: null }; }
   }
-  /** Checks the commit out, apart from any branch; gives what was checked out before, to go back to. */
-  function checkout(commit: string): string {
-    if (git("status", "--porcelain").length) throw new Error("this checkout has changes that are not committed: a commit is not checked out over them");
-    const before = git("rev-parse", "--abbrev-ref", "HEAD");
-    const back = before === "HEAD" ? git("rev-parse", "HEAD") : before;
-    try { git("cat-file", "-e", `${commit}^{commit}`); } catch { git("fetch", "--quiet", "origin"); }
-    git("checkout", "--quiet", "--detach", commit);
-    git("submodule", "update", "--init", "--recursive", "--quiet");
-    return back;
-  }
-
   async function run(job: Job): Promise<void> {
     const dir = path.join(root, "build/lab/agent/jobs", `${job.id}-${Date.now().toString(36)}`);
     const live = path.join(root, "build/lab/run", `session-${path.basename(dir)}`);
     const send = sender(job.id);
-    let back: string | null = null, problem: string | null = null;
+    let problem: string | null = null;
+    let ranCommit: string | null = null;
     let code: number | null = null, signal: string | null = null;
     let cancelled = false;
     log(`experiment ${job.id}: ${job.profile} on ${job.target}, ${job.seconds} s${job.character ? `, the character ${job.character}` : ""}${job.commit ? `, at ${job.commit}` : ""}`);
@@ -204,10 +199,15 @@ export function startAgent(o: AgentOpts): Running {
       for (const [k, v] of Object.entries({ target: job.target, profile: job.profile, mode: job.mode, entry: job.entry, cia: job.cia, character: job.character }))
         if (v != null && !WORD.test(String(v))) throw new Error(`${k}: not a name (${String(v).slice(0, 40)})`);
       if (!Number.isInteger(job.seconds) || !Number.isInteger(job.runs)) throw new Error("seconds, runs: whole numbers");
-      if (job.commit) {
-        if (!/^[0-9a-f]{7,40}$/.test(job.commit)) throw new Error("commit: a hash");
-        if (o.root) throw new Error("commit: not in a test's folder");
-        back = checkout(job.commit);
+      if (job.commit && (!/^[0-9a-f]{7,40}$/.test(job.commit) || job.target !== "azahar")) throw new Error("commit: a hash, for a run in Azahar");
+      // A profile made in the lab's page: checked here as it was there (its settings become lines of
+      // script on this machine), and kept with this machine's own of that kind.
+      if (job.profile_def) {
+        if (fs.existsSync(path.join(HERE, "../../profiles", `${job.profile}.json`))) throw new Error(`profile: ${job.profile} is one of this checkout's own; the lab's of that name is not taken over it`);
+        const checked = checkOwnProfile(job.profile, job.profile_def);
+        const to = path.join(root, "build/lab/profiles", `${job.profile}.json`);
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.writeFileSync(to, JSON.stringify(checked, null, 2) + "\n");
       }
       fs.mkdirSync(dir, { recursive: true });
       // The character comes from the lab, which keeps it: this machine's copy of the same name is put aside.
@@ -222,53 +222,72 @@ export function startAgent(o: AgentOpts): Running {
           fs.writeFileSync(path.join(to, f.path), Buffer.from(f.b64, "base64"));
         }
       }
+      // A command of the lab's own run to its end, its files sent as they are made and the lab asked
+      // meanwhile whether to stop.
+      const drive = async (program: string, args: string[], said: string): Promise<void> => {
+        const fd = fs.openSync(path.join(dir, said), "a");
+        const node = /\.(mjs|js|ts)$/.test(program);
+        const c = spawn(node ? process.execPath : program, node ? [program, ...args] : args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, LAB_ROOT: root } });
+        fs.closeSync(fd);
+        child = c;
+        code = null; signal = null;
+        const over = new Promise<void>((done) => {
+          c.on("error", (e) => { problem = `${path.basename(program)} did not start: ${e.message}`; done(); });
+          c.on("close", (k, sg) => { code = k; signal = sg; done(); });
+        });
+        const group = (sig: NodeJS.Signals) => { try { if (c.pid) process.kill(-c.pid, sig); } catch { /* gone */ } };
+        let ended = false;
+        void over.then(() => { ended = true; });
+        let asked = 0;
+        while (!ended) {
+          await Promise.race([over, sleep(o.syncMs ?? 1500)]);
+          try {
+            await send([live, dir]);
+            if (Date.now() - asked > 3000 && !cancelled) {
+              asked = Date.now();
+              const a = await call("POST", "/api/agent/poll", { name: o.name, running: job.id });
+              if (a.cancel || stopped) {
+                cancelled = true;
+                log(`experiment ${job.id}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}`);
+                group("SIGTERM");
+                setTimeout(() => { if (!ended) group("SIGKILL"); }, 5000).unref();
+              }
+            }
+          } catch (e) {
+            log(`experiment ${job.id}: the lab was not reached (${(e as Error).message}); the run goes on`);
+          }
+        }
+        child = null;
+      };
+      // A commit the lab names: its package built beside this checkout (scripts/package-at.sh, in a
+      // worktree of its own), an hour and more the first time, then the session with that package.
+      let cia = job.cia ? path.join("dist/cia", job.cia) : null;
+      if (job.commit) {
+        log(`experiment ${job.id}: the package of ${job.commit} (built first where it is not yet)`);
+        await drive(o.packageCmd ?? process.env.LAB_PACKAGE_CMD ?? PACKAGE_SH, [job.commit, dir], "runner.log");
+        let built = "";
+        try { built = fs.readFileSync(path.join(dir, "package-cia.txt"), "utf8").trim(); } catch { /* none */ }
+        if (cancelled) throw new Error("cancelled while the package was built");
+        if (code !== 0 || !built || !fs.existsSync(built)) throw new Error(`the package of ${job.commit} was not built (status ${code}; package.txt has what the build said)`);
+        cia = built;
+        ranCommit = job.commit;
+      }
       const args = ["--target", job.target, "--out", dir, "--experiment", job.profile, "--seconds", String(job.seconds), "--runs", String(job.runs), "--mode", job.mode];
       if (job.entry) args.push("--entry", job.entry);
-      if (job.cia) args.push("--cia", job.cia);
+      if (cia) args.push("--cia", cia);
       if (job.character) args.push("--character", job.character, ...(job.fresh ? ["--fresh"] : []));
-      const said = fs.openSync(path.join(dir, "runner.log"), "a");
-      const node = /\.(mjs|js|ts)$/.test(cmd);
-      const c = spawn(node ? process.execPath : cmd, node ? [cmd, ...args] : args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", said, said], env: { ...process.env, LAB_ROOT: root } });
-      fs.closeSync(said);
-      child = c;
-      const over = new Promise<void>((done) => {
-        c.on("error", (e) => { problem = `the runner did not start: ${e.message}`; done(); });
-        c.on("close", (k, s) => { code = k; signal = s; done(); });
-      });
-      const group = (sig: NodeJS.Signals) => { try { if (c.pid) process.kill(-c.pid, sig); } catch { /* gone */ } };
-      let ended = false;
-      void over.then(() => { ended = true; });
-      let asked = 0;
-      while (!ended) {
-        await Promise.race([over, sleep(o.syncMs ?? 1500)]);
-        try {
-          await send([live, dir]);
-          if (Date.now() - asked > 3000 && !cancelled) {
-            asked = Date.now();
-            const a = await call("POST", "/api/agent/poll", { name: o.name, running: job.id });
-            if (a.cancel || stopped) {
-              cancelled = true;
-              log(`experiment ${job.id}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}`);
-              group("SIGTERM");
-              setTimeout(() => { if (!ended) group("SIGKILL"); }, 5000).unref();
-            }
-          }
-        } catch (e) {
-          log(`experiment ${job.id}: the lab was not reached (${(e as Error).message}); the run goes on`);
-        }
-      }
-      child = null;
+      await drive(cmd, args, "runner.log");
     } catch (e) {
       problem = (e as Error).message;
       log(`experiment ${job.id}: ${problem}`);
     }
-    const ran = ranNow();
-    if (back) { try { git("checkout", "--quiet", back); git("submodule", "update", "--init", "--recursive", "--quiet"); } catch (e) { log(`could not go back to ${back}: ${(e as Error).message}`); } }
+    // (What ran: the commit whose package it was, or this checkout as it stands.)
+    const ran = ranCommit ? { commit: ranCommit, dirty: false } : ranNow();
     // What the run left, the character as it is now, and how it ended: tried until the lab has them
     // (it takes them late too), unless this agent is told to stop.
     for (let attempt = 0; ; attempt++) {
       try {
-        if (!problem) await send([live, dir], true);
+        await send([live, dir], true);   // (also where it went wrong: what the build said is in the folder)
         if (job.character && !problem && !cancelled) {
           const from = path.join(root, "build/lab/chars", job.character);
           const files: { path: string; b64: string }[] = [];

@@ -47,7 +47,7 @@ export interface Agent {
   can: { targets?: string[]; why_not?: Record<string, string> };
   baseline: Record<string, unknown> | null;
   spec: {
-    host?: string; arch?: string; memory_mb?: number; gpu?: string | null; node?: string; virtual?: boolean | null;
+    host?: string; arch?: string; memory_mb?: number; gpu?: string | null; gpus?: string[]; node?: string; virtual?: boolean | null;
     os?: { platform?: string; version?: string }; cpu?: { model?: string; cores?: number; performance_cores?: number | null };
     docker?: { version?: string; cpus?: number | null; memory_mb?: number | null } | null; azahar?: { version?: string | null } | null;
     repo?: { commit?: string | null; branch?: string | null; dirty?: boolean | null }; game_files?: boolean; cias?: string[];

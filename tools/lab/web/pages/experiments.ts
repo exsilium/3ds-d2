@@ -423,7 +423,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
         label: form.label || made(), entry: form.entry || undefined, cia: form.target === "azahar" && form.cia ? form.cia : undefined,
         host: form.target === "console" ? form.host : undefined, port: form.target === "console" ? form.port : undefined,
         character: chosenCharacter() || undefined, fresh: chosenCharacter() && form.fresh ? true : undefined,
-        agent: form.agent || undefined, commit: form.agent !== localAgent && form.commit ? form.commit : undefined,
+        agent: form.agent || undefined, commit: form.agent !== localAgent && form.target === "azahar" && form.commit ? form.commit : undefined,
       });
       formSaid.textContent = `Queued as #${e.id}.`;
       if (form.character === NEW) { form.character = form.newCharacter; form.newCharacter = ""; charNew.value = ""; }
@@ -472,13 +472,15 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     const cannot = ag && !(ag.can.targets ?? []).includes(form.target) && (far || form.target !== "console")
       ? (form.target === "console" ? "a console is reached from the lab's own machine" : ag.can.why_not?.[form.target] ?? `it has not said it can run ${form.target}`) : "";
     const commitOk = !form.commit || /^[0-9a-f]{7,40}$/.test(form.commit);
-    commitIn.disabled = !far;
+    const atCommit = far && form.target === "azahar";   // a commit's package is built for a run in Azahar
+    commitIn.disabled = !atCommit;
     agentSaid.textContent = !ag ? "" : cannot ? `${ag.name} cannot run ${form.target}: ${cannot}`
       : far && !ag.online ? `${ag.name} has not been heard from since ${when(ag.last_seen)}: the experiment waits for it`
-      : far && !commitOk ? "the commit: its hash, seven to forty of 0-9 and a-f"
-      : far ? `runs on ${ag.name}${form.commit ? `, which checks out ${form.commit} first (and refuses if its checkout has changes)` : ", with its checkout as it stands"}` : "";
-    agentSaid.className = cannot || (far && !commitOk) ? "error" : "said";
-    const agentBad = !!cannot || (far && !commitOk);
+      : atCommit && !commitOk ? "the commit: its hash, seven to forty of 0-9 and a-f"
+      : atCommit && form.commit ? `runs on ${ag.name}, which builds the package of ${form.commit} first, beside its checkout (an hour and more where it is not built yet)`
+      : far ? `runs on ${ag.name}, with its checkout as it stands${form.target === "azahar" ? " and its newest package" : ""}` : "";
+    agentSaid.className = cannot || (atCommit && !commitOk) ? "error" : "said";
+    const agentBad = !!cannot || (atCommit && !commitOk);
     const con = form.target === "console";
     consoleBox.hidden = !con;
     const hostOk = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(form.host), portOk = Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535;
@@ -518,7 +520,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     charBox,
     field("Entry script (optional)", entryIn),
     field("CIA, an absolute path (azahar; optional)", ciaIn),
-    field("Commit (another machine; optional)", commitIn),
+    field("Commit (Azahar on another machine; optional)", commitIn),
     h("div", { class: "full" }, h("label", null, "Label"), labelIn),
     h("div", { class: "full row" }, queue, formSaid));
 
@@ -627,7 +629,8 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
         h("td", null, sp.cpu?.model?.replace(/\(R\)|\(TM\)/g, "") ?? h("span", { class: "dim" }, "not said yet"),
           h("small", null, [sp.cpu?.cores ? `${sp.cpu.cores} cores${sp.cpu.performance_cores ? ` (${sp.cpu.performance_cores} fast)` : ""}` : null, sp.arch, sp.virtual ? "a machine inside another" : null].filter(Boolean).join(" · "))),
         h("td", { class: "n" }, gib(sp.memory_mb), sp.docker ? h("small", { title: "What Docker has of it, where the lanes run" }, `Docker ${gib(sp.docker.memory_mb)}, ${sp.docker.cpus ?? "?"} cores`) : null),
-        h("td", null, sp.gpu ?? h("span", { class: "dim" }, "–"), h("small", null, [sp.os?.platform, sp.os?.version].filter(Boolean).join(" "))),
+        h("td", null, (sp.gpus?.length ? sp.gpus : sp.gpu ? [sp.gpu] : []).map((g, i) => h("div", { class: i ? "dim" : "" }, g)),
+          !(sp.gpus?.length || sp.gpu) ? h("span", { class: "dim" }, "–") : null, h("small", null, [sp.os?.platform, sp.os?.version].filter(Boolean).join(" "))),
         h("td", null, sp.azahar ? `Azahar ${sp.azahar.version ?? "?"}` : h("span", { class: "dim" }, "no Azahar"), h("small", null, sp.docker ? `Docker ${sp.docker.version}` : "no Docker")),
         h("td", { class: "n", title: `One core's time for a fixed piece of work (${sp.bench?.work ?? "not measured"}): less is faster. Beside a machine's results, never a correction of them.` }, sp.bench?.single_ms != null ? `${sp.bench.single_ms} ms` : "–"),
         h("td", { class: "mono" }, sp.repo?.commit ? `${sp.repo.commit.slice(0, 9)}${sp.repo.dirty ? "+" : ""}` : "–", sp.repo?.branch ? h("small", null, sp.repo.branch) : null));

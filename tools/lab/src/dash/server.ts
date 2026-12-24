@@ -299,11 +299,11 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if ((m = /^\/api\/characters\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && get) return characterDetail(m[1]);
     if (p === "/api/profiles" && post) {
       controlled(req);
-      return saveProfile(await body(req), experiments.profiles().filter((x) => !x.own).map((x) => x.name));
+      return saveProfile(await body(req), experiments.profiles().filter((x) => !x.own).map((x) => x.name), experiments.core.root);
     }
     if ((m = /^\/api\/profiles\/([a-z0-9-]+)$/.exec(p)) && del) {
       controlled(req);
-      return removeProfile(m[1]);
+      return removeProfile(m[1], experiments.core.root);
     }
     if (p === "/api/agents" && get) return experiments.agents();
     if (p === "/api/experiments" && get) return experiments.list();

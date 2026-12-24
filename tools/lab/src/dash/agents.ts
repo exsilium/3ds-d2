@@ -15,7 +15,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { AGENT_NAME } from "./experiments.ts";
 import type { Core, Experiment } from "./experiments.ts";
 import { Refused } from "./refused.ts";
-import { CHARACTER } from "./solo.ts";
+import { CHARACTER, PROFILE_NAME, ownProfilesDir } from "./solo.ts";
 
 export const PROTOCOL = 1;
 /** An agent not heard from this long while it runs an experiment: the experiment has failed. */
@@ -36,6 +36,8 @@ export const GIVEN = ["dspfirm.cdc"];
 export interface Job {
   id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
   entry: string | null; cia: string | null; character: string | null; fresh: boolean; commit: string | null;
+  /** A profile made in the lab's page, which the agent's checkout does not have: its file, to be checked again there. */
+  profile_def: Record<string, unknown> | null;
 }
 export interface CharacterFiles { name: string; files: { path: string; b64: string }[] }
 
@@ -178,6 +180,10 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
       if (!next) return { job: null, cancel: false };
       const dir = core.folder(next);
       fs.mkdirSync(dir, { recursive: true });
+      let profile_def: Record<string, unknown> | null = null;
+      if (PROFILE_NAME.test(next.profile)) {
+        try { profile_def = JSON.parse(fs.readFileSync(path.join(ownProfilesDir(core.root), `${next.profile}.json`), "utf8")); } catch { /* one of the repository's */ }
+      }
       const spec = (db.prepare("SELECT spec FROM agents WHERE name = ?").get(name) as { spec: string }).spec;
       core.set(next.id, { status: "running", started: core.now(), out_dir: dir, agent_spec: spec });
       return {
@@ -185,6 +191,7 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
         job: {
           id: next.id, target: next.target, profile: next.profile, mode: next.mode, seconds: next.seconds, runs: next.runs,
           entry: next.entry, cia: next.cia, character: next.character, fresh: next.fresh === 1, commit: next.commit_asked,
+          profile_def,
         },
       };
     },

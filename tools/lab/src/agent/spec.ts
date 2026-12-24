@@ -14,7 +14,8 @@ export interface Spec {
   arch: string;
   cpu: { model: string; cores: number; performance_cores: number | null; mhz: number | null };
   memory_mb: number;
-  gpu: string | null;
+  gpu: string | null;               // the first adapter (as before there was a list)
+  gpus: string[];                   // every graphics adapter the system names
   virtual: boolean | null;          // a machine inside another (a container, a hypervisor's guest)
   node: string;
   docker: { version: string; cpus: number | null; memory_mb: number | null } | null;
@@ -95,9 +96,12 @@ export function spec(): Spec {
   const cpus = os.cpus();
   const mac = process.platform === "darwin";
   const perf = mac ? Number(say("/usr/sbin/sysctl", ["-n", "hw.perflevel0.physicalcpu"])) || null : null;
-  let gpu: string | null = null;
-  if (mac) gpu = say("/usr/sbin/system_profiler", ["SPDisplaysDataType"], 8000)?.match(/Chipset Model: (.+)/)?.[1] ?? null;
-  else if (process.platform === "linux") gpu = say("sh", ["-c", "lspci 2>/dev/null | grep -i 'vga\\|3d' | head -1 | sed 's/.*: //'"]) || null;
+  let gpus: string[] = [];
+  if (mac) gpus = [...(say("/usr/sbin/system_profiler", ["SPDisplaysDataType"], 8000) ?? "").matchAll(/Chipset Model: (.+)/g)].map((m) => m[1].trim());
+  else if (process.platform === "linux") gpus = (say("sh", ["-c", "lspci 2>/dev/null | grep -i 'vga\\|3d\\|display' | sed 's/.*: //'"]) ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  else if (process.platform === "win32") gpus = (say("powershell", ["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name"], 8000) ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  gpus = [...new Set(gpus)].slice(0, 8);
+  const gpu: string | null = gpus[0] ?? null;
   let docker: Spec["docker"] = null;
   const dv = say("docker", ["version", "--format", "{{.Server.Version}}"]);
   if (dv) {
@@ -127,6 +131,7 @@ export function spec(): Spec {
     cpu: { model: cpus[0]?.model ?? "?", cores: cpus.length, performance_cores: perf, mhz: cpus[0]?.speed || null },
     memory_mb: Math.round(os.totalmem() / 1048576),
     gpu,
+    gpus,
     virtual,
     node: process.version,
     docker,

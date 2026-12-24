@@ -168,6 +168,40 @@ export function saveProfile(b: Record<string, unknown>, builtIn: string[], root:
   return { name: b.name };
 }
 
+/**
+ * A profile made in a lab's page, as its file has it, checked again where it is to be run (an
+ * agent's machine, #195): the same rules as when it was made, since its settings become lines of
+ * script there. What is not one of its fields is left out; a script's lines are not among them.
+ */
+export function checkOwnProfile(name: unknown, given: unknown): Record<string, unknown> {
+  if (typeof name !== "string" || !PROFILE_NAME.test(name)) throw new Refused(400, "the profile's name: small letters, digits and -");
+  if (!given || typeof given !== "object" || Array.isArray(given)) throw new Refused(400, "the profile: an object");
+  const b = given as Record<string, unknown>;
+  if (typeof b.class !== "string" || !CLASSES.includes(b.class)) throw new Refused(400, `the profile's class: one of ${CLASSES.join(", ")}`);
+  const out: Record<string, unknown> = { about: typeof b.about === "string" ? b.about.slice(0, 600) : "", mode: b.mode === "free" ? "free" : "held", otherwise: "", class: b.class, own: true };
+  if (b.solo != null) {
+    const s = b.solo as Record<string, unknown>;
+    if (typeof s !== "object" || typeof s.build !== "string" || !/^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(s.build)) throw new Refused(400, "the profile's build: a name");
+    if (typeof s.prefix !== "string" || !/^(SC|HC)(CC)?NL$/.test(s.prefix)) throw new Refused(400, "the profile's mode prefix");
+    if (typeof s.name !== "string" || !GAME_NAME.test(s.name)) throw new Refused(400, "the profile's character name: two to fifteen letters");
+    out.solo = { build: s.build, prefix: s.prefix, name: s.name };
+  } else {
+    const config: Record<string, unknown> = {};
+    const c = b.config && typeof b.config === "object" && !Array.isArray(b.config) ? (b.config as Record<string, unknown>) : {};
+    const data = (v: unknown, depth = 0): boolean =>
+      v === null || typeof v === "boolean" || typeof v === "string" || (typeof v === "number" && Number.isFinite(v)) ||
+      (Array.isArray(v) && depth < 3 && v.length <= 64 && v.every((x) => data(x, depth + 1)));
+    if (Object.keys(c).length > 200) throw new Refused(400, "the profile's config: two hundred settings at the most");
+    for (const [k, v] of Object.entries(c)) {
+      if (!SETTING.test(k)) throw new Refused(400, `the profile's config: ${k.slice(0, 60)} is not a setting's name`);
+      if (!data(v) || (typeof v === "string" && v.length > 300)) throw new Refused(400, `the profile's config: ${k}'s value is a number, true or false, text, or a list of those`);
+      config[k] = v;
+    }
+    out.config = config;
+  }
+  return out;
+}
+
 export function removeProfile(name: string, root: string = REPO_ROOT): { removed: boolean } {
   if (!PROFILE_NAME.test(name)) throw new Refused(400, "no such profile");
   const f = path.join(ownProfilesDir(root), `${name}.json`);

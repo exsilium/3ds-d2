@@ -84,7 +84,7 @@ try {
   eq("a file the lab gives, and nothing else of its dist", [(await j("GET", "/api/agent/given/dspfirm.cdc", undefined, token)).status, (await j("GET", "/api/agent/given/secret.txt", undefined, token)).status, (await j("GET", "/api/agent/given/dspfirm.cdc")).status], [200, 404, 401]);
   eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
 
-  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {} });
+  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {} });
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
   eq("and the file the lab gives", fs.readFileSync(path.join(farRoot, "dist/dspfirm.cdc"), "utf8"), "the lab's firmware");
@@ -154,6 +154,37 @@ try {
   }
   // (That last one runs now; it is let end before the next case.)
   await until("the agent is free", async () => { const l = (await j("GET", "/api/experiments")).json as any[]; return l.every((e) => !["queued", "running"].includes(e.status)); }, 30000);
+
+  // ---- a profile made in the lab's page goes with the run ----
+  const own = path.join(labRoot, "build/lab/profiles");
+  fs.mkdirSync(own, { recursive: true });
+  fs.writeFileSync(path.join(own, "mine-test.json"), JSON.stringify({ about: "made here", mode: "held", otherwise: "", class: "Paladin", own: true, config: { "Config.LifeChicken": 40, "Scripts.Baal": true }, append: ["never();"] }));
+  fs.writeFileSync(path.join(own, "mine-bad.json"), JSON.stringify({ about: "written by hand", mode: "held", otherwise: "", class: "Paladin", own: true, config: { "Config.X; evil()": 1 } }));
+  const mineRun = await ask({ agent: "far", profile: "mine-test", label: "a profile of the lab's own" });
+  eq("an experiment with a profile made in the page, for the agent", mineRun.status, 200);
+  const mineDone = await ended(mineRun.json.id);
+  eq("it ran there", mineDone?.status, "done");
+  const taken = JSON.parse(fs.readFileSync(path.join(farRoot, "build/lab/profiles/mine-test.json"), "utf8"));
+  eq("the agent has the profile, its settings and nothing that is not one", [taken.class, taken.config, taken.append, taken.own], ["Paladin", { "Config.LifeChicken": 40, "Scripts.Baal": true }, undefined, true]);
+  const badRun = await ask({ agent: "far", profile: "mine-bad", label: "a profile that is no profile" });
+  const badDone = badRun.status === 200 ? await ended(badRun.json.id) : null;
+  check("a profile whose setting is no name is refused where it would run", badRun.status !== 200 || (badDone?.status === "failed" && /not a setting's name/.test(badDone.error ?? "")), [badRun.status, badDone?.status, badDone?.error]);
+  eq("and is not kept there", fs.existsSync(path.join(farRoot, "build/lab/profiles/mine-bad.json")), false);
+
+  // ---- a named commit's package, built before a run in Azahar ----
+  eq("a commit for the lane", (await ask({ agent: "far", commit: "abc1234" })).status, 400);
+  eq("a commit and a package beside it", (await ask({ agent: "far", target: "azahar", commit: "abc1234", cia: "some.cia" })).status, 400);
+  const atCommit = await ask({ agent: "far", target: "azahar", commit: "abc1234", label: "at a commit" });
+  eq("a commit for a run in Azahar on the agent", [atCommit.status, atCommit.json?.commit_asked], [200, "abc1234"]);
+  const atDone = await ended(atCommit.json.id);
+  if (atDone) {
+    eq("it ran, and says the commit it ran", [atDone.status, atDone.ran_commit, atDone.ran_dirty], ["done", "abc1234", 0]);
+    eq("what the build said is with the run", fs.readFileSync(path.join(atDone.out_dir, "package.txt"), "utf8"), "fake-package: commit abc1234\n");
+    check("the session was given the commit's package", /3ds-d2-aot-fake-abc1234\.cia/.test(fs.readFileSync(path.join(atDone.out_dir, "session.json"), "utf8") + fs.readFileSync(path.join(atDone.out_dir, "lab.log"), "utf8")), fs.readFileSync(path.join(atDone.out_dir, "session.json"), "utf8"));
+  }
+  const noBuild = await ask({ agent: "far", target: "azahar", commit: "bad0bad", label: "a commit that does not build" });
+  const noDone = await ended(noBuild.json.id);
+  check("a commit whose package is not built fails, with what the build said", noDone?.status === "failed" && /was not built/.test(noDone.error ?? "") && /the build failed/.test(fs.readFileSync(path.join(noDone.out_dir, "package.txt"), "utf8")), [noDone?.status, noDone?.error]);
 
   // ---- cancelled from the lab ----
   const long = await ask({ agent: "far", runs: 8, label: "to cancel" });

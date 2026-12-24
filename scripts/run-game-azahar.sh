@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
 # Builds the game app as a CIA (scripts/docker.sh package-cia dist/game: the
 # console's build), installs it in Azahar and starts it, on macOS, Linux or
-# Windows (Git Bash). --3dsx runs build/cpu/ctr/3ds-d2-game.3dsx instead, which
-# Azahar starts as homebrew with less memory (a 1 MiB linear heap: the bottom
-# screen single-buffered). The game files must be on Azahar's emulated SD card:
+# Windows (Git Bash). The game files must be on Azahar's emulated SD card:
 #   <sdmc>/3ds/3ds-d2/game/Game.exe (1.14d) and the .mpq files
 # Logs: <sdmc>/3ds/3ds-d2/logs/game.log; saves: <sdmc>/3ds/3ds-d2/save/.
 # Sound needs <sdmc>/3ds/dspfirm.cdc, copied from dist/dspfirm.cdc when it is there.
 #
 #   scripts/run-game-azahar.sh [--install <game-dir>] [--save <dir>] [--autoplay <file> | --no-autoplay] [--keep-reports] [--no-build]
-#                              [--cia <file> | --3dsx] [--system-azahar]
+#                              [--cia <file>] [--system-azahar]
 #
-#   --no-build         the newest dist/cia/*.cia (or the .3dsx) as it is
+#   --no-build         the newest dist/cia/3ds-d2-aot-*.cia as it is
 #   --cia <file>       that CIA, not built
-#   --3dsx             the .3dsx (scripts/docker.sh game-3dsx), not the CIA
 #   --install <dir>    copy Game.exe and the MPQs from <dir> first (files already there are kept)
 #   --save <dir>       make <dir> the save folder (a copy of sdmc:/3ds/3ds-d2/save/, such as
 #                      dist/save/BeforeCh1End/save); the save folder there is kept as save.bak-<time>
@@ -34,7 +31,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { echo "run-game-azahar.sh: $*" >&2; exit 1; }
 
-install="" save="" autoplay="" no_autoplay=0 build=1 system=0 cia="" use_3dsx=0 keep_reports=0
+install="" save="" autoplay="" no_autoplay=0 build=1 system=0 cia="" keep_reports=0
 while [ $# -gt 0 ]; do
     case "$1" in
     --install) install="$2"; shift 2 ;;
@@ -44,7 +41,7 @@ while [ $# -gt 0 ]; do
     --keep-reports) keep_reports=1; shift ;;
     --no-build) build=0; shift ;;
     --cia) cia="$2"; build=0; shift 2 ;;
-    --3dsx) use_3dsx=1; shift ;;
+    --3dsx) die "--3dsx: the .3dsx was the Box86 build of the app, which is gone (issue #205); the CIA is what runs" ;;
     --system-azahar) system=1; shift ;;
     *) die "unknown argument $1" ;;
     esac
@@ -162,13 +159,6 @@ if [ "$keep_reports" = 0 ]; then
 fi
 
 echo "log: $SD/logs/game.log"
-if [ "$use_3dsx" = 1 ]; then
-    [ "$build" = 0 ] || "$ROOT/scripts/docker.sh" game-3dsx
-    app="$ROOT/build/cpu/ctr/3ds-d2-game.3dsx"
-    [ -f "$app" ] || die "no $app (scripts/docker.sh game-3dsx)"
-    [ "$windows" = 1 ] && app="$(cygpath -w "$app")"
-    run_azahar "$app"
-fi
 
 # The CIA: built with the game's art (its icon, banner and tune) from the
 # game folder, installed (azahar -i, which stays open after: stopped once the
@@ -182,7 +172,7 @@ if [ "$build" = 1 ]; then
     [ -f "$art/Game.exe" ] || die "no game folder for the CIA's art: --install <dir>, or dist/game"
     "$ROOT/scripts/docker.sh" package-cia "$art"
 fi
-[ -n "$cia" ] || cia="$(ls -t "$ROOT"/dist/cia/*.cia 2>/dev/null | head -1)"
+[ -n "$cia" ] || cia="$(ls -t "$ROOT"/dist/cia/3ds-d2-aot-*.cia 2>/dev/null | head -1)"
 [ -f "$cia" ] || die "no CIA (scripts/docker.sh package-cia dist/game)"
 case "$cia" in /*) ;; *) cia="$PWD/$cia" ;; esac   # Azahar takes a relative path from its own folder ("File not found")
 case "$(basename "$cia")" in 3ds-d2-x86-*) title=0d2d3e00 ;; *) title=0d2d3d00 ;; esac   # (an x86 CIA of before v0.7.0 was a title of its own, issue #116)

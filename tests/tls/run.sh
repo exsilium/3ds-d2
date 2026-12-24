@@ -1,7 +1,7 @@
 #!/bin/sh
 # The TLS module test (tls_test.c) in the host-test image: builds it, starts
 # a local TLS server with a self-signed certificate for the refusal case,
-# and runs both cases under qemu-arm. Needs build/cpu/ctr/tls.bin and the
+# and runs both cases under qemu-arm. Needs build/cpu/ctr-aot/tls.bin and the
 # network (one test event goes to the project in packaging/cia/report.dsn).
 set -eu
 cd /work
@@ -18,4 +18,4 @@ openssl s_server -quiet -accept 18443 -key "$out/key.pem" -cert "$out/cert.pem" 
 server=$!
 trap 'kill $server 2>/dev/null' EXIT
 sleep 1
-qemu-arm -cpu arm11mpcore "$out/tls_test" build/cpu/ctr/tls.bin "$ip" "$host" "/api/$project/envelope/" "$key" 18443
+qemu-arm -cpu arm11mpcore "$out/tls_test" build/cpu/ctr-aot/tls.bin "$ip" "$host" "/api/$project/envelope/" "$key" 18443

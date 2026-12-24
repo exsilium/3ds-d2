@@ -1,9 +1,15 @@
-# 3DS build of the differential CPU lane: WinVita's Box86 backend with the
-# armv6 patch series, compiled by devkitARM (hard-float, ARMv6K, VFPv2), linked
-# with cpu_runner.cpp into a .3dsx that runs every x86 fixture and writes the
-# results to sdmc:/3ds/3ds-d2/cpu-lane/. Run through `scripts/docker.sh build-cpu-lane`.
+# The game app for the 3DS: the Win32 runtime (WinVita's, with the armv6 patch
+# series), this project's runtime and game code, and the game's own code
+# compiled ahead by tools/aot/recompile (CpuAot), built by devkitARM
+# (hard-float, ARMv6K, VFPv2) into the ELF scripts/package-cia.sh packs.
+# Run through `scripts/docker.sh package-cia <game-dir>`.
 #
-# Sources come from ../../../build/cpu/armv6/winx86, prepared by
+# Until v0.6.0 this also built the app with Box86 in it (the dynarec on the
+# console: CPU=box86, the .3dsx, the CPU lane's and M3's apps for Azahar). That
+# build is gone (issue #205). Box86 is still built for the host's lanes, by
+# tests/cpu and tests/m4, from the same tree.
+#
+# The runtime's sources come from ../../../build/cpu/armv6/winx86, prepared by
 # `make -C tests/cpu VARIANT=armv6` (pristine submodule + patch series).
 ifeq ($(strip $(DEVKITARM)),)
 $(error DEVKITARM is not set; build through scripts/docker.sh)
@@ -16,16 +22,15 @@ SHIM   := $(W)/src/dynarec86/shim
 CTR    := $(SHIM)/ctr
 DYN86  := $(W)/src/dynarec86
 RT     := $(W)/src/runtime
-X86    := $(ROOT)/build/x86
-OUT    := $(ROOT)/build/cpu/ctr
-# CPU: the game app's CPU backend, chosen when it is built (issue #138,
-# docs/aot.md). box86: the dynarec, as ever. aot: CpuAot (src/runtime/
-# rt_cpu_aot.h), the AOT code alone, needing AOT=<dir>: the dynarec's objects
-# and its code pool aren't in the app, whose memory is then the game's. Its
-# objects are in a folder of their own.
-CPU ?= box86
+# CPU: the game app's CPU backend is CpuAot (src/runtime/rt_cpu_aot.h, issue
+# #138, docs/aot.md): the AOT code alone, needing AOT=<dir>. Neither the
+# dynarec's objects nor its code pool are in the app, whose memory is then the
+# game's. The name is still read, so that a command of before says so.
+CPU ?= aot
+ifneq ($(CPU),aot)
+$(error CPU=$(CPU): the app is built with CPU=aot alone; the Box86 build of it is gone (issue #205))
+endif
 AOT_OPT ?= -O2 -g
-ifeq ($(CPU),aot)
 OUT    := $(ROOT)/build/cpu/ctr-aot
 CPUDEF := -DD2RT_CPU_AOT
 # The functions off the recompiler's hot list (AOT_FNC, src/game/aot_rt.h) for
@@ -42,9 +47,6 @@ endif
 # loss: docs/aot.md), with AOT_TAG naming a build directory of its own.
 ifneq ($(AOT_TAG),)
 OUT    := $(OUT)-$(AOT_TAG)
-endif
-else
-CPUDEF := -DD2RT_CPU_BOX86
 endif
 CTRULIB := $(DEVKITPRO)/libctru
 
@@ -72,30 +74,16 @@ CXXFLAGS += -MMD -MP
 # and per slice otherwise.
 CFLAGS += -DPROF_COUNTERS
 CXXFLAGS += -DPROF_COUNTERS
-LDFLAGS := -specs=3dsx.specs -g $(ARCH) -L$(CTRULIB)/lib -Wl,-Map,$(OUT)/cpu-lane.map
+LDFLAGS := -specs=3dsx.specs -g $(ARCH) -L$(CTRULIB)/lib -Wl,-Map,$(OUT)/3ds-d2-game.map
 
-CORE := dynarec/dynarec.c dynarec/dynablock.c dynarec/dynarec_arm.c dynarec/dynarec_arm_functions.c \
-        dynarec/dynarec_arm_jmpnext.c custommem.c tools/rbtree.c emu/x87emu_private.c emu/x86primop.c \
-        emu/x86compstrings.c
-ASM  := dynarec/arm_prolog.S dynarec/arm_epilog.S dynarec/arm_next.S dynarec/arm_lock_helper.S
-PASS := helper pass emit_tests emit_math emit_logic emit_shift 00 0f 64 65 66 67 d8 d9 da db dc dd de df f0 660f 66f0 f20f f30f
-SHIMSRC := $(SHIM)/shim_impl.c $(SHIM)/x86run_flags.c $(DYN86)/dyn86.c $(DYN86)/alt_table.c \
-           $(DYN86)/dyn86_emitprof.c $(DYN86)/dyn86_memintrin.c $(DYN86)/dyn86_intrin.c $(CTR)/mman_ctr.c
-RTSRC := cpu.cpp cpu_box86.cpp gil.cpp host_clock.cpp prof.cpp
-# The full Win32 runtime for the M3 app: everything build.sh compiles except
-# the native-thread scheduler and sockets (not used; they need Linux APIs).
+# (Of the backend's own sources the app has two: its memory services, through which the guest's
+# arena is mapped, and the 80-bit conversions aot_rt.h uses.)
+# The full Win32 runtime: everything build.sh compiles except the native-thread
+# scheduler and sockets (not used; they need Linux APIs), and Box86's Cpu.
 RTFULL := $(filter-out sched_native.cpp win32_shims_wsock32.cpp,\
           $(notdir $(shell sed -n '/^RT_SRC="/,/^"/p' $(W)/build.sh | grep -o '\$$RT/[a-z0-9_]*\.cpp')))
 
-CPUOBJ := $(addprefix $(OUT)/core/,$(notdir $(CORE:.c=.o))) \
-       $(addprefix $(OUT)/core/,$(notdir $(ASM:.S=.o))) \
-       $(addprefix $(OUT)/shim/,$(notdir $(SHIMSRC:.c=.o))) \
-       $(foreach s,0 1 2 3,$(addprefix $(OUT)/pass$(s)/dynarec_arm_,$(addsuffix .o,$(PASS))))
-OBJ := $(CPUOBJ) $(addprefix $(OUT)/rt/,$(RTSRC:.cpp=.o)) \
-       $(OUT)/runner/cpu_runner.o $(OUT)/runner/ctr_stubs.o $(OUT)/runner/fixtures_bin.o $(OUT)/runner/fixtures_sym.o
 M3SRC := $(notdir $(wildcard $(ROOT)/src/runtime/rt_*.cpp))
-M3OBJ := $(CPUOBJ) $(addprefix $(OUT)/rt/,$(RTFULL:.cpp=.o)) $(addprefix $(OUT)/m3/,$(M3SRC:.cpp=.o)) \
-         $(OUT)/m3/ctr_main.o $(OUT)/runner/ctr_stubs.o $(OUT)/m3/m3test_exe.o
 
 # The game app (src/app/ctr_game.cpp): the same runtime plus the controls.
 # Its host heap's growth goes through ctr_game.cpp's __wrap__sbrk_r (issue #24), and abort()
@@ -105,34 +93,22 @@ GAMESRC := $(notdir $(wildcard $(ROOT)/src/game/*.cpp))
 BINKSRC := $(notdir $(wildcard $(ROOT)/src/game/bink/*.cpp))
 # PlugY's features as natives (src/plugy, GPL-3.0, issue #175).
 PLUGYSRC := $(notdir $(wildcard $(ROOT)/src/plugy/*.cpp))
-# With CPU=aot, of the backend's own objects only its memory services (the
-# guest's arena is mmap'd through them) and the 80-bit conversions aot_rt.h
-# uses; and no cpu_box86.cpp.
-ifeq ($(CPU),aot)
 GAMECPUOBJ := $(OUT)/shim/mman_ctr.o $(OUT)/core/x87emu_private.o
 GAMERT := $(filter-out cpu_box86.cpp,$(RTFULL))
-else
-GAMECPUOBJ := $(CPUOBJ)
-GAMERT := $(RTFULL)
-endif
 GAMEOBJ := $(GAMECPUOBJ) $(addprefix $(OUT)/rt/,$(GAMERT:.cpp=.o)) $(addprefix $(OUT)/m3/,$(M3SRC:.cpp=.o)) \
-           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o $(OUT)/runner/ctr_stubs.o
+           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o $(OUT)/runner/ctr_stubs.o
 
 # AOT=<dir> (scripts/docker.sh package-cia with D2_AOT_BUILD=1): the AOT
 # spike's C, generated there from the user's Game.exe (issue #113,
-# tools/aot/), in the game app twice (src/game/aot_rt.h: inlined and not).
-# aot.cfg relinks the app when it comes or goes.
+# tools/aot/), in the game app. aot.cfg relinks the app when it changes.
 AOT ?=
 ifneq ($(AOT),)
 AOTSRC := $(sort $(wildcard $(AOT)/aot_spike*.c))   # the tables and the functions' parts (issue #135)
-# (CPU=aot: once. The build with no function inlined into another is the spike's SigCalls modes'.)
-AOTOBJ := $(foreach v,$(if $(filter aot,$(CPU)),d,d n),$(patsubst $(AOT)/%.c,$(OUT)/aot/$(v)/%.o,$(AOTSRC)))
+AOTOBJ := $(patsubst $(AOT)/%.c,$(OUT)/aot/d/%.o,$(AOTSRC))
 GAMEOBJ += $(AOTOBJ)
 endif
 $(OUT)/aot/d/%.o: $(AOT)/%.c $(ROOT)/src/game/aot_rt.h
 	@mkdir -p $(@D); $(CC) $(AOT_OPT) $(ARCH) -std=gnu17 -I$(ROOT)/src -w $(AOTDEF) -c $< -o $@
-$(OUT)/aot/n/%.o: $(AOT)/%.c $(ROOT)/src/game/aot_rt.h
-	@mkdir -p $(@D); $(CC) -O2 -g $(ARCH) -std=gnu17 -I$(ROOT)/src -w -DAOT_NOINLINE -c $< -o $@
 $(OUT)/aot.cfg: FORCE
 	@mkdir -p $(@D); echo '$(AOT)' | cmp -s - $@ || echo '$(AOT)' > $@
 # The AOT objects alone (scripts/docker.sh builds them first at AOT_JOBS:
@@ -146,45 +122,23 @@ aot-objs: $(AOTOBJ)
 FLAGS_CFG := $(subst ',,$(CFLAGS) | $(CXXFLAGS))
 $(OUT)/flags.cfg: FORCE
 	@mkdir -p $(@D); echo '$(FLAGS_CFG)' | cmp -s - $@ || echo '$(FLAGS_CFG)' > $@
-$(sort $(OBJ) $(M3OBJ) $(GAMEOBJ) $(OUT)/game/ctr_game_cia.o): $(OUT)/flags.cfg
-all: $(OUT)/cpu-lane.3dsx $(OUT)/m3.3dsx $(OUT)/3ds-d2-game.3dsx $(OUT)/3ds-d2-game-cia.elf
+$(sort $(GAMEOBJ)): $(OUT)/flags.cfg
+all: $(OUT)/3ds-d2-game-cia.elf $(OUT)/tls.bin
 
-vpath %.c $(B86)/dynarec $(B86) $(B86)/tools $(B86)/emu $(SHIM) $(DYN86) $(CTR)
-vpath %.S $(B86)/dynarec
+vpath %.c $(B86)/emu $(CTR)
 
 $(OUT)/core/%.o: %.c
 	@mkdir -p $(@D); $(CC) $(CFLAGS) -c $< -o $@
-$(OUT)/core/%.o: %.S
-	@mkdir -p $(@D); $(CC) $(ARCH) -c $< -o $@
 $(OUT)/shim/%.o: %.c
 	@mkdir -p $(@D); $(CC) $(CFLAGS) -c $< -o $@
-define PASS_RULE
-$(OUT)/pass$(1)/dynarec_arm_%.o: $(B86)/dynarec/dynarec_arm_%.c
-	@mkdir -p $$(@D); $$(CC) $$(CFLAGS) -DSTEP=$(1) -c $$< -o $$@
-endef
-$(foreach s,0 1 2 3,$(eval $(call PASS_RULE,$(s))))
 $(OUT)/rt/%.o: $(RT)/%.cpp
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -c $< -o $@
-$(OUT)/runner/cpu_runner.o: ../cpu_runner.cpp ../../x86/cases.h
-	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -c $< -o $@
+# (What libctru's and newlib's console build leaves for the app to give: in runner/ since the CPU lane's app.)
 $(OUT)/runner/ctr_stubs.o: ctr_stubs.c
 	@mkdir -p $(@D); $(CC) $(CFLAGS) -c $< -o $@
-$(OUT)/runner/fixtures_%.o: $(X86)/fixtures.%
-	@mkdir -p $(@D); cp $< $(OUT)/runner/fixtures.$*; cd $(OUT)/runner && bin2s fixtures.$* > fixtures_$*.s && $(CC) $(ARCH) -c fixtures_$*.s -o fixtures_$*.o
-
+# (This project's runtime, src/runtime/rt_*.cpp: in m3/ since the app of that milestone.)
 $(OUT)/m3/%.o: $(ROOT)/src/runtime/%.cpp $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -I$(ROOT)/src -c $< -o $@
-$(OUT)/m3/ctr_main.o: $(ROOT)/tests/m3/ctr_main.cpp $(wildcard $(ROOT)/src/runtime/rt_*.h)
-	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -I$(ROOT)/src -c $< -o $@
-$(OUT)/m3/m3test_exe.o: $(ROOT)/build/pe/m3test.exe
-	@mkdir -p $(@D); cp $< $(OUT)/m3/m3test.exe; cd $(OUT)/m3 && bin2s m3test.exe > m3test_exe.s && $(CC) $(ARCH) -c m3test_exe.s -o m3test_exe.o
-$(OUT)/m3.elf: $(M3OBJ)
-	$(CXX) $(LDFLAGS) $^ -lctru -lm -o $@
-$(OUT)/m3.smdh:
-	@mkdir -p $(@D); smdhtool --create "3ds-d2 M3" "PE32 through the Win32 runtime" "3ds-d2" $(CTRULIB)/default_icon.png $@
-$(OUT)/m3.3dsx: $(OUT)/m3.elf $(OUT)/m3.smdh
-	3dsxtool $< $@ --smdh=$(OUT)/m3.smdh
-	@echo "built $@"
 
 $(OUT)/game/%.o: $(ROOT)/src/game/%.cpp $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
@@ -194,10 +148,8 @@ $(OUT)/plugy/%.o: $(ROOT)/src/plugy/%.cpp $(wildcard $(ROOT)/src/plugy/*.h) $(wi
 # The Bink decoder: hot integer code, built for speed like the blitters.
 $(OUT)/game/bink/%.o: $(ROOT)/src/game/bink/%.cpp $(wildcard $(ROOT)/src/game/bink/*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
-$(OUT)/game/ctr_game.o: $(ROOT)/src/app/ctr_game.cpp $(ROOT)/src/app/ctr_writer.h $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
-	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
-# The CIA flavour: the same objects, with the app built for the New 3DS's
-# extended memory mode and its RomFS (scripts/package-cia.sh packs it).
+# The app itself, built for the New 3DS's extended memory mode and its RomFS
+# (scripts/package-cia.sh packs it): ctr_game_cia.o, below.
 $(OUT)/game/ctr_audio.o: $(ROOT)/src/app/ctr_audio.cpp $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
 # The SD card's writer thread (issue #71).
@@ -242,7 +194,7 @@ $(OUT)/game/ctr_tls.o: $(ROOT)/src/app/ctr_tls.cpp $(ROOT)/src/tls/tls_module.h
 # The TLS module (src/tls/tls_module.h): mbedTLS and the root certificates,
 # kept out of the app and loaded only to send a problem report. It links
 # neither newlib nor libctru (-nostdlib; tls_libc.c), and is shipped in the
-# RomFS: package-cia.sh copies it into the CIA's, the .3dsx gets its own.
+# RomFS: package-cia.sh copies it into the CIA's.
 TLSFLAGS := $(ARCH) -Os -Wall -Wextra -ffunction-sections -fdata-sections -fno-common -I$(ROOT)/src \
             -I$(PORTLIBS)/include -ffile-prefix-map=$(abspath $(ROOT))=.
 $(OUT)/tls/tls_module.o: $(ROOT)/src/tls/tls_module.c $(ROOT)/src/tls/tls_module.h $(ROOT)/src/tls/root_ca.inc
@@ -255,28 +207,10 @@ $(OUT)/tls/tls_module.elf: $(OUT)/tls/tls_module.o $(OUT)/tls/tls_libc.o $(ROOT)
 	    -lmbedtls -lmbedx509 -lmbedcrypto -lgcc -o $@
 $(OUT)/tls.bin: $(OUT)/tls/tls_module.elf $(ROOT)/src/tls/pack_module.py
 	python3 -I $(ROOT)/src/tls/pack_module.py $< $@
-$(OUT)/romfs-3dsx/tls.bin: $(OUT)/tls.bin
-	@mkdir -p $(@D); cp $< $@
 $(OUT)/game/ctr_game_cia.o: $(ROOT)/src/app/ctr_game.cpp $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
-	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -DD2_CIA -I$(ROOT)/src -c $< -o $@
-$(OUT)/3ds-d2-game-cia.elf: $(filter-out $(OUT)/game/ctr_game.o,$(GAMEOBJ)) $(OUT)/game/ctr_game_cia.o $(OUT)/aot.cfg
+	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
+$(OUT)/3ds-d2-game-cia.elf: $(GAMEOBJ) $(OUT)/aot.cfg
 	$(CXX) $(LDFLAGS) $(GAMELDFLAGS) $(filter %.o,$^) -L$(PORTLIBS)/lib -ljpeg -lz -lctru -lm -o $@
-
-$(OUT)/3ds-d2-game.elf: $(GAMEOBJ) $(OUT)/aot.cfg
-	$(CXX) $(LDFLAGS) $(GAMELDFLAGS) $(filter %.o,$^) -L$(PORTLIBS)/lib -ljpeg -lz -lctru -lm -o $@
-$(OUT)/3ds-d2-game.smdh:
-	@mkdir -p $(@D); smdhtool --create "3ds-d2" "Diablo II LoD 1.14d on the n3DS" "3ds-d2" $(CTRULIB)/default_icon.png $@
-$(OUT)/3ds-d2-game.3dsx: $(OUT)/3ds-d2-game.elf $(OUT)/3ds-d2-game.smdh $(OUT)/romfs-3dsx/tls.bin
-	3dsxtool $< $@ --smdh=$(OUT)/3ds-d2-game.smdh --romfs=$(OUT)/romfs-3dsx
-	@echo "built $@"
-
-$(OUT)/cpu-lane.elf: $(OBJ)
-	$(CXX) $(LDFLAGS) $^ -lctru -lm -o $@
-$(OUT)/cpu-lane.smdh:
-	@mkdir -p $(@D); smdhtool --create "3ds-d2 CPU lane" "Box86 ARMv6 differential lane" "3ds-d2" $(CTRULIB)/default_icon.png $@
-$(OUT)/cpu-lane.3dsx: $(OUT)/cpu-lane.elf $(OUT)/cpu-lane.smdh
-	3dsxtool $< $@ --smdh=$(OUT)/cpu-lane.smdh
-	@echo "built $@"
 
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)
 

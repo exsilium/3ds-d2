@@ -22,7 +22,6 @@
 #   scripts/docker.sh package-cia --full <game-dir>   ... with every MPQ inside
 #     D2_REPORT_DSN=<Sentry DSN> scripts/docker.sh package-cia ...   crash reports offered to that project (issue #26);
 #                                             default packaging/cia/report.dsn (scripts/sentry-setup.sh), empty: none
-#   scripts/docker.sh game-3dsx          the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh)
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
 #   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
@@ -238,7 +237,7 @@ test)
         fi ;;
     tls)  # the TLS module (tls.bin) loaded as on the console: one test event to Sentry, an untrusted server refused
         ensure_image toolchain "$TOOLCHAIN_IMAGE"
-        run_in "$TOOLCHAIN_IMAGE" make -s -C tests/cpu/ctr ../../../build/cpu/ctr/tls.bin
+        run_in "$TOOLCHAIN_IMAGE" make -s -C tests/cpu/ctr ../../../build/cpu/ctr-aot/tls.bin
         RUN_NETWORK=bridge run_in "$HOSTTEST_IMAGE" sh tests/tls/run.sh ;;   # the only lane with the network
     m4)   # <game-dir> [guest-ms] [command line]: the game directory is mounted read-only
         [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] || die "test m4 <game-dir with Game.exe> [guest-ms] [command line]"
@@ -590,7 +589,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     aot_build_asked="${D2_AOT_BUILD:-}"; aot_set_asked="${D2_AOT_SET:-}"
     for cia_cpu in $cia_cpus; do
     RUN_EXTRA=(); AOT_MAKE=()
-    ctr_out=build/cpu/ctr; ctr_cpu=()
+    ctr_out=build/cpu/ctr-aot; ctr_cpu=()
     D2_AOT_BUILD="$aot_build_asked"; D2_AOT_SET="$aot_set_asked"
     if [ "$cia_cpu" = aot ]; then   # the whole list compiled: all of the game's code is the AOT's
         ctr_out=build/cpu/ctr-aot; ctr_cpu=(CPU=aot)
@@ -631,13 +630,6 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     fi
     run_in "$CTRTOOLS_IMAGE" sh scripts/package-cia.sh
     done
-    ;;
-game-3dsx)   # the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh): build/cpu/ctr/3ds-d2-game.3dsx
-    ensure_image hosttest "$HOSTTEST_IMAGE"
-    ensure_image toolchain "$TOOLCHAIN_IMAGE"
-    run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
-    run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr BUILD_ID="$(build_id)" D2_VERSION="$(sh "$ROOT/scripts/version.sh")"         ../../../build/cpu/ctr/3ds-d2-game.3dsx
-    echo "built build/cpu/ctr/3ds-d2-game.3dsx"
     ;;
 sdcard-folder)   # [--full] <game-dir>: dist/sdcard/3ds/3ds-d2/game/ to copy once to the SD card root
     full=0; [ "${1:-}" = --full ] && { full=1; shift; }

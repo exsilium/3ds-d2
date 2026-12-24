@@ -59,6 +59,11 @@ if [ "$target" = console ]; then
   [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] || { echo "session.sh: --target console needs --host <address>" >&2; exit 2; }
   [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo "session.sh: --port is 1 to 65535" >&2; exit 2; }
 fi
+# kolbot and D2BS are submodules an ordinary clone leaves out: said here, before a lane is built for
+# half an hour and the controller then finds it has no bot to run (an agent's first run, #195).
+for need in third_party/kolbot/d2bs/kolbot/default.dbj third_party/d2bs/D2Ptrs.h; do
+  [ -f "$need" ] || { echo "session.sh: the lab needs ${need%/*/*}: git submodule update --init --checkout third_party/kolbot third_party/d2bs" >&2; exit 2; }
+done
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 profile="session-$(basename "$out")"
@@ -70,6 +75,10 @@ profile_file="tools/lab/profiles/${experiment%.json}.json"
 [ -f "$profile_file" ] || profile_file="build/lab/profiles/${experiment%.json}.json"   # one made in the dashboard
 solo=0
 [ -f "$profile_file" ] && grep -q '"solo"' "$profile_file" && solo=1
+# (Its bot is a submodule of kolbot's own: said before the lane is started for it.)
+if [ "$solo" = 1 ] && [ -z "$(ls third_party/kolbot/d2bs/kolbot/libs/SoloPlay 2>/dev/null)" ]; then
+  echo "session.sh: this profile needs kolbot-SoloPlay: git -C third_party/kolbot submodule update --init --checkout d2bs/kolbot/libs/SoloPlay" >&2; exit 2
+fi
 # (M4_FRAME_READS: each file the game's thread reads, by name and the game's clock, beside the bot's
 # record: tools/lab/src/reads.ts makes of the two what each area and monster needs read, issue #190.)
 lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1 M4_FRAME_READS=/work/build/m4-bot/bot/reads.txt"
@@ -110,7 +119,21 @@ lane)
     # script that asks much runs the lane's clock at half the wall's: a run of two hours was cut
     # at its twenty-eighth minute.)
     export AOT_TIMEOUT="${AOT_TIMEOUT:-$((seconds * 4 + 1800))}"
-    AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=keep AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
+    # The game's compiled code is kept from run to run while what it is made from is the same: the
+    # recompiler, the natives' sites, the list of functions, the Game.exe. A checkout that moved on
+    # (an agent's, pulled since its last build) has it made again, an hour and more; kept blindly,
+    # the game stopped at its start ("this Game.exe isn't the one this build was compiled from").
+    made_from="$(cat tools/aot/recompile/Cargo.lock tools/aot/recompile/src/*.rs src/game/native_sites_table.h tools/aot/whole.args dist/game/Game.exe 2>/dev/null | shasum -a 256 | cut -c1-32)"
+    aot_build=1
+    [ -f build/aot/spike/aot_spike.c ] && [ "$(cat build/aot/spike/.lab-made-from 2>/dev/null)" = "$made_from" ] && aot_build=keep
+    # (Taken away only where it is made again: a run that kept it and ended early, before the game
+    # ran, had it gone, and the next run built for half an hour what was there.)
+    [ "$aot_build" = keep ] || rm -f build/aot/spike/.lab-made-from
+    ( while kill -0 $$ 2>/dev/null; do   # (said only once the game runs: then it was built whole)
+        if docker ps --no-trunc --format '{{.Command}}' | grep -q "run-built"; then echo "$made_from" > build/aot/spike/.lab-made-from; break; fi
+        sleep 5
+      done ) &
+    AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=$aot_build AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
       AOT_ENV="${LANE_ENV:-$lane_env_default}" \
       scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save > "$out/lane.txt" 2>&1 || true ) &
   lane_pid=$!
@@ -122,7 +145,13 @@ lane)
     [ -n "$id" ] && break
     sleep 2
   done
-  [ -n "$id" ] || { echo "session.sh: the lane did not start (see $out/lane.txt)" >&2; exit 1; }
+  if [ -z "$id" ]; then
+    # What the lane said of itself goes with the session: on an agent's machine it is all the lab sees.
+    cp build/m4-bot/bot.txt "$out/lane-bot.txt" 2>/dev/null || true
+    cp build/m4-bot/bot-make.txt "$out/lane-make.txt" 2>/dev/null || true
+    cp build/m4-bot/bot/err.txt "$out/game.log" 2>/dev/null || true
+    echo "session.sh: the lane did not start (see $out/lane.txt, lane-bot.txt and lane-make.txt beside it)" >&2; exit 1
+  fi
   if [ -x build/lab/node/bin/node ]; then
     # (the lab's own settings from here go in with it)
     lab_env=()
@@ -150,12 +179,37 @@ azahar)
   # (The emulator is given a quarter more than the run and four minutes: the run is counted on the
   # game's clock, which stands while the game is held, and the game's start is before it. Given two
   # minutes more only, a run of twenty lost its game a minute before its end.)
-  scripts/measure-smoothness.sh --cia "$cia" --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
+  # (--install: the game's files into the emulated card where they are not yet, an agent's first run.)
+  # (The renderer: software on a Mac, where the lab's machines are Intel ones with AMD GPUs that can
+  # use neither Vulkan nor OpenGL, and so that two machines' runs are drawn the same way; as the
+  # emulator's settings have it elsewhere. LAB_AZAHAR_RENDERER=0|1|2 says otherwise.)
+  renderer="${LAB_AZAHAR_RENDERER:-}"
+  [ -n "$renderer" ] || { [ "$(uname -s)" = Darwin ] && renderer=0; }
+  scripts/measure-smoothness.sh --cia "$cia" ${renderer:+--renderer "$renderer"} --install dist/game --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
       --seconds "$((seconds + seconds / 4 + 240))" --setting maphelp=0 --setting play=stash --setting botport=4777 ${more[@]+"${more[@]}"} > "$out/azahar.txt" 2>&1 &
+  emu_pid=$!
+  # The emulator's script ends at once where the machine lacks something it needs (GNU sed on a Mac):
+  # said now, not after half an hour of the controller asking a port nothing listens on.
+  sleep 5
+  if ! kill -0 "$emu_pid" 2>/dev/null; then
+    echo "session.sh: the emulator's script ended at once: $(tail -1 "$out/azahar.txt" 2>/dev/null)" >&2
+    exit 1
+  fi
+  # (And where it ends later without a game, the fetching of the emulator or the copying of the
+  # game's files done: the controller is ended with it.)
+  ( while kill -0 "$emu_pid" 2>/dev/null; do sleep 5; done
+    grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null && pkill -TERM -f "src/run.ts .*--profile $profile( |$)" ) &
   ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
+  grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null && { echo "session.sh: $(grep "^the game was not started" "$out/azahar.txt" | tail -1)" >&2; exit 1; }
   wait || true
   kill_azahar
   cp "$out/azahar/game.log" "$out/game.log" 2>/dev/null || true
+  # The emulator's own log, where the game left none: what Azahar said of a title it did not run
+  # (its last megabyte; on an agent's machine it is all the lab sees of it).
+  if [ ! -s "$out/game.log" ]; then
+    emu_log="$(ls -t build/azahar/*/*/user/log/azahar_log.txt build/azahar/*/user/log/azahar_log.txt 2>/dev/null | head -1)"
+    [ -z "$emu_log" ] || tail -c 1048576 "$emu_log" > "$out/azahar-emulator.log" 2>/dev/null || true
+  fi
   ;;
 console)
   # Two minutes of trying to connect, not the half hour a build may take here: the game runs or it does not.

@@ -7,7 +7,8 @@
 // LAB_SESSION_CMD): test/fake-session.mjs is one, so all of this works without the game.
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import os from "node:os";
+import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import { REPO_ROOT, editSession, getSession } from "./db.ts";
@@ -15,7 +16,7 @@ import { ingestFile } from "./ingest.ts";
 import { mediaFile, readShots, shotOf } from "./shots.ts";
 import type { RawShot, Shot } from "./shots.ts";
 import { Refused } from "./refused.ts";
-import { CHARACTER, ownProfilesDir } from "./solo.ts";
+import { CHARACTER, listCharacters, ownProfilesDir } from "./solo.ts";
 
 const PROFILES = path.resolve(import.meta.dirname, "../../profiles");
 const SESSION_SH = path.resolve(import.meta.dirname, "../../scripts/session.sh");
@@ -37,7 +38,23 @@ export interface Experiment {
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
   session_id: number | null; error: string | null;
+  agent: string | null;          // the machine it is for (null: the server's own, as before there were agents)
+  agent_spec: string | null;     // JSON: that machine as it was when the run began
+  commit_asked: string | null;   // the commit the machine is to run (null: its checkout as it stands)
+  ran_commit: string | null; ran_dirty: number | null;
 }
+
+/** A machine that runs experiments for the lab (#195): the server's own, or one that registered. */
+export interface Agent {
+  name: string; local: boolean; protocol: number;
+  spec: Record<string, unknown>; can: { targets?: string[]; why_not?: Record<string, string> };
+  baseline: Record<string, unknown> | null;
+  registered: number; last_seen: number;
+  running: number | null;        // the experiment it runs now
+  online: boolean;               // heard from in the last minute (the server's own: always)
+}
+export const COMMIT = /^[0-9a-f]{7,40}$/;
+export const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
 export interface Profile {
   name: string;
@@ -274,6 +291,23 @@ export interface ExperimentsOpts {
   cmd?: string;
   /** Where build/lab/experiments and build/lab/run are: the repository, or a test's folder. */
   root?: string;
+  /** The server's own machine as an agent: its name (the host's, unless said). */
+  localName?: string;
+  /** What that machine is, in place of asking it (src/agent/spec.ts, a few seconds): a test's. */
+  localSpec?: { spec: Record<string, unknown>; can: Record<string, unknown> };
+}
+
+/** What agents.ts works the experiments with. */
+export interface Core {
+  root: string;
+  localName: string;
+  now(): number;
+  row(id: number): Experiment | undefined;
+  set(id: number, fields: Partial<Experiment>): void;
+  /** A run on another machine is over: its files are in the experiment's folder. */
+  finishRemote(id: number, code: number | null, signal: string | null): void;
+  /** The folder a new run of the experiment gets. */
+  folder(e: Experiment): string;
 }
 
 export type Listed = Experiment & { session_there: boolean; progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number } };
@@ -299,12 +333,18 @@ export interface Experiments {
   remove(id: number): { removed: boolean };
   /** For the server's end: the one running is stopped and said to have failed. */
   stop(): Promise<void>;
+  agents(): Agent[];
+  /** The characters that are out with an experiment, queued or running: each with which, and on which machine. */
+  out(): Map<string, { experiment: number; agent: string; status: string }>;
+  core: Core;
 }
 
 export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): Experiments {
   const cmd = opts.cmd || process.env.LAB_SESSION_CMD || SESSION_SH;
   const root = path.resolve(opts.root ?? REPO_ROOT);
   const now = () => Math.floor(Date.now() / 1000);
+  const localName = (opts.localName ?? os.hostname().split(".")[0]).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63) || "local";
+  const isLocal = (e: Experiment) => e.agent == null || e.agent === localName;
   let child: ChildProcess | null = null;
   let runningId = 0;
   let stopped = false;
@@ -394,10 +434,12 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
   };
 
   /** The run is over: its logs into the sessions, and the row says how it went. */
-  function finish(id: number, code: number | null, signal: string | null, spawnError?: string): void {
+  function finish(id: number, code: number | null, signal: string | null, spawnError?: string, remote = false): void {
     const e = row(id);
-    child = null;
-    runningId = 0;
+    if (!remote) {
+      child = null;
+      runningId = 0;
+    }
     if (e && e.status === "running") {
       const dir = e.out_dir!;
       const fields: Partial<Experiment> = { ended: now(), exit_status: code };
@@ -422,6 +464,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
               fields.session_id = got.id;
               const s = getSession(db, got.id);
               if (s) editSession(db, got.id, { tags: [...s.tags, "bot", e.profile, e.mode] });
+              db.prepare("UPDATE sessions SET agent = ? WHERE id = ?").run(e.agent ?? localName, got.id);
             }
           } catch (err) {
             problem = `${how ? how + "; " : ""}game.log could not be ingested: ${(err as Error).message}`;
@@ -432,20 +475,30 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       }
       set(id, fields);
     } else if (e && e.status === "cancelled") set(id, { exit_status: code });
+    if (remote) return;
     if (ended) ended();
     pump();
   }
 
-  /** Starts the first in the queue, if nothing runs. */
-  function pump(): void {
-    if (child || stopped) return;
-    const e = db.prepare("SELECT * FROM experiments WHERE status = 'queued' ORDER BY id LIMIT 1").get() as unknown as Experiment | undefined;
-    if (!e) return;
-    // The folder is the experiment's number. Another database's experiment of the same number may
-    // have been here: its files are left alone and this one goes beside them.
+  // The folder is the experiment's number. Another database's experiment of the same number may
+  // have been here: its files are left alone and this one goes beside them.
+  const folder = (e: Experiment): string => {
     const base = path.join(root, "build/lab/experiments");
     let dir = path.join(base, String(e.id));
     for (let n = 2; fs.existsSync(dir) && fs.readdirSync(dir).length; n++) dir = path.join(base, `${e.id}-${n}`);
+    return dir;
+  };
+  const agentRow = (name: string) => db.prepare("SELECT * FROM agents WHERE name = ?").get(name) as Record<string, unknown> | undefined;
+  const parse = <T>(v: unknown, otherwise: T): T => { try { return typeof v === "string" ? JSON.parse(v) : otherwise; } catch { return otherwise; } };
+
+  /** Starts the first in the queue, if nothing runs. */
+  function pump(): void {
+    if (child || stopped) return;
+    // (Its own only: one for another machine waits for that machine to ask.)
+    const e = db.prepare("SELECT * FROM experiments WHERE status = 'queued' AND (agent IS NULL OR agent = ?) ORDER BY id LIMIT 1").get(localName) as unknown as Experiment | undefined;
+    if (!e) return;
+    const dir = folder(e);
+    const spec = agentRow(localName)?.spec as string | undefined;
     const args = ["--target", e.target, "--out", dir, "--experiment", e.profile, "--seconds", String(e.seconds), "--runs", String(e.runs), "--mode", e.mode];
     if (e.entry) args.push("--entry", e.entry);
     if (e.cia) args.push("--cia", e.cia);
@@ -469,7 +522,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       });
       fs.closeSync(said);
       runningId = e.id;
-      set(e.id, { status: "running", started: now(), out_dir: dir });
+      set(e.id, { status: "running", started: now(), out_dir: dir, agent: localName, agent_spec: spec ?? null });
       child.on("error", (err) => over(null, null, err.message));
       child.on("close", (code, signal) => over(code, signal));
     } catch (err) {
@@ -490,16 +543,69 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
   return {
     cmd,
     begin() {
-      // An experiment a server before this one left running has no one waiting for its end.
-      db.prepare("UPDATE experiments SET status = 'failed', ended = ?, error = 'the server stopped' WHERE status = 'running'").run(now());
+      // An experiment a server before this one left running has no one waiting for its end
+      // (its own: another machine's goes on there, and that machine says how it ended).
+      db.prepare("UPDATE experiments SET status = 'failed', ended = ?, error = 'the server stopped' WHERE status = 'running' AND (agent IS NULL OR agent = ?)").run(now(), localName);
+      // The server's own machine is an agent like the others: what it is, asked of it in a process
+      // of its own (a few seconds), kept with each run it makes.
+      const put = (spec: unknown, can: unknown) => db.prepare(`
+        INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 1, 0, ?, ?, ?, ?)
+        ON CONFLICT (name) DO UPDATE SET local = 1, spec = excluded.spec, can = excluded.can, last_seen = excluded.last_seen`)
+        .run(localName, JSON.stringify(spec), JSON.stringify(can), now(), now());
+      // (The sessions made before there were agents were this machine's: said so once, when it
+      // first becomes one, so that they are still judged against its new ones.)
+      if (!db.prepare("SELECT 1 FROM agents WHERE local = 1").get())
+        db.prepare("UPDATE sessions SET agent = ? WHERE agent IS NULL AND source IN ('lane', 'azahar')").run(localName);
+      db.prepare("UPDATE agents SET local = 0 WHERE local = 1 AND name <> ?").run(localName);
+      if (!agentRow(localName)) put({}, { targets: TARGETS });
+      if (opts.localSpec) put(opts.localSpec.spec, opts.localSpec.can);
+      else execFile(process.execPath, [path.resolve(import.meta.dirname, "../agent/spec.ts")], { timeout: 60000, maxBuffer: 1 << 20 }, (err, out) => {
+        if (err || stopped) return;
+        try {
+          const o = JSON.parse(out);
+          put(o.spec, { ...o.can, targets: [...new Set([...(o.can?.targets ?? []), "console"])] });   // (a console is reached from here)
+        } catch { /* it said nothing to keep */ }
+      });
       pump();   // a queue left by that server goes on
     },
-    profiles: () => listProfiles(),
+    profiles: () => listProfiles(PROFILES, ownProfilesDir(root)),
     list: () => (db.prepare("SELECT * FROM experiments ORDER BY id DESC").all() as unknown as Experiment[]).map(listed),
     create(body) {
-      const a = checkAsked(body, listProfiles());
-      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia, host, port, character, fresh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia, a.host, a.port, a.character, a.fresh ? 1 : 0);
+      const profiles = listProfiles(PROFILES, ownProfilesDir(root));
+      const a = checkAsked(body, profiles);
+      // The machine it is for: the server's own unless another is named, and then one that has
+      // registered and can run the target.
+      let agent = localName;
+      if (body.agent != null && body.agent !== "" && body.agent !== localName) {
+        if (typeof body.agent !== "string" || !AGENT_NAME.test(body.agent)) throw new Refused(400, "agent: the name of a machine that has registered");
+        const row = agentRow(body.agent);
+        if (!row) throw new Refused(404, `agent: no machine named ${body.agent} has registered`);
+        const can = parse<{ targets?: string[]; why_not?: Record<string, string> }>(row.can, {});
+        if (a.target === "console") throw new Refused(400, "agent: a console is reached from the lab's own machine");
+        if (!(can.targets ?? []).includes(a.target)) throw new Refused(409, `agent: ${body.agent} cannot run ${a.target}${can.why_not?.[a.target] ? ` (${can.why_not[a.target]})` : ""}`);
+        if (profiles.find((p) => p.name === a.profile)?.solo && parse<{ soloplay?: boolean }>(row.spec, {}).soloplay === false)
+          throw new Refused(409, `agent: ${body.agent} has no kolbot-SoloPlay, which ${a.profile} plays with (it fetches it when it is started again)`);
+        agent = body.agent;
+      }
+      let commit: string | null = null;
+      if (body.commit != null && body.commit !== "") {
+        if (typeof body.commit !== "string" || !COMMIT.test(body.commit)) throw new Refused(400, "commit: a commit's hash, seven to forty of 0-9 and a-f");
+        if (agent === localName) throw new Refused(400, "commit: for another machine; this one runs its checkout as it stands");
+        if (a.target !== "azahar") throw new Refused(400, "commit: a commit's package is built for a run in Azahar; the lane runs the machine's checkout as it stands");
+        if (a.cia) throw new Refused(400, "commit: the package is the commit's own; no CIA beside it");
+        commit = body.commit;
+      }
+      // A character is one machine's at a time: the lab keeps it, a run takes it out and brings it back.
+      if (a.character) {
+        // (And it is its profile's: another's settings are not run over its save, unless it begins anew.)
+        const kept = listCharacters(root).find((c) => c.id === a.character);
+        if (kept?.hasSave && !a.fresh && kept.profile && kept.profile !== a.profile)
+          throw new Refused(409, `character: ${a.character} was made with the profile ${kept.profile}, not ${a.profile}; that profile, or fresh to begin it anew`);
+        const out = db.prepare("SELECT id, agent FROM experiments WHERE character = ? AND status IN ('queued', 'running') LIMIT 1").get(a.character) as { id: number; agent: string | null } | undefined;
+        if (out) throw new Refused(409, `character: ${a.character} is out with experiment ${out.id}${out.agent ? ` on ${out.agent}` : ""}; it is back when that one has ended`);
+      }
+      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia, host, port, character, fresh, agent, commit_asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia, a.host, a.port, a.character, a.fresh ? 1 : 0, agent, commit);
       const id = Number(r.lastInsertRowid);
       pump();
       return listed(need(id));
@@ -522,7 +628,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       if (e.status !== "running") throw new Refused(409, `experiment ${id} is ${e.status}: only one queued or running is cancelled`);
       // The row says so at once; the next in the queue waits for the process to be gone.
       set(id, { status: "cancelled", ended: now(), error: null });
-      if (child && runningId === id) kill(child);
+      if (child && runningId === id) kill(child);   // (another machine's is told when it next asks)
       return { removed: false, experiment: listed(need(id)) };
     },
     remove(id) {
@@ -540,5 +646,20 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         kill(c);
       });
     },
+    agents() {
+      const running = new Map((db.prepare("SELECT id, agent FROM experiments WHERE status = 'running'").all() as { id: number; agent: string | null }[]).map((r) => [r.agent ?? localName, r.id]));
+      return (db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[]).map((r) => ({
+        name: r.name as string, local: r.local === 1, protocol: r.protocol as number,
+        spec: parse(r.spec, {}), can: parse(r.can, {}), baseline: parse(r.baseline, null),
+        registered: r.registered as number, last_seen: r.last_seen as number,
+        running: running.get(r.name as string) ?? null,
+        online: r.local === 1 || now() - (r.last_seen as number) <= 60,
+      }));
+    },
+    out() {
+      const rows = db.prepare("SELECT id, character, agent, status FROM experiments WHERE character IS NOT NULL AND status IN ('queued', 'running') ORDER BY id").all() as { id: number; character: string; agent: string | null; status: string }[];
+      return new Map(rows.map((r) => [r.character, { experiment: r.id, agent: r.agent ?? localName, status: r.status }]));
+    },
+    core: { root, localName, now, row, set, folder, finishRemote: (id, code, signal) => finish(id, code, signal, undefined, true) },
   };
 }

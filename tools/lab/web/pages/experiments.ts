@@ -6,7 +6,7 @@ import { api, h, num, mss, when, areaName, sourceChip } from "../lib.ts";
 import type { Experiment, ExperimentDetail, Profile, BotRecord, Shot } from "../lib.ts";
 import { reason, shortReason, thumb, openViewer } from "../shots.ts";
 import type { Viewer } from "../shots.ts";
-import type { Character, SoloInfo } from "../lib.ts";
+import type { Agent, Character, SoloInfo } from "../lib.ts";
 import { TimeGroup, timeChart, spanLane } from "../charts.ts";
 import type { Span } from "../charts.ts";
 
@@ -17,7 +17,7 @@ const defaultMode = (target: string) => (target === "lane" ? "held" : "free");
 
 // The form's choices, kept while the dashboard is open: a look at a session and back keeps them.
 // (An empty label is the one made from the choices.)
-const form = { profile: "", target: "lane", mode: "held", seconds: 600, runs: 1, label: "", entry: "", cia: "", host: "", port: 4777, character: "", newCharacter: "", fresh: false };
+const form = { agent: "", commit: "", profile: "", target: "lane", mode: "held", seconds: 600, runs: 1, label: "", entry: "", cia: "", host: "", port: 4777, character: "", newCharacter: "", fresh: false };
 
 export function statusChip(status: string): HTMLElement {
   return h("span", { class: `chip st st-${status}` }, status);
@@ -189,11 +189,14 @@ function makeView(id: number, control: boolean, act: (what: "cancel", e: Experim
 
 export async function experimentsPage(arg: string): Promise<HTMLElement> {
   const [profiles0, meta, first, solo, characters0] = await Promise.all([
-    api<Profile[]>("/api/profiles"), api<{ control: boolean }>("/api/meta"), api<Experiment[]>("/api/experiments"),
+    api<Profile[]>("/api/profiles"), api<{ control: boolean; local_agent?: string }>("/api/meta"), api<Experiment[]>("/api/experiments"),
     api<SoloInfo>("/api/solo").catch(() => ({ available: false, how: "", classes: [] }) as SoloInfo),
     api<Character[]>("/api/characters").catch(() => [] as Character[]),
   ]);
   let profiles = profiles0, characters = characters0;
+  let agents = await api<Agent[]>("/api/agents").catch(() => [] as Agent[]);
+  const localAgent = meta.local_agent ?? agents.find((a) => a.local)?.name ?? "";
+  if (!agents.some((a) => a.name === form.agent)) form.agent = localAgent;
   const control = meta.control !== false;
   const pinned = /^\d+$/.test(arg) ? Number(arg) : null;
   let list = first;
@@ -239,6 +242,12 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   const targetSel = h("select", { onchange: () => { form.target = targetSel.value; form.mode = defaultMode(form.target); modeSel.value = form.mode; follow(); changed(); } },
     option("lane", "lane: the compiled game on Linux", form.target), option("azahar", "azahar: the console build, emulated", form.target),
     option("console", "console: a real console on the network", form.target));
+  // The machine that runs it: the lab's own, or one that has registered (#195). Chosen, never found:
+  // a figure belongs to the machine it was measured on.
+  const agentText = (a: Agent) => `${a.name}${a.local ? " (this lab's own)" : a.online ? "" : " (not heard from)"}${a.spec.cpu?.model ? ` · ${a.spec.cpu.model.replace(/\(R\)|\(TM\)| CPU| @.*$/g, "")}` : ""}`;
+  const agentSel = h("select", { onchange: () => { form.agent = agentSel.value; follow(); changed(); } }, agents.map((a) => option(a.name, agentText(a), form.agent)));
+  const agentSaid = h("div", { class: "said" });
+  const commitIn = h("input", { type: "text", value: form.commit, placeholder: "its checkout as it stands", autocomplete: "off", spellcheck: false, oninput: () => { form.commit = commitIn.value.trim(); changed(); } });
   // A console: where its bot port is, and what has to be done there first.
   const hostIn = h("input", { type: "text", value: form.host, placeholder: "192.168.1.20", autocomplete: "off", spellcheck: false, oninput: () => { form.host = hostIn.value.trim(); changed(); } });
   const portIn = h("input", { type: "number", min: 1, max: 65535, step: 1, value: String(form.port), oninput: () => { form.port = Number(portIn.value); changed(); } });
@@ -267,7 +276,15 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
 
   // ---- a character of the lab's own: its save kept from run to run ----
   const NEW = "\u0000new";
-  const charSel = h("select", { onchange: () => { form.character = charSel.value; changed(); } });
+  // A kept character is its profile's: choosing it, by the list or by its row's button, chooses the
+  // profile it was made with and the lane, where it is played. In whatever order the form is filled.
+  const takeCharacter = (id: string) => {
+    form.character = id;
+    const c = characters.find((x) => x.id === id);
+    if (c?.profile && profiles.some((p) => p.name === c.profile)) { form.profile = c.profile; profileSel.value = c.profile; profileChosen = true; }
+    if (c) { form.target = "lane"; targetSel.value = "lane"; form.mode = "held"; modeSel.value = "held"; }
+  };
+  const charSel = h("select", { onchange: () => { takeCharacter(charSel.value); changed(); } });
   const charNew = h("input", { type: "text", placeholder: "a name for it here: labpal", maxLength: 32, spellcheck: false, value: form.newCharacter, oninput: () => { form.newCharacter = charNew.value.trim(); changed(); } });
   const freshIn = h("input", { type: "checkbox", checked: form.fresh, onchange: () => { form.fresh = freshIn.checked; changed(); } });
   const charSaid = h("div", { class: "dim" });
@@ -293,10 +310,9 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       h("td", { class: "n mono" }, c.level != null ? String(c.level) : "–"), h("td", null, c.highestDifficulty ?? "–"),
       h("td", null, c.area != null ? areaName(c.area) : "–"), h("td", { class: "n mono" }, String(c.runs)), h("td", { class: "n mono" }, mss(c.gameSeconds)),
       h("td", null, c.lastRun ? when(Math.floor(Date.parse(c.lastRun) / 1000)) : "–"),
-      h("td", null, h("button", { type: "button", title: "Choose this character in the form above", onclick: () => {
-        form.character = c.id;
-        if (c.profile && profiles.some((p) => p.name === c.profile)) { form.profile = c.profile; profileSel.value = c.profile; profileChosen = true; }
-        form.target = "lane"; targetSel.value = "lane"; form.mode = "held"; modeSel.value = "held";
+      h("td", null, c.out ? h("a", { class: "chip run", href: `#/experiments/${c.out.experiment}`, title: "It is one run's at a time: back when that experiment has ended" },
+        `out: #${c.out.experiment} on ${c.out.agent}${c.out.status === "queued" ? " (waiting)" : ""}`) : h("button", { type: "button", title: "Choose this character in the form above", onclick: () => {
+        takeCharacter(c.id);
         fillCharacters();
         changed();
         formCard.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -306,7 +322,11 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     fillCharTable();
     charSel.replaceChildren(
       option("", "the save as it is (no character of the lab's own)", form.character),
-      ...characters.map((c) => option(c.id, `${c.id}${c.level != null ? ` · level ${c.level}` : ""}${c.class ? ` ${c.class}` : ""}${c.build ? ` → ${c.build}` : ""} · ${c.runs} run${c.runs === 1 ? "" : "s"}`, form.character)),
+      ...characters.map((c) => {
+        const o = option(c.id, `${c.id}${c.level != null ? ` · level ${c.level}` : ""}${c.class ? ` ${c.class}` : ""}${c.build ? ` → ${c.build}` : ""} · ${c.runs} run${c.runs === 1 ? "" : "s"}${c.out ? ` · out with #${c.out.experiment} on ${c.out.agent}` : ""}`, form.character);
+        if (c.out) o.disabled = true;
+        return o;
+      }),
       option(NEW, "a new character…", form.character));
   };
   fillCharacters();
@@ -414,6 +434,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
         label: form.label || made(), entry: form.entry || undefined, cia: form.target === "azahar" && form.cia ? form.cia : undefined,
         host: form.target === "console" ? form.host : undefined, port: form.target === "console" ? form.port : undefined,
         character: chosenCharacter() || undefined, fresh: chosenCharacter() && form.fresh ? true : undefined,
+        agent: form.agent || undefined, commit: form.agent !== localAgent && form.target === "azahar" && form.commit ? form.commit : undefined,
       });
       formSaid.textContent = `Queued as #${e.id}.`;
       if (form.character === NEW) { form.character = form.newCharacter; form.newCharacter = ""; charNew.value = ""; }
@@ -456,6 +477,21 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     secondsSaid.classList.toggle("error", !ok);
     presets.forEach((b, i) => b.classList.toggle("on", form.seconds === PRESETS[i] * 60));
     ciaIn.disabled = form.target !== "azahar";
+    // What the machine chosen can run, and why not the rest.
+    const ag = agents.find((a) => a.name === form.agent);
+    const far = !!ag && !ag.local;
+    const cannot = ag && !(ag.can.targets ?? []).includes(form.target) && (far || form.target !== "console")
+      ? (form.target === "console" ? "a console is reached from the lab's own machine" : ag.can.why_not?.[form.target] ?? `it has not said it can run ${form.target}`) : "";
+    const commitOk = !form.commit || /^[0-9a-f]{7,40}$/.test(form.commit);
+    const atCommit = far && form.target === "azahar";   // a commit's package is built for a run in Azahar
+    commitIn.disabled = !atCommit;
+    agentSaid.textContent = !ag ? "" : cannot ? `${ag.name} cannot run ${form.target}: ${cannot}`
+      : far && !ag.online ? `${ag.name} has not been heard from since ${when(ag.last_seen)}: the experiment waits for it`
+      : atCommit && !commitOk ? "the commit: its hash, seven to forty of 0-9 and a-f"
+      : atCommit && form.commit ? `runs on ${ag.name}, which builds the package of ${form.commit} first, beside its checkout (an hour and more where it is not built yet)`
+      : far ? `runs on ${ag.name}, with its checkout as it stands${form.target === "azahar" ? " and its newest package" : ""}` : "";
+    agentSaid.className = cannot || (atCommit && !commitOk) ? "error" : "said";
+    const agentBad = !!cannot || (atCommit && !commitOk);
     const con = form.target === "console";
     consoleBox.hidden = !con;
     const hostOk = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(form.host), portOk = Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535;
@@ -477,15 +513,33 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     else if (cid) charLine = `${cid} is new: a level-1 ${pNow?.class ?? "character"}${pNow?.solo ? ` named ${pNow.solo.name}` : ""} made in the game's menus, and its save kept for the next run.`;
     else charLine = pNow?.solo ? "With no character of the lab's own, SoloPlay plays the save as it is (the end-game paladin), and nothing is kept." : "The save as it is; nothing is kept from the run.";
     charSaid.textContent = charLine;
-    const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane");
+    // (A kept character with a profile that is not its own: another class's or another build's
+    // settings over its save. Said, and not queued, unless it begins anew.)
+    const other = !!c && c.hasSave && !form.fresh && !!c.profile && c.profile !== form.profile;
+    if (other && form.target === "lane") charLine = `${c!.id} was made with the profile ${c!.profile}: choose that profile, another character, or begin it anew with this one.`;
+    charSaid.textContent = charLine;
+    // (One that is out with an experiment is that experiment's until it has ended.)
+    const isOut = !!c?.out;
+    if (isOut) charLine = `${c!.id} is out with experiment ${c!.out!.experiment} on ${c!.out!.agent}${c!.out!.status === "queued" ? ", which waits its turn" : ""}: it is back when that one has ended.`;
+    charSaid.textContent = charLine;
+    const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane") || other || isOut;
     charSaid.classList.toggle("error", charBad);
-    queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk)) || charBad;
+    queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk)) || charBad || agentBad;
+    // Why it cannot be queued, said beside the button itself: the reason is otherwise under the
+    // field it is about, which may be a screen away.
+    const why = !control ? "" : !profiles.length ? "There is no profile to run."
+      : con && (!hostOk || !portOk) ? "The console's address and port are needed."
+      : charBad ? charLine
+      : agentBad ? agentSaid.textContent ?? "" : "";
+    if (queue.disabled && why) { formSaid.className = "error"; formSaid.textContent = `Not queued yet: ${why}`; formSaid.dataset.why = "1"; }
+    else if (formSaid.dataset.why) { formSaid.className = "said"; formSaid.textContent = ""; delete formSaid.dataset.why; }
   }
   changed();
 
   const field = (name: string, ...kids: (Node | string)[]) => h("div", null, h("label", null, name), ...kids);
   const formCard = h("div", { class: "card form" },
     h("div", { class: "full" }, h("label", null, "Profile"), h("div", { class: "row" }, profileSel, newProfile, removeProfile), about),
+    h("div", null, h("label", null, "Machine"), agentSel, agentSaid),
     field("Target", targetSel),
     h("div", null, h("label", null, "Mode ", modeAsk), modeSel, modeHelp),
     field("Seconds", h("div", { class: "row" }, secondsIn, secondsSaid), h("div", { class: "row presets" }, presets)),
@@ -494,6 +548,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     charBox,
     field("Entry script (optional)", entryIn),
     field("CIA, an absolute path (azahar; optional)", ciaIn),
+    field("Commit (Azahar on another machine; optional)", commitIn),
     h("div", { class: "full" }, h("label", null, "Label"), labelIn),
     h("div", { class: "full row" }, queue, formSaid));
 
@@ -534,6 +589,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
             e.error ? h("small", { class: "error" }, e.error) : null),
           h("td", null, sourceChip(e.target), " ", h("span", { class: "dim" }, e.mode), e.host ? h("small", { class: "mono" }, `${e.host}:${e.port ?? 4777}`) : null),
           h("td", { class: "mono" }, e.profile),
+          h("td", { class: "mono" }, e.agent ?? localAgent, e.ran_commit ? h("small", { title: e.ran_dirty ? "its checkout had changes that were not committed" : "its commit" }, `${e.ran_commit.slice(0, 9)}${e.ran_dirty ? "+" : ""}`) : null),
           h("td", { class: "n" }, mss(e.seconds), e.runs > 1 ? h("small", null, `${e.runs} runs`) : null),
           h("td", { class: "n" }, when(e.started)),
           ranTd,
@@ -581,8 +637,61 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   async function refresh(): Promise<void> {
     list = await api<Experiment[]>("/api/experiments");
     table();
+    void reloadAgents();
+    // (And the characters: which is out, and what a run that ended has made of one.)
+    void api<Character[]>("/api/characters").then((next) => {
+      const key = (l: Character[]) => JSON.stringify(l.map((c) => [c.id, c.runs, c.level, c.out?.experiment ?? 0, c.out?.status ?? ""]));
+      if (key(next) === key(characters)) return;
+      characters = next;
+      fillCharacters();
+      changed();
+    }).catch(() => {});
     await watch();
   }
+
+  // ---- the machines: what each is, and what it can run ----
+  const agentsBody = h("tbody");
+  const gib = (mb?: number | null) => (mb ? `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB` : "–");
+  function fillAgents(): void {
+    agentsBody.replaceChildren(...agents.map((a) => {
+      const sp = a.spec, cannot = Object.entries(a.can.why_not ?? {});
+      const state = a.running != null ? h("a", { class: "chip run", href: `#/experiments/${a.running}` }, `runs #${a.running}`)
+        : a.local || a.online ? h("span", { class: "chip ok" }, "free") : h("span", { class: "chip", title: `last heard from ${when(a.last_seen)}` }, "not heard from");
+      return h("tr", null,
+        h("td", null, h("b", { class: "mono" }, a.name), a.local ? h("small", null, "this lab's own") : h("small", null, `since ${when(a.registered)}`)),
+        h("td", null, state),
+        h("td", null, (a.can.targets ?? []).join(", ") || h("span", { class: "dim" }, "nothing"),
+          cannot.length ? h("small", { class: "wrap" }, cannot.map(([t, why]) => `${t}: ${why}`).join("; ")) : null),
+        h("td", null, sp.cpu?.model?.replace(/\(R\)|\(TM\)/g, "") ?? h("span", { class: "dim" }, "not said yet"),
+          h("small", null, [sp.cpu?.cores ? `${sp.cpu.cores} cores${sp.cpu.performance_cores ? ` (${sp.cpu.performance_cores} fast)` : ""}` : null, sp.arch, sp.virtual ? "a machine inside another" : null].filter(Boolean).join(" · "))),
+        h("td", { class: "n" }, gib(sp.memory_mb), sp.docker ? h("small", { title: "What Docker has of it, where the lanes run" }, `Docker ${gib(sp.docker.memory_mb)}, ${sp.docker.cpus ?? "?"} cores`) : null),
+        h("td", null, (sp.gpus?.length ? sp.gpus : sp.gpu ? [sp.gpu] : []).map((g, i) => h("div", { class: i ? "dim" : "" }, g)),
+          !(sp.gpus?.length || sp.gpu) ? h("span", { class: "dim" }, "–") : null, h("small", null, [sp.os?.platform, sp.os?.version].filter(Boolean).join(" "))),
+        h("td", null, sp.azahar ? `Azahar ${sp.azahar.version ?? "?"}` : h("span", { class: "dim" }, "no Azahar"), h("small", null, sp.docker ? `Docker ${sp.docker.version}` : "no Docker")),
+        h("td", { class: "n", title: `One core's time for a fixed piece of work (${sp.bench?.work ?? "not measured"}): less is faster. Beside a machine's results, never a correction of them.` }, sp.bench?.single_ms != null ? `${sp.bench.single_ms} ms` : "–"),
+        h("td", { class: "mono" }, sp.repo?.commit ? `${sp.repo.commit.slice(0, 9)}${sp.repo.dirty ? "+" : ""}` : "–", sp.repo?.branch ? h("small", null, sp.repo.branch) : null));
+    }));
+  }
+  const agentsCard = h("div", { class: "card scroll" }, h("table", { class: "agents" },
+    h("thead", null, h("tr", null, h("th", null, "Machine"), h("th", null, ""), h("th", null, "Can run"), h("th", null, "Processor"), h("th", { class: "n" }, "Memory"),
+      h("th", null, "Graphics", h("small", null, "system")), h("th", null, "Has"), h("th", { class: "n" }, "One core", h("small", null, "fixed work")), h("th", null, "Checkout"))),
+    agentsBody),
+    h("div", { class: "dim", style: "padding:10px 14px 12px" }, "Another machine joins with ", h("span", { class: "mono" }, "node src/agent/main.ts --server <this lab's address>"),
+      " in its own checkout's tools/lab, the lab's token (build/lab/agent-token here) copied to the same place there. Its game files are its own: nothing of the game is sent."));
+  fillAgents();
+  const reloadAgents = async () => {
+    const next = await api<Agent[]>("/api/agents").catch(() => null);
+    if (!next) return;
+    const names = (l: Agent[]) => l.map((a) => `${a.name}:${a.online}:${(a.can.targets ?? []).join()}`).join("|");
+    const listChanged = names(next) !== names(agents);
+    agents = next;
+    fillAgents();
+    if (listChanged) {
+      if (!agents.some((a) => a.name === form.agent)) form.agent = localAgent;
+      agentSel.replaceChildren(...agents.map((a) => option(a.name, agentText(a), form.agent)));
+      changed();
+    }
+  };
 
   const root = h("div", null,
     h("div", { class: "head" }, h("h1", null, "Experiments"), count, h("span", { class: "spacer" }),
@@ -593,10 +702,11 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       "open the dashboard there, or start the server with --allow-remote-control to allow it from here. The queue, the one running and its log can be watched all the same."),
     h("h2", null, pinned != null ? `Experiment ${pinned}` : "Running"), slot,
     h("h2", null, "Start one"), formCard, charCard,
+    h("h2", null, "Machines ", h("small", { class: "dim" }, "the lab's own, and the agents that have registered")), agentsCard,
     h("h2", null, "Queue and history"),
-    h("div", { class: "bar" }, h("span", { class: "dim" }, "One runs at a time; the others wait their turn, the oldest first."), h("span", { class: "spacer" }), said),
+    h("div", { class: "bar" }, h("span", { class: "dim" }, "One runs at a time on a machine; the others for it wait their turn, the oldest first."), h("span", { class: "spacer" }), said),
     h("div", { class: "card scroll" }, h("table", null,
-      h("thead", null, h("tr", null, h("th", null, "Status"), h("th", null, "Label"), h("th", null, "Target", h("small", null, "mode")), h("th", null, "Profile"),
+      h("thead", null, h("tr", null, h("th", null, "Status"), h("th", null, "Label"), h("th", null, "Target", h("small", null, "mode")), h("th", null, "Profile"), h("th", null, "Machine"),
         h("th", { class: "n" }, "Asked", h("small", null, "m:ss")), h("th", { class: "n" }, "Started"), h("th", { class: "n" }, "Ran", h("small", null, "m:ss")),
         h("th", null, "Session"), h("th", null, ""))),
       body)));

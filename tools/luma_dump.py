@@ -4,7 +4,7 @@ prints the registers. With an ELF, also the source line of the PC, the LR and
 every stack word that points into the app's code (via arm-none-eabi-addr2line,
 run in the toolchain image).
 
-    python3 -I tools/luma_dump.py <dump.dmp> [build/cpu/ctr/3ds-d2-game-cia.elf]
+    python3 -I tools/luma_dump.py <dump.dmp> [build/cpu/ctr-aot/3ds-d2-game-cia.elf]
 
 Layout per Luma3DS's exception dump header (public): two magic words, version,
 processor/core, exception type, total size, then the sizes of the register,

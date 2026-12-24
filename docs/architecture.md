@@ -2,12 +2,13 @@
 
 ## How it works today
 
-The game is the user's own Diablo II 1.14d `Game.exe`. It runs unmodified, inside a Win32 runtime, on a New 3DS. `scripts/docker.sh package-cia <game-dir>` builds two apps from it, which differ only in how the game's x86 code becomes ARM code. Both can be installed at once:
+The game is the user's own Diablo II 1.14d `Game.exe`. It runs unmodified, inside a Win32 runtime, on a New 3DS. `scripts/docker.sh package-cia <game-dir>` builds the app from it:
 
 | CIA | Title | How the x86 code runs |
 | --- | --- | --- |
-| `3ds-d2-aot-…` | **3ds-d2** (`000400000D2D3D00`, the ID of every release up to v0.4.0) | Compiled ahead of time on the user's machine. No Box86, no JIT. |
-| `3ds-d2-x86-…` | **3ds-d2 x86** (`000400000D2D3E00`) | Translated at run time by the Box86 port. |
+| `3ds-d2-aot-…` | **3ds-d2** (`000400000D2D3D00`, the ID of every release) | Compiled ahead of time on the user's machine. No Box86, no JIT. |
+
+Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00`), in which the Box86 port translated the game's code at run time on the console. It had fallen behind the AOT build (no PlugY, no network play, nothing that calls into the game from a native) and is no longer built (issue #205). Box86 is still what the lanes run the game with on the host, and what every compiled function is checked against (`scripts/docker.sh test aot`).
 
 | Layer | What it is | Where |
 | --- | --- | --- |
@@ -201,7 +202,7 @@ The ARM11 model faults on any ARMv7/NEON instruction, so an unported encoding ca
 
 **Status (2026-10-16): PASS.** All 8,187 cases are byte-identical to upstream on ARMv7, both in Box86's single-arena memory model (`guest + membase`, the model the 3DS uses).
 
-**In Azahar (the real 3DS build):**
+**In Azahar (the 3DS build, as measured then; this app and its script went with the console's Box86 build in v0.7.0, issue #205, and the backend is now the host lanes' alone):**
 - `tests/cpu/ctr` builds the same backend with devkitARM (hard-float, ARMv6K, VFPv2) plus patches 13–15. The runner becomes a `.3dsx`; `scripts/run-cpu-lane-azahar.sh` runs it in Azahar and compares.
 - Result on Azahar 2126.2 in New 3DS mode: 8,181 cases ran; only the 6 `ENTER` cases fault, as on every backend. **8,178 are byte-identical to the ARMv7 baseline.**
 - The 3 others are `x87_trans` cases that differ by 1 ulp in `sin`/`cos`/`atan2`. Box86 computes those with the host math library: newlib on the 3DS, glibc on Linux. In one of them, newlib matches the x86 reference where glibc did not.
@@ -322,7 +323,7 @@ The plan asks whether audit effort and measured overhead justify continuing with
 | --- | --- | --- |
 | `scripts/docker.sh test m3` (Linux, ARMv6 backend on qemu's ARM11 model) | virtual | 30/30 |
 | same, `M3_REAL_CLOCK=1` | real | 30/30 |
-| `tests/cpu/ctr` → `build/cpu/ctr/m3.3dsx` in Azahar 2126.2 | real | **30/30**, exit code 0 ([evidence/m3-azahar.txt](evidence/m3-azahar.txt)) |
+| `tests/cpu/ctr` → `build/cpu/ctr/m3.3dsx` in Azahar 2126.2 (built until v0.6.0) | real | **30/30**, exit code 0 ([evidence/m3-azahar.txt](evidence/m3-azahar.txt)) |
 
 **The 3DS build of WinVita's runtime** compiles all of `build.sh`'s runtime list except the native-thread scheduler and sockets, which need Linux APIs and aren't used. It needs one stub (`d2rt_wakeprof`).
 

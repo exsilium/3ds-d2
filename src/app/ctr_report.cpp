@@ -80,7 +80,7 @@ struct Host {
     PrintConsole *log;               // the bottom screen's message window
     void (*message)(const char *);   // a line there and in game.log
     void (*restore_bottom)();        // the bottom screen's consoles again, after the fallback keyboard
-    const char *app;                 // "cia", "3dsx"
+    const char *app;                 // "cia" (and "3dsx" in reports of before v0.7.0)
     const char *game_files;          // "sdcard", "romfs-slim", "romfs-full"
 };
 
@@ -981,11 +981,7 @@ bool build_envelope(const Host &host, const Offer &o, const game::report::Dsn &d
     if (!o.log.trace_writes().empty())
         e.tags.push_back({"trace_writes", o.log.trace_writes()});   // how complete the traces are (issue #66)
     e.device = {{"model", model_name(model)}, {"family", "Nintendo 3DS"}, {"arch", "armv6k"}};
-#ifdef D2RT_CPU_AOT
     e.os_name = "aot";   // the build's CPU backend: the AOT code alone
-#else
-    e.os_name = "x86";   // Box86
-#endif
     e.screenshots = o.shots;
 
     Gzip gz;

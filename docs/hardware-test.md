@@ -8,7 +8,7 @@ scripts/docker.sh package-cia --slim ../3ds-d2-gamefiles/1.14d     # with the ga
 scripts/docker.sh package-cia --full ../3ds-d2-gamefiles/1.14d     # with every MPQ inside, ~2 GB
 ```
 
-The hardware build is `dist/cia/3ds-d2-x86-<version>-<build-id>.cia` (`3ds-d2-aot-...` beside it when built with a game directory: [aot.md](aot.md)). The two are titles of their own and can both be installed: the AOT one is **3ds-d2** (`000400000D2D3D00`, as every release up to v0.4.0, which it installs over), the x86 one **3ds-d2 x86** (`000400000D2D3E00`); they share `sdmc:/3ds/3ds-d2` (game files, saves, settings, logs, reports). Each holds the app only and reads the game files from `sdmc:/3ds/3ds-d2/game/`, so a new build is a 2 MB install. The two bundled variants add `-slim` or `-full` to the name. A `.txt` next to each CIA lists its version, SHA-256 and the files inside. Every run checks the CIA's content, exheader and logo hashes with `ctrtool`, the same hashes the console's AM checks at the end of an install.
+The hardware build is `dist/cia/3ds-d2-aot-<version>-<build-id>.cia` ([aot.md](aot.md)), the title **3ds-d2** (`000400000D2D3D00`, as every release, which it installs over). The x86 build of before v0.7.0, **3ds-d2 x86** (`000400000D2D3E00`), is no longer built (issue #205); an install of it shares `sdmc:/3ds/3ds-d2` (game files, saves, settings, logs, reports) with this one. It holds the app only and reads the game files from `sdmc:/3ds/3ds-d2/game/`, so a new build is a 2 MB install. The two bundled variants add `-slim` or `-full` to the name. A `.txt` next to each CIA lists its version, SHA-256 and the files inside. Every run checks the CIA's content, exheader and logo hashes with `ctrtool`, the same hashes the console's AM checks at the end of an install.
 
 The build ID is a hash of everything that goes into the CIA: `src/`, the build rules, the CPU backend's patch series and the packaging (`scripts/package-cia.sh`, `packaging/cia/`). The title version (`version=` in `scripts/package-cia.sh`, now 0.7.0) is what FBI and the HOME menu show.
 
@@ -81,7 +81,7 @@ A profiler run with the guest code profile on is read with `python3 -I tools/pro
 - **Luma's crash screen.** Luma3DS shows the exception on screen and saves a dump to `luma/dumps/arm11/crash_dump_*.dmp` on the SD card. Decode it against the ELF saved next to that CIA:
 
   ```sh
-  python3 -I tools/luma_dump.py crash_dump_00000000.dmp dist/cia/3ds-d2-x86-<version>-<id>.elf
+  python3 -I tools/luma_dump.py crash_dump_00000000.dmp dist/cia/3ds-d2-aot-<version>-<id>.elf
   ```
 
   It prints the registers and the source line of the PC, the LR and every stack word that points into the app.
@@ -355,7 +355,7 @@ On the whole run, 7.7% of frames went past 50 ms.
 
 **Tried and dropped on the way (each measured, none a gain):**
 - **The I/O worker serving the frame thread's reads first** (a second ring). The console's next run (build `339e8dcc60c0`) had the frame thread's own reads wait as long as before (23.7 ms over 141 frames, 76.9 ms over 58). The cost is each read's chain of small Storm reads, not the queue. Reverted.
-- **The dynarec's translation knobs** (`callret=`, `nopend=`, `budgettail=`, `forward=` in settings.txt; `M4_CALLRET`, `M4_NOPEND`, `M4_BUDGETTAIL`, `M4_FORWARD` on the lane). On the CPU-bound lane (town walk, `-one-insn-per-tb`), none changed the frames per 10 s (32–34 either way). `nopend` and `budgettail` keep `fight.txt`'s 3,215 frames byte for byte; `callret` moves the scheduling from the menus on. Kept as settings, off.
+- **The dynarec's translation knobs** (`callret=`, `nopend=`, `budgettail=`, `forward=` in the x86 app's settings.txt until v0.6.0: the app has no dynarec since issue #205; `M4_CALLRET`, `M4_NOPEND`, `M4_BUDGETTAIL`, `M4_FORWARD` on the lane). On the CPU-bound lane (town walk, `-one-insn-per-tb`), none changed the frames per 10 s (32–34 either way). `nopend` and `budgettail` keep `fight.txt`'s 3,215 frames byte for byte; `callret` moves the scheduling from the menus on. Kept as settings, off.
 - **Storm's read thread's rate limit** (`stormrate=`, the game's 256 KiB/s): the act load in Azahar took as long with 4 MiB/s. Kept as a setting.
 - **Storm's request size** (16 against 4 KiB), **shorter background turns** (10,000 instructions, 1 ms), **a caller waiting for the read thread's read under Storm's lock** (much worse), **a word-wide shade remap and an identity-table copy for the floor** (5.9 against 6.0 µs a tile): no gain, not kept.
 - **Per-call shim timing for the stall column**: Azahar lost 2 fps to it; replaced by the sampling watcher.

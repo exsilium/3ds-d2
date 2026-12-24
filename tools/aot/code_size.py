@@ -2,7 +2,7 @@
 """The AOT spike's code size against Box86's, per root (issue #113).
 
     python3 -I tools/aot/code_size.py build/aot/spike/aot_spike.json build/m4/err.txt \\
-        build/cpu/ctr/aot/aot.o [--nm arm-none-eabi-nm]
+        build/cpu/ctr-aot/aot/d/aot_spike.o [--nm arm-none-eabi-nm]
 
 Box86: the lane's WX86_BLOCKLOG=1 lines ("[block] <x86 addr> +<x86 bytes>
 arm <ARM bytes>", backend patch 0061), the last translation of each block,

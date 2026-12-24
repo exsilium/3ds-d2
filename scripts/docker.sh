@@ -15,14 +15,13 @@
 #   scripts/docker.sh test aot <game-dir> [<save-dir>]   every AOT-compiled function checked against Box86 on the lane's
 #                                        town walk and fight, and with an Act I save (dist/save/BeforeCh1End/save) Act II
 #   scripts/docker.sh package           release build -> dist/<build-id>/ with manifest
-#   scripts/docker.sh package-cia [<game-dir>]   the hardware builds, one a CPU backend (D2_CIA_CPU=x86|aot for one): dist/cia/3ds-d2-x86-<version>-<build-id>.cia (~2 MB) and 3ds-d2-aot-...,
-#                                             reading the game files from sdmc:/3ds/3ds-d2/game/; with
-#                                             <game-dir> (or D2_GAME_DIR) its icon, banner and tune are the game's
+#   scripts/docker.sh package-cia <game-dir>   the hardware build: dist/cia/3ds-d2-aot-<version>-<build-id>.cia, the game's code
+#                                             compiled from <game-dir>'s Game.exe (or D2_GAME_DIR's), reading the game files
+#                                             from sdmc:/3ds/3ds-d2/game/; its icon, banner and tune are the game's
 #   scripts/docker.sh package-cia --slim <game-dir>   ... with your 1.14d files inside (no video/music/speech)
 #   scripts/docker.sh package-cia --full <game-dir>   ... with every MPQ inside
 #     D2_REPORT_DSN=<Sentry DSN> scripts/docker.sh package-cia ...   crash reports offered to that project (issue #26);
 #                                             default packaging/cia/report.dsn (scripts/sentry-setup.sh), empty: none
-#   scripts/docker.sh game-3dsx          the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh)
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
 #   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
@@ -238,7 +237,7 @@ test)
         fi ;;
     tls)  # the TLS module (tls.bin) loaded as on the console: one test event to Sentry, an untrusted server refused
         ensure_image toolchain "$TOOLCHAIN_IMAGE"
-        run_in "$TOOLCHAIN_IMAGE" make -s -C tests/cpu/ctr ../../../build/cpu/ctr/tls.bin
+        run_in "$TOOLCHAIN_IMAGE" make -s -C tests/cpu/ctr ../../../build/cpu/ctr-aot/tls.bin
         RUN_NETWORK=bridge run_in "$HOSTTEST_IMAGE" sh tests/tls/run.sh ;;   # the only lane with the network
     m4)   # <game-dir> [guest-ms] [command line]: the game directory is mounted read-only
         [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] || die "test m4 <game-dir with Game.exe> [guest-ms] [command line]"
@@ -574,21 +573,23 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     ensure_image ctrtools "$CTRTOOLS_IMAGE"
     saved_extra=("${RUN_EXTRA[@]}"); RUN_EXTRA=()
     run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
-    # One CIA a CPU backend, the backend in its name (issue #138): 3ds-d2-x86-... with Box86, 3ds-d2-aot-...
-    # with CpuAot, the AOT code alone and no Box86 in it (it needs <game-dir>: the recompiler reads its
-    # Game.exe). D2_CIA_CPU=x86 or aot builds that one alone; both is the default. Each is a title
-    # of its own (package-cia.sh), so both can be installed; they share sdmc:/3ds/3ds-d2.
-    cia_cpus="${D2_CIA_CPU:-both}"
-    case "$cia_cpus" in both) cia_cpus="x86 aot" ;; x86|aot) ;; *) die "D2_CIA_CPU is x86, aot or both" ;; esac
-    if [ -z "$art" ] && [ "$cia_cpus" != x86 ]; then
-        [ "${D2_CIA_CPU:-both}" = aot ] && die "D2_CIA_CPU=aot package-cia <game-dir>: the recompiler reads its Game.exe"
-        echo "docker.sh: no <game-dir>, so no 3ds-d2-aot CIA (the recompiler reads its Game.exe); the x86 one alone"
-        cia_cpus=x86
-    fi
+    # The one CIA (issue #205): 3ds-d2-aot-..., the game's code compiled ahead (CpuAot) and no Box86
+    # in it. It needs <game-dir>: the recompiler reads its Game.exe. The x86 CIA, the game's code
+    # run by Box86 on the console, was built beside it until 0.6.0 and is gone: it had fallen
+    # behind (no PlugY, no network play, none of what calls into the game from a native), and the
+    # AOT build is what is measured and released. Box86 stays the lanes' reference on the host.
+    # D2_CIA_CPU is still read, so that a command of before says what happened and builds nothing else.
+    case "${D2_CIA_CPU:-aot}" in
+    aot) ;;
+    x86|both) die "D2_CIA_CPU=${D2_CIA_CPU}: the x86 (Box86) CIA is no longer built (issue #205); package-cia <game-dir> builds the AOT one" ;;
+    *) die "D2_CIA_CPU is aot (or not set)" ;;
+    esac
+    cia_cpus=aot
+    [ -n "$art" ] || die "package-cia <game-dir>: the recompiler reads its Game.exe"
     aot_build_asked="${D2_AOT_BUILD:-}"; aot_set_asked="${D2_AOT_SET:-}"
     for cia_cpu in $cia_cpus; do
     RUN_EXTRA=(); AOT_MAKE=()
-    ctr_out=build/cpu/ctr; ctr_cpu=()
+    ctr_out=build/cpu/ctr-aot; ctr_cpu=()
     D2_AOT_BUILD="$aot_build_asked"; D2_AOT_SET="$aot_set_asked"
     if [ "$cia_cpu" = aot ]; then   # the whole list compiled: all of the game's code is the AOT's
         ctr_out=build/cpu/ctr-aot; ctr_cpu=(CPU=aot)
@@ -619,24 +620,16 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     [ ${#AOT_MAKE[@]} -gt 0 ] && run_in "$TOOLCHAIN_IMAGE" make -s -j"${AOT_JOBS:-2}" -C tests/cpu/ctr "${report_vars[@]}" aot-objs
     run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr "${report_vars[@]}" "../../../$ctr_out/3ds-d2-game-cia.elf" "../../../$ctr_out/tls.bin"
     RUN_EXTRA=("${saved_extra[@]}" -e "D2_VERSION=$version" -e "D2_BUILD_ID=$bid" -e "D2_CIA_CPU=$cia_cpu" -e "D2_CIA_ELF_DIR=$ctr_out")   # the CIA's name and code
-    # The icon, banner model and tune (packaging/cia/game_art.py), once a backend: the banner's
-    # version line is "v1.14D" for the AOT build, the one released, and "v1.14D-X86" for the x86
-    # build (issue #116), so the two titles are told apart on the HOME menu.
+    # The icon, banner model and tune (packaging/cia/game_art.py), made once: the banner's
+    # version line is "v1.14D".
     if [ -n "$art" ] && [ ! -d "$ROOT/build/cia/game-art-$cia_cpu" ]; then
         ensure_image banner "$BANNER_IMAGE"
         mkdir -p "$ROOT/build/cia/game-art-$cia_cpu"
-        RUN_EXTRA+=(-e "D2_BANNER_VERSION=v1.14D$([ "$cia_cpu" = aot ] || echo "-$(echo "$cia_cpu" | tr a-z A-Z)")")
+        RUN_EXTRA+=(-e "D2_BANNER_VERSION=v1.14D")
         run_in "$BANNER_IMAGE" python3 -I packaging/cia/game_art.py build/cia/art-src "build/cia/game-art-$cia_cpu" /opt/pycgfx
     fi
     run_in "$CTRTOOLS_IMAGE" sh scripts/package-cia.sh
     done
-    ;;
-game-3dsx)   # the game app as a .3dsx for Azahar (scripts/run-game-azahar.sh): build/cpu/ctr/3ds-d2-game.3dsx
-    ensure_image hosttest "$HOSTTEST_IMAGE"
-    ensure_image toolchain "$TOOLCHAIN_IMAGE"
-    run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
-    run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr BUILD_ID="$(build_id)" D2_VERSION="$(sh "$ROOT/scripts/version.sh")"         ../../../build/cpu/ctr/3ds-d2-game.3dsx
-    echo "built build/cpu/ctr/3ds-d2-game.3dsx"
     ;;
 sdcard-folder)   # [--full] <game-dir>: dist/sdcard/3ds/3ds-d2/game/ to copy once to the SD card root
     full=0; [ "${1:-}" = --full ] && { full=1; shift; }

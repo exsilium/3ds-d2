@@ -193,6 +193,12 @@ azahar)
   wait || true
   kill_azahar
   cp "$out/azahar/game.log" "$out/game.log" 2>/dev/null || true
+  # The emulator's own log, where the game left none: what Azahar said of a title it did not run
+  # (its last megabyte; on an agent's machine it is all the lab sees of it).
+  if [ ! -s "$out/game.log" ]; then
+    emu_log="$(ls -t build/azahar/*/*/user/log/azahar_log.txt build/azahar/*/user/log/azahar_log.txt 2>/dev/null | head -1)"
+    [ -z "$emu_log" ] || tail -c 1048576 "$emu_log" > "$out/azahar-emulator.log" 2>/dev/null || true
+  fi
   ;;
 console)
   # Two minutes of trying to connect, not the half hour a build may take here: the game runs or it does not.

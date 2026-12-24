@@ -79,6 +79,8 @@ export interface SoloInfo { available: boolean; how: string; classes: { name: st
 export interface Character {
   id: string; profile: string | null; class: string | null; name: string | null; build: string | null; runs: number; lastRun: string | null;
   level: number | null; currentBuild: string | null; highestDifficulty: string | null; area: number | null; gameSeconds: number; hasSave: boolean;
+  /** Out with an experiment, queued or running: not to be given to another until that one has ended. */
+  out?: { experiment: number; agent: string; status: string } | null;
 }
 export interface Profile { name: string; about: string; mode: "held" | "free" | null; otherwise: string; like: string | null; class: string | null; solo: { build: string; prefix: string; name: string } | null; own: boolean; entry: string | null; config: Record<string, unknown>; append: string[] }
 

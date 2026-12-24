@@ -126,7 +126,9 @@ lane)
     made_from="$(cat tools/aot/recompile/Cargo.lock tools/aot/recompile/src/*.rs src/game/native_sites_table.h tools/aot/whole.args dist/game/Game.exe 2>/dev/null | shasum -a 256 | cut -c1-32)"
     aot_build=1
     [ -f build/aot/spike/aot_spike.c ] && [ "$(cat build/aot/spike/.lab-made-from 2>/dev/null)" = "$made_from" ] && aot_build=keep
-    rm -f build/aot/spike/.lab-made-from
+    # (Taken away only where it is made again: a run that kept it and ended early, before the game
+    # ran, had it gone, and the next run built for half an hour what was there.)
+    [ "$aot_build" = keep ] || rm -f build/aot/spike/.lab-made-from
     ( while kill -0 $$ 2>/dev/null; do   # (said only once the game runs: then it was built whole)
         if docker ps --no-trunc --format '{{.Command}}' | grep -q "run-built"; then echo "$made_from" > build/aot/spike/.lab-made-from; break; fi
         sleep 5

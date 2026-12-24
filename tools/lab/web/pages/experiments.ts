@@ -310,7 +310,8 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       h("td", { class: "n mono" }, c.level != null ? String(c.level) : "–"), h("td", null, c.highestDifficulty ?? "–"),
       h("td", null, c.area != null ? areaName(c.area) : "–"), h("td", { class: "n mono" }, String(c.runs)), h("td", { class: "n mono" }, mss(c.gameSeconds)),
       h("td", null, c.lastRun ? when(Math.floor(Date.parse(c.lastRun) / 1000)) : "–"),
-      h("td", null, h("button", { type: "button", title: "Choose this character in the form above", onclick: () => {
+      h("td", null, c.out ? h("a", { class: "chip run", href: `#/experiments/${c.out.experiment}`, title: "It is one run's at a time: back when that experiment has ended" },
+        `out: #${c.out.experiment} on ${c.out.agent}${c.out.status === "queued" ? " (waiting)" : ""}`) : h("button", { type: "button", title: "Choose this character in the form above", onclick: () => {
         takeCharacter(c.id);
         fillCharacters();
         changed();
@@ -321,7 +322,11 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     fillCharTable();
     charSel.replaceChildren(
       option("", "the save as it is (no character of the lab's own)", form.character),
-      ...characters.map((c) => option(c.id, `${c.id}${c.level != null ? ` · level ${c.level}` : ""}${c.class ? ` ${c.class}` : ""}${c.build ? ` → ${c.build}` : ""} · ${c.runs} run${c.runs === 1 ? "" : "s"}`, form.character)),
+      ...characters.map((c) => {
+        const o = option(c.id, `${c.id}${c.level != null ? ` · level ${c.level}` : ""}${c.class ? ` ${c.class}` : ""}${c.build ? ` → ${c.build}` : ""} · ${c.runs} run${c.runs === 1 ? "" : "s"}${c.out ? ` · out with #${c.out.experiment} on ${c.out.agent}` : ""}`, form.character);
+        if (c.out) o.disabled = true;
+        return o;
+      }),
       option(NEW, "a new character…", form.character));
   };
   fillCharacters();
@@ -513,7 +518,11 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     const other = !!c && c.hasSave && !form.fresh && !!c.profile && c.profile !== form.profile;
     if (other && form.target === "lane") charLine = `${c!.id} was made with the profile ${c!.profile}: choose that profile, another character, or begin it anew with this one.`;
     charSaid.textContent = charLine;
-    const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane") || other;
+    // (One that is out with an experiment is that experiment's until it has ended.)
+    const isOut = !!c?.out;
+    if (isOut) charLine = `${c!.id} is out with experiment ${c!.out!.experiment} on ${c!.out!.agent}${c!.out!.status === "queued" ? ", which waits its turn" : ""}: it is back when that one has ended.`;
+    charSaid.textContent = charLine;
+    const charBad = (form.character === NEW && !cid) || !cidOk || (!!cid && form.target !== "lane") || other || isOut;
     charSaid.classList.toggle("error", charBad);
     queue.disabled = !control || !profiles.length || (con && (!hostOk || !portOk)) || charBad || agentBad;
     // Why it cannot be queued, said beside the button itself: the reason is otherwise under the
@@ -629,6 +638,14 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
     list = await api<Experiment[]>("/api/experiments");
     table();
     void reloadAgents();
+    // (And the characters: which is out, and what a run that ended has made of one.)
+    void api<Character[]>("/api/characters").then((next) => {
+      const key = (l: Character[]) => JSON.stringify(l.map((c) => [c.id, c.runs, c.level, c.out?.experiment ?? 0, c.out?.status ?? ""]));
+      if (key(next) === key(characters)) return;
+      characters = next;
+      fillCharacters();
+      changed();
+    }).catch(() => {});
     await watch();
   }
 

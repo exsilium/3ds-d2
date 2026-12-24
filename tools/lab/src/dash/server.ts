@@ -295,7 +295,11 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if (p === "/api/profiles" && get) return experiments.profiles();
     // kolbot-SoloPlay's classes and builds, the lab's characters, and the profiles made in the page.
     if (p === "/api/solo" && get) return soloInfo();
-    if (p === "/api/characters" && get) return listCharacters();
+    if (p === "/api/characters" && get) {
+      // (With which of them is out with an experiment: it is one run's at a time.)
+      const out = experiments.out();
+      return listCharacters(experiments.core.root).map((c) => ({ ...c, out: out.get(c.id) ?? null }));
+    }
     if ((m = /^\/api\/characters\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && get) return characterDetail(m[1]);
     if (p === "/api/profiles" && post) {
       controlled(req);

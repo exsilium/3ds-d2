@@ -334,6 +334,8 @@ export interface Experiments {
   /** For the server's end: the one running is stopped and said to have failed. */
   stop(): Promise<void>;
   agents(): Agent[];
+  /** The characters that are out with an experiment, queued or running: each with which, and on which machine. */
+  out(): Map<string, { experiment: number; agent: string; status: string }>;
   core: Core;
 }
 
@@ -653,6 +655,10 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         running: running.get(r.name as string) ?? null,
         online: r.local === 1 || now() - (r.last_seen as number) <= 60,
       }));
+    },
+    out() {
+      const rows = db.prepare("SELECT id, character, agent, status FROM experiments WHERE character IS NOT NULL AND status IN ('queued', 'running') ORDER BY id").all() as { id: number; character: string; agent: string | null; status: string }[];
+      return new Map(rows.map((r) => [r.character, { experiment: r.id, agent: r.agent ?? localName, status: r.status }]));
     },
     core: { root, localName, now, row, set, folder, finishRemote: (id, code, signal) => finish(id, code, signal, undefined, true) },
   };

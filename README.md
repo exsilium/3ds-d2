@@ -4,7 +4,9 @@ Diablo II: Lord of Destruction 1.14d on the New 3DS.
 
 ![Diablo II on a New 3DS XL: the Rogue Encampment on the top screen, the town automap on the bottom screen](docs/evidence/3ds-d2-banner.jpeg)
 
-3ds-d2 runs the unmodified Windows `Game.exe` of Diablo II 1.14d on a New 3DS. The x86 code runs through an ARMv6 port of the Box86 dynamic recompiler (from the WinVita engine) or as an AOT package. The Windows APIs the game calls come from 3ds-d2's own runtime. The hottest drawing routines run as native ARM code. The game itself is not included: you need your own copy of Diablo II and Lord of Destruction, patched to 1.14d.
+3ds-d2 runs the unmodified Windows `Game.exe` of Diablo II 1.14d on a New 3DS. The original x86 code runs as an ARM AOT package. The Windows APIs the game calls come from 3ds-d2's own runtime. The hottest drawing routines run as native ARM code. An optional autostereoscopic 3D mode builds both eye images from the game's one flat frame, using a ground depth that each draw call tags its pixels with.
+
+The game itself is not included: you need your own copy of Diablo II and Lord of Destruction, patched to 1.14d.
 
 ## Status & the Journey
 

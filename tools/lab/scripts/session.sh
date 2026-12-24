@@ -75,6 +75,10 @@ profile_file="tools/lab/profiles/${experiment%.json}.json"
 [ -f "$profile_file" ] || profile_file="build/lab/profiles/${experiment%.json}.json"   # one made in the dashboard
 solo=0
 [ -f "$profile_file" ] && grep -q '"solo"' "$profile_file" && solo=1
+# (Its bot is a submodule of kolbot's own: said before the lane is started for it.)
+if [ "$solo" = 1 ] && [ -z "$(ls third_party/kolbot/d2bs/kolbot/libs/SoloPlay 2>/dev/null)" ]; then
+  echo "session.sh: this profile needs kolbot-SoloPlay: git -C third_party/kolbot submodule update --init --checkout d2bs/kolbot/libs/SoloPlay" >&2; exit 2
+fi
 # (M4_FRAME_READS: each file the game's thread reads, by name and the game's clock, beside the bot's
 # record: tools/lab/src/reads.ts makes of the two what each area and monster needs read, issue #190.)
 lane_env_default="M4_LAYOUT=ctr-n3 M4_BEYOND_MB=48 M4_SPRITE_MB=38 D2_PLAY=stash M4_FAST=1 M4_FRAME_READS=/work/build/m4-bot/bot/reads.txt"

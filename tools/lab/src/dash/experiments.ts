@@ -581,6 +581,8 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         const can = parse<{ targets?: string[]; why_not?: Record<string, string> }>(row.can, {});
         if (a.target === "console") throw new Refused(400, "agent: a console is reached from the lab's own machine");
         if (!(can.targets ?? []).includes(a.target)) throw new Refused(409, `agent: ${body.agent} cannot run ${a.target}${can.why_not?.[a.target] ? ` (${can.why_not[a.target]})` : ""}`);
+        if (profiles.find((p) => p.name === a.profile)?.solo && parse<{ soloplay?: boolean }>(row.spec, {}).soloplay === false)
+          throw new Refused(409, `agent: ${body.agent} has no kolbot-SoloPlay, which ${a.profile} plays with (it fetches it when it is started again)`);
         agent = body.agent;
       }
       let commit: string | null = null;

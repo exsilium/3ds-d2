@@ -24,6 +24,7 @@ export interface Spec {
   game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
   dspfirm: boolean;                 // dist/dspfirm.cdc is there: the emulated console has sound
   gnu_sed: boolean;                 // scripts/measure-smoothness.sh edits Azahar's settings with it (a Mac's own sed is another)
+  soloplay: boolean;                // kolbot-SoloPlay is checked out too (its profiles run here)
   kolbot: boolean;                  // the bot's submodules are checked out (third_party/kolbot, third_party/d2bs)
   saves: string[];                  // the save folders of dist/save a session starts from, by name
   cias: string[];                   // the newest few of dist/cia, by name
@@ -92,6 +93,11 @@ export function hasKolbot(): boolean {
   return ["third_party/kolbot/d2bs/kolbot/default.dbj", "third_party/d2bs/D2Ptrs.h"].every((f) => fs.existsSync(path.join(REPO_ROOT, f)));
 }
 
+/** kolbot-SoloPlay, a submodule of kolbot's own: the profiles that play a character from the game's start. */
+export function hasSoloPlay(): boolean {
+  try { return fs.readdirSync(path.join(REPO_ROOT, "third_party/kolbot/d2bs/kolbot/libs/SoloPlay")).length > 0; } catch { return false; }
+}
+
 export function spec(): Spec {
   const cpus = os.cpus();
   const mac = process.platform === "darwin";
@@ -140,6 +146,7 @@ export function spec(): Spec {
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
     dspfirm: fs.existsSync(path.join(REPO_ROOT, "dist/dspfirm.cdc")),
     gnu_sed: process.platform === "darwin" ? say("sh", ["-c", "command -v gsed"]) != null : true,
+    soloplay: hasSoloPlay(),
     kolbot: hasKolbot(),
     saves,
     cias,

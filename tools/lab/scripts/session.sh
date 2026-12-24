@@ -174,7 +174,12 @@ azahar)
   # game's clock, which stands while the game is held, and the game's start is before it. Given two
   # minutes more only, a run of twenty lost its game a minute before its end.)
   # (--install: the game's files into the emulated card where they are not yet, an agent's first run.)
-  scripts/measure-smoothness.sh --cia "$cia" --install dist/game --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
+  # (The renderer: software on a Mac, where the lab's machines are Intel ones with AMD GPUs that can
+  # use neither Vulkan nor OpenGL, and so that two machines' runs are drawn the same way; as the
+  # emulator's settings have it elsewhere. LAB_AZAHAR_RENDERER=0|1|2 says otherwise.)
+  renderer="${LAB_AZAHAR_RENDERER:-}"
+  [ -n "$renderer" ] || { [ "$(uname -s)" = Darwin ] && renderer=0; }
+  scripts/measure-smoothness.sh --cia "$cia" ${renderer:+--renderer "$renderer"} --install dist/game --save DuringCh5Mid --out "$out/azahar" --script tests/m4/scripts/bot.txt \
       --seconds "$((seconds + seconds / 4 + 240))" --setting maphelp=0 --setting play=stash --setting botport=4777 ${more[@]+"${more[@]}"} > "$out/azahar.txt" 2>&1 &
   emu_pid=$!
   # The emulator's script ends at once where the machine lacks something it needs (GNU sed on a Mac):

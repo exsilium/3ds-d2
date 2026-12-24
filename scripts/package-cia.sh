@@ -30,7 +30,7 @@ cd /work
 cpu="${D2_CIA_CPU:-aot}"
 [ "$cpu" = aot ] || { echo "package-cia.sh: the CIA is the AOT build's (D2_CIA_CPU=aot); the x86 one is no longer built (issue #205)" >&2; exit 1; }
 unique_id=0xD2D3D; product=CTR-H-D2DS; title_id=000400000D2D3D00; short="3ds-d2"; long="Diablo II LoD 1.14d on the n3DS"
-elf="${D2_CIA_ELF_DIR:-build/cpu/ctr}/3ds-d2-game-cia.elf"
+elf="${D2_CIA_ELF_DIR:-build/cpu/ctr-aot}/3ds-d2-game-cia.elf"
 [ -f "$elf" ] || { echo "package-cia.sh: $elf missing" >&2; exit 1; }
 mode="${D2_CIA_MODE:-sdcard}"
 romfs=build/cia/romfs

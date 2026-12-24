@@ -1,5 +1,5 @@
 // 3ds-d2 game app: Diablo II 1.14d (Game.exe, windowed GDI mode) on 3ds-d2's
-// Win32 runtime and the ARMv6 Box86 backend.
+// Win32 runtime, its own code compiled ahead for ARMv6 (CpuAot, docs/aot.md).
 //
 //   sdmc:/3ds/3ds-d2/game/   Game.exe and the MPQs (read-only, the user's copy)
 //   sdmc:/3ds/3ds-d2/save/   everything the game writes (saves, settings, registry)
@@ -91,7 +91,7 @@
 #include <utility>
 #include <vector>
 
-// Memory: libctru's heap holds only the host side (JIT code, runtime tables,
+// Memory: libctru's heap holds only the host side (runtime tables,
 // file buffers); the guest arena (63 MiB, kCtrGameLayout) is mapped above it
 // by the backend with svcControlMemory at a 16 MiB-aligned address (mman_ctr.c),
 // which a default all-memory heap would leave no room for. The linear heap
@@ -104,29 +104,19 @@
 // with the Box86 build: issue #205.)
 extern "C" {
 extern u32 __ctru_heap;
-extern uint32_t dyn86_jit_allocfail;   // the backend's count of refused code allocations
-// All the memory the 124 MiB mode leaves goes to libctru's heap (size 0 =
+// All the memory the extended mode leaves goes to libctru's heap (size 0 =
 // everything after the linear heap): the console's kernel will not map memory
-// at an address of our choosing, so the backend carves the guest arena out of
-// this heap with a 16 MiB-aligned memalign (mman_ctr.c), and the rest is the
-// host's: JIT, jump tables, runtime.
+// at an address of our choosing, so the memory services carve the guest arena
+// out of this heap with a 16 MiB-aligned memalign (mman_ctr.c), and the rest
+// is the host's: the runtime and the app.
 u32 __ctru_heap_size = 0;
 u32 __ctru_linear_heap_size = 2u << 20;
 
-// Translated code lives in a static pool in .bss (mman_ctr.c): the console
-// refused to make heap pages executable (every code allocation failed), and
-// .bss sits outside its 96 MiB heap window, in budget the heap cannot use.
-// The town needed 8 MiB of code in Azahar; issue #23's Act I session had
-// 14 MiB of chunks open after 28 minutes and 16 MiB after 2 h 52. A full
-// pool refuses new chunks without trying the heap (issue #90), and the JIT
-// evicts old code (#23: exact at 6 MiB of the fight's 7.2 on the lane).
-// Box86 takes it in 2 MiB chunks, so its size is a multiple of 2 MiB.
-// A build with CpuAot (issue #138) has no translated code to keep: a page
-// stands for the pool, which the memory services (mman_ctr.c) name, and its
-// 14 MiB are the game's.
+// The app has no translated code to keep (CpuAot, issue #138): a page stands
+// for the pool the memory services (mman_ctr.c) name. (Box86's build of the
+// app, gone with issue #205, kept 14 MiB of it here.)
 alignas(0x1000) uint8_t dyn86_ctr_jitpool[0x1000];
 extern const uint32_t dyn86_ctr_jitpool_size = 0x1000;
-extern uint32_t dyn86_ctr_jitpool_refused;   // mman_ctr.c: chunks refused, the pool full
 // The tile prefetch's store (issue #89, rt::set_prefetch_arena), here for
 // the same reason: out of the heap, whose last MiB the JIT's records and
 // the port's own allocations share. The pool's other MiB goes to the budget
@@ -146,23 +136,10 @@ struct HeapSetup {
     u32 tries;         // allocation attempts until one succeeded
     Result last_rc;    // the last refusal
     Result linear_rc;
-    u32 jmptbl_linear; // linear memory set aside for jump tables
+    u32 linear_spare;  // linear memory beyond the framebuffers' (the budget the heap window leaves)
 };
 HeapSetup g_heap_setup;
 
-// Box86's second-level jump tables (256 KiB each, 12 MiB in play): the first
-// ones go to the linear memory set aside above, the rest to the heap.
-static u32 g_jmptbl_linear_used;
-void *d2rt_jmptbl_alloc(size_t n)
-{
-    if (g_jmptbl_linear_used + n <= g_heap_setup.jmptbl_linear) {
-        if (void *p = linearAlloc(n)) {
-            g_jmptbl_linear_used += n;
-            return p;
-        }
-    }
-    return malloc(n);
-}
 // The guest arena, reserved first thing in main (reserve_arena) and lent to
 // the backend when it maps it (mman_ctr.c): newlib's memalign needs the
 // arena's size + 16 MiB of contiguous heap, which the 95 MiB heap only has
@@ -174,16 +151,6 @@ static void *g_arena, *g_arena_block;
 static size_t g_arena_size;
 void *dyn86_ctr_arena_take(size_t len) { return g_arena && len <= g_arena_size ? g_arena : NULL; }
 int dyn86_ctr_arena_release(void *p) { return p && p == g_arena_block; }
-void d2rt_jmptbl_free(void *p)
-{
-    const u32 a = (u32)p;
-    if (a >= __ctru_linear_heap && a - __ctru_linear_heap < __ctru_linear_heap_size) {
-        g_jmptbl_linear_used -= linearGetSize(p);
-        linearFree(p);
-    } else {
-        free(p);
-    }
-}
 void __system_allocateHeaps(void)
 {
     HeapSetup &hs = g_heap_setup;
@@ -218,18 +185,17 @@ void __system_allocateHeaps(void)
     }
     __ctru_heap_size = want;
     // The budget the heap window leaves (~2.9 MiB on the console) can only be
-    // linear memory: it goes to the linear heap for Box86's jump tables
-    // (d2rt_jmptbl_alloc below), so the guest arena can be that much larger
-    // (rt_layout.h). 256 KiB stays unclaimed.
+    // linear memory: it goes to the linear heap, for what the app keeps
+    // beyond the arena (aot_linear_spare, rt_layout.h). 256 KiB stays unclaimed.
     const u32 avail = hs.budget < hs.region_free ? hs.budget : hs.region_free;
     const u32 spare = avail > want + __ctru_linear_heap_size ? avail - want - __ctru_linear_heap_size : 0;
-    hs.jmptbl_linear = spare > (256u << 10) ? (spare - (256u << 10)) & ~0x3FFFFu : 0;
-    hs.linear_rc = svcControlMemory(&__ctru_linear_heap, 0x0, 0x0, __ctru_linear_heap_size + hs.jmptbl_linear,
+    hs.linear_spare = spare > (256u << 10) ? (spare - (256u << 10)) & ~0x3FFFFu : 0;
+    hs.linear_rc = svcControlMemory(&__ctru_linear_heap, 0x0, 0x0, __ctru_linear_heap_size + hs.linear_spare,
                                     MEMOP_ALLOC_LINEAR, rw);
     if (R_SUCCEEDED(hs.linear_rc)) {
-        __ctru_linear_heap_size += hs.jmptbl_linear;
+        __ctru_linear_heap_size += hs.linear_spare;
     } else {
-        hs.jmptbl_linear = 0;
+        hs.linear_spare = 0;
         hs.linear_rc = svcControlMemory(&__ctru_linear_heap, 0x0, 0x0, __ctru_linear_heap_size, MEMOP_ALLOC_LINEAR, rw);
     }
     if (R_FAILED(hs.linear_rc))
@@ -262,26 +228,6 @@ void *__wrap__sbrk_r(struct _reent *r, ptrdiff_t incr)
     return p;
 }
 
-// The JIT's share of the host heap (issue #24, Sentry 3DS-D2-12). Box86's
-// records of translated blocks take the heap 64 KiB at a time as new code
-// is translated, and are never given back on their own: after 1 h 47 min
-// of new areas they had taken all but 48 KiB above the heap's top, and the
-// app's next C++ new (the profiler's report) found nothing and the game
-// ended in std::terminate. Box86 now asks before each new 64 KiB (for a
-// block's record only); refused, it evicts old blocks and reuses their
-// records. The reserve is the app's while the game runs: the heartbeat's
-// and the profiler's tables, the bottom screen's strings, the trace and
-// report buffers (tens of KiB each), with room for the heap's fragments
-// (the report's pictures at the game's end come after the guest arena is
-// given back). Under box86's allocator lock: may not log or allocate.
-constexpr size_t kHostHeapReserve = 1024u << 10;
-extern unsigned d2rt_meta_reserve_refusals;   // box86 (custommem.c): new blocks refused so
-int d2rt_meta_may_grow(size_t bytes)
-{
-    const struct mallinfo mi = mallinfo();
-    const size_t free = __ctru_heap_size > mi.uordblks ? __ctru_heap_size - mi.uordblks : 0;
-    return free >= bytes + kHostHeapReserve;
-}
 }
 
 namespace d2rt {
@@ -494,7 +440,6 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     // them (differ: 0 unless the image isn't the one compiled), the natives
     // bound, and the most a guest thread has used of its host stack, read at
     // the heartbeat's pace (it scans the stacks).
-    const bool jit_full = false;
     {
         static uint32_t peak = 0, size = 0, asked = 0;
         if (asked++ % 10 == 0)
@@ -516,7 +461,7 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     std::vector<game::BottomView::Line> lines;
     for (int i = 0; i < 13; i++) {
         line[i][40] = 0;   // 40 columns
-        const uint16_t c = i == 0 ? rgb565(255, 220, 90) : (i == 8 && jit_full) ? rgb565(255, 60, 60) : rgb565(255, 255, 255);
+        const uint16_t c = i == 0 ? rgb565(255, 220, 90) : rgb565(255, 255, 255);
         lines.push_back({line[i], c});
     }
     lines.push_back({"----------------------------------------", rgb565(130, 120, 100)});
@@ -626,29 +571,6 @@ void report_heap_refusals()
     char line[160];
     std::snprintf(line, sizeof line, "[rt] host heap: growth refused %u times (first %u B), room %u KiB",
                   (unsigned)n, (unsigned)g_heap_refused_first, (unsigned)(g_heap_room >> 10));
-    logline(line);
-}
-
-// The JIT held at the host heap's reserve (d2rt_meta_may_grow): logged the
-// first time, then at most once a minute while it goes on. From then on the
-// JIT evicts old blocks to translate new ones (its "JIT eviction" lines in
-// stderr.txt).
-void report_meta_reserve()
-{
-    static uint32_t reported = 0;
-    static uint64_t next_us = 0;
-    const uint32_t n = d2rt_meta_reserve_refusals;
-    const uint64_t now = host_us();
-    if (n == reported || (reported && now < next_us))
-        return;
-    reported = n;
-    next_us = now + 60000000;
-    const struct mallinfo mi = mallinfo();
-    char line[160];
-    std::snprintf(line, sizeof line,
-                  "[rt] host heap: JIT records held at the %u KiB reserve (%u refusals), heap %u KiB free, room %u KiB",
-                  (unsigned)(kHostHeapReserve >> 10), (unsigned)n, (unsigned)((__ctru_heap_size - mi.uordblks) >> 10),
-                  (unsigned)(g_heap_room >> 10));
     logline(line);
 }
 
@@ -2036,14 +1958,6 @@ uint32_t g_sd_model[3] = {7000, 170, 20};
 // The frame trace's stall column: a frame this long or longer is sampled
 // (rt::stall_probe). "stallms=" (a measurement's).
 uint32_t g_stall_ms = 150;
-// The dynarec's translation knobs (third_party/winx86 dyn86.c; read when a
-// block is translated, so set before the game runs): return-address
-// prediction (callret=), no flag archiving at a block that ends in a CALL
-// (nopend=1, no x86 callee reads its caller's flags), the budget check at a
-// block's tail (budgettail=), how far a block may bridge forward (forward=).
-// -1: the backend's default. A measurement's, from settings.txt.
-int g_dyn_callret = -1, g_dyn_nopend = -1, g_dyn_budgettail = -1, g_dyn_forward = -1;
-
 bool g_net_trace = false;
 
 void load_settings()
@@ -2077,14 +1991,6 @@ void load_settings()
             g_background_quantum = (uint32_t)std::strtoul(line + 10, nullptr, 10);
         else if (std::strncmp(line, "bgslice=", 8) == 0)
             g_background_slice_us = (uint32_t)std::strtoul(line + 8, nullptr, 10);
-        else if (std::strncmp(line, "callret=", 8) == 0)
-            g_dyn_callret = std::atoi(line + 8);
-        else if (std::strncmp(line, "nopend=", 7) == 0)
-            g_dyn_nopend = std::atoi(line + 7);
-        else if (std::strncmp(line, "budgettail=", 11) == 0)
-            g_dyn_budgettail = std::atoi(line + 11);
-        else if (std::strncmp(line, "forward=", 8) == 0)
-            g_dyn_forward = std::atoi(line + 8);
         else if (std::strncmp(line, "aotfns=", 7) == 0) {   // a measurement's (Azahar), issue #115: D2_AOT_FNS
             unsigned first = 0, last = 0;
             if (std::sscanf(line + 7, "%u-%u", &first, &last) == 2)
@@ -3069,14 +2975,6 @@ void hitch_heartbeat(const game::SpriteCacheWindow &w)
         logline_held(l.c_str());
     for (const std::string &l : game::sound_defer_lines())
         logline_held(l.c_str());
-    // The JIT pool full (issue #90): chunks refused, so the JIT evicts.
-    static uint32_t refused_seen = 0;
-    if (dyn86_ctr_jitpool_refused != refused_seen) {
-        refused_seen = dyn86_ctr_jitpool_refused;
-        std::snprintf(line, sizeof line, "[rt] jit pool full: %u chunk requests refused (%u MiB pool)",
-                      (unsigned)refused_seen, (unsigned)(dyn86_ctr_jitpool_size >> 20));
-        logline_held(line);
-    }
 }
 
 }  // namespace
@@ -3107,7 +3005,7 @@ extern "C" __attribute__((noreturn)) void __wrap_abort(void)
 // #153) has 6 MiB more than the 95 MiB heap window can take: the heap is at
 // the window, and the rest (3.3 MiB) is linear memory, which Box86's jump
 // tables aren't there to use. True when it is so.
-static bool aot_linear_spare() { return g_heap_setup.jmptbl_linear >= (3u << 20); }
+static bool aot_linear_spare() { return g_heap_setup.linear_spare >= (3u << 20); }
 // Linear memory first, the heap when it has none: for what the AOT build
 // keeps out of the heap (reserve_arena).
 static void *linear_first(size_t n)
@@ -3156,7 +3054,7 @@ static const rt::Layout *reserve_arena()
     // MiB is for the host's heap, whose last MiB the JIT's records reached
     // with the tile prefetch (3DS-D2-1C), not for 2 MiB more arena.
     const rt::Layout *const candidates[] = {
-        full && g_heap_setup.jmptbl_linear >= (3u << 20) ? &rt::kCtrGameLayoutN3 : nullptr,
+        full && g_heap_setup.linear_spare >= (3u << 20) ? &rt::kCtrGameLayoutN3 : nullptr,
         full ? &rt::kCtrGameLayoutN3Heap : nullptr,   // the console's full heap
         __ctru_heap_size >= (87u << 20) ? &rt::kCtrGameLayout : nullptr,
     };
@@ -3223,7 +3121,7 @@ int main()
     status("heap setup: budget %u KiB, region free %u KiB, %u tries, last refusal %08lx, jump tables %u KiB linear",
            (unsigned)(g_heap_setup.budget >> 10), (unsigned)(g_heap_setup.region_free >> 10),
            (unsigned)g_heap_setup.tries, (unsigned long)g_heap_setup.last_rc,
-           (unsigned)(g_heap_setup.jmptbl_linear >> 10));
+           (unsigned)(g_heap_setup.linear_spare >> 10));
     if (arena_layout)
         status("arena: %s, %u KiB at %08lx", arena_layout->name, (unsigned)(g_arena_size >> 10),
                (unsigned long)(uintptr_t)g_arena);
@@ -3326,7 +3224,6 @@ int main()
         }
     }
     opt.background_quantum = g_background_quantum;
-    rt::set_dynarec_knobs(g_dyn_callret, g_dyn_nopend, g_dyn_budgettail, g_dyn_forward);
     opt.background_slice_us = g_background_slice_us;
     if (g_background_quantum != kBackgroundQuantum || g_background_slice_us != kBackgroundSliceUs)
         status("background threads' slice: %u instructions, %u us (settings.txt)", (unsigned)g_background_quantum,
@@ -3567,7 +3464,6 @@ int main()
     opt.service = [] {
         apt_service();
         report_heap_refusals();
-        report_meta_reserve();
     };
     opt.io_start = start_io_thread;
     opt.io_wait = [] { LightEvent_Wait(&g_io_event); };

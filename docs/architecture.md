@@ -202,7 +202,7 @@ The ARM11 model faults on any ARMv7/NEON instruction, so an unported encoding ca
 
 **Status (2026-10-16): PASS.** All 8,187 cases are byte-identical to upstream on ARMv7, both in Box86's single-arena memory model (`guest + membase`, the model the 3DS uses).
 
-**In Azahar (the real 3DS build):**
+**In Azahar (the 3DS build, as measured then; this app and its script went with the console's Box86 build in v0.7.0, issue #205, and the backend is now the host lanes' alone):**
 - `tests/cpu/ctr` builds the same backend with devkitARM (hard-float, ARMv6K, VFPv2) plus patches 13–15. The runner becomes a `.3dsx`; `scripts/run-cpu-lane-azahar.sh` runs it in Azahar and compares.
 - Result on Azahar 2126.2 in New 3DS mode: 8,181 cases ran; only the 6 `ENTER` cases fault, as on every backend. **8,178 are byte-identical to the ARMv7 baseline.**
 - The 3 others are `x87_trans` cases that differ by 1 ulp in `sin`/`cos`/`atan2`. Box86 computes those with the host math library: newlib on the 3DS, glibc on Linux. In one of them, newlib matches the x86 reference where glibc did not.
@@ -323,7 +323,7 @@ The plan asks whether audit effort and measured overhead justify continuing with
 | --- | --- | --- |
 | `scripts/docker.sh test m3` (Linux, ARMv6 backend on qemu's ARM11 model) | virtual | 30/30 |
 | same, `M3_REAL_CLOCK=1` | real | 30/30 |
-| `tests/cpu/ctr` → `build/cpu/ctr/m3.3dsx` in Azahar 2126.2 | real | **30/30**, exit code 0 ([evidence/m3-azahar.txt](evidence/m3-azahar.txt)) |
+| `tests/cpu/ctr` → `build/cpu/ctr/m3.3dsx` in Azahar 2126.2 (built until v0.6.0) | real | **30/30**, exit code 0 ([evidence/m3-azahar.txt](evidence/m3-azahar.txt)) |
 
 **The 3DS build of WinVita's runtime** compiles all of `build.sh`'s runtime list except the native-thread scheduler and sockets, which need Linux APIs and aren't used. It needs one stub (`d2rt_wakeprof`).
 

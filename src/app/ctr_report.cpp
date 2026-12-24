@@ -80,7 +80,7 @@ struct Host {
     PrintConsole *log;               // the bottom screen's message window
     void (*message)(const char *);   // a line there and in game.log
     void (*restore_bottom)();        // the bottom screen's consoles again, after the fallback keyboard
-    const char *app;                 // "cia", "3dsx"
+    const char *app;                 // "cia" (and "3dsx" in reports of before v0.7.0)
     const char *game_files;          // "sdcard", "romfs-slim", "romfs-full"
 };
 

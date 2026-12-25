@@ -2,6 +2,7 @@
 // run by the pad's tilt, against what the game would be sent. No game: rt::input_* are here.
 // Run through `scripts/docker.sh test controls`.
 #include "game/controls.h"
+#include "game/help_rows.h"
 #include "game/journey.h"
 #include "runtime/rt_host.h"
 
@@ -442,8 +443,40 @@ static void a_walk_to_a_place()
     CHECK(asked.size() == 2 && asked[1].x > 400 + 150 && asked[1].x < 400 + 240 && asked[1].y > 290 && asked[1].y < 420);
 }
 
+// The HELP page says the mapping in force, whatever the options are, and fits its page.
+static void help_says_what_is_on()
+{
+    auto has = [](const std::vector<HelpRow> &rows, const char *keys) {
+        for (const HelpRow &r : rows)
+            if (r.keys == keys)
+                return true;
+        return false;
+    };
+    for (int bits = 0; bits < 128; bits++) {
+        AimSettings s;
+        s.enabled = bits & 1;
+        s.menu_nav = bits & 2;
+        s.skill_buttons = bits & 4;
+        s.run_tilt = bits & 8;
+        s.walk_native = bits & 16;
+        s.map_places = bits & 32;
+        s.preview = bits & 64;
+        const std::vector<HelpRow> rows = help_rows(s);
+        CHECK(!rows.empty() && (int)rows.size() <= kHelpMostRows);
+        for (const HelpRow &r : rows)
+            CHECK((int)r.keys.size() <= kHelpKeysWidth && (int)r.action.size() <= kHelpActionWidth && !r.action.empty());
+        CHECK(rows.back().keys == "INFO>options");
+        // The keyboard's and the screenshot's buttons are the ones that work now.
+        CHECK(has(rows, s.skill_buttons ? "ZR+Select" : "R+Select") && !has(rows, s.skill_buttons ? "R+Select" : "ZR+Select"));
+        CHECK(has(rows, s.skill_buttons ? "L+ZR+Select" : "L+R+Select"));
+        CHECK(has(rows, "B Y X R") == s.skill_buttons && has(rows, "A / B") == !s.skill_buttons);
+        CHECK(has(rows, "ZR+A/B/Y/X") == !s.skill_buttons);   // the skill keys' old way, only where it works
+    }
+}
+
 int main()
 {
+    help_says_what_is_on();
     a_walk_to_a_place();
     the_games_own_walk();
     what_a_will_take();
@@ -458,6 +491,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (10 tests)\n");
+    std::printf("RESULT controls PASS (11 tests)\n");
     return 0;
 }

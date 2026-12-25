@@ -3,6 +3,7 @@
 
 #include "game/aim_faq.h"
 #include "game/aim_settings.h"
+#include "game/help_rows.h"
 #include "game/automap.h"
 #include "game/profiler.h"
 
@@ -47,33 +48,7 @@ const KeyButton kKeys[SecondScreen::kKeyCount] = {
 };
 constexpr int kKeyCols = 4, kKeyW = kW / kKeyCols, kKeyH = 44;
 
-// HELP: the controls (docs/controls.md), a button and what it does. The
-// font is code page 437: 0x18-0x1B are the arrows up, down, right, left.
-struct HelpRow {
-    const char *keys, *action;
-};
-const HelpRow kHelp[] = {
-    {"Circle pad", "walk; cursor in menus"},
-    {"C-stick", "move the cursor"},
-    {"A / B", "left / right mouse button"},
-    {"X / Y", "inv. / items; sell or drop"},
-    {"L", "stand still (held)"},
-    {"D-pad", "belt potions 1-4"},
-    {"ZL", "weapon swap"},
-    {"Start", "game menu, close panels"},
-    {"Select", "top: whole frame / 1:1 zoom"},
-    {"R+A / R+B", "character / skill tree"},
-    {"R+X / R+Y", "automap / quests"},
-    {"ZR+A/B/Y/X", "skills F1-F4, or R+D-pad"},
-    {"R+Start", "Enter (confirm)"},
-    {"R+Select", "on-screen keyboard"},
-    {"L+R+Select", "screenshot to Camera album"},
-    {"Sel+\x1b/\x1a", "previous / next tab"},
-    {"Sel+\x18/\x19", "map / map size"},
-    {"INFO>options", "controls: aim, menu flicks"},
-    {"Touch", "touchpad; ZOOM: tap, hold"},
-    {"A,B,Start", "skip a cinematic"},
-};
+// HELP: the controls as the options have them now (help_rows.h).
 constexpr int kHelpRowH = 10;
 
 // Panels: the UI table entries (d2_state.h) by the half of the frame they
@@ -1417,11 +1392,11 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         break;
     case BottomView::kHelp: {
         cv.fill(0, kBarH, kW, kAreaH, kBg);
-        const int n = (int)(sizeof kHelp / sizeof kHelp[0]);
-        for (int i = 0; i < n; i++) {
+        const std::vector<HelpRow> rows = help_rows(v.aim);   // the mapping in force (issue #208)
+        for (int i = 0; i < (int)rows.size(); i++) {
             const int y = kBarH + 4 + i * kHelpRowH;
-            cv.text(4, y, kHelp[i].keys, kGold);
-            cv.text(4 + 12 * 8, y, kHelp[i].action, rgb(230, 220, 200));
+            cv.text(4, y, rows[i].keys.c_str(), kGold);
+            cv.text(4 + 12 * 8, y, rows[i].action.c_str(), rgb(230, 220, 200));
         }
         draw_map_button(cv, SecondScreen::kHelpBtnX, SecondScreen::kHelpBtnW, "MAP");
         break;

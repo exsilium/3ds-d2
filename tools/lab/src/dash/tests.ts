@@ -19,10 +19,14 @@ export interface TestsRow {
   id: number; created: number; label: string; agent: string; commit_asked: string; lanes: string;
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null;
+  /** The branch it was queued for by the lab itself (follow.ts); null: asked for by hand. */
+  auto: string | null;
 }
+/** A job of a followed branch set against the one before it on the same machine: the lanes that came out otherwise. */
+export interface Since { id: number; commit: string; changed: { lane: string; was: string; now: string }[] }
 /** What an agent is told of one: words, as with an experiment. */
 export interface TestsJob { id: number; commit: string; lanes: string[] }
-export type TestsShown = Omit<TestsRow, "lanes" | "out_dir"> & { lanes: string[]; results: LaneResult[]; passed: number; failed: number; all_passed: boolean };
+export type TestsShown = Omit<TestsRow, "lanes" | "out_dir"> & { lanes: string[]; results: LaneResult[]; passed: number; failed: number; all_passed: boolean; since: Since | null };
 
 export interface Tests {
   lanes(): typeof LANES;
@@ -36,6 +40,11 @@ export interface Tests {
   take(agent: string): TestsJob | null;
   /** Whether the one it runs is to stop: cancelled here, or not its own any more. */
   stopAsked(agent: string, id: number): boolean;
+  /**
+   * A followed branch is at this commit: its usual lanes queued for an agent, unless they were
+   * already. One of the branch's that still waits is for a commit overtaken, and is dropped.
+   */
+  follow(branch: string, commit: string, agent: string | null): { id: number | null; agent: string | null; why: string | null };
   /** The agent began again: one it ran has ended there without a word. */
   lost(agent: string): void;
   file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
@@ -52,16 +61,28 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
     if (keys.length) db.prepare(`UPDATE test_jobs SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((k) => (f as Record<string, string | number | null>)[k]), id);
   };
   const folder = (id: number) => path.join(core.root, "build/lab/tests", String(id));
-  const shown = (r: TestsRow): TestsShown => {
-    let lanes: string[] = [];
-    try { lanes = (JSON.parse(r.lanes) as string[]).filter((l) => LANE_NAMES.includes(l)); } catch { /* none */ }
+  const results = (r: TestsRow, lanes: string[], over: boolean): LaneResult[] => {
     let text = "";
     if (r.out_dir) { try { text = fs.readFileSync(path.join(r.out_dir, "results.jsonl"), "utf8"); } catch { /* nothing has come yet */ } }
+    return readResults(text, lanes, over);
+  };
+  const lanesOf = (r: TestsRow): string[] => { try { return (JSON.parse(r.lanes) as string[]).filter((l) => LANE_NAMES.includes(l)); } catch { return []; } };
+  // The job before it of the same branch on the same machine, where both ran their lanes: what a
+  // lane did there and does not do here (passed and now fails, or the other way).
+  const since = (r: TestsRow, now: LaneResult[]): Since | null => {
+    if (!r.auto || r.status !== "done") return null;
+    const b = db.prepare("SELECT * FROM test_jobs WHERE auto = ? AND agent = ? AND status = 'done' AND id < ? ORDER BY id DESC LIMIT 1").get(r.auto, r.agent, r.id) as unknown as TestsRow | undefined;
+    if (!b) return null;
+    const was = new Map(results(b, lanesOf(b), true).map((x) => [x.lane, x.state]));
+    return { id: b.id, commit: b.commit_asked, changed: now.filter((x) => was.has(x.lane) && was.get(x.lane) !== x.state).map((x) => ({ lane: x.lane, was: was.get(x.lane)!, now: x.state })) };
+  };
+  const shown = (r: TestsRow): TestsShown => {
+    const lanes = lanesOf(r);
     const over = r.status !== "queued" && r.status !== "running";
-    const results = readResults(text, lanes, over);
-    const passed = results.filter((x) => x.state === "pass").length, failed = results.filter((x) => x.state === "fail").length;
+    const res = results(r, lanes, over);
+    const passed = res.filter((x) => x.state === "pass").length, failed = res.filter((x) => x.state === "fail").length;
     const { lanes: _l, out_dir: _o, ...rest } = r;
-    return { ...rest, lanes, results, passed, failed, all_passed: over && lanes.length > 0 && passed === lanes.length };
+    return { ...rest, lanes, results: res, passed, failed, all_passed: over && lanes.length > 0 && passed === lanes.length, since: since(r, res) };
   };
   const mine = (agent: string, id: number): TestsRow => {
     const r = row(id);
@@ -143,6 +164,19 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
     stopAsked(agent, id) {
       const r = row(id);
       return !r || r.agent !== agent || r.status === "cancelled";
+    },
+    follow(branch, commit, agent) {
+      if (db.prepare("SELECT id FROM test_jobs WHERE auto = ? AND commit_asked = ? LIMIT 1").get(branch, commit)) return { id: null, agent: null, why: null };
+      // The machine: the one named, or one that runs tests jobs, those heard from last first.
+      const rows = db.prepare("SELECT name, can, last_seen FROM agents WHERE local = 0 ORDER BY last_seen DESC").all() as { name: string; can: string; last_seen: number }[];
+      const able = rows.filter((a) => { try { return (JSON.parse(a.can) as { tests?: boolean }).tests === true; } catch { return false; } });
+      const to = agent ? able.find((a) => a.name === agent) : able[0];
+      if (!to) return { id: null, agent: null, why: agent ? `${agent} is not an agent that runs tests jobs` : "no agent that runs tests jobs has registered" };
+      db.prepare("DELETE FROM test_jobs WHERE auto = ? AND status = 'queued'").run(branch);
+      const lanes = LANES.filter((l) => l.usual).map((l) => l.name);
+      const id = Number(db.prepare("INSERT INTO test_jobs (created, label, agent, commit_asked, lanes, auto) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(core.now(), `${branch} at ${commit.slice(0, 12)}`, to.name, commit, JSON.stringify(lanes), branch).lastInsertRowid);
+      return { id, agent: to.name, why: null };
     },
     lost(agent) {
       for (const r of db.prepare("SELECT id FROM test_jobs WHERE status = 'running' AND agent = ?").all(agent) as { id: number }[])

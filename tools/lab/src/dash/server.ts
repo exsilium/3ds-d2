@@ -1,5 +1,6 @@
 // The dashboard's server: a JSON API over the database, and the files of web/.
 //   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--session-cmd file]
+//                           [--follow <branch> [--follow-agent <name>] [--follow-every <seconds>]]
 // It listens on 127.0.0.1 unless told otherwise: it reads any log path it is given, starts bot
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
@@ -18,6 +19,8 @@ import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
 import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
+import { startFollow } from "./follow.ts";
+import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
 import { characterDetail, characterMedia, listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
 import { mediaFile, shotOf } from "./shots.ts";
@@ -52,6 +55,8 @@ function thin(values: number[], n: number): number[] {
 export interface Dash {
   server: http.Server;
   port: number;
+  /** The branch followed, if one is (a test asks it to look now). */
+  follow: Follow | null;
   close: () => Promise<void>;
 }
 
@@ -70,6 +75,8 @@ export interface DashOpts {
   /** The server's own machine as an agent: its name, and what it is in place of asking it (a test's). */
   localName?: string;
   localSpec?: { spec: Record<string, unknown>; can: Record<string, unknown> };
+  /** A branch whose every new commit gets its test lanes on an agent (follow.ts); none: the lab asks no remote. */
+  follow?: FollowOpts;
 }
 
 export function startServer(opts: DashOpts = {}): Promise<Dash> {
@@ -79,6 +86,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
   const tests = startTests(db, experiments.core);
   const agents = startAgents(db, experiments.core, tests);
+  const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
   // (Asked from the machine itself, they are always taken, whatever the server listens on.)
@@ -343,6 +351,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     }
     // Tests jobs (#210): a commit's test lanes on an agent. Asked for and cancelled as experiments are.
     if (p === "/api/lanes" && get) return tests.lanes();
+    if (p === "/api/follow" && get) return follow ? follow.state() : null;
     if (p === "/api/tests" && get) return tests.list();
     if (p === "/api/tests" && post) {
       controlled(req);
@@ -522,8 +531,9 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       resolve({
         server,
         port: (server.address() as AddressInfo).port,
+        follow,
         // (The experiment running is ended first: its end is written to the database.)
-        close: () => (agents.stop(), tests.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
+        close: () => (follow?.stop(), agents.stop(), tests.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
           server.close(() => { db.close(); done(); });
           server.closeAllConnections();
         })),
@@ -538,7 +548,10 @@ if (import.meta.main) {
   // --host 0.0.0.0: for the networks this machine is on (nobody is asked who they are: sessions can be
   // read, and their labels, notes and tags changed, by whoever reaches the port). Experiments are
   // then started and cancelled only with --allow-remote-control as well.
-  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], sessionCmd: opts["session-cmd"] }).then(
+  const every = Number(opts["follow-every"] ?? 300);
+  if (opts.follow && (!Number.isFinite(every) || every < 30)) { console.error("--follow-every: seconds, 30 or more"); process.exit(2); }
+  const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000 } : undefined;
+  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], sessionCmd: opts["session-cmd"], follow }).then(
     (d) => {
       console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`);
       // Stopped by hand: the experiment running is not left without anyone waiting for it.

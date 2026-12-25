@@ -24,7 +24,10 @@ const labRoot = path.join(tmp, "lab"), farRoot = path.join(tmp, "far");
 const fake = path.resolve(import.meta.dirname, "fake-session.mjs");
 const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${host}'s`, cores: 4 }, memory_mb: 8192, bench: { single_ms: ms, work: "test" } }, can: { targets: ["lane", "azahar"], why_not: {}, tests: true } });
 
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, sessionCmd: fake, localName: "labmac", localSpec: machine("labmac", 40) });
+// (The branch the lab follows is where this says: nothing is asked of a remote here.)
+let branchAt: string | null = null;
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, sessionCmd: fake, localName: "labmac", localSpec: machine("labmac", 40),
+  follow: { branch: "development", everyMs: 3600000, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
   const r = await fetch(base + p, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -259,6 +262,43 @@ try {
   eq("the cancelled job stays cancelled, its lane cut short", [slowD.status, slowD.results.map((r: any) => r.state)], ["cancelled", ["not run", "not run"]]);
   eq("removed", (await j("DELETE", `/api/tests/${slow.json.id}`)).json?.removed, true);
   check("with its folder", !fs.existsSync(path.join(labRoot, "build/lab/tests", String(slow.json.id))));
+
+  // ---- a branch followed: each new commit's lanes queued by the lab itself (#210) ----
+  const followed = async () => (await j("GET", "/api/follow")).json;
+  const autos = async () => ((await j("GET", "/api/tests")).json as any[]).filter((t) => t.auto === "development").sort((a, b) => a.id - b.id);
+  await dash.follow!.check();
+  check("a branch the remote has not is said, and nothing queued", /no branch development/.test((await followed()).error ?? "") && (await autos()).length === 0, await followed());
+  branchAt = "unreachable";
+  await dash.follow!.check();
+  check("a remote that is not reached is said", /was not reached: ssh: connect/.test((await followed()).error ?? ""), await followed());
+  const c1 = "1".repeat(40), c2 = "2".repeat(40), c3 = "3".repeat(40);
+  branchAt = c1;
+  await dash.follow!.check();
+  const a1 = (await autos())[0];
+  check("the branch's commit gets its usual lanes on the agent that runs them", a1?.commit_asked === c1 && a1.agent === "far" && a1.lanes.includes("aot") && !a1.lanes.includes("tls") && (await followed()).head === c1 && (await followed()).error === null, a1);
+  await dash.follow!.check();
+  eq("asked again at the same commit: nothing more", (await autos()).length, 1);
+  const a1d = await tended(a1.id);
+  eq("its lanes run", [a1d?.status, a1d?.failed], ["done", 1]);
+  eq("the first of a branch has nothing before it", a1d?.since, null);
+  // (Two commits while the agent is at another job: the one overtaken while it waited is dropped.)
+  const hold = await tests({ commit: "5100abc", lanes: ["host"], label: "holds the agent" });
+  await until("the agent is at it", async () => (await tjob(hold.json.id))?.job.status === "running");
+  branchAt = c2;
+  await dash.follow!.check();
+  branchAt = c3;
+  await dash.follow!.check();
+  eq("of two commits that came while the agent was busy, the newest waits", (await autos()).map((t) => [t.commit_asked, t.status]), [[c1, "done"], [c3, "queued"]]);
+  await j("POST", `/api/tests/${hold.json.id}/cancel`, {});
+  const a3 = (await autos())[1];
+  const a3d = await tended(a3.id);
+  check("set against the commit before it on the same machine: no lane came out otherwise", a3d?.since?.id === a1.id && a3d.since.commit === c1 && a3d.since.changed.length === 0, a3d?.since);
+  // (The lane that failed before passes now: the stand-in fails m3 unless the commit begins with 4.)
+  branchAt = "4".repeat(40);
+  await dash.follow!.check();
+  const a4d = await tended((await autos())[2].id);
+  eq("a lane that came out otherwise is named", a4d?.since?.changed, [{ lane: "m3", was: "fail", now: "pass" }]);
+  eq("a job asked for by hand is set against nothing", (await tjob(t1.json.id)).job.since, null);
 
   // (An agent of a checkout from before tests jobs never said it runs them.)
   await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, token);

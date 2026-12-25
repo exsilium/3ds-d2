@@ -5,11 +5,16 @@
 //
 // Default mapping (docs/controls.md):
 //   Circle pad   in the game world: walk (the cursor orbits the character and
-//                the left button is held); in menus and open panels: move the cursor
+//                the left button is held; the point keeps off units, so a
+//                walk never talks, opens, picks up or attacks; let go, the
+//                hero stops where he is); in menus and open panels: move the cursor
 //   C-stick      move the cursor (New 3DS)
 //   Touch        a touchpad: drag moves the cursor, a short tap is a left click
 //                at the cursor
-//   A / B        left / right mouse button (held)
+//   A / B        left / right mouse button (held). In the game world, with
+//                the auto-target on (auto_target.h): the cursor first goes
+//                onto the enemy, NPC or corpse the circle pad points at, and
+//                the button goes down once the game shows it under the cursor
 //   X            inventory (I)        Y   show items (Alt, held); with the
 //                inventory open, sells (a shop open) or drops the item under
 //                the cursor (issue #99)
@@ -20,15 +25,26 @@
 //   L+R+Select   screenshot into the Camera album
 //   D-pad        belt potions 1-4
 //   ZL           weapon swap (W)                            (New 3DS)
-//   ZR           layer: ZR+A/B/Y/X skill hotkeys F1-F4 (New 3DS)
+//   ZR           layer: ZR+A/B/Y/X skill hotkeys F1-F4 (New 3DS); ZR+D-pad
+//                held, with the auto-target: pick up items (Up valuables,
+//                Right gold, Down everything)
 //   Start        Escape (game menu)
 //   Select       top screen: whole frame <-> 1:1 zoom around the cursor
 #ifndef D2_GAME_CONTROLS_H
 #define D2_GAME_CONTROLS_H
 
+#include "game/auto_target.h"
+
 #include <cstdint>
+#include <vector>
 
 namespace game {
+
+// A rectangle in game pixels; right and bottom are outside it.
+struct WalkBox {
+    int left = 0, top = 0, right = 0, bottom = 0;
+    bool contains(int x, int y) const { return x >= left && x < right && y >= top && y < bottom; }
+};
 
 enum Button : uint32_t {
     kA = 1u << 0, kB = 1u << 1, kX = 1u << 2, kY = 1u << 3,
@@ -53,6 +69,9 @@ struct Pad {
     int point_x = 0, point_y = 0;
     bool point_left = false, point_right = false;
     uint8_t keys[4] = {};             // virtual keys, 0 = none
+    // A script's tap (autoplay.h): A clicks where the script put the
+    // cursor; the auto-target leaves it alone.
+    bool aim_off = false;
 };
 
 class Controls {
@@ -76,6 +95,11 @@ public:
     // only in the game world with no panel open. ui: GameState::ui (the
     // panels open); holding: an item is on the cursor (d2_units.h).
     void set_context(bool in_game, bool panel_open, uint64_t ui = 0, bool holding = false);
+    // The auto-target on plain A and B (auto_target.h): its settings, and
+    // where it reads the game (d2_units.h's game_aim_world). No world (the
+    // default, and the pad test): A and B click where the cursor is.
+    void set_auto_target(const AimSettings &settings, AimWorld *world);
+    const AutoTarget &auto_target() const { return aim_; }
     // Puts the cursor at x,y (scripted tests; a touchpad has no absolute position).
     void warp_cursor(int x, int y);
     // The left button down from the next poll, as a tap's is (the item
@@ -113,7 +137,32 @@ private:
     int cx_ = 400, cy_ = 300;     // cursor, game pixels
     uint32_t prev_ = 0;           // buttons held at the previous poll
     // Walking with the circle pad.
+    int hero_screen_x(const AimView *v) const;   // where the game draws the hero across
+    void walk(float vx, float vy, float m, bool aiming, uint64_t now_ms);
+    bool walk_blocked(int x, int y) const;   // a unit a click there would act on
+    void walk_read_units(int hero_x, int hero_y);
+    struct KeepOut {
+        WalkBox box;
+        // A warp whose box the hero stands in (he arrived by it): only the
+        // points nearer its spot than he is are kept off, so he can walk away.
+        bool warp_round_hero = false;
+        int spot_x = 0, spot_y = 0;
+    };
+    int walk_hero_x_ = 0, walk_hero_y_ = 0;   // the hero's feet when the units were read
+    bool walk_on_warp_ = false;               // ...inside a warp's box: no stop click there
+    std::vector<KeepOut> walk_units_;   // where units take clicks, this frame
+    uint32_t walk_units_pump_ = 0;
+    bool walk_units_read_ = false;
+    WalkBox walk_hover_box_;      // a spot the game showed a unit at, kept off until walk_hover_until_ms_
+    uint64_t walk_hover_until_ms_ = 0;
+    int walk_x_min_ = 0, walk_x_max_ = 1 << 20;   // the game's frame until a panel walk clips it
+    uint64_t walk_now_ms_ = 0;
     bool walking_ = false;
+    int walk_stop_ = 0;           // let go: 1 the cursor just ahead of the hero, 2 a click there, until walk_stop_ms_
+    float walk_nx_ = 0, walk_ny_ = 1;   // the walk's last direction (y up)
+    uint64_t walk_stop_ms_ = 0;
+    uint32_t walk_stop_pump_ = 0;
+    uint32_t walk_dodges_ = 0, walk_hover_releases_ = 0, walk_blocked_polls_ = 0;
     bool walk_press_pending_ = false;   // cursor moved first; press on the next poll
     bool walk_left_ = false;      // walking holds the left button (A and taps are other sources)
     bool select_used_ = false;    // Select was used with R or the D-pad: no zoom toggle on release
@@ -145,6 +194,17 @@ private:
     Bottom bottom_ = Bottom::kNone;
     bool item_buttons_ = false, item_alt_ = false, item_alt_hidden_ = false;
     ItemRequest item_request_ = ItemRequest::kNone;
+    // The auto-target.
+    AutoTarget aim_;
+    AimWorld *aim_world_ = nullptr;
+    float walk_dir_x_ = 0, walk_dir_y_ = 1;   // the last walking direction on the screen (y down)
+    bool aiming_ = false;         // the auto-target had the cursor at the last poll
+    int aim_saved_x_ = 0, aim_saved_y_ = 0;   // where the cursor was before; it goes back there
+    uint32_t aim_pump_seen_ = 0;
+    uint32_t loot_button_ = 0;    // ZR + this D-pad button: a loot command held (0: none)
+    bool loot_pressed_ = false;   // ...pressed this poll
+    uint64_t aim_stats_ms_ = 0;
+    uint32_t aim_stats_presses_ = 0;
     uint8_t keys_[256] = {};      // which virtual keys this layer holds down
     uint8_t pad_keys_[4] = {};    // Pad::keys at the previous poll
 };

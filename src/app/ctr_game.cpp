@@ -66,6 +66,8 @@
 #include "game/osk.h"
 #include "game/profiler.h"
 #include "game/second_screen.h"
+#include "game/settings_file.h"
+#include "game/aim_settings.h"
 #include "game/sprite_trace.h"
 #include "game/storm_reads.h"
 #include "runtime/ds_emul.h"
@@ -1959,6 +1961,14 @@ uint32_t g_sd_model[3] = {7000, 170, 20};
 // (rt::stall_probe). "stallms=" (a measurement's).
 uint32_t g_stall_ms = 150;
 bool g_net_trace = false;
+// The auto-target on A and B (game/auto_target.h): off unless aim=1 (the AIM tab's first row), every
+// number in settings.txt as aim=, aim_a_mode=... (game/aim_settings.h lists
+// them), read at the start and written back so they can be edited.
+// Off in a new install: the controls are then as they were (issue #208).
+game::AimSettings g_aim_settings = [] { game::AimSettings s; s.enabled = false; return s; }();
+// settings.txt already has aim= and the newest aim key (else it's written
+// once at start, so that the new keys show up to edit).
+bool g_aim_in_settings = false, g_aim_newest_in_settings = false;
 
 void load_settings()
 {
@@ -2061,22 +2071,88 @@ void load_settings()
             g_lock_test = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "drawphases=", 11) == 0)   // the draw natives timed (issue #80)
             game::draw_phases_set(std::atoi(line + 11) != 0);
+        else if (std::strncmp(line, "aim", 3) == 0 && game::parse_aim_setting(line, g_aim_settings)) {
+            g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
+            g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
+        }
 
     }
     std::fclose(f);
+    // A file from before the flicks: its A range of 10 (the default then) becomes 20.
+    if (g_aim_in_settings && !g_aim_newest_in_settings)
+        game::migrate_older_aim_settings(g_aim_settings);
     g_ss.take_settings_changed();
 }
 
+// settings.txt as the port sees it now: the port's own keys, in the order
+// they are written (src/game/settings_file.h keeps every other line of the
+// file as the player left it).
+std::vector<game::SettingLine> port_settings_lines()
+{
+    std::vector<game::SettingLine> lines = {
+        {"stereomode", std::to_string(g_ss.stereo_mode())},
+        {"stereomax", std::to_string(g_ss.stereo_max())},
+        {"bottom", game::bottom_tab_name(g_ss.tab())},
+        {"mapscale", std::to_string(g_ss.map_scale())},
+        {"mapms", std::to_string((unsigned)g_ss.map_ms())},
+        {"maphelp", g_ss.map_help() ? "1" : "0"},
+        {"profile", game::profile_names(g_ss.profile_choice())},
+        {"tracewrites", game::trace_writes_info(g_ss.trace_writes()).name},
+        {"port", game::port_names(g_ss.port_options())},
+        {"play", game::play_names(g_ss.play_options(), g_ss.play_numbers())},
+    };
+    game::aim_settings_lines(g_aim_settings, lines);
+    return lines;
+}
+
+// Writes settings.txt. The file is read first and only the port's own lines
+// change: the keys the port reads but never writes (bgquantum=, stormrate=,
+// stallms=, aotfns=, classahead=, ...), comments and anything else stay where they were.
+// floorqueue= (the first form of port='s core 2 tick, issue #80) is dropped,
+// as before, so that it can't override port= at the next start; so is
+// aim_turn= (the auto-target's first form: the stick turned away dropped
+// the target; flicks switch now).
 void save_settings()
 {
-    if (FILE *f = std::fopen(kSettings, "w")) {
-        std::fprintf(f, "stereomode=%d\nstereomax=%d\n", g_ss.stereo_mode(), g_ss.stereo_max());
-        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\nplay=%s\n",
-                     game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
-                     g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
-                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
-                     game::play_names(g_ss.play_options(), g_ss.play_numbers()).c_str());
+    std::string old_text;
+    if (FILE *f = std::fopen(kSettings, "r")) {
+        char chunk[512];
+        size_t got;
+        while ((got = std::fread(chunk, 1, sizeof chunk, f)) > 0 && old_text.size() < 64 * 1024)
+            old_text.append(chunk, got);
         std::fclose(f);
+    }
+    const std::string new_text = game::merge_settings_text(old_text, port_settings_lines(), {"floorqueue", "aim_turn"});
+    if (FILE *f = std::fopen(kSettings, "w")) {
+        std::fwrite(new_text.data(), 1, new_text.size(), f);
+        std::fclose(f);
+    }
+}
+
+// A change on the bottom screen is saved about a second after the last one
+// (settings_file.h), not at once: a run of taps costs one SD card write on
+// the game's core instead of one each. Host clock (osGetTime), ms.
+game::SettingsSaveDelay g_settings_save_delay;
+
+// Called from apt_service (every 50 ms, also while a level loads): writes
+// settings.txt once the changes have stopped. Never while the HOME menu has
+// the SD card (the storage is closed then; close_storage saved first).
+bool g_storage_closed = false;
+void save_settings_when_due()
+{
+    if (!g_storage_closed && g_settings_save_delay.due(osGetTime())) {
+        save_settings();
+        g_settings_save_delay.saved();
+    }
+}
+
+// Writes a change still waiting, now: before the HOME menu takes the SD
+// card, and when the game ends, so nothing tapped just before is lost.
+void save_settings_now_if_pending()
+{
+    if (!g_storage_closed && g_settings_save_delay.pending()) {
+        save_settings();
+        g_settings_save_delay.saved();
     }
 }
 
@@ -2086,7 +2162,6 @@ void save_settings()
 // before, a press during a load waited for the load to end. False: the HOME
 // menu's "close", or the system shutting down.
 u32 g_apt_thread = 0;   // the thread in aptMainLoop (the game's)
-bool g_storage_closed = false;
 void open_storage();
 void trace_writes_service();
 
@@ -2184,6 +2259,7 @@ bool apt_service()
     svcGetThreadId(&g_apt_thread, CUR_THREAD_HANDLE);
     trace_writes_service();
     net_hold_service();
+    save_settings_when_due();
     // libctru takes the system's signals (the HOME press among them) on its
     // APT thread, priority 0x31 on core 0, below this thread (0x30), which
     // runs the game there and seldom blocks: a press waited seconds for it
@@ -2205,6 +2281,7 @@ bool apt_service()
     }
     if (g_storage_closed)
         open_storage();   // closed from the HOME menu: the game may still write on its way out
+    save_settings_now_if_pending();   // closing: a change tapped just before still saved
     rt::request_exit(0);
     return false;
 }
@@ -2246,6 +2323,7 @@ void close_storage()
 {
     // What is queued goes out now, and nothing more while the archive is
     // closed: the traces keep queueing, game.log is closed below.
+    save_settings_now_if_pending();   // the SD card is about to close: a change still waiting goes now
     app::writer_pause(true);
     rt::suspend_files();
     if (FILE *f = g_log) {
@@ -2420,8 +2498,13 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     static game::OskPump osk_pump;
     osk_pump.step(g_osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
     g_ss.update(pad, gs, g_controls.cursor_x(), g_controls.cursor_y(), now);
+    if (g_ss.take_aim_changed()) {
+        // AIM > SETTINGS: the auto-target runs with the new value at once.
+        g_aim_settings = g_ss.aim_settings();
+        g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
+    }
     if (g_ss.take_settings_changed())
-        save_settings();
+        g_settings_save_delay.note_change(osGetTime());   // written by apt_service once the taps stop
     g_controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
     g_lock_in_game.store(gs.in_game, std::memory_order_relaxed);
     g_stereo_world.store(gs.in_game && !gs.panel_open, std::memory_order_relaxed);   // the 3D experiment: depth only there
@@ -3181,6 +3264,27 @@ int main()
     // and one without do not agree about a character's stash, so no network game with it until that is
     // settled between them (issue #178).
     rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
+    if (!g_aim_in_settings || !g_aim_newest_in_settings)
+        save_settings();   // once: so settings.txt shows aim= and its numbers to edit
+    g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
+    g_ss.set_aim_settings(g_aim_settings);   // AIM > SETTINGS shows and changes them
+    {
+        char line[320];
+        std::snprintf(line, sizeof line,
+                      "aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles %d "
+                      "degrees; flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
+                      "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames",
+                      g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
+                      g_aim_settings.a.cone_degrees, g_aim_settings.a.range_subtiles,
+                      game::aim_mode_name(g_aim_settings.b.mode), g_aim_settings.b.cone_degrees,
+                      g_aim_settings.b.range_subtiles, g_aim_settings.near_subtiles, g_aim_settings.near_cone_degrees,
+                      g_aim_settings.flick_cone_degrees, g_aim_settings.flick_ms, g_aim_settings.flick_light_percent,
+                      g_aim_settings.flick_strong_percent, g_aim_settings.objects ? "on" : "off",
+                      g_aim_settings.loot ? "on" : "off", g_aim_settings.gold_first ? "on" : "off",
+                      g_aim_settings.lost_ms, g_aim_settings.forget_ms, g_aim_settings.height_px,
+                      g_aim_settings.confirm_polls);
+        logline(line);   // game.log: what the auto-target runs with (settings.txt)
+    }
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {
@@ -3505,6 +3609,7 @@ int main()
     if (g_prof_on)
         profiler_switch(0);   // a run still on: its traces closed, in time for the report
     aptUnhook(&g_apt_cookie);
+    save_settings_now_if_pending();   // the game ended: a change tapped in its last second still saved
     stop_render_thread();
     screen_hz_set(false);   // the console's own rate, whatever the game's end
     console_again();   // the game's end shows on the console, as before the second screen

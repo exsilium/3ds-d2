@@ -136,6 +136,11 @@ public:
     using WalkTo = std::function<bool(int x, int y, bool run)>;
     void set_walk_to(WalkTo f) { walk_to_ = std::move(f); }
     const WalkTo &walk_to() const { return walk_to_; }
+    // A store's tabs and the stash's pages stepped by ZL and ZR (with the menus' navigation on,
+    // issue #208): the platform steps what is open, dir -1 the one before and 1 the next; false
+    // when nothing open has tabs or pages.
+    using PanelStep = std::function<bool(int dir)>;
+    void set_panel_step(PanelStep f) { panel_step_ = std::move(f); }
     int frame_width() const { return w_; }
     int frame_height() const { return h_; }
     // Puts the cursor at x,y (scripted tests; a touchpad has no absolute position).
@@ -246,6 +251,8 @@ private:
     bool zl_used_ = false;
     bool run_key_ = false;            // the Run key is held for a full push of the pad (run_tilt)
     WalkTo walk_to_;                  // the game's own walk, where the platform has one
+    PanelStep panel_step_;            // a store's tabs, the stash's pages
+    bool zr_alone_ = false;           // ZR held with a store or the stash open, and no other button with it yet
     bool walk_asked_ = false;         // ...is walking the hero now (asked again at walk_ask_ms_)
     uint64_t walk_ask_ms_ = 0;
     float walk_tilt_ = 0;             // the pad's push at this poll, 0 to 1

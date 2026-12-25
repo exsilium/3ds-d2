@@ -26,6 +26,14 @@ namespace game {
 // frames (where the pad is read). False when there is no game to ask (the menus, another Game.exe).
 bool game_walk_to(d2rt::Cpu &c, int x, int y, bool run);
 
+// A store's next (dir 1) or previous (-1) tab that has things in it, as a click on the tab would
+// choose it (issue #208). False when no store is open, or it has no other tab with anything.
+//   0x00487A10  SetShopPageFromNpc: stdcall (page 0 to 3). It does nothing while 0x007BCC08 is
+//               not 0, which the tab's own click sets to 0 first.
+//   0x007BCC04  the page shown (a byte)
+//   0x0072211E  whether tab 0 has things (a dword; each tab's 18 bytes on)
+bool shop_tab_step(d2rt::Cpu &c, int dir);
+
 }  // namespace game
 
 #endif

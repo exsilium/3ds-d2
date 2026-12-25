@@ -33,4 +33,31 @@ bool game_walk_to(d2rt::Cpu &c, int x, int y, bool run)
     return true;
 }
 
+uint8_t *aot_guest_base();   // d2_native.cpp: guest 0 in host memory
+
+bool shop_tab_step(d2rt::Cpu &c, int dir)
+{
+    constexpr uint32_t kSetShopPage = 0x00487A10, kShopPageHeld = 0x007BCC08, kShopPage = 0x007BCC04,
+                       kTabHasItems = 0x0072211E, kTabBytes = 18;
+    constexpr uint64_t kUiShop = 1ull << 0x0C;
+    const GameState gs = read_game_state();
+    uint8_t page = 0;
+    if (!gs.known || !gs.in_game || !(gs.ui & kUiShop) || !dir || !rt::guest_read(kShopPage, &page, 1) || page > 3)
+        return false;
+    for (int k = 1; k < 4; k++) {
+        const uint32_t to = (uint32_t)((page + (dir > 0 ? k : -k) + 8) % 4);
+        uint32_t has = 0;
+        if (!rt::guest_read(kTabHasItems + to * kTabBytes, &has, 4) || !has)
+            continue;
+        if (uint8_t *base = aot_guest_base()) {   // as the tab's click does before it chooses
+            const uint32_t zero = 0;
+            __builtin_memcpy(base + kShopPageHeld, &zero, 4);
+        }
+        rt::guest_call(c, kSetShopPage, {to});
+        rt::logf("menu: the store's tab %u (from %u, %s)", (unsigned)to + 1, (unsigned)page + 1, dir > 0 ? "next" : "previous");
+        return true;
+    }
+    return false;
+}
+
 }  // namespace game

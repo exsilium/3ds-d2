@@ -121,6 +121,10 @@ An older file's `aim_turn` line is ignored and dropped when the file is written 
 
 game.log's `aim:` lines say what it chose and why it let go, and every 30 s of use a `aim: stats:` line counts it all.
 
+### A store's tabs and the stash's pages
+
+With menu navigation on and a store or the stash open, **ZL** goes to the tab or page before and **ZR** to the next. A store's tab is chosen as a click on it would be, by the game's own routine (`src/game/d2_walk.cpp`), and a tab with nothing in it is passed over; the stash's pages are PlugY's (its "stash pages" row). ZL acts at its press (it is no weapon swap there); ZR when it is let go with no other button pressed meanwhile, so it is still a layer. L stays Shift, which a store needs (a stack bought, the belt filled).
+
 ## Skills on the buttons
 
 An option, off in a new install: "Skill buttons" on the CONTROLS page (INFO > OPTIONS > controls; `skillpad=1` in `settings.txt`). Off, every button is what the tables above say. It is this port's own (issue #208), after Sanctuary Pocket's and Diablo II: Resurrected's pads: a skill is a button, not a key chosen first and a click after.

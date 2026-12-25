@@ -474,8 +474,69 @@ static void help_says_what_is_on()
     }
 }
 
+// A store's tabs and the stash's pages: ZL the one before, ZR the next, with the menus' navigation on.
+static void the_shoulders_step_tabs()
+{
+    static std::vector<int> steps;
+    steps.clear();
+    constexpr uint64_t kShop = 1ull << 0x0C, kStash = 1ull << 0x19;
+    AimSettings s;
+    s.enabled = false;
+    s.menu_nav = true;
+    Rig r(false);
+    r.c.set_auto_target(s, nullptr);
+    r.c.set_panel_step([](int dir) { steps.push_back(dir); return true; });
+    r.panel(kShop | kInventory);
+    r.hold(kZL, 100);
+    CHECK(steps.size() == 1 && steps[0] == -1 && !g_downs['W']);   // at the press, and no weapon swap
+    r.hold(0, 30);
+    r.hold(kZR, 100);
+    CHECK(steps.size() == 1);                                      // ZR: not yet
+    r.hold(0, 30);
+    CHECK(steps.size() == 2 && steps[1] == 1);                     // let go alone: the next
+    r.hold(kZR, 50);
+    r.hold(kZR | kA, 50);                                          // used as the layer: no step
+    r.hold(0, 30);
+    CHECK(steps.size() == 2);
+    r.hold(kL, 50);
+    CHECK(g_keys[kShift] && steps.size() == 2);                    // L is Shift there, as it has to be
+    r.hold(0, 30);
+    r.panel(kStash | kInventory);
+    r.hold(kZL, 50);
+    r.hold(0, 30);
+    CHECK(steps.size() == 3 && steps[2] == -1);
+    // Another panel, or the game world: ZL is the weapon swap.
+    r.panel(kInventory);
+    r.hold(kZL, 50);
+    CHECK(steps.size() == 3 && g_keys['W']);
+    r.hold(0, 30);
+    // With skills on the buttons too: the step, and no swap when ZL is let go.
+    AimSettings both = s;
+    both.skill_buttons = true;
+    Rig q(false);
+    q.c.set_auto_target(both, nullptr);
+    q.c.set_panel_step([](int dir) { steps.push_back(dir); return true; });
+    q.panel(kShop | kInventory);
+    q.hold(kZL, 100);
+    q.hold(0, 200);
+    CHECK(steps.size() == 4 && !g_downs['W']);
+    // The menus' navigation off: nothing of it.
+    AimSettings off = s;
+    off.menu_nav = false;
+    Rig o(false);
+    o.c.set_auto_target(off, nullptr);
+    o.c.set_panel_step([](int dir) { steps.push_back(dir); return true; });
+    o.panel(kShop | kInventory);
+    o.hold(kZL, 50);
+    o.hold(0, 30);
+    o.hold(kZR, 50);
+    o.hold(0, 30);
+    CHECK(steps.size() == 4 && g_downs['W'] == 1);
+}
+
 int main()
 {
+    the_shoulders_step_tabs();
     help_says_what_is_on();
     a_walk_to_a_place();
     the_games_own_walk();
@@ -491,6 +552,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (11 tests)\n");
+    std::printf("RESULT controls PASS (12 tests)\n");
     return 0;
 }

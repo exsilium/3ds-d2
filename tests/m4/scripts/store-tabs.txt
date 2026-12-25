@@ -1,0 +1,23 @@
+# A store's tabs by the shoulders (issue #208): at Gheed's (class 147, near where a game begins in
+# Act I) ZR goes from Armor to Weapons and on to Misc, past the tab with nothing in it, and ZL back.
+# game.log's "menu: the store's tab ..." lines say each step. For a save with a character in Act I:
+#   M4_AIM_SETTINGS="menunav=1" M4_SAVE=dist/save/BeforeCh1End/save \
+#       M4_SCRIPT="$(cat tests/m4/scripts/store-tabs.txt)" scripts/docker.sh test m4 dist/game 80000
+# (The Trade line is tapped where it is on the screen: tapmenu does not open it at Gheed's.)
+0 skipvideos
+30200 tap 400 307
+36200 tapuntil ingame 690 555
+36300 wait ingame
+38000 tapunit 147 npcmenu
+39000 tap 380 72
+41000 wait ui12
+42000 shot
+42500 press ZR
+42700 release ZR
+43700 shot
+44000 press ZR
+44200 release ZR
+45000 press ZL
+45200 release ZL
+46000 shot
+46500 expect ui12

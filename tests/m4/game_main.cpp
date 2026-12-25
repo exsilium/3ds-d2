@@ -756,6 +756,16 @@ int main(int argc, char **argv)
         }
         controls.set_auto_target(aim, &game::game_aim_world());
         g_menu_nav = aim.menu_nav;
+        controls.set_panel_step([](int dir) {
+            const game::GameState gs = game::read_game_state();
+            if (g_bot_cpu && (gs.ui & (1ull << 0x0C)))
+                return game::shop_tab_step(*g_bot_cpu, dir);
+            if ((gs.ui & (1ull << 0x19)) && plugy::stash_view().active) {
+                plugy::stash_ask(dir > 0 ? plugy::kSelectNext : plugy::kSelectPrevious);
+                return true;
+            }
+            return false;
+        });   // a store's tabs, the stash's pages
         controls.set_walk_to([](int x, int y, bool run) { return g_bot_cpu && game::game_walk_to(*g_bot_cpu, x, y, run); });   // M4_AIM_SETTINGS="walknative=1"
         if (aim.menu_nav)
             controls.set_menu_nav(&game::game_menu_world());   // M4_AIM_SETTINGS="menunav=1"

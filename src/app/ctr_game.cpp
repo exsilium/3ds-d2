@@ -3288,6 +3288,17 @@ int main()
     g_controls.set_menu_nav(g_aim_settings.menu_nav ? &game::game_menu_world() : nullptr);
     // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
     g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
+    // A store's tabs and PlugY's stash pages, stepped by ZL and ZR (issue #208).
+    g_controls.set_panel_step([](int dir) {
+        const game::GameState gs = game::read_game_state();
+        if (g_guest_cpu && (gs.ui & (1ull << 0x0C)))
+            return game::shop_tab_step(*g_guest_cpu, dir);
+        if ((gs.ui & (1ull << 0x19)) && plugy::stash_view().active) {
+            plugy::stash_ask(dir > 0 ? plugy::kSelectNext : plugy::kSelectPrevious);
+            return true;
+        }
+        return false;
+    });
     g_ss.set_aim_settings(g_aim_settings);   // AIM > SETTINGS shows and changes them
     {
         char line[400];

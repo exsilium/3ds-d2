@@ -115,6 +115,8 @@ constexpr uint64_t kUiInventory = 1ull << 0x01, kUiShop = 1ull << 0x0C;
 // The list of skills the game opens over a skill's button, to choose one: there a skill key gives
 // the skill under the cursor that key (the game's own way of setting its sixteen skill keys).
 constexpr uint64_t kUiSkillList = 1ull << 0x03;
+// A store, or the stash: what ZL and ZR step the tabs or pages of.
+constexpr uint64_t kUiTabbed = (1ull << 0x0C) | (1ull << 0x19);
 // Skills on the buttons: a tapped key is held this long; the right button follows the skill's key
 // this much later, so that the game has taken the skill; ZL let go sooner than this, with no skill
 // pressed meanwhile, is the weapon swap it always was.
@@ -853,8 +855,33 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         key(VK_MENU, (held & kZR) && in_game_ && !panel_open_);
     }
 
+    // ---- a store's tabs and the stash's pages: ZL the one before, ZR the next ----
+    // With the menus' navigation on. ZL at its press (the weapon swap is of no use there); ZR when
+    // it is let go with no other button pressed meanwhile, so that it is still the layer it is.
+    const bool tabbed = aim_.settings().menu_nav && panel_step_ && in_game_ && panel_open_ && (ui_ & kUiTabbed) && !select_layer;
+    bool zl_steps = false;
+    if (tabbed) {
+        if (pressed & kZL) {
+            panel_step_(-1);
+            zl_steps = true;
+            zl_used_ = true;   // (with skills on the buttons: not the swap when it is let go)
+        }
+        if (pressed & kZR)
+            zr_alone_ = true;
+        else if (pressed & ~(uint32_t)kZR)
+            zr_alone_ = false;
+        if ((released & kZR) && zr_alone_)
+            panel_step_(1);
+    }
+    if (!tabbed || !(held & kZR))
+        zr_alone_ = false;
+
     for (size_t i = 0; i < sizeof kBindings / sizeof kBindings[0]; i++) {
         const Binding &b = kBindings[i];
+        if (b.button == kZL && (zl_steps || (tabbed && (held & kZL)))) {
+            bound_[i] = 0;   // (above: no weapon swap with it)
+            continue;
+        }
         if (skill_owned_ & b.button) {   // a skill's, from its press to its release
             bound_[i] = 0;
             continue;

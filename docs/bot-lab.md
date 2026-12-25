@@ -245,6 +245,12 @@ lanes by name (`tools/lab/src/lanes.ts`: `host`, `x86`, `cpu`, `m3`, `release`, 
   -d '{"agent":"<name>","commit":"<hash>","lanes":["host","aot"]}'` (no `lanes`: the usual ones,
   all but `tls`), then `GET /api/tests/<id>` and `GET /api/tests/<id>?lane=aot`.
 - The lab's own machine takes no tests job: it is the one the lanes are taken away from.
+- **A branch followed:** started with `--follow development` (and `--follow-agent <name>`,
+  `--follow-every <seconds>`, 300 unless said), the server asks the repository's remote where the
+  branch is and queues each new commit's usual lanes by itself. Only the newest waits: a commit
+  overtaken before its turn is dropped. A job of the branch is set against the one before it on
+  the same machine, and a lane that came out otherwise (passed and now fails, or the other way)
+  is named beside it. Nothing in the repository's CI knows of the lab.
 
 ## What a bot's session is good for
 

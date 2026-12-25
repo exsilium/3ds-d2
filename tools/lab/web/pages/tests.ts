@@ -10,7 +10,9 @@ interface Job {
   id: number; created: number; label: string; agent: string; commit_asked: string; lanes: string[]; status: string;
   started: number | null; ended: number | null; exit_status: number | null; error: string | null;
   results: LaneResult[]; passed: number; failed: number; all_passed: boolean;
+  auto: string | null; since: { id: number; commit: string; changed: { lane: string; was: string; now: string }[] } | null;
 }
+interface Followed { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null }
 interface Detail { job: Job; lane: string | null; log: string[] }
 
 const form = { agent: "", commit: "", label: "", lanes: null as Set<string> | null };
@@ -24,9 +26,15 @@ function verdict(j: Job): HTMLElement {
   return h("span", { class: `chip st ${cls}` }, text);
 }
 
+// A followed branch's job against the commit before it on the same machine: the lanes that came out otherwise.
+function changedSince(j: Job): (HTMLElement | string)[] {
+  return (j.since?.changed ?? []).flatMap((c) => [" ", h("span", { class: `chip st ${c.now === "pass" ? "st-done" : "st-failed"}`, title: `${c.lane} ${c.was === "pass" ? "passed" : c.was} at ${j.since!.commit.slice(0, 12)} (#${j.since!.id}), and ${c.now === "pass" ? "passes" : c.now === "fail" ? "fails" : `is ${c.now}`} here` },
+    `${c.lane}: ${c.was} → ${c.now}`)]);
+}
+
 export async function testsPage(arg: string): Promise<HTMLElement> {
-  const [lanes, agents, meta, first] = await Promise.all([
-    api<Lane[]>("/api/lanes"), api<Agent[]>("/api/agents"), api<{ control?: boolean }>("/api/meta"), api<Job[]>("/api/tests"),
+  const [lanes, agents, meta, first, followed] = await Promise.all([
+    api<Lane[]>("/api/lanes"), api<Agent[]>("/api/agents"), api<{ control?: boolean }>("/api/meta"), api<Job[]>("/api/tests"), api<Followed | null>("/api/follow"),
   ]);
   const control = meta.control !== false;
   let list = first;
@@ -94,7 +102,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
         h("th", { class: "n" }, "Asked"), h("th", { class: "n" }, "Took", h("small", null, "m:ss")), h("th", null, ""))),
       h("tbody", null, list.map((j) => h("tr", { class: open?.id === j.id ? "on" : "" },
         h("td", null, h("a", { class: "name", href: `#/tests/${j.id}`, onclick: (e: Event) => { e.preventDefault(); open = { id: j.id, lane: null }; history.replaceState(null, "", `#/tests/${j.id}`); void refresh(); } }, `#${j.id}${j.label ? ` ${j.label}` : ""}`)),
-        h("td", null, verdict(j)),
+        h("td", null, verdict(j), changedSince(j)),
         h("td", null, j.agent),
         h("td", { class: "mono" }, j.commit_asked.slice(0, 12)),
         h("td", null, j.results.map((r) => [laneChip(r, () => { open = { id: j.id, lane: r.lane }; void refresh(); }), " "])),
@@ -120,6 +128,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
       h("header", null, h("h3", null, `#${j.id}${j.label ? ` ${j.label}` : ""}`), verdict(j), h("span", { class: "dim" }, `${j.agent} · ${j.commit_asked}`), h("span", { class: "spacer" }),
         h("button", { type: "button", onclick: () => { open = null; history.replaceState(null, "", "#/tests"); void refresh(); } }, "Close")),
       j.error ? h("div", { class: "error" }, j.error) : null,
+      j.since ? h("header", null, h("span", { class: "dim" }, `Against ${j.since.commit.slice(0, 12)} (#${j.since.id}) on ${j.agent}: `, j.since.changed.length ? "" : "every lane came out the same"), changedSince(j)) : null,
       h("div", { class: "scroll" }, h("table", null,
         h("thead", null, h("tr", null, h("th", null, "Lane"), h("th", null, ""), h("th", { class: "n" }, "Took", h("small", null, "m:ss")), h("th", null, "Its result"))),
         h("tbody", null, j.results.map((r) => h("tr", { class: d.lane === r.lane ? "on" : "" },
@@ -153,6 +162,13 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
 
   root.append(
     h("div", { class: "head" }, h("h1", null, "Tests"), h("span", { class: "sub" }, "a commit's test lanes, run by another machine")),
+    followed
+      ? h("div", { class: "card", style: "margin-bottom:8px" }, h("header", null,
+          h("span", null, "Following ", h("b", null, followed.branch), followed.agent ? ` on ${followed.agent}` : "", ": each new commit's usual lanes are queued by the lab itself."),
+          followed.head ? h("span", { class: "dim mono" }, `at ${followed.head.slice(0, 12)}`) : null,
+          followed.checked ? h("span", { class: "dim" }, `asked ${when(followed.checked)}`) : h("span", { class: "dim" }, "not asked yet"),
+          followed.error ? h("span", { class: "error" }, followed.error) : null))
+      : null,
     formCard, h("div", { style: "margin-top:8px" }, listBox), openBox);
   return root;
 }

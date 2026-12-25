@@ -146,6 +146,10 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       );
     `);
   },
+  // A tests job the lab queued by itself for a branch it follows (#210): the branch's name.
+  (db) => {
+    db.exec("ALTER TABLE test_jobs ADD COLUMN auto TEXT");
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

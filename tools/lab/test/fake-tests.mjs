@@ -1,5 +1,5 @@
 // A stand-in for scripts/tests-at.sh in test/agent.ts: fake-tests.mjs <commit> <out-dir> <lane>...
-// Each lane "runs" a moment and passes, but m3, which fails. A commit that begins with "dead" is not
+// Each lane "runs" a moment and passes, but m3, which fails (unless the commit begins with "4"). A commit that begins with "dead" is not
 // there (nothing runs); one that begins with "5100" has lanes that take a minute each (to cancel).
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +14,7 @@ for (const lane of lanes) {
   note({ lane, state: "running", code: null, seconds: null, line: "" });
   fs.writeFileSync(path.join(out, `lane-${lane}.txt`), `the lane ${lane} of ${commit}\n`);
   await sleep(commit.startsWith("5100") ? 60000 : 250);
-  const pass = lane !== "m3";
+  const pass = lane !== "m3" || commit.startsWith("4");
   if (!pass) failed = 1;
   fs.appendFileSync(path.join(out, `lane-${lane}.txt`), `RESULT ${lane} ${pass ? "PASS" : "FAIL"}\n`);
   note({ lane, state: pass ? "pass" : "fail", code: pass ? 0 : 1, seconds: 1, line: `RESULT ${lane} ${pass ? "PASS" : "FAIL"}` });

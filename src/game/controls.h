@@ -256,6 +256,7 @@ private:
     // the wait is given up. [0] A, [1] B (and a skill's button).
     struct Tap {
         bool real_was = false;
+        bool tapped = false;          // let go before its click
         uint64_t until_ms = 0;        // held for the auto-target until then, though let go (0: not)
         uint64_t clicked_ms = 0;      // when its click went down (0: not yet)
     } tap_[2];

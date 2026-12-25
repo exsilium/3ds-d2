@@ -1059,7 +1059,10 @@ static void test_control_panel_plain_click()
     for (int i = 0; i < 3; i++)
         c.update(pad_with(kA), t += 16);
     CHECK(c.cursor_x() != 320 || c.cursor_y() != 200);
-    c.update(pad_with(0), t += 16);
+    // (A let go before the auto-target's click is a tap, still owed its click: issue #208. Polled on
+    // until that is over, as the game would, before the cursor is put elsewhere.)
+    for (int i = 0; i < 60; i++)
+        c.update(pad_with(0), t += 16);
     t += 5000;
     c.warp_cursor(182, 461);
     c.update(pad_with(0), t);

@@ -1096,10 +1096,17 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             if (real[k] && !t.real_was) {   // pressed: held for the auto-target until its click, at least
                 t.until_ms = now_ms + kTapWaitMs;
                 t.clicked_ms = 0;
+                t.tapped = false;
+            }
+            if (!real[k] && t.real_was) {   // let go: with its click down already, that is the end of it
+                if (t.clicked_ms)
+                    t.until_ms = 0;
+                else
+                    t.tapped = true;        // before its click: a tap, which is still owed one
             }
             t.real_was = real[k];
-            if (t.clicked_ms && now_ms - t.clicked_ms >= kTapClickMs)
-                t.until_ms = 0;             // the click has been down long enough
+            if (t.tapped && t.clicked_ms && now_ms - t.clicked_ms >= kTapClickMs)
+                t.until_ms = 0;             // the tap's click has been down long enough
             for_aim[k] = real[k] || (t.until_ms && now_ms < t.until_ms && aiming_);   // (only while it has a target)
         }
         poll.a_held = for_aim[0];

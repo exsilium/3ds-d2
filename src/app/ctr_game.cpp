@@ -68,6 +68,7 @@
 #include "game/second_screen.h"
 #include "game/settings_file.h"
 #include "game/aim_settings.h"
+#include "game/d2_menus.h"
 #include "game/sprite_trace.h"
 #include "game/storm_reads.h"
 #include "runtime/ds_emul.h"
@@ -1627,6 +1628,9 @@ void second_screen_active()
            g_ss.tab() == game::BottomTab::Map && g_ss.map_help() ? "help" : game::bottom_tab_name(g_ss.tab()));
 }
 
+// Menus by flicks of the pad (play_options.h's menunav): read by the frame's thread.
+bool g_menu_nav_on = false;
+
 void present(const rt::Frame &f)
 {
     if (g_guest_cpu) {   // issue #89: the tiles the next frames will load, read ahead (the OPTIONS row)
@@ -1653,6 +1657,8 @@ void present(const rt::Frame &f)
         g_ss.set_frame((int)f.width, (int)f.height);
         g_item_picker.set_frame((int)f.width, (int)f.height);
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
+        if (__atomic_load_n(&g_menu_nav_on, __ATOMIC_RELAXED))   // (it reads the frame for an NPC's menu: only when asked for)
+            game::menus_frame(f.pixels, f.palette, f.width, f.height, f.stride);
         game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
     }
     const uint64_t t_automap = host_us();
@@ -1734,6 +1740,9 @@ void present(const rt::Frame &f)
             logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+            // Menus by flicks (issue #208): off, the controls and the frame are not touched by it.
+            __atomic_store_n(&g_menu_nav_on, (play & game::kPlayMenuNav) != 0, __ATOMIC_RELAXED);
+            g_controls.set_menu_nav((play & game::kPlayMenuNav) ? &game::game_menu_world() : nullptr);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
@@ -3267,13 +3276,16 @@ int main()
     if (!g_aim_in_settings || !g_aim_newest_in_settings)
         save_settings();   // once: so settings.txt shows aim= and its numbers to edit
     g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
+    __atomic_store_n(&g_menu_nav_on, (g_ss.play_options() & game::kPlayMenuNav) != 0, __ATOMIC_RELAXED);
+    g_controls.set_menu_nav((g_ss.play_options() & game::kPlayMenuNav) ? &game::game_menu_world() : nullptr);
     g_ss.set_aim_settings(g_aim_settings);   // AIM > SETTINGS shows and changes them
     {
-        char line[320];
+        char line[400];
         std::snprintf(line, sizeof line,
                       "aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles %d "
                       "degrees; flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
-                      "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames",
+                      "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames; a panel on one side: the stick "
+                      "held %d ms walks (aim_panel_walk_ms, 0: never)",
                       g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
                       g_aim_settings.a.cone_degrees, g_aim_settings.a.range_subtiles,
                       game::aim_mode_name(g_aim_settings.b.mode), g_aim_settings.b.cone_degrees,
@@ -3282,7 +3294,7 @@ int main()
                       g_aim_settings.flick_strong_percent, g_aim_settings.objects ? "on" : "off",
                       g_aim_settings.loot ? "on" : "off", g_aim_settings.gold_first ? "on" : "off",
                       g_aim_settings.lost_ms, g_aim_settings.forget_ms, g_aim_settings.height_px,
-                      g_aim_settings.confirm_polls);
+                      g_aim_settings.confirm_polls, g_aim_settings.panel_walk_ms);
         logline(line);   // game.log: what the auto-target runs with (settings.txt)
     }
     {

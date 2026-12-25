@@ -231,7 +231,7 @@ node tools/lab/src/agent/main.ts --server http://<the lab>:4780
 
 The lanes the cloud's CI runs take about 45 minutes on one machine, and its sources can't be
 edited meanwhile. The **Tests** page asks another machine for them: a pushed commit's hash and the
-lanes by name (`tools/lab/src/lanes.ts`: `host`, `x86`, `cpu`, `m3`, `release`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `tls`,
+lanes by name (`tools/lab/src/lanes.ts`: `host`, `x86`, `cpu`, `m3`, `release`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `menu`, `tls`,
 `m4-touch`, `m4-act4`, `m4-act4-queue`, `net`, `aot`, `cia`).
 
 - The agent checks the commit out in a clone beside its checkout

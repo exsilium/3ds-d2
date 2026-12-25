@@ -56,6 +56,7 @@
 #include "plugy/world_event.h"
 #include "game/sprite_headers.h"
 #include "game/aim_settings.h"
+#include "game/d2_menus.h"
 #include "game/autoplay.h"
 #include "game/bot_port.h"
 #include "game/d2_units.h"
@@ -121,6 +122,9 @@ static bool shot_now = false;   // M4_SCRIPT "shot": save the next frame
 // pad; each "shot" also saves it, as the console would show it, as b<ms>.png.
 static game::SecondScreen second_screen;
 static game::Autoplay *g_autoplay = nullptr;   // the script, for its verdict at the end
+// The game frame's size at the last present, for the controls (as the 3DS
+// app gives them: the cursor's bounds, menu navigation's windows).
+static int g_frame_w = 0, g_frame_h = 0;
 static game::BottomView bottom_view;
 
 // The cinematics' sound on the lane: a consumer that plays in real time on
@@ -623,6 +627,9 @@ int main(int argc, char **argv)
         game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
         if (guest_cpu)
             game::draw_miss_frame(*guest_cpu);   // issue #183
+        static const bool menu_nav = (game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayMenuNav) != 0;
+        if (menu_nav)   // D2_PLAY=menunav (issue #208)
+            game::menus_frame(f.pixels, f.palette, f.width, f.height, f.stride);
         if (framehash) {
             static unsigned n = 0;
             uint32_t h = 2166136261u;
@@ -686,6 +693,8 @@ int main(int argc, char **argv)
         const uint64_t now = rt::now_ms();
         second_screen.set_frame((int)f.width, (int)f.height);
         g_item_picker.set_frame((int)f.width, (int)f.height);
+        g_frame_w = (int)f.width;
+        g_frame_h = (int)f.height;
         second_screen.stage(bottom_view, now);
         game::set_automap_capture(second_screen.wants_automap(), second_screen.map_ms(), second_screen.map_scale());
         if (shot_now) {
@@ -744,13 +753,16 @@ int main(int argc, char **argv)
             }
         }
         controls.set_auto_target(aim, &game::game_aim_world());
+        if (game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayMenuNav)
+            controls.set_menu_nav(&game::game_menu_world());   // D2_PLAY=menunav
         second_screen.set_aim_settings(aim);   // AIM > SETTINGS, as on the console
         game::set_aim_clock([]() -> uint64_t {
             return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
                 .count();
         });
-        std::fprintf(stderr, "[rt] aim: %s (M4_AIM, M4_AIM_SETTINGS)\n", aim.enabled ? "on" : "off");
+        std::fprintf(stderr, "[rt] aim: %s (M4_AIM, M4_AIM_SETTINGS); a panel on one side: the stick held %d ms walks\n",
+                     aim.enabled ? "on" : "off", aim.panel_walk_ms);
     }
     opt.poll_input = [] {
         const uint64_t now = rt::now_ms();
@@ -789,6 +801,7 @@ int main(int argc, char **argv)
             controls.set_auto_target(second_screen.aim_settings(), &game::game_aim_world());
             std::fprintf(stderr, "[rt] aim: changed on the bottom screen\n");
         }
+        controls.set_frame(g_frame_w, g_frame_h);
         controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
         controls.update(pad, now);
         second_screen.request(controls.take_bottom_request());

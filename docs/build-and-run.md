@@ -86,7 +86,7 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 
 | Job | What it runs | Game files |
 |---|---|---|
-| Tests without game files | `test host`, `x86`, `cpu`, `m3`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`; `build release` | none |
+| Tests without game files | `test host`, `x86`, `cpu`, `m3`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `menu`; `build release` | none |
 | The game in the lane | `test m4 dist/game 60000`; `test net` (two games, one hosts and one joins) | yes |
 | The compiled code checked against Box86 | `test aot` (town walk, fight, Act II) | yes |
 | The AOT CIA as a pre-release | `package-cia` for the AOT build, at a push to `development` | yes |

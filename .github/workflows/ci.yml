@@ -58,9 +58,9 @@ jobs:
         run: scripts/docker.sh test cpu
       - name: test m3
         run: scripts/docker.sh test m3
-      - name: test report, governor, gameexe, frames, pad, pool, link, settings, aim
+      - name: test report, governor, gameexe, frames, pad, pool, link, settings, aim, menu
         run: |
-          for t in report governor gameexe frames pad pool link settings aim; do
+          for t in report governor gameexe frames pad pool link settings aim menu; do
             echo "::group::test $t"
             scripts/docker.sh test "$t"
             echo "::endgroup::"

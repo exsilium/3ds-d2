@@ -1,7 +1,7 @@
 # Auto-target (A and B)
 
 An option, off in a new install (`aim=1` in `settings.txt`, or the first row of
-the bottom screen's AIM page: KEYS tapped a second time): with it off the
+the bottom screen's CONTROLS page: KEYS tapped a second time): with it off the
 controls are the ones in [controls.md](controls.md) and nothing here applies.
 It is Poganyi-Priklad's work (discussion #150), taken in with issue #208.
 
@@ -58,7 +58,7 @@ this page is the short version and a map of the code.
    level; standing by one, he can walk away from it but not onto it). Let
    go, and the hero stops where he stands (a one-frame click just ahead of
    him, so he stops facing the way he walked). Turn "Walk stop" off in
-   AIM > SETTINGS, or set `aim_walk_stop=0`, to leave that click out. A
+   CONTROLS > SETTINGS, or set `aim_walk_stop=0`, to leave that click out. A
    later branch (menu navigation) calls this same walk with one side panel
    open, on the free half of the screen.
 
@@ -121,11 +121,11 @@ writes the game's memory.
 | File | What it does |
 | --- | --- |
 | `src/game/auto_target.h`, `.cpp` | The rules: what a unit counts as, which one a press or a flick picks, and the state machine that moves the cursor, waits for the game's hover to confirm it and then presses the button |
-| `src/game/aim_settings.h` | The `aim*` keys in `settings.txt`, their ranges, and the AIM page's rows |
-| `src/game/aim_faq.h` | The text of the AIM page's FAQ |
+| `src/game/aim_settings.h` | The `aim*` keys in `settings.txt`, their ranges, and the CONTROLS page's rows |
+| `src/game/aim_faq.h` | The text of the CONTROLS page's FAQ |
 | `src/game/d2_units.cpp` (`GameAimWorld`) | Reads the hero, the camera, the hover and the nearby units from Diablo II 1.14d's memory (read only), and a warp's click rectangle from LvlWarp.txt |
 | `src/game/controls.cpp` | Runs the auto-target on every poll for plain A and B, the ZR + D-pad loot commands, and the stick walk (keep off units and warps, the stop click) |
-| `src/game/second_screen.cpp` | The AIM page (SETTINGS and FAQ), in KEYS' place when KEYS is tapped again |
+| `src/game/second_screen.cpp` | The CONTROLS page (SETTINGS and FAQ), in KEYS' place when KEYS is tapped again |
 | `src/game/settings_file.h` | Rewrites `settings.txt` keeping the lines the port doesn't own, and the delayed save |
 | `src/app/ctr_game.cpp` | Loads and saves the `aim*` keys, and logs what the auto-target runs with |
 

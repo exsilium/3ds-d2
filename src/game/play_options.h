@@ -71,12 +71,6 @@ enum PlayOption : uint32_t {
     // Game makes the network, Join Game with 10.255.0.1 enters the one
     // found. Read when the TCP/IP menu is entered.
     kPlayWireless = 1u << 25,
-    // Menus by flicks of the circle pad and the D-pad (menu_nav.h, issue
-    // #208, Poganyi-Priklad's): the cursor steps a cell, an option or a
-    // button at a time over the open panels, the game's menu and the screens
-    // before the game; B is the right button with a panel open. Off, the
-    // pad moves the cursor freely as before.
-    kPlayMenuNav = 1u << 26,
 };
 
 struct PlayOptionInfo {
@@ -92,7 +86,6 @@ inline constexpr PlayOptionInfo kPlayOptions[] = {
     {kPlayGoldPickup, "gold", "gold pickup", "gold within three tiles picked up"},
     {kPlayItemButtons, "items", "item pickup with Y", "Y held: D-pad chooses, B picks up"},
     {kPlayItemList, "itemlist", "item list on the map", "nearest items; tap one to pick up"},
-    {kPlayMenuNav, "menunav", "menus by flicks and the D-pad", "a flick: one cell, option or button"},
     {kPlayWireless, "wireless", "TCP/IP games over local wireless", "no access point; join 10.255.0.1"},
     {kPlayPlugyStash, "stash", "PlugY: stash pages", "more stash pages, at the next game"},
     {kPlayPlugyShared, "shared", "PlugY: shared stash", "one stash for all your characters", kPlayPlugyStash},
@@ -141,7 +134,7 @@ inline constexpr uint32_t kPlayAll = kPlayGoldPickup | kPlayItemButtons | kPlayI
                                      kPlayPlugyRegenMap | kPlayPlugyCowPortal | kPlayPlugyNihlathak | kPlayPlugyLadderRunes |
                                      kPlayPlugyFullExperience | kPlayPlugyCain | kPlayPlugyWorldEvent | kPlayPlugyUberQuest |
                                      kPlayPlugyNoBattleNet | kPlayPlugyCommands | kPlayPlugyPages | kPlayPlugyBigStash |
-                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne | kPlayWireless | kPlayMenuNav;
+                                     kPlayPlugyShiftLimit | kPlayPlugyAutoNames | kPlayPlugyOpenShared | kPlayPlugySkillOneForOne | kPlayWireless;
 
 // The page's rows with a number (issue #175, PlugY's): a tap steps to the
 // next of its values, round to the first, which is the game's own.

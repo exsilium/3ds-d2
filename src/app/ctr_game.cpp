@@ -1628,7 +1628,7 @@ void second_screen_active()
            g_ss.tab() == game::BottomTab::Map && g_ss.map_help() ? "help" : game::bottom_tab_name(g_ss.tab()));
 }
 
-// Menus by flicks of the pad (play_options.h's menunav): read by the frame's thread.
+// Menus by flicks of the pad (menunav=, the CONTROLS page's second row): read by the frame's thread.
 bool g_menu_nav_on = false;
 
 void present(const rt::Frame &f)
@@ -1740,9 +1740,6 @@ void present(const rt::Frame &f)
             logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
-            // Menus by flicks (issue #208): off, the controls and the frame are not touched by it.
-            __atomic_store_n(&g_menu_nav_on, (play & game::kPlayMenuNav) != 0, __ATOMIC_RELAXED);
-            g_controls.set_menu_nav((play & game::kPlayMenuNav) ? &game::game_menu_world() : nullptr);
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
@@ -2080,7 +2077,7 @@ void load_settings()
             g_lock_test = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "drawphases=", 11) == 0)   // the draw natives timed (issue #80)
             game::draw_phases_set(std::atoi(line + 11) != 0);
-        else if (std::strncmp(line, "aim", 3) == 0 && game::parse_aim_setting(line, g_aim_settings)) {
+        else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
             g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
             g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }
@@ -2511,6 +2508,9 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
         // AIM > SETTINGS: the auto-target runs with the new value at once.
         g_aim_settings = g_ss.aim_settings();
         g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
+        // (And the menus' flicks, issue #208: off, the controls and the frame are not touched by them.)
+        __atomic_store_n(&g_menu_nav_on, g_aim_settings.menu_nav, __ATOMIC_RELAXED);
+        g_controls.set_menu_nav(g_aim_settings.menu_nav ? &game::game_menu_world() : nullptr);
     }
     if (g_ss.take_settings_changed())
         g_settings_save_delay.note_change(osGetTime());   // written by apt_service once the taps stop
@@ -3276,8 +3276,8 @@ int main()
     if (!g_aim_in_settings || !g_aim_newest_in_settings)
         save_settings();   // once: so settings.txt shows aim= and its numbers to edit
     g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
-    __atomic_store_n(&g_menu_nav_on, (g_ss.play_options() & game::kPlayMenuNav) != 0, __ATOMIC_RELAXED);
-    g_controls.set_menu_nav((g_ss.play_options() & game::kPlayMenuNav) ? &game::game_menu_world() : nullptr);
+    __atomic_store_n(&g_menu_nav_on, g_aim_settings.menu_nav, __ATOMIC_RELAXED);
+    g_controls.set_menu_nav(g_aim_settings.menu_nav ? &game::game_menu_world() : nullptr);
     g_ss.set_aim_settings(g_aim_settings);   // AIM > SETTINGS shows and changes them
     {
         char line[400];

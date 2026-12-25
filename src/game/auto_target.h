@@ -104,6 +104,10 @@ struct AimSettings {
     // he stops where he stands rather than walking on to the walk's last point.
     // Off: no click; the hero finishes that last step (up to a few subtiles).
     bool walk_stop = true;
+    // Not the auto-target's own, but a control's option kept and shown with them (the CONTROLS
+    // page): menus by flicks of the circle pad and the D-pad (menu_nav.h, issue #208). menunav=;
+    // off, the pad moves the cursor freely in menus and panels as before.
+    bool menu_nav = false;
 };
 
 // One unit as the game's memory has it: a monster or NPC (type 1), an

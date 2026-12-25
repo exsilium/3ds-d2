@@ -125,6 +125,7 @@ static game::Autoplay *g_autoplay = nullptr;   // the script, for its verdict at
 // The game frame's size at the last present, for the controls (as the 3DS
 // app gives them: the cursor's bounds, menu navigation's windows).
 static int g_frame_w = 0, g_frame_h = 0;
+static bool g_menu_nav = false;   // menus by flicks of the pad (M4_AIM_SETTINGS="menunav=1")
 static game::BottomView bottom_view;
 
 // The cinematics' sound on the lane: a consumer that plays in real time on
@@ -627,8 +628,7 @@ int main(int argc, char **argv)
         game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
         if (guest_cpu)
             game::draw_miss_frame(*guest_cpu);   // issue #183
-        static const bool menu_nav = (game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayMenuNav) != 0;
-        if (menu_nav)   // D2_PLAY=menunav (issue #208)
+        if (g_menu_nav)   // M4_AIM_SETTINGS="menunav=1" (issue #208)
             game::menus_frame(f.pixels, f.palette, f.width, f.height, f.stride);
         if (framehash) {
             static unsigned n = 0;
@@ -753,8 +753,9 @@ int main(int argc, char **argv)
             }
         }
         controls.set_auto_target(aim, &game::game_aim_world());
-        if (game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayMenuNav)
-            controls.set_menu_nav(&game::game_menu_world());   // D2_PLAY=menunav
+        g_menu_nav = aim.menu_nav;
+        if (aim.menu_nav)
+            controls.set_menu_nav(&game::game_menu_world());   // M4_AIM_SETTINGS="menunav=1"
         second_screen.set_aim_settings(aim);   // AIM > SETTINGS, as on the console
         game::set_aim_clock([]() -> uint64_t {
             return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(

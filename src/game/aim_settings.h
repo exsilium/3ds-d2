@@ -110,6 +110,7 @@ inline const SwitchKey *switch_keys(int &count)
         {"aim_loot", &AimSettings::loot},
         {"aim_gold_first", &AimSettings::gold_first},
         {"aim_walk_stop", &AimSettings::walk_stop},
+        {"menunav", &AimSettings::menu_nav},
     };
     count = (int)(sizeof keys / sizeof keys[0]);
     return keys;
@@ -204,14 +205,17 @@ inline void aim_settings_lines(const AimSettings &s, std::vector<SettingLine> &o
 
 // The rows of the bottom screen's AIM > SETTINGS page: a label, the value
 // as text, and "-" and "+" to change it (aim_setting_step).
-constexpr int kAimSettingRows = 15;
+constexpr int kAimSettingRows = 16;
+// The page's order: the two switches first (the auto-target, the menus' flicks), then the
+// auto-target's own rows. `at` is a place on the page from its top; the answer is a row.
+constexpr int aim_setting_row_at(int at) { return at == 0 ? 0 : at == 1 ? 15 : at - 1; }
 
 inline const char *aim_setting_label(int row)
 {
     static const char *const labels[kAimSettingRows] = {
         "Auto-target", "A aims at", "A cone", "A range", "B aims at", "B cone", "B range",
         "Flick cone", "Flick time", "Light flick", "Strong flick", "Objects", "Loot", "Gold first",
-        "Walk stop",
+        "Walk stop", "Menu flicks",
     };
     return row >= 0 && row < kAimSettingRows ? labels[row] : "";
 }
@@ -235,6 +239,7 @@ inline std::string aim_setting_value(const AimSettings &s, int row)
     case 12: return on_off(s.loot);
     case 13: return on_off(s.gold_first);
     case 14: return on_off(s.walk_stop);
+    case 15: return on_off(s.menu_nav);
     default: return "";
     }
 }
@@ -272,6 +277,7 @@ inline bool aim_setting_step(AimSettings &s, int row, int direction)
     case 12: s.loot = !s.loot; return true;
     case 13: s.gold_first = !s.gold_first; return true;
     case 14: s.walk_stop = !s.walk_stop; return true;
+    case 15: s.menu_nav = !s.menu_nav; return true;
     default: return false;
     }
 }

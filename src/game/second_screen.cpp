@@ -800,9 +800,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 const int row = (pad.touch_y - kAimRowY) / kAimRowH;
                 const bool on_row = pad.touch_y >= kAimRowY && row < kAimSettingRows;
                 grip_ = Grip::MapButton;
+                const int which = aim_setting_row_at(row);   // the row at that place on the page
                 key_ = !on_row                                                   ? kKeyAimNothing
-                       : pad.touch_x >= kAimMinusX && pad.touch_x < kAimValueX ? kKeyAimRows + row * 2
-                       : pad.touch_x >= kAimPlusX                               ? kKeyAimRows + 1 + row * 2
+                       : pad.touch_x >= kAimMinusX && pad.touch_x < kAimValueX ? kKeyAimRows + which * 2
+                       : pad.touch_x >= kAimPlusX                               ? kKeyAimRows + 1 + which * 2
                                                                                  : kKeyAimNothing;
             } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && !checklist_ && !options_) {
                 // INFO's own buttons: the profiler run, the OPTIONS page, the report.
@@ -1250,7 +1251,7 @@ void draw_bar(const Canvas &cv, const BottomView &v)
         const int x = i * w;
         if (on)
             cv.fill(x + 1, 1, w - 2, kBarH - 3, kGold);
-        const char *name = i == 0 && v.kind == BottomView::kHelp ? "HELP" : aim && on ? "AIM" : kNames[i];
+        const char *name = i == 0 && v.kind == BottomView::kHelp ? "HELP" : aim && on ? "CONTROLS" : kNames[i];
         cv.centred(x, 5, w, name, on ? kBg : kBarText);
         if (i)
             cv.fill(x, 3, 1, kBarH - 7, kHint);
@@ -1437,8 +1438,9 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             }
         } else {
             // SETTINGS: a row each, "label   - value +".
-            for (int row = 0; row < kAimSettingRows; row++) {
-                const int y = SecondScreen::kAimRowY + row * SecondScreen::kAimRowH;
+            for (int at = 0; at < kAimSettingRows; at++) {
+                const int row = aim_setting_row_at(at);
+                const int y = SecondScreen::kAimRowY + at * SecondScreen::kAimRowH;
                 cv.text(4, y + 3, aim_setting_label(row), ink);
                 cv.fill(SecondScreen::kAimMinusX + 2, y + 1, SecondScreen::kAimButtonW - 4,
                         SecondScreen::kAimRowH - 2, kKeyBg);

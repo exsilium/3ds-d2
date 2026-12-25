@@ -115,6 +115,10 @@ struct AimSettings {
     // The circle pad pushed all the way holds the game's Run key (runtilt=): a walk by a light
     // push, a run by a full one, with the game's own Run/Walk switch at walk.
     bool run_tilt = false;
+    // What A will take, shown before the press (aim_preview=, issue #208): while the hero stands
+    // with the pad let go and no button held, the cursor rests on what a press of A would take, so
+    // that the game itself names it (and shows a monster's life) as it does under a mouse.
+    bool preview = false;
 };
 
 // One unit as the game's memory has it: a monster or NPC (type 1), an

@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 using namespace game;
 
@@ -238,8 +239,87 @@ static void run_by_the_tilt()
     CHECK(g_left && !g_keys[kCtrl]);
 }
 
+// A world of one monster below the hero on the screen (the way the rules look while he has not walked), for what A will take.
+struct OneMonster : AimWorld {
+    bool there = true;
+    bool view(AimView &v) override
+    {
+        v = AimView();
+        v.hero_x = 400;
+        v.hero_y = 300;
+        v.width = 800;
+        v.height = 600;
+        v.hero_mode = 1;
+        return true;
+    }
+    AimUnit monster() const
+    {
+        AimUnit u;
+        u.type = 1;
+        u.id = 7;
+        u.cls = 5;
+        u.mode = 1;
+        u.flags_a = 0x0000000F;   // a live monster the game's hit test may pick (as the aim lane's)
+        u.flags_b = 0x80;
+        u.feet_x = 400;
+        u.feet_y = 370;
+        u.distance = 6;
+        return u;
+    }
+    void units(std::vector<AimUnit> &out) override
+    {
+        if (there)
+            out.push_back(monster());
+    }
+    bool unit(uint32_t id, AimUnit &out) override
+    {
+        if (!there || id != 7)
+            return false;
+        out = monster();
+        return true;
+    }
+};
+
+static void what_a_will_take()
+{
+    OneMonster w;
+    Rig r(false);
+    AimSettings s;
+    s.enabled = true;
+    s.preview = true;
+    r.c.set_auto_target(s, &w);
+    const int x0 = r.c.cursor_x(), y0 = r.c.cursor_y();
+    r.run(300);   // standing, nothing held: the cursor goes to the monster, and no button
+    CHECK(r.c.cursor_x() == 400 && r.c.cursor_y() == 370 - s.height_px && !g_left && !g_right);
+    (void)x0, (void)y0;
+    // The pad pushed: the walk has the cursor, not the preview.
+    r.pad.circle_y = -150;   // (down the screen, the monster's way: it stays the way he faces)
+    r.run(200);
+    CHECK(r.c.cursor_x() != 400 || r.c.cursor_y() != 370 - s.height_px);
+    r.pad.circle_y = 0;
+    r.run(800);   // let go (the stop click over): back onto it
+    CHECK(r.c.cursor_x() == 400 && r.c.cursor_y() == 370 - s.height_px);
+    // Off: the cursor is left where it is.
+    AimSettings off = s;
+    off.preview = false;
+    Rig q(false);
+    q.c.set_auto_target(off, &w);
+    const int qx = q.c.cursor_x(), qy = q.c.cursor_y();
+    q.run(400);
+    CHECK(q.c.cursor_x() == qx && q.c.cursor_y() == qy);
+    // Nothing to take: the cursor stays.
+    OneMonster none;
+    none.there = false;
+    Rig n(false);
+    n.c.set_auto_target(s, &none);
+    const int nx = n.c.cursor_x(), ny = n.c.cursor_y();
+    n.run(400);
+    CHECK(n.c.cursor_x() == nx && n.c.cursor_y() == ny && !g_left);
+}
+
 int main()
 {
+    what_a_will_take();
     off_is_as_before();
     a_skill_in_one_press();
     the_second_set_and_the_swap();
@@ -251,6 +331,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (7 tests)\n");
+    std::printf("RESULT controls PASS (8 tests)\n");
     return 0;
 }

@@ -119,6 +119,7 @@ constexpr uint64_t kUiSkillList = 1ull << 0x03;
 // this much later, so that the game has taken the skill; ZL let go sooner than this, with no skill
 // pressed meanwhile, is the weapon swap it always was.
 constexpr uint64_t kTapKeyMs = 60, kSkillClickAfterMs = 90, kSwapTapMs = 350;
+constexpr uint64_t kPreviewMs = 200;   // what A will take is asked this often while the hero stands
 constexpr float kRunTilt = 0.85f;   // of the pad's reach: beyond it, the Run key
 constexpr uint8_t kVkRun = 0x11;    // VK_CONTROL: the game's Run key as it comes (Configure Controls)
 // B, Y, X and R: the first to the fourth skill key (the fifth to the eighth with ZL held).
@@ -1029,6 +1030,38 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             !stick_engaged)
             move_cursor(aim_saved_x_, aim_saved_y_);   // let go: the cursor back where it was
         aiming_ = aim.aiming;
+        // What A will take, before the press (issue #208): the hero stands, the pad and the buttons
+        // are let go and nothing else has the cursor. A press as the rules would take it now is
+        // asked of the rules apart (no target kept, nothing counted, no button), and the cursor
+        // rests where it would go: the game then names what is there, and the press that follows
+        // finds it under the cursor and takes that one (the rules' "hover first").
+        const bool idle = poll.allowed && !aim.aiming && !stick_engaged && !walking_ && !walk_stop_ && !held &&
+                          !pad.touching && !pad.touchpad && pad.cstick_x == 0 && pad.cstick_y == 0 && !skill_button_;
+        if (aim_.settings().preview && idle) {
+            if (now_ms >= preview_next_ms_) {
+                preview_next_ms_ = now_ms + kPreviewMs;
+                AutoTarget ask;
+                ask.set_settings(aim_.settings());
+                AimPoll p = poll;
+                p.a_held = p.a_pressed = true;
+                p.b_held = p.b_pressed = false;
+                p.loot = AimLootCommand::kNone;
+                p.loot_pressed = false;
+                p.cursor_x = p.cursor_y = -1;   // (not what is under the cursor: what the rules choose)
+                const AimResult would = ask.update(p, *aim_world_);
+                if (would.aiming) {
+                    if (!previewing_ || would.cursor_x != cx_ || would.cursor_y != cy_)
+                        previews_++;
+                    move_cursor(would.cursor_x, would.cursor_y);
+                    previewing_ = true;
+                } else {
+                    previewing_ = false;
+                }
+            }
+        } else {
+            previewing_ = false;
+            preview_next_ms_ = 0;
+        }
         // Every 30 s of use, one summary line in game.log: how often each
         // rule fired and what the memory reads cost (for tuning and reports).
         const AimStats &st = aim_.stats();

@@ -237,6 +237,11 @@ private:
     uint64_t zl_down_ms_ = 0;         // ZL as the second set: a short press with no skill is the weapon swap
     bool zl_used_ = false;
     bool run_key_ = false;            // the Run key is held for a full push of the pad (run_tilt)
+    // What A will take, shown before the press (AimSettings::preview): asked again at kPreviewMs,
+    // and whether the cursor is where the last answer put it.
+    uint64_t preview_next_ms_ = 0;
+    bool previewing_ = false;
+    uint32_t previews_ = 0;
     ItemRequest item_request_ = ItemRequest::kNone;
     // The auto-target.
     AutoTarget aim_;

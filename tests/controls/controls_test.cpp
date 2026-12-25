@@ -129,10 +129,10 @@ static void a_skill_in_one_press()
         CHECK(!g_right);
     }
     CHECK(g_right_downs == 4);
-    // A tap shorter than the wait: the key, and no click.
+    // A tap shorter than the wait: the key, and its click all the same.
     r.hold(kB, 40);
-    r.hold(0, 200);
-    CHECK(g_downs[F1] == 2 && g_right_downs == 4 && !g_right && !g_keys[F1]);
+    r.hold(0, 300);
+    CHECK(g_downs[F1] == 2 && g_right_downs == 5 && !g_right && !g_keys[F1]);
 }
 
 static void the_second_set_and_the_swap()
@@ -672,8 +672,65 @@ static void gold_is_the_gold_pickups()
     }
 }
 
+// A world of one monster whose hover the game shows a few polls after the cursor is on it, as the
+// game does: the auto-target presses the button only then.
+struct SlowHover : OneMonster {
+    int cursor_x = -1, cursor_y = -1, polls_on = 0;
+    bool view(AimView &v) override
+    {
+        OneMonster::view(v);
+        v.hover_on = polls_on >= 4;
+        v.hover_type = 1;
+        v.hover_id = 7;
+        return true;
+    }
+};
+
+// A tap is a click too: A let go before the game has shown the target still clicks it.
+static void a_tap_is_a_click()
+{
+    static int left_downs;
+    left_downs = 0;
+    SlowHover w;
+    AimSettings s;
+    s.enabled = true;
+    Rig r(false);
+    r.c.set_auto_target(s, &w);
+    bool was = false;
+    auto run = [&](uint32_t held, uint64_t ms) {
+        r.pad.held = held;
+        for (uint64_t end = r.t + ms; r.t < end; r.t += 10) {
+            r.c.update(r.pad, r.t);
+            // (the game's hover: once the cursor has rested on the monster)
+            w.polls_on = r.c.cursor_x() == 400 && r.c.cursor_y() == 370 - s.height_px ? w.polls_on + 1 : 0;
+            if (g_left && !was)
+                left_downs++;
+            was = g_left;
+        }
+    };
+    run(kA, 30);     // a tap: down for three polls, before the game shows the monster
+    CHECK(!g_left && left_downs == 0);
+    run(0, 400);     // let go: the click comes all the same, and is let go again
+    CHECK(left_downs == 1 && !g_left);
+    run(0, 600);
+    CHECK(left_downs == 1);
+    // Held: one click, down for as long as A is.
+    left_downs = 0;
+    w.polls_on = 0;
+    run(kA, 500);
+    CHECK(left_downs == 1 && g_left);
+    run(0, 100);
+    CHECK(!g_left);
+    // A skill's button tapped (skills on the buttons, no auto-target): the key, then a click.
+    Rig k(true);
+    k.hold(kB, 30);
+    k.hold(0, 300);
+    CHECK(g_downs[F1] == 1 && g_right_downs == 1 && !g_right);
+}
+
 int main()
 {
+    a_tap_is_a_click();
     the_one_switch();
     gold_is_the_gold_pickups();
     the_shoulders_step_tabs();
@@ -692,6 +749,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (14 tests)\n");
+    std::printf("RESULT controls PASS (15 tests)\n");
     return 0;
 }

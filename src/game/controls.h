@@ -250,6 +250,16 @@ private:
     uint64_t zl_down_ms_ = 0;         // ZL as the second set: a short press with no skill is the weapon swap
     bool zl_used_ = false;
     bool run_key_ = false;            // the Run key is held for a full push of the pad (run_tilt)
+    // A tap is a click too (issue #208): the auto-target presses the mouse's button only once the
+    // game shows its target under the cursor, some frames after A or B went down, and a tap is over
+    // by then. So each stays held for the auto-target until its click has been down a moment, or
+    // the wait is given up. [0] A, [1] B (and a skill's button).
+    struct Tap {
+        bool real_was = false;
+        uint64_t until_ms = 0;        // held for the auto-target until then, though let go (0: not)
+        uint64_t clicked_ms = 0;      // when its click went down (0: not yet)
+    } tap_[2];
+    uint64_t skill_until_ms_ = 0;     // a skill's button tapped: its click stays down until then
     WalkTo walk_to_;                  // the game's own walk, where the platform has one
     PanelStep panel_step_;            // a store's tabs, the stash's pages
     bool zr_alone_ = false;           // ZR held with a store or the stash open, and no other button with it yet

@@ -121,6 +121,9 @@ constexpr uint64_t kUiTabbed = (1ull << 0x0C) | (1ull << 0x19);
 // this much later, so that the game has taken the skill; ZL let go sooner than this, with no skill
 // pressed meanwhile, is the weapon swap it always was.
 constexpr uint64_t kTapKeyMs = 60, kSkillClickAfterMs = 90, kSwapTapMs = 350;
+// A tap is a click too: a button let go before the auto-target's click is held for it this long
+// at most, and until the click has been down this long; a skill's click is down at least as long.
+constexpr uint64_t kTapWaitMs = 700, kTapClickMs = 100;
 // The game's own walk is asked again this often while the pad is held (the place moves with the
 // hero), for a place this far from him on the screen (of a 600-row frame: beyond the reach of one
 // step, so he does not stop between two askings), and at his feet when the pad is let go.
@@ -840,6 +843,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             if (!skill_list) {
                 skill_button_ = button;
                 skill_from_ms_ = now_ms + kSkillClickAfterMs;
+                skill_until_ms_ = skill_from_ms_ + kTapClickMs;
             }
             rt::logf("skill: button %s%s: skill key %d%s", (held & kZL) ? "ZL+" : "",
                      button == kB ? "B" : button == kY ? "Y" : button == kX ? "X" : "R", slot + 1,
@@ -847,13 +851,16 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         }
         if (released & button) {
             skill_owned_ &= ~button;
-            if (skill_button_ == button)
+            if (skill_button_ == button && now_ms >= skill_until_ms_)
                 skill_button_ = 0;
         }
     }
     if (skill_button_ && (!in_game_ || (panel_open_ && !skill_list)))
         skill_button_ = 0;   // a panel opened under the held button: no click on it
-    skill_right_ = skill_button_ && (held & skill_button_) && now_ms >= skill_from_ms_;
+    // (A tap casts too: the click is down from when the game has the skill, for a moment at least.)
+    if (skill_button_ && !(held & skill_button_) && now_ms >= skill_until_ms_)
+        skill_button_ = 0;
+    skill_right_ = skill_button_ && now_ms >= skill_from_ms_ && ((held & skill_button_) || now_ms < skill_until_ms_);
     // ZL: the second set while held; let go soon with no skill pressed, the weapon swap.
     if (skill_pad) {
         if (pressed & kZL) {
@@ -1082,10 +1089,23 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             poll.area_left = aim_side > 0 ? 0 : w_ / 2;
             poll.area_right = aim_side > 0 ? w_ / 2 : w_;
         }
-        poll.a_held = (held & kA) && bound_[0] == kMouseLeft;
-        poll.b_held = ((held & kB) && bound_[1] == kMouseRight) || skill_right_;
-        poll.a_pressed = poll.a_held && (pressed & kA);
-        poll.b_pressed = (poll.b_held && (pressed & kB) && bound_[1] == kMouseRight) || (skill_right_ && !skill_right_was);
+        const bool real[2] = {(held & kA) && bound_[0] == kMouseLeft, ((held & kB) && bound_[1] == kMouseRight) || skill_right_};
+        bool for_aim[2];
+        for (int k = 0; k < 2; k++) {
+            Tap &t = tap_[k];
+            if (real[k] && !t.real_was) {   // pressed: held for the auto-target until its click, at least
+                t.until_ms = now_ms + kTapWaitMs;
+                t.clicked_ms = 0;
+            }
+            t.real_was = real[k];
+            if (t.clicked_ms && now_ms - t.clicked_ms >= kTapClickMs)
+                t.until_ms = 0;             // the click has been down long enough
+            for_aim[k] = real[k] || (t.until_ms && now_ms < t.until_ms && aiming_);   // (only while it has a target)
+        }
+        poll.a_held = for_aim[0];
+        poll.b_held = for_aim[1];
+        poll.a_pressed = real[0] && (pressed & kA);
+        poll.b_pressed = (real[1] && (pressed & kB) && bound_[1] == kMouseRight) || (skill_right_ && !skill_right_was);
         poll.stick_engaged = stick_engaged;
         poll.dir_x = walk_dir_x_;
         poll.dir_y = walk_dir_y_;
@@ -1105,6 +1125,13 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         poll.new_frame = !pumps_ || pump_ != aim_pump_seen_;
         aim_pump_seen_ = pump_;
         aim = aim_.update(poll, *aim_world_);
+        // (A tap: when its click went down, and nothing more of it once there is no target.)
+        if (aim.aiming && aim.left && !tap_[0].clicked_ms)
+            tap_[0].clicked_ms = now_ms;
+        if (aim.aiming && aim.right && !tap_[1].clicked_ms)
+            tap_[1].clicked_ms = now_ms;
+        if (!aim.aiming)
+            tap_[0].until_ms = tap_[1].until_ms = 0;
         if (aim.aiming && !aiming_) {
             aim_saved_x_ = cx_;
             aim_saved_y_ = cy_;

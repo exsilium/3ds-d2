@@ -1,10 +1,11 @@
 // A branch followed (#210): the lab asks the repository's remote for the branch's newest commit at
 // an interval, and queues that commit's usual test lanes for an agent. Nothing in the repository's
 // CI knows of the lab; nothing is asked of the remote but where the branch is.
-//   node src/dash/server.ts ... --follow development [--follow-agent <name>] [--follow-every <seconds>]
+//   node src/dash/server.ts ... --follow development [--follow-agent <name>] [--follow-every <seconds>] [--follow-play <seconds>]
 import { execFile } from "node:child_process";
 import { REPO_ROOT } from "./db.ts";
 import type { Tests } from "./tests.ts";
+import type { Experiments } from "./experiments.ts";
 
 export const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
 export interface FollowOpts {
@@ -12,11 +13,13 @@ export interface FollowOpts {
   /** The agent the lanes are for; none: one that runs tests jobs, the ones heard from first. */
   agent?: string;
   everyMs?: number;
+  /** Each commit is also played in Azahar on the agent for this many seconds (its package built there); none: the lanes alone. */
+  playSeconds?: number;
   /** The branch's newest commit, in place of asking the remote (a test's). */
   head?: (branch: string) => Promise<string | null>;
   log?: (line: string) => void;
 }
-export interface FollowState { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; queued: number | null }
+export interface FollowState { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; queued: number | null; play_s: number | null; played: number | null }
 export interface Follow { state(): FollowState; check(): Promise<void>; stop(): void }
 
 const lsRemote = (remote: string, branch: string) => new Promise<string | null>((done, fail) => {
@@ -38,10 +41,10 @@ export async function remoteHead(branch: string): Promise<string | null> {
   }
 }
 
-export function startFollow(tests: Tests, now: () => number, o: FollowOpts): Follow {
+export function startFollow(tests: Tests, now: () => number, o: FollowOpts, experiments?: Experiments): Follow {
   if (!BRANCH.test(o.branch)) throw new Error(`--follow: a branch's name, not ${o.branch.slice(0, 40)}`);
   const head = o.head ?? remoteHead;
-  const st: FollowState = { branch: o.branch, agent: o.agent ?? null, head: null, checked: null, error: null, queued: null };
+  const st: FollowState = { branch: o.branch, agent: o.agent ?? null, head: null, checked: null, error: null, queued: null, play_s: o.playSeconds ?? null, played: null };
   let busy = false;
   async function check(): Promise<void> {
     if (busy) return;
@@ -55,6 +58,11 @@ export function startFollow(tests: Tests, now: () => number, o: FollowOpts): Fol
       const made = tests.follow(o.branch, h, o.agent ?? null);
       if (made.id != null) { st.queued = made.id; o.log?.(`${o.branch} is at ${h.slice(0, 12)}: tests job ${made.id} for ${made.agent}`); }
       else if (made.why) st.error = made.why;
+      if (o.playSeconds && experiments) {
+        const p = experiments.followPlay(o.branch, h, o.agent ?? null, o.playSeconds);
+        if (p.id != null) { st.played = p.id; o.log?.(`${o.branch} is at ${h.slice(0, 12)}: experiment ${p.id} plays it in Azahar`); }
+        else if (p.why) st.error = p.why;
+      }
     } catch (e) {
       st.checked = now();
       st.error = `the remote was not reached: ${String((e as Error).message).split("\n")[0].slice(0, 160)}`;

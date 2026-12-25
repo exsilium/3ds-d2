@@ -150,6 +150,11 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec("ALTER TABLE test_jobs ADD COLUMN auto TEXT");
   },
+  // What an experiment the lab queued by itself is for (#210): "baseline" (a machine's fixed sample
+  // run) or "commit:<branch>" (a followed branch's commit, played in Azahar). Null: asked for by hand.
+  (db) => {
+    db.exec("ALTER TABLE experiments ADD COLUMN purpose TEXT");
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

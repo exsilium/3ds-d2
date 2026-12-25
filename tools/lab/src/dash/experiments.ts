@@ -11,7 +11,9 @@ import os from "node:os";
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
-import { REPO_ROOT, editSession, getSession } from "./db.ts";
+import { REPO_ROOT, editSession, getSession, getWindows } from "./db.ts";
+import { METRICS, judge, played, stats } from "./metrics.ts";
+import type { Verdict } from "./metrics.ts";
 import { ingestFile } from "./ingest.ts";
 import { mediaFile, readShots, shotOf } from "./shots.ts";
 import type { RawShot, Shot } from "./shots.ts";
@@ -20,6 +22,20 @@ import { CHARACTER, listCharacters, ownProfilesDir } from "./solo.ts";
 
 const PROFILES = path.resolve(import.meta.dirname, "../../profiles");
 const SESSION_SH = path.resolve(import.meta.dirname, "../../scripts/session.sh");
+const PACKAGE_SH = path.resolve(import.meta.dirname, "../../scripts/package-at.sh");
+
+/**
+ * A machine's baseline (#210): the same few minutes on every machine, so that its figures say what
+ * the machine is and not what was played. One package (a commit's, built on each machine), the
+ * paladin of the DuringCh5Mid save, the Baal script with the game at its own speed, in Azahar.
+ */
+export const BASELINE = { target: "azahar", profile: "hammerdin-baal-free", mode: "free", seconds: 300, runs: 1 };
+/** What of a machine a baseline was measured on: when one of these is another, it is measured again. */
+export function machineMark(spec: Record<string, any>): string {
+  return [spec?.azahar?.version, spec?.cpu?.model, spec?.os?.version, (spec?.gpus ?? []).join("+") || spec?.gpu].map((x) => String(x ?? "?")).join(" | ");
+}
+/** A run of a followed branch's commit against the commit before it on the same machine: the frames per 10 s. */
+export interface PlayedSince { experiment: number; commit: string | null; was: number | null; now: number | null; verdict: Verdict }
 
 export const TARGETS = ["lane", "azahar", "console"];
 /** A console's address as a command's word: a name or a number of the network's, never an option. */
@@ -42,6 +58,7 @@ export interface Experiment {
   agent_spec: string | null;     // JSON: that machine as it was when the run began
   commit_asked: string | null;   // the commit the machine is to run (null: its checkout as it stands)
   ran_commit: string | null; ran_dirty: number | null;
+  purpose: string | null;        // "baseline", "commit:<branch>" (queued by the lab itself), or null
 }
 
 /** A machine that runs experiments for the lab (#195): the server's own, or one that registered. */
@@ -49,6 +66,8 @@ export interface Agent {
   name: string; local: boolean; protocol: number;
   spec: Record<string, unknown>; can: { targets?: string[]; why_not?: Record<string, string> };
   baseline: Record<string, unknown> | null;
+  /** The baseline was measured on what this machine no longer is (another Azahar, another system). */
+  baseline_stale: boolean;
   registered: number; last_seen: number;
   running: number | null;        // the experiment it runs now
   online: boolean;               // heard from in the last minute (the server's own: always)
@@ -289,6 +308,8 @@ export function checkAsked(b: Record<string, unknown>, profiles: Profile[]): Ask
 export interface ExperimentsOpts {
   /** The runner, in place of tools/lab/scripts/session.sh: an executable (or a Node script) taking its arguments. */
   cmd?: string;
+  /** The builder of a named commit's package for the server's own machine, in place of scripts/package-at.sh. */
+  packageCmd?: string;
   /** Where build/lab/experiments and build/lab/run are: the repository, or a test's folder. */
   root?: string;
   /** The server's own machine as an agent: its name (the host's, unless said). */
@@ -310,7 +331,7 @@ export interface Core {
   folder(e: Experiment): string;
 }
 
-export type Listed = Experiment & { session_there: boolean; progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number } };
+export type Listed = Experiment & { session_there: boolean; since?: PlayedSince | null; progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number } };
 
 export interface Experiments {
   cmd: string;
@@ -321,7 +342,11 @@ export interface Experiments {
   begin(): void;
   profiles(): Profile[];
   list(): Listed[];
-  create(body: Record<string, unknown>): Listed;
+  create(body: Record<string, unknown>, purpose?: string | null): Listed;
+  /** A machine's baseline asked for: the fixed sample run, queued for it with the commit's package. */
+  baseline(agent: string, body: Record<string, unknown>): Listed;
+  /** A followed branch is at this commit: played in Azahar on an agent, unless it was; one that still waits for a commit overtaken is dropped. */
+  followPlay(branch: string, commit: string, agent: string | null, seconds: number): { id: number | null; why: string | null };
   /**
    * `shot` is the last picture of the bot's record that is not a clip (what the bot sees, while it
    * runs); `shots` the last few of any kind, the oldest first.
@@ -420,11 +445,39 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
 
   const listed = (e: Experiment): Listed => {
     const out: Listed = { ...e, session_there: e.session_id != null && !!getSession(db, e.session_id) };
+    if (e.purpose?.startsWith("commit:") && e.status === "done") out.since = playedSince(e);
     if (e.status === "running") {
       const r = record(e);
       out.progress = { elapsed_s: Math.max(0, now() - (e.started ?? now())), latest: r.latest, run: r.run, deaths: r.deaths };
     }
     return out;
+  };
+
+  // The frames per 10 s of a run's session: the median of its played windows, and how they spread.
+  const framesOf = (sessionId: number | null) => {
+    if (sessionId == null) return null;
+    const f = stats(played(getWindows(db, sessionId)).map((w) => w.frames));
+    return f.n ? f : null;
+  };
+  const FRAMES = METRICS.find((m) => m.key === "frames")!;
+  // The run of the same branch's commit before this one, on the same machine: better and worse
+  // are said within one machine only.
+  const playedSince = (e: Experiment): PlayedSince | null => {
+    const b = db.prepare("SELECT * FROM experiments WHERE purpose = ? AND agent IS ? AND status = 'done' AND id < ? ORDER BY id DESC LIMIT 1").get(e.purpose, e.agent, e.id) as unknown as Experiment | undefined;
+    if (!b) return null;
+    const was = framesOf(b.session_id)?.median ?? null, nowF = framesOf(e.session_id)?.median ?? null;
+    return { experiment: b.id, commit: b.commit_asked, was, now: nowF, verdict: judge(FRAMES, was, nowF) };
+  };
+  // A baseline's run is over: its figures are the machine's, with what the machine was.
+  const keepBaseline = (e: Experiment, sessionId: number): void => {
+    const f = framesOf(sessionId);
+    const name = e.agent ?? localName;
+    if (!f) return;
+    const spec = parse<Record<string, unknown>>(e.agent_spec ?? agentRow(name)?.spec, {});
+    db.prepare("UPDATE agents SET baseline = ? WHERE name = ?").run(JSON.stringify({
+      experiment: e.id, session: sessionId, commit: e.ran_commit ?? e.commit_asked, at: now(),
+      frames_median: f.median, frames_p10: f.p10, frames_p90: f.p90, windows: f.n, seconds: e.seconds, profile: e.profile, of: machineMark(spec),
+    }), name);
   };
 
   // The runner's last words, for the reason of a failure.
@@ -465,6 +518,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
               const s = getSession(db, got.id);
               if (s) editSession(db, got.id, { tags: [...s.tags, "bot", e.profile, e.mode] });
               db.prepare("UPDATE sessions SET agent = ? WHERE id = ?").run(e.agent ?? localName, got.id);
+              if (e.purpose === "baseline" && !problem) keepBaseline(e, got.id);
             }
           } catch (err) {
             problem = `${how ? how + "; " : ""}game.log could not be ingested: ${(err as Error).message}`;
@@ -510,21 +564,36 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       settled = true;
       finish(e.id, code, signal, err);
     };
-    try {
-      fs.mkdirSync(dir, { recursive: true });
+    // A script of Node's is run by this Node, whether or not its file may be executed.
+    // Its own process group: session.sh starts others (docker, the emulator's script), and a
+    // cancel has to end them all.
+    const start = (program: string, a: string[], then: (code: number | null, signal: string | null) => void) => {
       const said = fs.openSync(path.join(dir, "runner.log"), "a");
-      // A script of Node's is run by this Node, whether or not its file may be executed.
-      const node = /\.(mjs|js|ts)$/.test(cmd);
-      // Its own process group: session.sh starts others (docker, the emulator's script), and a
-      // cancel has to end them all.
-      child = spawn(node ? process.execPath : cmd, node ? [cmd, ...args] : args, {
+      const node = /\.(mjs|js|ts)$/.test(program);
+      child = spawn(node ? process.execPath : program, node ? [program, ...a] : a, {
         cwd: REPO_ROOT, detached: true, stdio: ["ignore", said, said], env: { ...process.env, LAB_ROOT: root },
       });
       fs.closeSync(said);
+      child.on("error", (err) => over(null, null, err.message));
+      child.on("close", then);
+    };
+    try {
+      fs.mkdirSync(dir, { recursive: true });
       runningId = e.id;
       set(e.id, { status: "running", started: now(), out_dir: dir, agent: localName, agent_spec: spec ?? null });
-      child.on("error", (err) => over(null, null, err.message));
-      child.on("close", (code, signal) => over(code, signal));
+      if (e.commit_asked) {
+        // A commit named for this machine: its package built beside the checkout first (an agent
+        // does the same), then the session with that package.
+        start(opts.packageCmd || process.env.LAB_PACKAGE_CMD || PACKAGE_SH, [e.commit_asked, dir], (code, signal) => {
+          let built = "";
+          try { built = fs.readFileSync(path.join(dir, "package-cia.txt"), "utf8").trim(); } catch { /* none */ }
+          const still = row(e.id);
+          if (stopped || !still || still.status !== "running") return over(code, signal);
+          if (code !== 0 || !built || !fs.existsSync(built)) return over(code ?? 1, signal, `the package of ${e.commit_asked} was not built (status ${code}; package.txt has what the build said)`);
+          set(e.id, { ran_commit: e.commit_asked, ran_dirty: 0 });
+          try { start(cmd, [...args, "--cia", built], over); } catch (err) { over(null, null, (err as Error).message); }
+        });
+      } else start(cmd, args, over);
     } catch (err) {
       set(e.id, { status: "running", started: now(), out_dir: dir });
       over(null, null, (err as Error).message);
@@ -570,7 +639,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     },
     profiles: () => listProfiles(PROFILES, ownProfilesDir(root)),
     list: () => (db.prepare("SELECT * FROM experiments ORDER BY id DESC").all() as unknown as Experiment[]).map(listed),
-    create(body) {
+    create(body, purpose = null) {
       const profiles = listProfiles(PROFILES, ownProfilesDir(root));
       const a = checkAsked(body, profiles);
       // The machine it is for: the server's own unless another is named, and then one that has
@@ -590,7 +659,6 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       let commit: string | null = null;
       if (body.commit != null && body.commit !== "") {
         if (typeof body.commit !== "string" || !COMMIT.test(body.commit)) throw new Refused(400, "commit: a commit's hash, seven to forty of 0-9 and a-f");
-        if (agent === localName) throw new Refused(400, "commit: for another machine; this one runs its checkout as it stands");
         if (a.target !== "azahar") throw new Refused(400, "commit: a commit's package is built for a run in Azahar; the lane runs the machine's checkout as it stands");
         if (a.cia) throw new Refused(400, "commit: the package is the commit's own; no CIA beside it");
         commit = body.commit;
@@ -604,8 +672,8 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         const out = db.prepare("SELECT id, agent FROM experiments WHERE character = ? AND status IN ('queued', 'running') LIMIT 1").get(a.character) as { id: number; agent: string | null } | undefined;
         if (out) throw new Refused(409, `character: ${a.character} is out with experiment ${out.id}${out.agent ? ` on ${out.agent}` : ""}; it is back when that one has ended`);
       }
-      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia, host, port, character, fresh, agent, commit_asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia, a.host, a.port, a.character, a.fresh ? 1 : 0, agent, commit);
+      const r = db.prepare("INSERT INTO experiments (created, label, target, profile, mode, seconds, runs, entry, cia, host, port, character, fresh, agent, commit_asked, purpose) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(now(), a.label, a.target, a.profile, a.mode, a.seconds, a.runs, a.entry, a.cia, a.host, a.port, a.character, a.fresh ? 1 : 0, agent, commit, purpose);
       const id = Number(r.lastInsertRowid);
       pump();
       return listed(need(id));
@@ -651,10 +719,32 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
       return (db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[]).map((r) => ({
         name: r.name as string, local: r.local === 1, protocol: r.protocol as number,
         spec: parse(r.spec, {}), can: parse(r.can, {}), baseline: parse(r.baseline, null),
+        baseline_stale: (() => { const b = parse<{ of?: string } | null>(r.baseline, null); return !!b?.of && b.of !== machineMark(parse(r.spec, {})); })(),
         registered: r.registered as number, last_seen: r.last_seen as number,
         running: running.get(r.name as string) ?? null,
         online: r.local === 1 || now() - (r.last_seen as number) <= 60,
       }));
+    },
+    baseline(agent, body) {
+      if (typeof body.commit !== "string" || !COMMIT.test(body.commit)) throw new Refused(400, "commit: the hash of the commit whose package every machine's baseline is run with");
+      if (db.prepare("SELECT 1 FROM experiments WHERE purpose = 'baseline' AND agent IS ? AND status IN ('queued', 'running')").get(agent))
+        throw new Refused(409, `${agent}'s baseline is asked for already`);
+      return this.create({ ...BASELINE, agent, commit: body.commit, label: `baseline of ${agent} at ${body.commit.slice(0, 12)}` }, "baseline");
+    },
+    followPlay(branch, commit, agent, seconds) {
+      const purpose = `commit:${branch}`;
+      if (db.prepare("SELECT 1 FROM experiments WHERE purpose = ? AND commit_asked = ? LIMIT 1").get(purpose, commit)) return { id: null, why: null };
+      const rows = db.prepare("SELECT name, can FROM agents WHERE local = 0 ORDER BY last_seen DESC").all() as { name: string; can: string }[];
+      const able = rows.filter((a) => (parse<{ targets?: string[] }>(a.can, {}).targets ?? []).includes("azahar"));
+      const to = agent ? able.find((a) => a.name === agent) : able[0];
+      if (!to) return { id: null, why: agent ? `${agent} is not an agent that runs Azahar` : "no agent that runs Azahar has registered" };
+      // (One of the branch's that still waits is for a commit overtaken.)
+      db.prepare("DELETE FROM experiments WHERE purpose = ? AND status = 'queued'").run(purpose);
+      try {
+        return { id: this.create({ ...BASELINE, seconds, agent: to.name, commit, label: `${branch} at ${commit.slice(0, 12)}` }, purpose).id, why: null };
+      } catch (e) {
+        return { id: null, why: (e as Error).message };
+      }
     },
     out() {
       const rows = db.prepare("SELECT id, character, agent, status FROM experiments WHERE character IS NOT NULL AND status IN ('queued', 'running') ORDER BY id").all() as { id: number; character: string; agent: string | null; status: string }[];

@@ -44,7 +44,7 @@ this page is the short version and a map of the code.
    while it is held the original game does not report monsters under the
    cursor (no monster name or life bar, a click only walks or picks up), so
    the auto-target cannot attack then. Turn Alt off to fight.
-7. Hold **ZR + D-pad** to pick up the items around you one after another:
+7. (Not offered for now, issue #208.) Hold **ZR + D-pad** to pick up the items around you one after another:
    **up** unique, set items and runes; **right** gold; **down** everything.
 8. When the right-hand skill works on corpses (Raise Skeleton, Corpse
    Explosion, Revive, Find Item...), B aims at corpses by itself. The

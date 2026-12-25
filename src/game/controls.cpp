@@ -934,7 +934,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
                    ((ui_ & kUiShop) || ((ui_ & kUiInventory) && !(ui_ & kUiLeftPanels)))) {
             bound_[i] = 0;   // Y with the inventory open: sell or drop, not Alt (issue #99)
             item_move_start((ui_ & kUiShop) != 0, now_ms);
-        } else if ((pressed & b.button) && loot_layer && (zr_layer || aim_world_) && (b.button & (kUp | kDown | kRight))) {
+        } else if (loot_commands_ && (pressed & b.button) && loot_layer && (zr_layer || aim_world_) && (b.button & (kUp | kDown | kRight))) {
             bound_[i] = 0;   // ZR + D-pad: a loot command for the auto-target (below)
             loot_button_ = b.button;
             loot_pressed_ = true;

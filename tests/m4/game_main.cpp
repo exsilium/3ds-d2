@@ -775,6 +775,7 @@ int main(int argc, char **argv)
             }
             return false;
         });   // a store's tabs, the stash's pages
+        controls.set_loot_commands(false);   // as the console's app: not offered for now
         controls.set_walk_to([](int x, int y, bool run) { return g_bot_cpu && game::game_walk_to(*g_bot_cpu, x, y, run); });   // M4_AIM_SETTINGS="walknative=1"
         if (aim.menu_nav)
             controls.set_menu_nav(&game::game_menu_world());   // M4_AIM_SETTINGS="menunav=1"

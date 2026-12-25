@@ -1743,9 +1743,9 @@ void present(const rt::Frame &f)
             logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
-            apply_controls();   // (the auto-target leaves gold to the gold pickup while that is on)
-            game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0 ||
-                                game::pad_effective(g_aim_settings).skill_buttons);
+            // (Gold left to the gold pickup while that is on, and the items' scan: for these rows, or
+            // for ZR's items with skills on the buttons.)
+            apply_controls();
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
                               (play & game::kPlayPlugySkillOneForOne) != 0);
@@ -3321,6 +3321,7 @@ int main()
     apply_controls();
     // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
     g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
+    g_controls.set_loot_commands(false);   // ZR + D-pad's "pick up all of a kind": not offered for now (issue #208)
     // A store's tabs and PlugY's stash pages, stepped by ZL and ZR (issue #208).
     g_controls.set_panel_step([](int dir) {
         const game::GameState gs = game::read_game_state();

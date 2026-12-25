@@ -141,6 +141,10 @@ public:
     // when nothing open has tabs or pages.
     using PanelStep = std::function<bool(int dir)>;
     void set_panel_step(PanelStep f) { panel_step_ = std::move(f); }
+    // The auto-target's "pick up all of a kind" on ZR + D-pad (up the valuables, right gold, down
+    // everything). The app and the lane have it off for now (issue #208): an item is chosen and
+    // then picked, by Y's helper or by ZR's with skills on the buttons.
+    void set_loot_commands(bool on) { loot_commands_ = on; }
     int frame_width() const { return w_; }
     int frame_height() const { return h_; }
     // Puts the cursor at x,y (scripted tests; a touchpad has no absolute position).
@@ -263,6 +267,7 @@ private:
     uint64_t skill_until_ms_ = 0;     // a skill's button tapped: its click stays down until then
     WalkTo walk_to_;                  // the game's own walk, where the platform has one
     PanelStep panel_step_;            // a store's tabs, the stash's pages
+    bool loot_commands_ = true;       // ZR + D-pad asks the auto-target to pick up all of a kind
     bool zr_alone_ = false;           // ZR held with a store or the stash open, and no other button with it yet
     bool walk_asked_ = false;         // ...is walking the hero now (asked again at walk_ask_ms_)
     uint64_t walk_ask_ms_ = 0;

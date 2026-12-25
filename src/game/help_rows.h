@@ -53,8 +53,6 @@ inline std::vector<HelpRow> help_rows(const AimSettings &s)
         r.push_back({"R+X / R+Y", "automap / quests"});
         r.push_back({"ZR+A/B/Y/X", "skills F1-F4, or R+D-pad"});
     }
-    if (s.enabled && !pad)
-        r.push_back({"ZR+\x18/\x1a/\x19", "pick up: best / gold / all"});
     r.push_back({layer + "+Start", "Enter (confirm)"});
     r.push_back({layer + "+Select", "on-screen keyboard"});
     r.push_back({"L+" + layer + "+Select", "screenshot to Camera album"});

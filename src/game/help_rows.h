@@ -45,8 +45,8 @@ inline std::vector<HelpRow> help_rows(const AimSettings &s)
     r.push_back({"Select", "top: whole frame / 1:1 zoom"});
     const size_t start_row = r.size() - 2;
     if (pad) {
-        r.push_back({"ZR, D-pad, A", "items: show, choose, pick"});   // ZR held, the D-pad round them, A
-        r.push_back({"ZR+L / ZR+B", "character / skill tree"});
+        r.push_back({"ZR+\x1b\x1a, \x18\x19", "items: choose one, pick up"});   // ZR held shows them
+        r.push_back({"ZR+A / ZR+B", "character / skill tree"});
         r.push_back({"ZR+X / ZR+Y", "inventory / quests"});
     } else {
         r.push_back({"R+A / R+B", "character / skill tree"});

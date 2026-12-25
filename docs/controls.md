@@ -147,12 +147,11 @@ With it on, in the game world (no panel open):
 | ZL held + B, Y, X, R | Skill keys 5 to 8 |
 | ZL, a short press alone | The weapon swap, as before (when it is let go, not when it goes down) |
 | L | Stand still (held), as before: L with a skill casts where the hero stands |
-| ZR held | **The items**: their names show, the D-pad goes round those near the hero (left and up the one before, right and down the next), the hand goes to the one chosen and its name alone stays lit, and **A picks it up** (with none chosen, the nearest). With GAMEPLAY's item list on, the one chosen is framed in the list too. And it is the layer R was: ZR + L the character sheet, ZR + B the skill tree, ZR + X the inventory, ZR + Y the quests, ZR + Start Enter, ZR + Select the keyboard |
+| ZR held | **The items**: their names show, the D-pad's **left and right** go round those near the hero, the hand goes to the one chosen and its name alone stays lit, and the D-pad's **up or down picks it up** (with none chosen, the nearest). With GAMEPLAY's item list on, the one chosen is framed in the list too. And it is the layer R was: ZR + A the character sheet, ZR + B the skill tree, ZR + X the inventory, ZR + Y the quests, ZR + Start Enter, ZR + Select the keyboard |
 
 - **Giving a button its skill** is the game's own way: open the list of skills over the right-hand skill's button, put the cursor on a skill and press the button that is to have it. The game keeps it with the character.
 - **With a panel open** the buttons are what they always were: B the right button (use, equip), X the inventory's own key, Y sells or drops.
 - **Not with it:** Y as the items' key (Y is a skill's): the item pickup helper is ZR's here, on whether or not GAMEPLAY's "item pickup with Y" is. The auto-target's ZR + D-pad (all of a kind picked up) gives way to the D-pad going round the items. The automap's key (R + X before) is the KEYS page's "Map". ZR + A/B/Y/X as skill keys 1 to 4 are not needed.
-- ZR + A with a panel open is the character sheet, as R + A was; in the game world it picks up.
 - The game's skill keys have to be the ones it comes with (F1 to F8 in Configure Controls).
 
 ## What A will take, before the press

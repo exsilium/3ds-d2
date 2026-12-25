@@ -194,25 +194,22 @@ static void zr_is_the_layer()
     Rig r(true);
     r.hold(kZR, 30);
     CHECK(g_keys[kAlt]);                      // held in the game world: the items shown
-    // ZR held is the items' mode: the D-pad goes round them and A picks, by the helper's requests.
+    // ZR held is the items' mode: the D-pad's left and right go round them, its up or down picks.
     r.hold(kZR | kRight, 30);
     CHECK(r.c.take_item_request() == Controls::ItemRequest::kNext && !g_keys['2']);   // no belt key
-    r.hold(kZR, 30);
-    r.hold(kZR | kDown, 30);
-    CHECK(r.c.take_item_request() == Controls::ItemRequest::kNext);
     r.hold(kZR, 30);
     r.hold(kZR | kLeft, 30);
     CHECK(r.c.take_item_request() == Controls::ItemRequest::kPrev);
     r.hold(kZR, 30);
-    r.hold(kZR | kUp, 30);
-    CHECK(r.c.take_item_request() == Controls::ItemRequest::kPrev);
+    r.hold(kZR | kDown, 30);
+    CHECK(r.c.take_item_request() == Controls::ItemRequest::kPick && !g_keys['3']);
     r.hold(kZR, 30);
-    r.hold(kZR | kA, 30);
-    CHECK(r.c.take_item_request() == Controls::ItemRequest::kPick && !g_keys['C'] && !g_left);   // A picks: no sheet, no click of its own
+    r.hold(kZR | kUp, 30);
+    CHECK(r.c.take_item_request() == Controls::ItemRequest::kPick && !g_left);
     r.hold(kZR, 30);
     CHECK(r.c.item_alt_held());
-    r.hold(kZR | kL, 30);
-    CHECK(g_keys['C'] && !g_downs[F1]);       // ZR + L: the character sheet (R + A before)
+    r.hold(kZR | kA, 30);
+    CHECK(g_keys['C'] && !g_downs[F1] && r.c.take_item_request() == Controls::ItemRequest::kNone);   // ZR + A: the character sheet (R + A before)
     r.hold(kZR, 30);
     r.hold(kZR | kB, 30);
     CHECK(g_keys['T'] && !g_downs[F1] && !g_right);   // ZR + B: the skill tree, not a skill

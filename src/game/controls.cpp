@@ -811,8 +811,8 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     bool a_left = false, b_right = false;
     // The item pickup helper (issue #174): Y held in the game world.
     // With skills on the buttons it is ZR's (issue #208): ZR held in the game world shows the items,
-    // the D-pad goes round them (left and up the one before, right and down the next; the helper
-    // puts the cursor on the one chosen and the game lights its name) and A picks it up.
+    // the D-pad's left and right go round them (the helper puts the cursor on the one chosen and
+    // the game lights its name) and its up or down picks that one up.
     const bool item_pad = skill_pad && (held & kZR) && in_game_ && !panel_open_ && !select_layer;
     const bool item_alt_was = item_alt_;
     item_alt_ = item_pad ||
@@ -896,9 +896,9 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             bound_[i] = 0;   // (above)
             continue;
         }
-        if ((pressed & b.button) && item_pad && (b.button & (kUp | kDown | kLeft | kRight | kA))) {
-            bound_[i] = 0;   // the helper's, with skills on the buttons: round the items, and A picks
-            item_request_ = b.button == kA ? ItemRequest::kPick : (b.button & (kLeft | kUp)) ? ItemRequest::kPrev : ItemRequest::kNext;
+        if ((pressed & b.button) && item_pad && (b.button & (kUp | kDown | kLeft | kRight))) {
+            bound_[i] = 0;   // the helper's, with skills on the buttons: left and right round the items, up or down picks
+            item_request_ = b.button == kLeft ? ItemRequest::kPrev : b.button == kRight ? ItemRequest::kNext : ItemRequest::kPick;
             continue;
         }
         if ((pressed & b.button) && item_alt_ && !item_pad && (b.button == kLeft || b.button == kRight || b.button == kB)) {
@@ -951,10 +951,6 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             // the inventory, which X alone was; the automap is the KEYS page's.)
             if (skill_pad && r_layer && b.button == kX)
                 bound_[i] = 'I';
-            // (And ZR + A picks an item up in the game world, so the character sheet is ZR + L's
-            // too, there and with a panel open.)
-            if (skill_pad && r_layer && b.button == kL)
-                bound_[i] = 'C';
             if (bound_[i] != kMouseLeft && bound_[i] != kMouseRight)
                 key(bound_[i], true);
         }

@@ -1,5 +1,5 @@
 # The items by ZR, with skills on the buttons (issue #208): three items dropped from the inventory
-# (ZR + X opens it, Y drops), then ZR held: the D-pad goes round them and A picks the one chosen.
+# (ZR + X opens it, Y drops), then ZR held: the D-pad's left and right go round them and its down picks the one chosen.
 # game.log's "item pick: ... left the ground" says it was picked up. For a save with a character
 # whose inventory's top row has three things in its first three squares:
 #   M4_AIM=1 M4_AIM_SETTINGS="skillpad=1" M4_SAVE=dist/save/BeforeCh1End/save \
@@ -30,12 +30,12 @@
 51000 press RIGHT
 51200 release RIGHT
 52500 shot
-53000 press DOWN
-53200 release DOWN
+53000 press RIGHT
+53200 release RIGHT
 54500 shot
-55000 press UP
-55200 release UP
-56500 press A
-56700 release A
+55000 press LEFT
+55200 release LEFT
+56500 press DOWN
+56700 release DOWN
 60000 release ZR
 61000 shot

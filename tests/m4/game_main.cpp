@@ -744,6 +744,7 @@ int main(int argc, char **argv)
     {
         game::AimSettings aim;
         aim.enabled = false;
+        aim.pad = true;   // (the lane's options are asked for one by one; M4_AIM_SETTINGS="padcontrols=0" for the switch itself)
         if (const char *on = std::getenv("M4_AIM"))
             aim.enabled = std::atoi(on) != 0;
         if (const char *keys = std::getenv("M4_AIM_SETTINGS")) {
@@ -754,6 +755,12 @@ int main(int argc, char **argv)
                 start = comma + 1;
             }
         }
+        // What the lane runs with: nothing of it with "Pad controls" off, and gold left to the gold
+        // pickup while D2_PLAY has that on, as the console's app does.
+        static const bool leave_gold = (game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayGoldPickup) != 0;
+        static const auto effective = [](game::AimSettings s) { s = game::pad_effective(s); s.leave_gold = leave_gold; return s; };
+        const game::AimSettings asked = aim;
+        aim = effective(aim);
         controls.set_auto_target(aim, &game::game_aim_world());
         g_menu_nav = aim.menu_nav;
         controls.set_panel_step([](int dir) {
@@ -769,7 +776,7 @@ int main(int argc, char **argv)
         controls.set_walk_to([](int x, int y, bool run) { return g_bot_cpu && game::game_walk_to(*g_bot_cpu, x, y, run); });   // M4_AIM_SETTINGS="walknative=1"
         if (aim.menu_nav)
             controls.set_menu_nav(&game::game_menu_world());   // M4_AIM_SETTINGS="menunav=1"
-        second_screen.set_aim_settings(aim);   // AIM > SETTINGS, as on the console
+        second_screen.set_aim_settings(asked);   // CONTROLS' rows, as on the console
         game::set_aim_clock([]() -> uint64_t {
             return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
@@ -815,15 +822,15 @@ int main(int argc, char **argv)
         osk_pump.step(osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
         second_screen.update(pad, gs, controls.cursor_x(), controls.cursor_y(), now);
         if (second_screen.take_aim_changed()) {
-            controls.set_auto_target(second_screen.aim_settings(), &game::game_aim_world());
+            controls.set_auto_target(game::pad_effective(second_screen.aim_settings()), &game::game_aim_world());
             std::fprintf(stderr, "[rt] aim: changed on the bottom screen\n");
         }
         controls.set_frame(g_frame_w, g_frame_h);
         controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
         {   // M4_AIM_SETTINGS="mapplaces=1" (issue #208): the MAP page's places, as on the console
             static game::MapPlaces places;
-            places.step(second_screen, pad, second_screen.aim_settings().map_places, gs.in_game, gs.panel_open, now, &controls,
-                        second_screen.aim_settings().walk_native);
+            const game::AimSettings s = game::pad_effective(second_screen.aim_settings());
+            places.step(second_screen, pad, s.map_places, gs.in_game, gs.panel_open, now, &controls, s.walk_native);
         }
         controls.update(pad, now);
         second_screen.request(controls.take_bottom_request());

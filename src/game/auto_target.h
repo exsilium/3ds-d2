@@ -126,6 +126,15 @@ struct AimSettings {
     // The MAP page lists the level's waypoint and its ways out, and a tap on one walks there
     // (mapplaces=, issue #208; journey.h). The circle pad, or any button, ends the walk.
     bool map_places = false;
+    // "Pad controls" (padcontrols=, issue #208): the one switch the options above hang on, from the
+    // auto-target to the map's places. Off, none of them does anything, whatever its own row says
+    // (aim_settings.h's pad_effective is what the platform runs with); on, each is as its row has
+    // it. The rules themselves do not look at it.
+    bool pad = false;
+    // Not kept in settings.txt: GAMEPLAY's gold pickup is on, which takes gold near the hero by
+    // itself, so the rules leave gold alone (plain A, ZR + D-pad, "gold first"): one of the two
+    // picks gold up, not both.
+    bool leave_gold = false;
 };
 
 // One unit as the game's memory has it: a monster or NPC (type 1), an

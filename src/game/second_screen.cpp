@@ -1392,7 +1392,7 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         break;
     case BottomView::kHelp: {
         cv.fill(0, kBarH, kW, kAreaH, kBg);
-        const std::vector<HelpRow> rows = help_rows(v.aim);   // the mapping in force (issue #208)
+        const std::vector<HelpRow> rows = help_rows(pad_effective(v.aim));   // the mapping in force (issue #208)
         for (int i = 0; i < (int)rows.size(); i++) {
             const int y = kBarH + 4 + i * kHelpRowH;
             cv.text(4, y, rows[i].keys.c_str(), kGold);
@@ -1458,12 +1458,14 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 if (row < 0)
                     continue;
                 const int y = SecondScreen::kAimRowY + at * SecondScreen::kAimRowH;
-                cv.text(4, y + 4, aim_setting_label(row), ink);
+                // The rows that hang on "Pad controls": set in a little, and dim while it is off.
+                const bool hangs = aim_setting_needs_pad(row), dim = hangs && !v.aim.pad;
+                cv.text(hangs ? 12 : 4, y + 4, aim_setting_label(row), dim ? kHint : row == kAimPadRow ? kGold : ink);
                 cv.fill(SecondScreen::kAimMinusX + 2, y + 1, SecondScreen::kAimButtonW - 4,
                         SecondScreen::kAimRowH - 2, kKeyBg);
                 cv.centred(SecondScreen::kAimMinusX, y + 4, SecondScreen::kAimButtonW, "-", ink);
                 cv.centred(SecondScreen::kAimValueX, y + 4, SecondScreen::kAimPlusX - SecondScreen::kAimValueX,
-                           aim_setting_value(v.aim, row).c_str(), kGold);
+                           aim_setting_value(v.aim, row).c_str(), dim ? kHint : kGold);
                 cv.fill(SecondScreen::kAimPlusX + 2, y + 1, SecondScreen::kAimButtonW - 4,
                         SecondScreen::kAimRowH - 2, kKeyBg);
                 cv.centred(SecondScreen::kAimPlusX, y + 4, SecondScreen::kAimButtonW, "+", ink);
@@ -1600,7 +1602,7 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                     }
                 };
                 lit(0, "gameplay", v.play != 0);
-                lit(1, "controls", v.aim.enabled || v.aim.menu_nav);
+                lit(1, "controls", v.aim.pad && pad_any_option(v.aim));
                 char more[24];
                 std::snprintf(more, sizeof more, "more %d/%d", v.opt_page + 1, SecondScreen::kOptPages);   // (78 pixels: nine letters)
                 draw_map_button(cv, SecondScreen::kOptBtnX0 + 2 * SecondScreen::kOptBtnStep, w, more);

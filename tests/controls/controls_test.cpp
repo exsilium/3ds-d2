@@ -1,6 +1,7 @@
 // The controls' options that turn buttons into other keys (issue #208): skills on the buttons and
 // run by the pad's tilt, against what the game would be sent. No game: rt::input_* are here.
 // Run through `scripts/docker.sh test controls`.
+#include "game/aim_settings.h"
 #include "game/controls.h"
 #include "game/help_rows.h"
 #include "game/journey.h"
@@ -534,8 +535,109 @@ static void the_shoulders_step_tabs()
     CHECK(steps.size() == 4 && g_downs['W'] == 1);
 }
 
+// "Pad controls": the one switch the others hang on.
+static void the_one_switch()
+{
+    AimSettings s;
+    s.pad = false;
+    s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
+    AimSettings off = pad_effective(s);
+    CHECK(!off.enabled && !off.preview && !off.menu_nav && !off.skill_buttons && !off.run_tilt && !off.walk_native && !off.map_places);
+    CHECK(s.enabled && s.skill_buttons);   // their own rows are kept as they are
+    s.pad = true;
+    AimSettings on = pad_effective(s);
+    CHECK(on.enabled && on.preview && on.menu_nav && on.skill_buttons && on.run_tilt && on.walk_native && on.map_places);
+    s.skill_buttons = false;   // one of them off under the switch: that one alone
+    on = pad_effective(s);
+    CHECK(on.enabled && !on.skill_buttons && on.menu_nav);
+    // The row: on with nothing under it on turns the whole of it on; otherwise the rows are left.
+    AimSettings none;
+    none.pad = false;
+    none.enabled = false;
+    CHECK(aim_setting_step(none, kAimPadRow, 1) && none.pad && none.enabled && none.skill_buttons && none.map_places);
+    CHECK(aim_setting_step(none, kAimPadRow, 1) && !none.pad && none.enabled);   // off again: the rows stay
+    none.skill_buttons = false;
+    CHECK(aim_setting_step(none, kAimPadRow, 1) && none.pad && !none.skill_buttons);
+    CHECK(std::string(aim_setting_label(kAimPadRow)) == "Pad controls" && aim_setting_row_at(0, 0) == kAimPadRow);
+    CHECK(aim_setting_needs_pad(0) && aim_setting_needs_pad(16) && !aim_setting_needs_pad(kAimPadRow) && !aim_setting_needs_pad(11));
+    // The HELP page with the switch off is the classic one, whatever is under it.
+    s.skill_buttons = true;
+    s.pad = false;
+    bool classic = false;
+    for (const HelpRow &r : help_rows(pad_effective(s)))
+        classic |= r.keys == "R+Select";
+    CHECK(classic);
+}
+
+// Gold on the ground below the hero, and nothing else: A takes it, unless gold is the gold pickup's.
+struct GoldOnly : AimWorld {
+    bool view(AimView &v) override
+    {
+        v = AimView();
+        v.hero_x = 400;
+        v.hero_y = 300;
+        v.width = 800;
+        v.height = 600;
+        v.hero_mode = 1;
+        return true;
+    }
+    static AimUnit gold()
+    {
+        AimUnit u;
+        u.type = 4;
+        u.id = 9;
+        u.mode = aim_bits::kItemOnTheGround;
+        u.flags_a = 0x0000000F;
+        u.flags_b = 0x80;
+        u.code = aim_bits::kGoldCode;
+        u.feet_x = 400;
+        u.feet_y = 360;
+        u.distance = 5;
+        return u;
+    }
+    void units(std::vector<AimUnit> &) override {}
+    bool unit(uint32_t, AimUnit &) override { return false; }
+    void ground_units(std::vector<AimUnit> &out) override { out.push_back(gold()); }
+    bool ground_unit(uint32_t type, uint32_t id, AimUnit &out) override
+    {
+        if (type != 4 || id != 9)
+            return false;
+        out = gold();
+        return true;
+    }
+};
+
+static void gold_is_the_gold_pickups()
+{
+    for (int leave = 0; leave < 2; leave++) {
+        GoldOnly w;
+        AimSettings s;
+        s.enabled = true;
+        s.leave_gold = leave != 0;
+        AutoTarget aim;
+        aim.set_settings(s);
+        AimPoll p;
+        p.now_ms = 1000;
+        p.allowed = true;
+        p.a_held = p.a_pressed = true;
+        const AimResult r = aim.update(p, w);
+        CHECK(r.aiming == (leave == 0));   // taken by A; left alone while the gold pickup is on
+        // ZR + right, the gold command: the same.
+        AutoTarget loot;
+        loot.set_settings(s);
+        AimPoll q;
+        q.now_ms = 1000;
+        q.allowed = true;
+        q.loot = AimLootCommand::kGold;
+        q.loot_pressed = true;
+        CHECK(loot.update(q, w).aiming == (leave == 0));
+    }
+}
+
 int main()
 {
+    the_one_switch();
+    gold_is_the_gold_pickups();
     the_shoulders_step_tabs();
     help_says_what_is_on();
     a_walk_to_a_place();
@@ -552,6 +654,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (12 tests)\n");
+    std::printf("RESULT controls PASS (14 tests)\n");
     return 0;
 }

@@ -63,9 +63,17 @@ L and ZL do as they always do with ZR held.
 | D-pad up | MAP (the map, also from HELP) |
 | D-pad down | Switches the map's size (x1 ↔ x1/2), showing MAP |
 
+## Pad controls
+
+The options of the sections below are one scheme, a pad's, beside the mouse and keyboard reached through layers that the tables above describe. One switch has them all: **Pad controls**, the first row of the bottom screen's CONTROLS page (INFO > OPTIONS > controls; `padcontrols=1` in `settings.txt`). It is off in a new install, and off, none of them does anything: the controls are the tables above.
+
+Under it each option has a row of its own, set in a little and dim while the switch is off: Auto-target, A preview, Menu flicks, Skill buttons, Run by tilt, Game's walk, Map places. In a new install every one of them is on, so the switch alone gives the whole scheme, and each can be turned off by itself for a mix. Turned on with nothing under it on, it turns them all on. A `settings.txt` from before the switch has it on if one of its options was.
+
+The HELP page (MAP's **?**) says the buttons as they are with what is on.
+
 ## Auto-target (A and B)
 
-An option, off in a new install: `aim=1` in `settings.txt`, or the first row of the bottom screen's CONTROLS page (INFO > OPTIONS > controls). Off, A and B click where the cursor is and the circle pad walks as described above, and nothing in this section applies. It is Poganyi-Priklad's work (discussion #150, issue #208); [auto-target.md](auto-target.md) is the short version with a picture.
+An option under [Pad controls](#pad-controls): its "Auto-target" row (`aim=1`). Off, A and B click where the cursor is and the circle pad walks as described above, and nothing in this section applies. It is Poganyi-Priklad's work (discussion #150, issue #208); [auto-target.md](auto-target.md) is the short version with a picture.
 
 With it on, in the game world (no panel open, or one side panel open with the cursor on the other half; nothing on the cursor), A and B aim before they click (`src/game/auto_target.cpp`; only mouse input, no game code is called):
 
@@ -91,7 +99,8 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `aim` | `0` | 1 turns the auto-target on; 0: A and B click where the cursor is, and the walk is the plain one |
+| `padcontrols` | `0` | 1: [Pad controls](#pad-controls), the switch the options below hang on; 0: none of them does anything |
+| `aim` | `1` | the auto-target, under Pad controls; 0: A and B click where the cursor is, and the walk is the plain one |
 | `aim_a_mode`, `aim_b_mode` | `enemies` | `enemies`, `corpses` or `off` |
 | `aim_a_cone`, `aim_b_cone` | `45` | degrees each side of the circle pad's direction |
 | `aim_a_range`, `aim_b_range` | `20` | subtiles from the hero (a subtile is a third of a floor tile) |
@@ -103,18 +112,18 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 | `aim_flick_strong` | `80` | ...and a strong flick (the hero turns) |
 | `aim_objects` | `1` | plain A uses objects with no enemy in the cone |
 | `aim_loot` | `1` | plain A picks up the nearest item with nothing else in the cone |
-| `aim_gold_first` | `0` | gold before other items (plain A and ZR + down) |
+| `aim_gold_first` | `0` | gold before other items (plain A and ZR + down). While GAMEPLAY's gold pickup is on, the auto-target leaves gold alone altogether (plain A, ZR + D-pad, this row): the gold pickup takes it |
 | `aim_lost_ms` | `1500` | the hero hasn't attacked or got closer for this long: the target is given up |
 | `aim_forget_ms` | `2500` | this long after the last attack the target is forgotten |
 | `aim_height` | `30` | pixels above the target's feet for the cursor |
 | `aim_confirm` | `4` | frames to wait for the game to show the target under the cursor |
 | `aim_panel_walk_ms` | `280` | with one side panel open, the circle pad held out this long walks the hero (0: never) |
-| `menunav` | `0` | 1: [menu navigation](#menu-navigation), the menus' flicks; not the auto-target's, but kept and shown with its settings |
-| `aim_preview` | `0` | 1: [what A will take](#what-a-will-take-before-the-press) is shown before the press |
-| `skillpad` | `0` | 1: [skills on the buttons](#skills-on-the-buttons) |
-| `runtilt` | `0` | 1: [run by the pad's tilt](#run-by-the-pads-tilt) |
-| `walknative` | `0` | 1: [the game's own walk](#the-games-own-walk) |
-| `mapplaces` | `0` | 1: [places on the map](#places-on-the-map) |
+| `menunav` | `1` | 1: [menu navigation](#menu-navigation), the menus' flicks; not the auto-target's, but kept and shown with its settings |
+| `aim_preview` | `1` | 1: [what A will take](#what-a-will-take-before-the-press) is shown before the press |
+| `skillpad` | `1` | 1: [skills on the buttons](#skills-on-the-buttons) |
+| `runtilt` | `1` | 1: [run by the pad's tilt](#run-by-the-pads-tilt) |
+| `walknative` | `1` | 1: [the game's own walk](#the-games-own-walk) |
+| `mapplaces` | `1` | 1: [places on the map](#places-on-the-map) |
 | `aim_walk_stop` | `1` | the circle pad let go after a walk: a one-frame click on the next subtile ahead of the hero stops him there (CONTROLS > SETTINGS "Walk stop"); 0: no click, he walks on to the walk's last point (up to a few subtiles further) |
 
 An older file's `aim_turn` line is ignored and dropped when the file is written again; its other values stay, except an `aim_a_range=10` (the default then), which becomes the new default 20.
@@ -127,7 +136,7 @@ With menu navigation on and a store or the stash open, **ZL** goes to the tab or
 
 ## Skills on the buttons
 
-An option, off in a new install: "Skill buttons" on the CONTROLS page (INFO > OPTIONS > controls; `skillpad=1` in `settings.txt`). Off, every button is what the tables above say. It is this port's own (issue #208), after Sanctuary Pocket's and Diablo II: Resurrected's pads: a skill is a button, not a key chosen first and a click after.
+An option under [Pad controls](#pad-controls): "Skill buttons" on the CONTROLS page (INFO > OPTIONS > controls; `skillpad=1` in `settings.txt`). Off, every button is what the tables above say. It is this port's own (issue #208), after Sanctuary Pocket's and Diablo II: Resurrected's pads: a skill is a button, not a key chosen first and a click after.
 
 With it on, in the game world (no panel open):
 
@@ -147,17 +156,17 @@ With it on, in the game world (no panel open):
 
 ## What A will take, before the press
 
-An option of the auto-target's, off in a new install: "A preview" on the CONTROLS page (`aim_preview=1`; it needs the auto-target on). While the hero stands with the circle pad let go and no button held, the cursor rests on what a press of A would take by the auto-target's rules, asked five times a second. The game then names it itself, as it does under a mouse: an NPC's name, a monster's with its life, a chest, a shrine, a way down. The press that follows takes exactly that one. Nothing is drawn by the port. While the pad is pushed the cursor is the walk's, and the preview comes back when the hero stands again. The C-stick or a touch takes the cursor from it.
+An option under [Pad controls](#pad-controls), of the auto-target's: "A preview" on the CONTROLS page (`aim_preview=1`; it needs the auto-target on). While the hero stands with the circle pad let go and no button held, the cursor rests on what a press of A would take by the auto-target's rules, asked five times a second. The game then names it itself, as it does under a mouse: an NPC's name, a monster's with its life, a chest, a shrine, a way down. The press that follows takes exactly that one. Nothing is drawn by the port. While the pad is pushed the cursor is the walk's, and the preview comes back when the hero stands again. The C-stick or a touch takes the cursor from it.
 
 ## The game's own walk
 
-An option, off in a new install: "Game's walk" on the CONTROLS page (`walknative=1`). The circle pad's walk is then asked of the game itself, in place of a click of the cursor's (`src/game/d2_walk.cpp`): the routine a left click on the ground ends in, called about seven times a second with a place the pad's way and with nothing selected. So a walk can only be a walk: it never talks, opens, picks up, attacks or takes a way to another level, whatever is in its way, and the game's own path search takes the hero round things. The cursor is not used and stays where it is (on what A will take, with the preview on). Let go, the game is asked for the hero's own feet and he stops where he stands. With "Run by tilt" a full push asks for a run, without the Run key.
+An option under [Pad controls](#pad-controls): "Game's walk" on the CONTROLS page (`walknative=1`). The circle pad's walk is then asked of the game itself, in place of a click of the cursor's (`src/game/d2_walk.cpp`): the routine a left click on the ground ends in, called about seven times a second with a place the pad's way and with nothing selected. So a walk can only be a walk: it never talks, opens, picks up, attacks or takes a way to another level, whatever is in its way, and the game's own path search takes the hero round things. The cursor is not used and stays where it is (on what A will take, with the preview on). Let go, the game is asked for the hero's own feet and he stops where he stands. With "Run by tilt" a full push asks for a run, without the Run key.
 
 It is the other way of what the auto-target's walk does by keeping its click off units; with this on, that keeping off, the stop click and the Run key are not used.
 
 ## Places on the map
 
-An option, off in a new install: "Map places" on the CONTROLS page (`mapplaces=1`). In a game the MAP page lists, over the map's left edge, the level's waypoint and its ways out (cave entrances, stairs, passages: those the level has as places of their own), the waypoint first and then the nearer first, each with how many steps away it is and, for a way out, the way it lies ("Way out NE"). They are read from the level itself, so one not seen yet is listed too.
+An option under [Pad controls](#pad-controls): "Map places" on the CONTROLS page (`mapplaces=1`). In a game the MAP page lists, over the map's left edge, the level's waypoint and its ways out (cave entrances, stairs, passages: those the level has as places of their own), the waypoint first and then the nearer first, each with how many steps away it is and, for a way out, the way it lies ("Way out NE"). They are read from the level itself, so one not seen yet is listed too.
 
 A tap on a row walks the hero there, and the row is lit while he walks. The circle pad, any button, a panel or a second tap on the row ends the walk; so does arriving (within eight subtiles: A then takes the waypoint or the way out). With "Game's walk" on, the game is asked for the place's own spot and its path search takes him round what stands in the way. Without it the pad is held the place's way for him, as a hand would, and he can stop against a cart or a wall that a straight line runs into.
 
@@ -165,11 +174,11 @@ A town's gate to the wild is not a place of this kind and is not listed; nor are
 
 ## Run by the pad's tilt
 
-An option, off in a new install: "Run by tilt" on the CONTROLS page (`runtilt=1`). The circle pad pushed all the way (85% of its reach and more) holds the game's Run key (Ctrl, as the game comes) while it walks; a lighter push walks. Set the game's own Run/Walk switch to walk (the KEYS page's "Run/Walk"): with it at run the hero runs either way.
+An option under [Pad controls](#pad-controls): "Run by tilt" on the CONTROLS page (`runtilt=1`). The circle pad pushed all the way (85% of its reach and more) holds the game's Run key (Ctrl, as the game comes) while it walks; a lighter push walks. Set the game's own Run/Walk switch to walk (the KEYS page's "Run/Walk"): with it at run the hero runs either way.
 
 ## Menu navigation
 
-An option, off in a new install: the second row of the bottom screen's CONTROLS page (INFO > OPTIONS > controls), "Menu flicks" (`menunav=1` in `settings.txt`). Off, the circle pad moves the cursor freely in menus and panels, B is what it was, and nothing in this section applies. It is Poganyi-Priklad's work (discussion #150, issue #208); [menu-nav.md](menu-nav.md) is the short version with a picture.
+An option under [Pad controls](#pad-controls): its "Menu flicks" row (`menunav=1`). Off, the circle pad moves the cursor freely in menus and panels, B is what it was, and nothing in this section applies. It is Poganyi-Priklad's work (discussion #150, issue #208); [menu-nav.md](menu-nav.md) is the short version with a picture.
 
 With it on: in the game with a panel or an NPC's menu open, a **flick** of the circle pad (the auto-target's flick: `aim_flick_ms`, `aim_flick_light`) moves the cursor one cell or option up, down, left or right (`src/game/menu_nav.cpp`). A slow tilt moves the cursor freely, as before. After a flick the cursor stays on its cell until the pad is back in the centre.
 
@@ -205,7 +214,7 @@ The windows: the inventory with its equipment slots, a shop, the stash, the Hora
 | KEYS | 20 buttons: Skill 1–8 (F1–F8), Character, Inventory, Skills, Quests, Party, Merc, Map (Tab), Run/Walk, Swap (W), Items (Alt, latched: tap on, tap off), Chat (Enter), Close all (Space) | Presses the button: the key is held while you touch it |
 | ZOOM | The frame at 1:1 around the cursor: readable text and item details | Points at the game (below) |
 | INFO | The diagnostics: game time, fps, worst frame gap, draw time per frame, guest heap and VirtualAlloc use against their limits (with peaks), host heap, linear and application memory free, the sprite cache, the JIT's memory (in the AOT build, which has none: the compiled functions, how many differ from the image at the start's check, the natives bound, and the most a game thread has used of its host stack), files and bytes read, the last 10 s's hitches (frames over 100 and 250 ms, the longest; frames not drawn and sound starved; what held up the drawing thread: waiting, ready while another game thread ran, host work on its core, and the last heartbeat's length), then the latest runtime messages. **report** at the bottom (lit as **will report**) asks for a [problem report](../README.md#problem-reports) of this session when the game ends; tap it again to take that back. **profiler run** opens a checklist of what to measure: sprite trace, guest code profile (about 12% slower while on), file-read trace, SD card benchmark (a second's pause), frame timing, sound clipping (the mixer's peaks and the limiter, as game.log's `sondiag` lines). Its last row, **log writes**, steps through batched, every second and at once on each tap (how soon game.log and the traces reach the SD card: at once is for chasing a crash or a freeze), a run on or not ([hardware-test.md](hardware-test.md)). Tap the options, then **start the run**; the button stays lit (and the first line shows PROF) until **stop the run**. The ticks are remembered; they cannot change during a run. A session with a run is offered as a problem report when the game ends | Touchpad, except the buttons (and the checklist while it is open) |
-| CONTROLS (INFO > OPTIONS > controls; a page of OPTIONS' as GAMEPLAY is) | The controls' options, on two pages chosen by the buttons at the bottom. **CONTROLS 1/3** to **3/3** (the button goes round them): a row per setting. The first page has the switches (Auto-target, A preview, Menu flicks, Skill buttons, Run by tilt, Game's walk, Map places), the second the auto-target's own (Objects, Loot, Gold first, Walk stop, and what A and B aim at with their cones and ranges), the third its flicks (the settings are: A aims at, A cone, A range, B aims at, B cone, B range, Flick cone, Flick time, Light flick, Strong flick, Objects, Loot, Gold first, Walk stop) with its value between **-** and **+**; a tap changes it at once, and it is saved like the other settings. **FAQ**: how the auto-target works | SETTINGS: the **-** and **+** buttons. FAQ: dragging scrolls it |
+| CONTROLS (INFO > OPTIONS > controls; a page of OPTIONS' as GAMEPLAY is) | The controls' options, on two pages chosen by the buttons at the bottom. **CONTROLS 1/3** to **3/3** (the button goes round them): a row per setting. The first page has the switches (Pad controls, and under it Auto-target, A preview, Menu flicks, Skill buttons, Run by tilt, Game's walk, Map places), the second the auto-target's own (Objects, Loot, Gold first, Walk stop, and what A and B aim at with their cones and ranges), the third its flicks (the settings are: A aims at, A cone, A range, B aims at, B cone, B range, Flick cone, Flick time, Light flick, Strong flick, Objects, Loot, Gold first, Walk stop) with its value between **-** and **+**; a tap changes it at once, and it is saved like the other settings. **FAQ**: how the auto-target works | SETTINGS: the **-** and **+** buttons. FAQ: dragging scrolls it |
 | PANEL | The open panel's half of the frame at 1:1. At 640×480 D2's panels are 320 pixels wide, the width of the screen. It scrolls to follow the cursor, and a bar on the right shows where you are. With panels on both sides (stash and inventory, shop and inventory), it shows the side the cursor is on. Tap PANEL again to move the cursor to the same spot on the other side. | Points at the game (below) |
 
 PANEL appears when a panel opens and is shown by itself. Choosing another tab hides it until another panel opens. When the panels close, the bottom screen goes back to your tab.

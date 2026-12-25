@@ -1630,8 +1630,9 @@ void second_screen_active()
            g_ss.tab() == game::BottomTab::Map && g_ss.map_help() ? "help" : game::bottom_tab_name(g_ss.tab()));
 }
 
-// Menus by flicks of the pad (menunav=, the CONTROLS page's second row): read by the frame's thread.
+// Menus by flicks of the pad (menunav=, a row of the CONTROLS page's): read by the frame's thread.
 bool g_menu_nav_on = false;
+void apply_controls();   // below: the controls' options as they are now, given to the controls
 
 void present(const rt::Frame &f)
 {
@@ -1742,6 +1743,7 @@ void present(const rt::Frame &f)
             logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+            apply_controls();   // (the auto-target leaves gold to the gold pickup while that is on)
             game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
@@ -1973,7 +1975,31 @@ bool g_net_trace = false;
 // number in settings.txt as aim=, aim_a_mode=... (game/aim_settings.h lists
 // them), read at the start and written back so they can be edited.
 // Off in a new install: the controls are then as they were (issue #208).
-game::AimSettings g_aim_settings = [] { game::AimSettings s; s.enabled = false; return s; }();
+// "Pad controls" is off, and under it every option is on: the one switch gives the whole of them.
+game::AimSettings g_aim_settings = [] {
+    game::AimSettings s;
+    s.pad = false;
+    s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
+    return s;
+}();
+// What the controls run with: nothing of it with "Pad controls" off, and gold left to GAMEPLAY's
+// gold pickup while that is on.
+game::AimSettings controls_now()
+{
+    game::AimSettings s = game::pad_effective(g_aim_settings);
+    s.leave_gold = (g_ss.play_options() & game::kPlayGoldPickup) != 0;
+    return s;
+}
+void apply_controls()
+{
+    const game::AimSettings s = controls_now();
+    g_controls.set_auto_target(s, &game::game_aim_world());
+    // (The menus' flicks: off, the controls and the frame are not touched by them.)
+    __atomic_store_n(&g_menu_nav_on, s.menu_nav, __ATOMIC_RELAXED);
+    g_controls.set_menu_nav(s.menu_nav ? &game::game_menu_world() : nullptr);
+}
+// settings.txt had "padcontrols=", and one of the options that hang on it (a file of before the switch).
+bool g_pad_in_settings = false, g_pad_options_in_settings = false;
 // settings.txt already has aim= and the newest aim key (else it's written
 // once at start, so that the new keys show up to edit).
 bool g_aim_in_settings = false, g_aim_newest_in_settings = false;
@@ -2081,8 +2107,11 @@ void load_settings()
             game::draw_phases_set(std::atoi(line + 11) != 0);
         else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0 || std::strncmp(line, "skillpad=", 9) == 0 ||
                   std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0 ||
-                  std::strncmp(line, "mapplaces=", 10) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
+                  std::strncmp(line, "mapplaces=", 10) == 0 || std::strncmp(line, "padcontrols=", 12) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
             g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
+            g_pad_in_settings |= std::strncmp(line, "padcontrols=", 12) == 0;
+            for (const char *k : {"aim=", "aim_preview=", "menunav=", "skillpad=", "runtilt=", "walknative=", "mapplaces="})
+                g_pad_options_in_settings |= std::strncmp(line, k, std::strlen(k)) == 0;
             g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }
 
@@ -2091,6 +2120,9 @@ void load_settings()
     // A file from before the flicks: its A range of 10 (the default then) becomes 20.
     if (g_aim_in_settings && !g_aim_newest_in_settings)
         game::migrate_older_aim_settings(g_aim_settings);
+    // A file of before "Pad controls": the switch is on if one of the options under it was.
+    if (!g_pad_in_settings && g_pad_options_in_settings)
+        g_aim_settings.pad = game::pad_any_option(g_aim_settings);
     g_ss.take_settings_changed();
 }
 
@@ -2511,10 +2543,7 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     if (g_ss.take_aim_changed()) {
         // AIM > SETTINGS: the auto-target runs with the new value at once.
         g_aim_settings = g_ss.aim_settings();
-        g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
-        // (And the menus' flicks, issue #208: off, the controls and the frame are not touched by them.)
-        __atomic_store_n(&g_menu_nav_on, g_aim_settings.menu_nav, __ATOMIC_RELAXED);
-        g_controls.set_menu_nav(g_aim_settings.menu_nav ? &game::game_menu_world() : nullptr);
+        apply_controls();
     }
     if (g_ss.take_settings_changed())
         g_settings_save_delay.note_change(osGetTime());   // written by apt_service once the taps stop
@@ -2523,7 +2552,8 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     g_stereo_world.store(gs.in_game && !gs.panel_open, std::memory_order_relaxed);   // the 3D experiment: depth only there
     {   // CONTROLS' "Map places" (issue #208): the MAP page's list, and the pad held for a walk to one
         static game::MapPlaces places;
-        places.step(g_ss, pad, g_aim_settings.map_places, gs.in_game, gs.panel_open, now, &g_controls, g_aim_settings.walk_native);
+        const game::AimSettings s = game::pad_effective(g_aim_settings);
+        places.step(g_ss, pad, s.map_places, gs.in_game, gs.panel_open, now, &g_controls, s.walk_native);
     }
     g_controls.update(pad, now);
     if (g_controls.take_zoom_toggle())
@@ -3283,9 +3313,7 @@ int main()
     rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
     if (!g_aim_in_settings || !g_aim_newest_in_settings)
         save_settings();   // once: so settings.txt shows aim= and its numbers to edit
-    g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
-    __atomic_store_n(&g_menu_nav_on, g_aim_settings.menu_nav, __ATOMIC_RELAXED);
-    g_controls.set_menu_nav(g_aim_settings.menu_nav ? &game::game_menu_world() : nullptr);
+    apply_controls();
     // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
     g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
     // A store's tabs and PlugY's stash pages, stepped by ZL and ZR (issue #208).
@@ -3303,11 +3331,11 @@ int main()
     {
         char line[400];
         std::snprintf(line, sizeof line,
-                      "aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles %d "
+                      "pad controls: %s; aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles %d "
                       "degrees; flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
                       "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames; a panel on one side: the stick "
                       "held %d ms walks (aim_panel_walk_ms, 0: never)",
-                      g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
+                      g_aim_settings.pad ? "on" : "off", g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
                       g_aim_settings.a.cone_degrees, g_aim_settings.a.range_subtiles,
                       game::aim_mode_name(g_aim_settings.b.mode), g_aim_settings.b.cone_degrees,
                       g_aim_settings.b.range_subtiles, g_aim_settings.near_subtiles, g_aim_settings.near_cone_degrees,

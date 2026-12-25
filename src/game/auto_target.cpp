@@ -364,7 +364,7 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
             }
         } else if (kind == AimKind::kItem) {
             // The nearest; with "gold first", the nearest gold before any other.
-            if (in_cone) {
+            if (in_cone && !(settings.leave_gold && loot_class(u) == AimLoot::kGold)) {   // (gold is the gold pickup's)
                 const bool gold = settings.gold_first && loot_class(u) == AimLoot::kGold;
                 const bool best_gold = best_item >= 0 && settings.gold_first && loot_class(units[best_item]) == AimLoot::kGold;
                 if (best_item < 0 || (gold && !best_gold) ||
@@ -413,6 +413,8 @@ int choose_loot(const std::vector<AimUnit> &units, const std::vector<AimKind> &k
         const AimLoot loot = loot_class(u);
         if (!loot_command_takes(command, loot) || !point_visible(view, u.feet_x, u.feet_y - 4))
             continue;
+        if (settings.leave_gold && loot == AimLoot::kGold)
+            continue;   // the gold pickup's
         const int rank = loot_rank(loot, settings.gold_first);
         if (best < 0 || rank < best_rank || (rank == best_rank && u.distance < units[best].distance)) {
             best = (int)i;
@@ -616,6 +618,8 @@ bool AutoTarget::look_up(AimWorld &world, uint32_t type, uint32_t id, AimUnit &o
 // Whether a unit of this kind is something the active button aims at.
 bool AutoTarget::fits(AimKind kind, const AimUnit &unit, const AimProfile &profile, bool in_town) const
 {
+    if (kind == AimKind::kItem && settings_.leave_gold && loot_class(unit) == AimLoot::kGold)
+        return false;   // gold is the gold pickup's while that is on
     if (active_profile_ == 2)
         return kind == AimKind::kItem && loot_command_takes(loot_, loot_class(unit));
     if (kind == AimKind::kObject && !settings_.objects)

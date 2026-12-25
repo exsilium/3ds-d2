@@ -573,38 +573,47 @@ static void the_shoulders_step_tabs()
     CHECK(steps.size() == 4 && g_downs['W'] == 1);
 }
 
-// "Pad controls": the one switch the others hang on.
+// "Pad controls": the one switch the others hang on. The menus' flicks are a switch of their own.
 static void the_one_switch()
 {
     AimSettings s;
     s.pad = false;
     s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
     AimSettings off = pad_effective(s);
-    CHECK(!off.enabled && !off.preview && !off.menu_nav && !off.skill_buttons && !off.run_tilt && !off.walk_native && !off.map_places);
+    CHECK(!off.enabled && !off.preview && !off.skill_buttons && !off.run_tilt && !off.walk_native && !off.map_places);
+    CHECK(off.menu_nav);                   // the menus' flicks: on by themselves
     CHECK(s.enabled && s.skill_buttons);   // their own rows are kept as they are
+    s.menu_nav = false;
     s.pad = true;
     AimSettings on = pad_effective(s);
-    CHECK(on.enabled && on.preview && on.menu_nav && on.skill_buttons && on.run_tilt && on.walk_native && on.map_places);
+    CHECK(on.enabled && on.preview && !on.menu_nav && on.skill_buttons && on.run_tilt && on.walk_native && on.map_places);
     s.skill_buttons = false;   // one of them off under the switch: that one alone
     on = pad_effective(s);
-    CHECK(on.enabled && !on.skill_buttons && on.menu_nav);
+    CHECK(on.enabled && !on.skill_buttons);
     // The row: on with nothing under it on turns the whole of it on; otherwise the rows are left.
     AimSettings none;
     none.pad = false;
     none.enabled = false;
+    none.menu_nav = false;
     CHECK(aim_setting_step(none, kAimPadRow, 1) && none.pad && none.enabled && none.skill_buttons && none.map_places);
+    CHECK(!none.menu_nav);     // (not the menus' flicks: theirs is another switch)
     CHECK(aim_setting_step(none, kAimPadRow, 1) && !none.pad && none.enabled);   // off again: the rows stay
     none.skill_buttons = false;
     CHECK(aim_setting_step(none, kAimPadRow, 1) && none.pad && !none.skill_buttons);
-    CHECK(std::string(aim_setting_label(kAimPadRow)) == "Pad controls" && aim_setting_row_at(0, 0) == kAimPadRow);
-    CHECK(aim_setting_needs_pad(0) && aim_setting_needs_pad(16) && !aim_setting_needs_pad(kAimPadRow) && !aim_setting_needs_pad(11));
-    // The HELP page with the switch off is the classic one, whatever is under it.
+    CHECK(std::string(aim_setting_label(kAimPadRow)) == "Pad controls" && aim_setting_row_at(0, 1) == kAimPadRow);
+    CHECK(std::string(aim_setting_label(aim_setting_row_at(0, 0))) == "Menu flicks");   // first, by itself
+    CHECK(aim_setting_needs_pad(0) && aim_setting_needs_pad(16) && !aim_setting_needs_pad(kAimPadRow) && !aim_setting_needs_pad(11) &&
+          !aim_setting_needs_pad(15));
+    // The HELP page with the switch off is the classic one, whatever is under it, with the menus' rows if those are on.
     s.skill_buttons = true;
     s.pad = false;
-    bool classic = false;
-    for (const HelpRow &r : help_rows(pad_effective(s)))
+    s.menu_nav = true;
+    bool classic = false, tabs = false;
+    for (const HelpRow &r : help_rows(pad_effective(s))) {
         classic |= r.keys == "R+Select";
-    CHECK(classic);
+        tabs |= r.keys == "ZL / ZR";
+    }
+    CHECK(classic && tabs);
 }
 
 // Gold on the ground below the hero, and nothing else: A takes it, unless gold is the gold pickup's.

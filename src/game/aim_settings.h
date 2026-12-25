@@ -214,17 +214,19 @@ inline void aim_settings_lines(const AimSettings &s, std::vector<SettingLine> &o
 constexpr int kAimSettingRows = 22;
 // "Pad controls" is the row the first page's others hang on.
 constexpr int kAimPadRow = 21;
-constexpr bool aim_setting_needs_pad(int row) { return row == 0 || (row >= 15 && row <= 20); }
+// (Menu flicks, row 15, is a switch of its own: the menus' navigation is no part of the pad's
+// scheme, and is on whether or not that is.)
+constexpr bool aim_setting_needs_pad(int row) { return row == 0 || (row >= 16 && row <= 20); }
 // What the platform runs with: with "Pad controls" off, none of the options under it.
 inline AimSettings pad_effective(AimSettings s)
 {
     if (!s.pad)
-        s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = false;
+        s.enabled = s.preview = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = false;
     return s;
 }
 inline bool pad_any_option(const AimSettings &s)
 {
-    return s.enabled || s.preview || s.menu_nav || s.skill_buttons || s.run_tilt || s.walk_native || s.map_places;
+    return s.enabled || s.preview || s.skill_buttons || s.run_tilt || s.walk_native || s.map_places;
 }
 // The CONTROLS page shows them on three pages of at most kAimPageRows: the switches (what is on),
 // then the auto-target's own switches and what its buttons aim at, then its flicks. `at` is a place on a page from its top; the answer is a row,
@@ -233,7 +235,7 @@ constexpr int kAimPages = 3, kAimPageRows = 10;
 inline int aim_setting_row_at(int page, int at)
 {
     static const signed char rows[kAimPages][kAimPageRows] = {
-        {21, 0, 18, 15, 16, 17, 19, 20, -1, -1},
+        {15, 21, 0, 18, 16, 17, 19, 20, -1, -1},
         {11, 12, 13, 14, 1, 2, 3, 4, 5, 6},
         {7, 8, 9, 10, -1, -1, -1, -1, -1, -1},
     };
@@ -322,7 +324,7 @@ inline bool aim_setting_step(AimSettings &s, int row, int direction)
     case 21:
         s.pad = !s.pad;
         if (s.pad && !pad_any_option(s))   // on with nothing under it on: the whole of it
-            s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
+            s.enabled = s.preview = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
         return true;
     default: return false;
     }

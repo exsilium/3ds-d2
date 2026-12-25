@@ -127,7 +127,7 @@ struct AimSettings {
     // (mapplaces=, issue #208; journey.h). The circle pad, or any button, ends the walk.
     bool map_places = false;
     // "Pad controls" (padcontrols=, issue #208): the one switch the options above hang on, from the
-    // auto-target to the map's places. Off, none of them does anything, whatever its own row says
+    // auto-target to the map's places, but for the menus' flicks, which are a switch of their own. Off, none of them does anything, whatever its own row says
     // (aim_settings.h's pad_effective is what the platform runs with); on, each is as its row has
     // it. The rules themselves do not look at it.
     bool pad = false;

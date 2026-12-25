@@ -1977,6 +1977,7 @@ bool g_net_trace = false;
 // them), read at the start and written back so they can be edited.
 // Off in a new install: the controls are then as they were (issue #208).
 // "Pad controls" is off, and under it every option is on: the one switch gives the whole of them.
+// The menus' flicks are on by themselves (menunav=1), whatever that switch is.
 game::AimSettings g_aim_settings = [] {
     game::AimSettings s;
     s.pad = false;
@@ -2115,7 +2116,7 @@ void load_settings()
                   std::strncmp(line, "mapplaces=", 10) == 0 || std::strncmp(line, "padcontrols=", 12) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
             g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
             g_pad_in_settings |= std::strncmp(line, "padcontrols=", 12) == 0;
-            for (const char *k : {"aim=", "aim_preview=", "menunav=", "skillpad=", "runtilt=", "walknative=", "mapplaces="})
+            for (const char *k : {"aim=", "aim_preview=", "skillpad=", "runtilt=", "walknative=", "mapplaces="})
                 g_pad_options_in_settings |= std::strncmp(line, k, std::strlen(k)) == 0;
             g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }

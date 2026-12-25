@@ -2026,6 +2026,8 @@ void load_settings()
             g_ss.set_map_ms((uint32_t)std::atoi(value));
         else if (std::sscanf(line, "maphelp=%31s", value) == 1)
             g_ss.set_map_help(std::atoi(value) != 0);
+        else if (std::sscanf(line, "maplists=%31s", value) == 1)
+            g_ss.set_map_lists(std::atoi(value) != 0);
         else if (std::sscanf(line, "stereomode=%31s", value) == 1)   // the 3D experiment's two (game/stereo.h)
             g_ss.set_stereo_mode(std::atoi(value));
         else if (std::sscanf(line, "stereomax=%31s", value) == 1)
@@ -2141,6 +2143,7 @@ std::vector<game::SettingLine> port_settings_lines()
         {"mapscale", std::to_string(g_ss.map_scale())},
         {"mapms", std::to_string((unsigned)g_ss.map_ms())},
         {"maphelp", g_ss.map_help() ? "1" : "0"},
+        {"maplists", g_ss.map_lists() ? "1" : "0"},
         {"profile", game::profile_names(g_ss.profile_choice())},
         {"tracewrites", game::trace_writes_info(g_ss.trace_writes()).name},
         {"port", game::port_names(g_ss.port_options())},

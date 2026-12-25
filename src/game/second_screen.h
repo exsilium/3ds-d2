@@ -155,6 +155,10 @@ public:
     static constexpr uint32_t kMapMs[] = {250, 500, 1000, 2000, 5000};
     // Whether the MAP tab shows the controls (HELP) instead of the map.
     bool map_help() const { return help_; }
+    // The lists over the map (the places to walk to, the items on the ground): shown, or put away
+    // so that the map itself is seen (Select + D-pad down; maplists= in settings.txt).
+    bool map_lists() const { return map_lists_; }
+    void set_map_lists(bool on);
     void set_map_help(bool on);
     // MAP's buttons, in the strip under the map: refresh, size, and in the
     // corner HELP (? / MAP).
@@ -382,6 +386,7 @@ private:
     int item_tap_ = -1;
     std::vector<std::string> place_rows_;
     int place_walking_ = -1, place_tap_ = -1;
+    bool map_lists_ = true;
     PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits
     // AIM.

@@ -60,8 +60,8 @@ L and ZL do as they always do with ZR held.
 | Select + | Action |
 | --- | --- |
 | D-pad right / left | Next / previous tab along the bar (PANEL included while a panel is open), wrapping around |
-| D-pad up | MAP (the map, also from HELP) |
-| D-pad down | Switches the map's size (x1 ↔ x1/2), showing MAP |
+| D-pad up | MAP (the map, also from HELP); with the map shown already, its next size (x1 ↔ x1/2) |
+| D-pad down | Puts the map's lists away, or back (the places to walk to, the items on the ground), showing MAP: with them away the map itself is seen. Kept as `maplists=` in settings.txt |
 
 ## Pad controls
 

@@ -56,7 +56,7 @@ inline std::vector<HelpRow> help_rows(const AimSettings &s)
     r.push_back({layer + "+Start", "Enter (confirm)"});
     r.push_back({layer + "+Select", "on-screen keyboard"});
     r.push_back({"L+" + layer + "+Select", "screenshot to Camera album"});
-    r.push_back({"Sel+\x1b\x1a\x18\x19", "tabs; map and its size"});
+    r.push_back({"Sel+\x1b\x1a\x18\x19", "tabs; map, size; map lists"});
     if (s.menu_nav)
         r.push_back({"Flick", "menus: one cell or option"});
     r.push_back({"Touch", "touchpad; ZOOM: tap, hold"});

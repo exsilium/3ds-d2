@@ -465,6 +465,8 @@ void SecondScreen::set_profiling(bool on)
 void SecondScreen::set_place_rows(const std::vector<std::string> &rows, int walking)
 {
     std::vector<std::string> r = rows;
+    if (!map_lists_)
+        r.clear();   // put away: the map is seen
     if ((int)r.size() > kPlaceRows)
         r.resize(kPlaceRows);
     if (r != place_rows_ || walking != place_walking_)
@@ -475,6 +477,12 @@ void SecondScreen::set_place_rows(const std::vector<std::string> &rows, int walk
 
 void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
 {
+    if (!map_lists_) {   // put away: the map is seen
+        if (!item_rows_.empty())
+            dirty_ = true;
+        item_rows_.clear();
+        return;
+    }
     bool same = rows.size() == item_rows_.size();
     for (size_t i = 0; same && i < rows.size(); i++)
         same = rows[i].name == item_rows_[i].name && rows[i].chosen == item_rows_[i].chosen &&
@@ -575,10 +583,35 @@ void SecondScreen::request(Controls::Bottom r)
     switch (r) {
     case Controls::Bottom::kNextTab: step_tab(1); break;
     case Controls::Bottom::kPrevTab: step_tab(-1); break;
-    case Controls::Bottom::kMap: show_map(); break;
-    case Controls::Bottom::kMapSize: switch_map_size(); break;
+    case Controls::Bottom::kMap:   // Select + D-pad up: to the map; there already, its next size
+        if (shown_tab() == BottomTab::Map && !help_ && shown_kind() != BottomView::kKeyboard)
+            switch_map_size();
+        else
+            show_map();
+        break;
+    case Controls::Bottom::kMapSize:   // Select + D-pad down: the map's lists put away, or back
+        if (shown_kind() != BottomView::kKeyboard) {
+            if (shown_tab() != BottomTab::Map || help_)
+                show_map();
+            set_map_lists(!map_lists_);
+            settings_changed_ = true;
+        }
+        break;
     case Controls::Bottom::kNone: break;
     }
+}
+
+void SecondScreen::set_map_lists(bool on)
+{
+    if (on == map_lists_)
+        return;
+    map_lists_ = on;
+    if (!on) {   // put away at once (they come back at the app's next setting of them)
+        place_rows_.clear();
+        item_rows_.clear();
+        place_walking_ = -1;
+    }
+    dirty_ = true;
 }
 
 void SecondScreen::switch_map_size()

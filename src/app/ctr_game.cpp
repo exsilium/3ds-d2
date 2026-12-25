@@ -68,6 +68,7 @@
 #include "game/second_screen.h"
 #include "game/settings_file.h"
 #include "game/d2_walk.h"
+#include "game/journey.h"
 #include "game/aim_settings.h"
 #include "game/d2_menus.h"
 #include "game/sprite_trace.h"
@@ -2079,7 +2080,8 @@ void load_settings()
         else if (std::strncmp(line, "drawphases=", 11) == 0)   // the draw natives timed (issue #80)
             game::draw_phases_set(std::atoi(line + 11) != 0);
         else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0 || std::strncmp(line, "skillpad=", 9) == 0 ||
-                  std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
+                  std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0 ||
+                  std::strncmp(line, "mapplaces=", 10) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
             g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
             g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }
@@ -2519,6 +2521,10 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     g_controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
     g_lock_in_game.store(gs.in_game, std::memory_order_relaxed);
     g_stereo_world.store(gs.in_game && !gs.panel_open, std::memory_order_relaxed);   // the 3D experiment: depth only there
+    {   // CONTROLS' "Map places" (issue #208): the MAP page's list, and the pad held for a walk to one
+        static game::MapPlaces places;
+        places.step(g_ss, pad, g_aim_settings.map_places, gs.in_game, gs.panel_open, now, &g_controls, g_aim_settings.walk_native);
+    }
     g_controls.update(pad, now);
     if (g_controls.take_zoom_toggle())
         g_zoom = !g_zoom;

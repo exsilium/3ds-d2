@@ -2,10 +2,13 @@
 // run by the pad's tilt, against what the game would be sent. No game: rt::input_* are here.
 // Run through `scripts/docker.sh test controls`.
 #include "game/controls.h"
+#include "game/journey.h"
 #include "runtime/rt_host.h"
 
 #include <cstdio>
+#include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 using namespace game;
@@ -366,8 +369,82 @@ static void the_games_own_walk()
     CHECK(asked.empty() && g_left);
 }
 
+// A walk to a place of the map's list: the pad held its way for the player, or the game asked for
+// its spot, until he is there or takes the pad himself.
+static double g_place_dx, g_place_dy;
+static bool g_place_there;
+static bool find_place(uint32_t type, uint32_t cls, WalkPlace &out)
+{
+    if (!g_place_there || type != 2 || cls != 119)
+        return false;
+    out.type = type;
+    out.cls = cls;
+    out.dx = g_place_dx;
+    out.dy = g_place_dy;
+    out.distance = std::sqrt(out.dx * out.dx + out.dy * out.dy);
+    return true;
+}
+
+static void a_walk_to_a_place()
+{
+    WalkPlace waypoint;
+    waypoint.type = 2;
+    waypoint.cls = 119;
+    waypoint.name = "Waypoint";
+    g_place_there = true;
+    g_place_dx = 30;   // east in the world: down and to the right on the screen
+    g_place_dy = 0;
+    Journey j(find_place);
+    Pad pad;
+    j.start(waypoint, 1000);
+    j.step(pad, true, false, 1010);
+    CHECK(j.on() && pad.circle_x > 100 && pad.circle_y < -40);   // the pad held its way (y up)
+    g_place_dx = 0;
+    g_place_dy = 30;   // south in the world: down and to the left
+    pad = Pad();
+    j.step(pad, true, false, 1020);
+    CHECK(pad.circle_x < -100 && pad.circle_y < -40);
+    g_place_dy = 5;    // there
+    pad = Pad();
+    j.step(pad, true, false, 1030);
+    CHECK(!j.on() && pad.circle_x == 0 && std::string(j.ended()) == "arrived");
+    // The player's own pad takes it back; so does a button, a panel, and the place being gone.
+    g_place_dy = 30;
+    const struct { int cx; uint32_t held; bool panel; bool there; const char *why; } ends[] = {
+        {90, 0, false, true, "the player's own pad"}, {0, kA, false, true, "the player's own pad"},
+        {0, 0, true, true, "a panel opened"}, {0, 0, false, false, "the place is not in this level"}};
+    for (const auto &e : ends) {
+        j.start(waypoint, 2000);
+        Pad p;
+        p.circle_x = e.cx;
+        p.held = e.held;
+        g_place_there = e.there;
+        j.step(p, true, e.panel, 2010);
+        CHECK(!j.on() && std::string(j.ended()) == e.why && p.circle_x == e.cx);   // his pad is left as it is
+        g_place_there = true;
+    }
+    // Where the game can be asked: its own walk, for the place's spot, and the pad left alone.
+    struct Asked { int x, y; bool run; };
+    static std::vector<Asked> asked;
+    asked.clear();
+    const Controls::WalkTo walk = [](int x, int y, bool run) { asked.push_back({x, y, run}); return true; };
+    g_place_dx = 10;   // near: on the screen, 160 across and 80 down from the hero
+    g_place_dy = 0;
+    j.start(waypoint, 3000);
+    Pad q;
+    j.step(q, true, false, 3010, &walk, 800, 600);
+    CHECK(j.on() && q.circle_x == 0 && q.circle_y == 0 && asked.size() == 1);
+    CHECK(asked[0].x == 400 + 160 && asked[0].y == 282 + 8 + 80 && asked[0].run);
+    j.step(q, true, false, 3100, &walk, 800, 600);
+    CHECK(asked.size() == 1);   // not asked again so soon
+    g_place_dx = 200;           // far: a spot its way, no further than the reach
+    j.step(q, true, false, 3400, &walk, 800, 600);
+    CHECK(asked.size() == 2 && asked[1].x > 400 + 150 && asked[1].x < 400 + 240 && asked[1].y > 290 && asked[1].y < 420);
+}
+
 int main()
 {
+    a_walk_to_a_place();
     the_games_own_walk();
     what_a_will_take();
     off_is_as_before();
@@ -381,6 +458,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (9 tests)\n");
+    std::printf("RESULT controls PASS (10 tests)\n");
     return 0;
 }

@@ -18,6 +18,7 @@
 #include "game/auto_target.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace game {
@@ -63,6 +64,18 @@ bool frontier_room(const std::vector<uint32_t> &skip, uint32_t &room, double &dx
 // `cls`, loaded or not: its offset from the player in subtiles. False if
 // none, or not in a game.
 bool find_preset(uint32_t cls, uint32_t type, double &dx, double &dy, double &distance);
+
+// The places of the level the hero is in that a tap on the map's list walks to (issue #208): its
+// waypoint, then its ways out (the level's presets, loaded or not), the nearer first, at most
+// `most`. dx, dy: from the hero, in subtiles. And one of them again by its type and class (the
+// nearest such), for the walk there; false when the level has none (another level by now).
+struct WalkPlace {
+    uint32_t type = 0, cls = 0;
+    std::string name;   // "Waypoint", "Way out NE" (the way it lies on the screen)
+    double dx = 0, dy = 0, distance = 0;
+};
+void walk_places(std::vector<WalkPlace> &out, int most);
+bool walk_place(uint32_t type, uint32_t cls, WalkPlace &out);
 
 // Every monster and object near the player (all: every one in the game's
 // tables), to the runtime log: class, id, mode, an object's name, place and

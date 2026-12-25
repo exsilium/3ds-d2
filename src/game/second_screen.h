@@ -89,6 +89,8 @@ struct BottomView {
         int row = 0;           // the helper's own row, for a tap (the list may leave some out)
     };
     std::vector<ItemRow> items;
+    std::vector<std::string> places;   // kMap: the places to walk to, and the one walked to now
+    int place_walking = -1;
     // A notice over the view (SecondScreen::set_notice).
     std::vector<std::string> notice;
     // A choice over the view (SecondScreen::set_choice): its title, then a row each.
@@ -265,6 +267,12 @@ public:
     // nearest" (row 0), once (-1: none).
     void set_item_rows(const std::vector<BottomView::ItemRow> &rows);
     int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
+    // The MAP page's places to walk to (issue #208, journey.h): a row each at the left, what each
+    // says, and which one the hero is walking to now (-1: none; a tap on it stops him). The row
+    // tapped, once (-1: none).
+    void set_place_rows(const std::vector<std::string> &rows, int walking);
+    int take_place_tap() { const int r = place_tap_; place_tap_ = -1; return r; }
+    static constexpr int kPlaceRows = 4, kPlaceRowX = 2, kPlaceRowW = 126, kPlaceRowY = kBarH + 2, kPlaceRowH = 20;
     static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
     static constexpr int kNearBtnX = 2, kNearBtnW = 104;
     // A notice over whatever the screen shows (a character PlugY's natives
@@ -372,6 +380,8 @@ private:
     std::vector<std::string> choice_;
     int choice_tap_ = -1;
     int item_tap_ = -1;
+    std::vector<std::string> place_rows_;
+    int place_walking_ = -1, place_tap_ = -1;
     PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits
     // AIM.
@@ -411,6 +421,7 @@ private:
     // SETTINGS rows from kKeyAimRows, two a row ("-", then "+"), under them
     // a tap on a row's label or value, and the two pages' buttons.
     static constexpr int kKeyAimNothing = 999, kKeyAimRows = 1000, kKeyAimPage = 900;   // (kKeyAimPage + 2: back to OPTIONS)
+    static constexpr int kKeyPlaceRows = 800;    // the MAP page's places, a row each (under AIM's, over the items')
     static constexpr int kKeyOptControls = 97;   // OPTIONS' second button: the CONTROLS page
     int tx0_ = 0, ty0_ = 0, moved_ = 0;
     uint64_t t0_ = 0, moved_at_ = 0;

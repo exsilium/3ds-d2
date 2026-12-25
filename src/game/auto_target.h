@@ -123,6 +123,9 @@ struct AimSettings {
     // click on the ground ends in, with a place the pad's way and nothing selected, in place of a
     // click of the cursor's. The cursor stays where it is; let go, the hero stops where he stands.
     bool walk_native = false;
+    // The MAP page lists the level's waypoint and its ways out, and a tap on one walks there
+    // (mapplaces=, issue #208; journey.h). The circle pad, or any button, ends the walk.
+    bool map_places = false;
 };
 
 // One unit as the game's memory has it: a monster or NPC (type 1), an

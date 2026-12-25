@@ -326,7 +326,7 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
         y = kBarH / 2;
         return true;
     }
-    if (group == "map" || group == "item") {
+    if (group == "map" || group == "item" || group == "place") {
         if (kind != BottomView::kMap)
             return not_shown("map");
         y = strip_y;
@@ -344,7 +344,10 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
             x = kScaleBtnX + kScaleBtnW / 2;
         else if (group == "map" && what == "nearest" && !item_rows_.empty())
             x = kNearBtnX + kNearBtnW / 2;
-        else if (group == "item" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)item_rows_.size()) {
+        else if (group == "place" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)place_rows_.size()) {
+            x = kPlaceRowX + kPlaceRowW / 2;
+            y = kPlaceRowY + (std::atoi(what.c_str()) - 1) * kPlaceRowH + kPlaceRowH / 2;
+        } else if (group == "item" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)item_rows_.size()) {
             x = kItemRowX + kItemRowW / 2;
             y = kItemRowY + (std::atoi(what.c_str()) - 1) * kItemRowH + kItemRowH / 2;
         } else if (group == "item" || what == "nearest") {
@@ -482,6 +485,17 @@ void SecondScreen::set_profiling(bool on)
 {
     profiling_ = on && profile_ != 0;
     dirty_ = true;
+}
+
+void SecondScreen::set_place_rows(const std::vector<std::string> &rows, int walking)
+{
+    std::vector<std::string> r = rows;
+    if ((int)r.size() > kPlaceRows)
+        r.resize(kPlaceRows);
+    if (r != place_rows_ || walking != place_walking_)
+        dirty_ = true;
+    place_rows_ = r;
+    place_walking_ = walking;
 }
 
 void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
@@ -772,6 +786,11 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 dirty_ = true;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
+            } else if (kind == BottomView::kMap && gs_.in_game && !place_rows_.empty() && pad.touch_x >= kPlaceRowX &&
+                       pad.touch_x < kPlaceRowX + kPlaceRowW && pad.touch_y >= kPlaceRowY &&
+                       pad.touch_y < kPlaceRowY + (int)place_rows_.size() * kPlaceRowH) {
+                grip_ = Grip::MapButton;
+                key_ = kKeyPlaceRows + (pad.touch_y - kPlaceRowY) / kPlaceRowH;   // a place to walk to
             } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
                        pad.touch_x < kItemRowX + kItemRowW && pad.touch_y >= kItemRowY &&
                        pad.touch_y < kItemRowY + (int)item_rows_.size() * kItemRowH) {
@@ -889,7 +908,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             // INFO's ask for a report, or take the request back; its
             // profiler run's checklist, where the ticks change only between
             // runs, and a run starts only with something ticked.
-            if (key_ == kKeyAimPage + 2) {
+            if (key_ >= kKeyPlaceRows && key_ < kKeyPlaceRows + kPlaceRows) {
+                if (key_ - kKeyPlaceRows < (int)place_rows_.size())
+                    place_tap_ = key_ - kKeyPlaceRows;
+            } else if (key_ == kKeyAimPage + 2) {
                 controls_ = false;   // back to OPTIONS
                 dirty_ = true;
             } else if (key_ == kKeyOptControls) {
@@ -1099,6 +1121,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.map_scale = map_scale_;
         if (gs_.in_game)
             v.items = item_rows_;
+            v.places = place_rows_;
+            v.place_walking = place_walking_;
         v.map_ms = map_ms_;
         const uint64_t state = gs_.in_game ? automap_state(map_scale_) : 0;
         if (!gs_.in_game) {
@@ -1343,6 +1367,15 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             draw_map_button(cv, SecondScreen::kScaleBtnX, SecondScreen::kScaleBtnW, v.map_scale == 1 ? "x1" : "x1/2");
             draw_map_button(cv, SecondScreen::kHelpBtnX, SecondScreen::kHelpBtnW, "?");
         }
+        // The places to walk to (issue #208): a row each over the map's left edge; the one the hero
+        // is walking to is lit, and a tap on it stops him.
+        for (size_t i = 0; i < v.places.size(); i++) {
+            const int x = SecondScreen::kPlaceRowX, w = SecondScreen::kPlaceRowW, h = SecondScreen::kPlaceRowH;
+            const int y = SecondScreen::kPlaceRowY + (int)i * h;
+            const bool on = (int)i == v.place_walking;
+            cv.fill(x, y, w, h - 2, on ? kGold : kKeyBg);
+            cv.text(x + 4, y + 5, v.places[i].c_str(), on ? kBg : rgb(230, 220, 200));
+        }
         if (!v.items.empty()) {
             // The item pickup helper's list (issue #174): a row an item,
             // nearest first, the name in its quality's colour, the
@@ -1464,7 +1497,7 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         // The pages' buttons: the one shown is lit.
         const int y = SecondScreen::kMapBtnY, w = SecondScreen::kAimBtnW;
         const struct { int x; const char *label; bool on; } pages[] = {
-            {SecondScreen::kAimSettingsBtnX, v.aim_page ? "CONTROLS 2/2" : "CONTROLS 1/2", !v.aim_faq}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
+            {SecondScreen::kAimSettingsBtnX, v.aim_page == 2 ? "CONTROLS 3/3" : v.aim_page ? "CONTROLS 2/3" : "CONTROLS 1/3", !v.aim_faq}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
             {SecondScreen::kAimBackBtnX, "back", false}};
         for (const auto &page : pages) {
             if (page.on) {

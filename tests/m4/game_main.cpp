@@ -61,6 +61,7 @@
 #include "game/bot_port.h"
 #include "game/d2_units.h"
 #include "game/d2_walk.h"
+#include "game/journey.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
 #include "game/controls.h"
@@ -809,6 +810,11 @@ int main(int argc, char **argv)
         }
         controls.set_frame(g_frame_w, g_frame_h);
         controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
+        {   // M4_AIM_SETTINGS="mapplaces=1" (issue #208): the MAP page's places, as on the console
+            static game::MapPlaces places;
+            places.step(second_screen, pad, second_screen.aim_settings().map_places, gs.in_game, gs.panel_open, now, &controls,
+                        second_screen.aim_settings().walk_native);
+        }
         controls.update(pad, now);
         second_screen.request(controls.take_bottom_request());
         if (controls.take_keyboard_request()) {   // R+Select, as the console app: in the game, the chat line first

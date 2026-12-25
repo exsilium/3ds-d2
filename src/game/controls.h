@@ -135,6 +135,9 @@ public:
     // the frame, running or not; false when it cannot be asked. None set: the pad walks by clicks.
     using WalkTo = std::function<bool(int x, int y, bool run)>;
     void set_walk_to(WalkTo f) { walk_to_ = std::move(f); }
+    const WalkTo &walk_to() const { return walk_to_; }
+    int frame_width() const { return w_; }
+    int frame_height() const { return h_; }
     // Puts the cursor at x,y (scripted tests; a touchpad has no absolute position).
     void warp_cursor(int x, int y);
     // The left button down from the next poll, as a tap's is (the item

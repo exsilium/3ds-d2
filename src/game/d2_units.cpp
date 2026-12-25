@@ -93,7 +93,7 @@ template <class F> bool each_unit(uint32_t type, F f)
 // (+0x10, next +0x24); a room's place in tiles (+0x34, +0x38) and its
 // presets (+0x5c, next +0xc: +4 class, +8 x, +0x14 type, +0x18 y, in
 // subtiles from the room's corner). f(type, class, x, y), places in subtiles.
-template <class F> bool each_preset(F f)
+template <class F> bool each_preset(F f, bool say = true)
 {
     const uint32_t player = rd32(kPlayerUnitVa);
     const uint32_t path = player ? rd32(player + kPath) : 0;
@@ -104,14 +104,15 @@ template <class F> bool each_preset(F f)
         return false;
     int rooms = 0;
     for (uint32_t r = rd32(level + 0x10); r && rooms < 4096; r = rd32(r + 0x24), rooms++) {
-        if (!rooms)
+        if (!rooms && say)
             rt::logf("units: level %08x (no. %u), first room %08x", level, rd32(level + 0x1d0), r);
         const int32_t rx = (int32_t)rd32(r + 0x34) * 5, ry = (int32_t)rd32(r + 0x38) * 5;
         int n = 0;
         for (uint32_t p = rd32(r + 0x5c); p && n < 512; p = rd32(p + 0xc), n++)
             f(rd32(p + 0x14), rd32(p + 4), rx + (int32_t)rd32(p + 8), ry + (int32_t)rd32(p + 0x18));
     }
-    rt::logf("units: %d rooms in the level", rooms);
+    if (say)
+        rt::logf("units: %d rooms in the level", rooms);
     return true;
 }
 
@@ -176,6 +177,81 @@ bool find_preset(uint32_t cls, uint32_t type, double &dx, double &dy, double &di
             found = true;
         }
     });
+    return found;
+}
+
+// The waypoints' classes (objects.txt's rows whose OperateFn is the waypoint's, 23), act by act.
+static bool waypoint_class(uint32_t cls)
+{
+    static const uint16_t kWaypoints[] = {119, 145, 156, 157, 237, 238, 288, 323, 324, 398, 402, 429, 494, 496, 511, 539};
+    for (uint16_t w : kWaypoints)
+        if (w == cls)
+            return true;
+    return false;
+}
+
+// The way a place lies on the screen, as a compass says it (the top of the screen is north).
+static const char *compass(double dx, double dy)
+{
+    const double sx = (dx - dy) * 2, sy = dx + dy;   // across, and down the screen
+    static const char *const kWays[8] = {"E", "SE", "S", "SW", "W", "NW", "N", "NE"};
+    const double turns = std::atan2(sy, sx) / (2 * 3.14159265358979323846);   // 0 east, a quarter south
+    return kWays[((int)std::lround(turns * 8) % 8 + 8) % 8];
+}
+
+void walk_places(std::vector<WalkPlace> &out, int most)
+{
+    out.clear();
+    const uint32_t player = rd32(kPlayerUnitVa);
+    double px, py;
+    if (!player || !place(player, px, py))
+        return;
+    each_preset([&](uint32_t t, uint32_t c, int32_t x, int32_t y) {
+        if (!(t == 5 || (t == kObject && waypoint_class(c))))
+            return;
+        WalkPlace p;
+        p.type = t;
+        p.cls = c;
+        p.dx = x - px;
+        p.dy = y - py;
+        p.distance = std::sqrt(p.dx * p.dx + p.dy * p.dy);
+        for (WalkPlace &q : out)
+            if (q.type == t && q.cls == c) {   // the same again (a way of two tiles): the nearer
+                if (p.distance < q.distance)
+                    q = p;
+                return;
+            }
+        out.push_back(p);
+    }, false);
+    std::sort(out.begin(), out.end(), [](const WalkPlace &a, const WalkPlace &b) {
+        return (a.type == kObject) != (b.type == kObject) ? a.type == kObject : a.distance < b.distance;   // the waypoint first
+    });
+    if ((int)out.size() > most)
+        out.resize(most);
+    for (WalkPlace &p : out)
+        p.name = p.type == kObject ? "Waypoint" : std::string("Way out ") + compass(p.dx, p.dy);
+}
+
+bool walk_place(uint32_t type, uint32_t cls, WalkPlace &out)
+{
+    const uint32_t player = rd32(kPlayerUnitVa);
+    double px, py;
+    if (!player || !place(player, px, py))
+        return false;
+    bool found = false;
+    each_preset([&](uint32_t t, uint32_t c, int32_t x, int32_t y) {
+        if (t != type || c != cls)
+            return;
+        const double ex = x - px, ey = y - py, d = std::sqrt(ex * ex + ey * ey);
+        if (!found || d < out.distance) {
+            out.type = t;
+            out.cls = c;
+            out.dx = ex;
+            out.dy = ey;
+            out.distance = d;
+            found = true;
+        }
+    }, false);
     return found;
 }
 

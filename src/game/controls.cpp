@@ -810,7 +810,13 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     // ---- bound buttons: the layer chosen at press time is the one released ----
     bool a_left = false, b_right = false;
     // The item pickup helper (issue #174): Y held in the game world.
-    item_alt_ = item_buttons_ && !skill_pad && (held & kY) && in_game_ && !panel_open_ && !r_layer && !zr_layer && !select_layer;
+    // With skills on the buttons it is ZR's (issue #208): ZR held in the game world shows the items,
+    // the D-pad goes round them (left and up the one before, right and down the next; the helper
+    // puts the cursor on the one chosen and the game lights its name) and A picks it up.
+    const bool item_pad = skill_pad && (held & kZR) && in_game_ && !panel_open_ && !select_layer;
+    const bool item_alt_was = item_alt_;
+    item_alt_ = item_pad ||
+                (item_buttons_ && !skill_pad && (held & kY) && in_game_ && !panel_open_ && !r_layer && !zr_layer && !select_layer);
 
     // ---- skills on the buttons: B, Y, X and R in the game world ----
     // A press taps the skill's key and, a moment later, is the right button for as long as it is
@@ -851,8 +857,8 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         }
         if ((released & kZL) && !zl_used_ && now_ms - zl_down_ms_ < kSwapTapMs)
             tap_key('W', now_ms);
-        // ZR held in the game world shows the items on the ground (as Y held did).
-        key(VK_MENU, (held & kZR) && in_game_ && !panel_open_);
+        if (item_alt_was && !item_alt_)
+            key(VK_MENU, false);   // ZR let go: the items' names with it (Y's own release does it otherwise)
     }
 
     // ---- a store's tabs and the stash's pages: ZL the one before, ZR the next ----
@@ -890,7 +896,12 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             bound_[i] = 0;   // (above)
             continue;
         }
-        if ((pressed & b.button) && item_alt_ && (b.button == kLeft || b.button == kRight || b.button == kB)) {
+        if ((pressed & b.button) && item_pad && (b.button & (kUp | kDown | kLeft | kRight | kA))) {
+            bound_[i] = 0;   // the helper's, with skills on the buttons: round the items, and A picks
+            item_request_ = b.button == kA ? ItemRequest::kPick : (b.button & (kLeft | kUp)) ? ItemRequest::kPrev : ItemRequest::kNext;
+            continue;
+        }
+        if ((pressed & b.button) && item_alt_ && !item_pad && (b.button == kLeft || b.button == kRight || b.button == kB)) {
             bound_[i] = 0;   // the helper's: previous, next, pick
             item_request_ = b.button == kLeft ? ItemRequest::kPrev : b.button == kRight ? ItemRequest::kNext : ItemRequest::kPick;
             continue;
@@ -940,6 +951,10 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             // the inventory, which X alone was; the automap is the KEYS page's.)
             if (skill_pad && r_layer && b.button == kX)
                 bound_[i] = 'I';
+            // (And ZR + A picks an item up in the game world, so the character sheet is ZR + L's
+            // too, there and with a panel open.)
+            if (skill_pad && r_layer && b.button == kL)
+                bound_[i] = 'C';
             if (bound_[i] != kMouseLeft && bound_[i] != kMouseRight)
                 key(bound_[i], true);
         }

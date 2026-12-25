@@ -12,7 +12,7 @@ run: $(OUT)/controls-tests
 	$(QEMU) $(OUT)/controls-tests
 
 $(OUT)/controls-tests: controls_test.cpp $(wildcard $(ROOT)/src/game/controls.*) $(wildcard $(ROOT)/src/game/auto_target.*) \
-                       $(wildcard $(ROOT)/src/game/menu_nav.*) $(ROOT)/src/game/aim_settings.h
+                       $(wildcard $(ROOT)/src/game/menu_nav.*) $(wildcard $(ROOT)/src/game/*.h)
 	@mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) -o $@ controls_test.cpp $(ROOT)/src/game/controls.cpp $(ROOT)/src/game/auto_target.cpp $(ROOT)/src/game/menu_nav.cpp -static
 

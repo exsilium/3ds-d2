@@ -1474,7 +1474,7 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         // The pages' buttons: the one shown is lit.
         const int y = SecondScreen::kMapBtnY, w = SecondScreen::kAimBtnW;
         const struct { int x; const char *label; bool on; } pages[] = {
-            {SecondScreen::kAimSettingsBtnX, v.aim_page == 2 ? "CONTROLS 3/3" : v.aim_page ? "CONTROLS 2/3" : "CONTROLS 1/3", !v.aim_faq}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
+            {SecondScreen::kAimSettingsBtnX, v.aim_faq ? "controls" : v.aim_page == 2 ? "more 3/3" : v.aim_page ? "more 2/3" : "more 1/3", false}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
             {SecondScreen::kAimBackBtnX, "back", false}};
         for (const auto &page : pages) {
             if (page.on) {

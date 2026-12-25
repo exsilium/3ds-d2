@@ -1744,7 +1744,8 @@ void present(const rt::Frame &f)
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             apply_controls();   // (the auto-target leaves gold to the gold pickup while that is on)
-            game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+            game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0 ||
+                                game::pad_effective(g_aim_settings).skill_buttons);
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
                               (play & game::kPlayPlugySkillOneForOne) != 0);
@@ -1997,6 +1998,8 @@ void apply_controls()
     // (The menus' flicks: off, the controls and the frame are not touched by them.)
     __atomic_store_n(&g_menu_nav_on, s.menu_nav, __ATOMIC_RELAXED);
     g_controls.set_menu_nav(s.menu_nav ? &game::game_menu_world() : nullptr);
+    // The items on the ground are read for the helper's buttons, which skills on the buttons has on ZR.
+    game::set_item_scan((g_ss.play_options() & (game::kPlayItemButtons | game::kPlayItemList)) != 0 || s.skill_buttons);
 }
 // settings.txt had "padcontrols=", and one of the options that hang on it (a file of before the switch).
 bool g_pad_in_settings = false, g_pad_options_in_settings = false;
@@ -2562,7 +2565,9 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
         game::ItemPicker &picker = g_item_picker;
         const uint32_t play = g_play_now.load(std::memory_order_relaxed);
-        const bool buttons = (play & game::kPlayItemButtons) != 0, list = (play & game::kPlayItemList) != 0;
+        // (With skills on the buttons the helper's buttons are ZR's: on with them, issue #208.)
+        const bool buttons = (play & game::kPlayItemButtons) != 0 || game::pad_effective(g_aim_settings).skill_buttons,
+                   list = (play & game::kPlayItemList) != 0;
         picker.set_options(buttons, list);
         g_controls.set_item_buttons(buttons);
         const int script_row = g_autoplay.take_pick_item(), tapped = g_ss.take_item_tap();

@@ -340,8 +340,10 @@ int main(int argc, char **argv)
             plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
         }
         game::install_gold_pickup(c);
+        // (Or M4_AIM_SETTINGS has skills on the buttons, whose ZR is the helper's: issue #208.)
         game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &
-                             (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+                             (game::kPlayItemButtons | game::kPlayItemList)) != 0 ||
+                            (std::getenv("M4_AIM_SETTINGS") && std::strstr(std::getenv("M4_AIM_SETTINGS"), "skillpad=1")));
         game::set_gold_own_rule(!std::getenv("D2_PLAY_GOLD_OWN") || std::string(std::getenv("D2_PLAY_GOLD_OWN")) != "0");
         game::set_gold_pickup((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayGoldPickup) != 0);
         // DCC headers kept (D2_SPRITE_HEADERS=0: each read; D2_SPRITE_HEADERS_FILE: kept there between runs).
@@ -844,7 +846,8 @@ int main(int argc, char **argv)
         {   // the item pickup helper (item_pick.h; D2_PLAY=items,itemlist): a script's "pickitem <n>" too
             game::ItemPicker &picker = g_item_picker;
             static const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
-            picker.set_options((play & game::kPlayItemButtons) != 0, (play & game::kPlayItemList) != 0);
+            picker.set_options((play & game::kPlayItemButtons) != 0 || game::pad_effective(second_screen.aim_settings()).skill_buttons,
+                               (play & game::kPlayItemList) != 0);
             controls.set_item_buttons((play & game::kPlayItemButtons) != 0);
             const int row = autoplay.take_pick_item(), tapped = second_screen.take_item_tap();
             if (row >= 0 || tapped >= 0)

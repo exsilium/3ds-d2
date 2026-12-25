@@ -70,8 +70,8 @@ const HelpRow kHelp[] = {
     {"L+R+Select", "screenshot to Camera album"},
     {"Sel+\x1b/\x1a", "previous / next tab"},
     {"Sel+\x18/\x19", "map / map size"},
-    {"Touch", "touchpad on MAP and INFO"},
-    {"Tap/hold", "L/R click in ZOOM and PANEL"},
+    {"INFO>options", "controls: aim, menu flicks"},
+    {"Touch", "touchpad; ZOOM: tap, hold"},
     {"A,B,Start", "skip a cinematic"},
 };
 constexpr int kHelpRowH = 10;
@@ -113,7 +113,6 @@ const char *bottom_tab_name(BottomTab t)
     case BottomTab::Keys: return "keys";
     case BottomTab::Zoom: return "zoom";
     case BottomTab::Info: return "info";
-    case BottomTab::Aim: return "aim";
     case BottomTab::Panel: return "panel";
     }
     return "map";
@@ -121,7 +120,7 @@ const char *bottom_tab_name(BottomTab t)
 
 bool bottom_tab_from_name(const char *s, BottomTab &t)
 {
-    for (BottomTab c : {BottomTab::Map, BottomTab::Keys, BottomTab::Zoom, BottomTab::Info, BottomTab::Aim})
+    for (BottomTab c : {BottomTab::Map, BottomTab::Keys, BottomTab::Zoom, BottomTab::Info})
         if (std::strcmp(s, bottom_tab_name(c)) == 0) {
             t = c;
             return true;
@@ -165,8 +164,7 @@ BottomView::Kind SecondScreen::shown_kind() const
     case BottomTab::Keys: return BottomView::kKeys;
     case BottomTab::Zoom:
     case BottomTab::Panel: return BottomView::kViewport;
-    case BottomTab::Info: return BottomView::kInfo;
-    case BottomTab::Aim: return BottomView::kAim;
+    case BottomTab::Info: return options_ && controls_ ? BottomView::kAim : BottomView::kInfo;   // CONTROLS, a page of OPTIONS'
     }
     return BottomView::kInfo;
 }
@@ -189,7 +187,7 @@ std::string SecondScreen::state() const
             return "gameplay:" + std::to_string(play_page_ + 1);
         // (OPTIONS' first page is "options", as it was when there was one; the others say which.)
         return options_ ? (opt_page_ ? "options:" + std::to_string(opt_page_ + 1) : "options") : "info";
-    case BottomView::kAim: return aim_faq_ ? "aim:faq" : "aim";   // the auto-target's page, in KEYS' place
+    case BottomView::kAim: return aim_faq_ ? "controls:faq" : "controls";   // OPTIONS' CONTROLS page
     default: return "none";
     }
 }
@@ -318,8 +316,6 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
         BottomTab t;
         if (!bottom_tab_from_name(what.c_str(), t))
             return no_such();
-        if (t == BottomTab::Aim)
-            t = BottomTab::Keys;   // (a script's tap on "aim" is one on KEYS, where its page is reached)
         const int n = panel_sides_ ? 5 : 4;
         if ((int)t >= n) {
             why = "PANEL is not offered: no panel is open";
@@ -377,6 +373,13 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
         y = kBarH + (i / kKeyCols) * kKeyH + kKeyH / 2;
         return true;
     }
+    if (group == "controls") {   // OPTIONS' CONTROLS page: its three buttons
+        if (shown.compare(0, group.size(), group) != 0)
+            return not_shown(group.c_str());
+        y = strip_y;
+        x = what == "settings" ? kAimSettingsBtnX + kAimBtnW / 2 : what == "faq" ? kAimFaqBtnX + kAimBtnW / 2 : what == "back" ? kAimBackBtnX + kAimBtnW / 2 : -1;
+        return x >= 0 || no_such();
+    }
     if (group == "info" || group == "checklist" || group == "options" || group == "gameplay") {
         if (shown.compare(0, group.size(), group) != 0)
             return not_shown(group.c_str());
@@ -387,8 +390,8 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
             return x >= 0 || no_such();
         }
         if (group == "options") {   // its three buttons, where INFO's are
-            if (what == "gameplay" || what == "more" || what == "next" || what == "back") {
-                x = what == "gameplay" ? left : what == "back" ? right : kInfoBtnX1 + kInfoBtnW / 2;
+            if (what == "gameplay" || what == "controls" || what == "more" || what == "next" || what == "back") {
+                x = kOptBtnX0 + (what == "gameplay" ? 0 : what == "controls" ? 1 : what == "back" ? 3 : 2) * kOptBtnStep + kOptBtnW / 2;
                 return true;
             }
         }
@@ -437,9 +440,7 @@ void SecondScreen::step_tab(int dir)
     if (shown_kind() == BottomView::kKeyboard)
         return;
     const int n = panel_sides_ ? 5 : 4;
-    // (From the auto-target's page as from KEYS, whose place it has.)
-    const int from = shown_tab() == BottomTab::Aim ? (int)BottomTab::Keys : (int)shown_tab();
-    const BottomTab to = (BottomTab)((from + dir + n) % n);
+    const BottomTab to = (BottomTab)(((int)shown_tab() + dir + n) % n);
     if (to == BottomTab::Panel) {
         panel_dismissed_ = false;
     } else {
@@ -692,12 +693,6 @@ void SecondScreen::tab_tapped(int x, Pad &pad)
     const int n = panel_sides_ ? 5 : 4;
     const int i = clampi(x * n / kW, 0, n - 1);
     const BottomTab hit = (BottomTab)i;
-    // KEYS again: the auto-target's page in its place, and KEYS again from there.
-    if (hit == BottomTab::Keys && (shown_tab() == BottomTab::Keys || shown_tab() == BottomTab::Aim)) {
-        set_tab(shown_tab() == BottomTab::Keys ? BottomTab::Aim : BottomTab::Keys);
-        dirty_ = true;
-        return;
-    }
     if (hit == shown_tab()) {
         // The shown tab again: its second function.
         if (hit == BottomTab::Map && help_) {
@@ -790,8 +785,8 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 grip_ = Grip::MapButton;
                 key_ = map_button(pad.touch_x, pad.touch_y, kind == BottomView::kMap && gs_.in_game);
             } else if (kind == BottomView::kAim && pad.touch_y >= kMapBtnY) {
-                grip_ = Grip::MapButton;   // AIM's pages: SETTINGS, FAQ
-                key_ = pad.touch_x < kAimFaqBtnX ? kKeyAimPage : kKeyAimPage + 1;
+                grip_ = Grip::MapButton;   // CONTROLS' pages, SETTINGS and FAQ, and the way back to OPTIONS
+                key_ = pad.touch_x < kAimFaqBtnX ? kKeyAimPage : pad.touch_x < kAimBackBtnX ? kKeyAimPage + 1 : kKeyAimPage + 2;
             } else if (kind == BottomView::kAim && aim_faq_) {
                 grip_ = Grip::Scroll;      // the FAQ follows the finger
                 aim_faq_grab_top_ = aim_faq_top_;
@@ -812,9 +807,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 // (5 + 2) used to open OPTIONS instead of ticking the file-read trace.
                 key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyOptions : 3;
             } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && options_ && !gameplay_) {
-                // OPTIONS' three: GAMEPLAY, its next page, back to INFO.
+                // OPTIONS' four: GAMEPLAY, CONTROLS, its next page, back to INFO.
                 grip_ = Grip::MapButton;
-                key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyOptMore : 3;
+                const int b = clampi((pad.touch_x - kOptBtnX0) / kOptBtnStep, 0, 3);
+                key_ = b == 0 ? 4 : b == 1 ? kKeyOptControls : b == 2 ? kKeyOptMore : 3;
             } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && pad.touch_x >= kReportBtnX) {
                 grip_ = Grip::MapButton;
                 key_ = 3;   // the checklist's and the OPTIONS page's way back
@@ -892,7 +888,14 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             // INFO's ask for a report, or take the request back; its
             // profiler run's checklist, where the ticks change only between
             // runs, and a run starts only with something ticked.
-            if (key_ == kKeyAimPage || key_ == kKeyAimPage + 1) {
+            if (key_ == kKeyAimPage + 2) {
+                controls_ = false;   // back to OPTIONS
+                dirty_ = true;
+            } else if (key_ == kKeyOptControls) {
+                controls_ = true;
+                gameplay_ = false;
+                dirty_ = true;
+            } else if (key_ == kKeyAimPage || key_ == kKeyAimPage + 1) {
                 aim_faq_ = key_ == kKeyAimPage + 1;
                 dirty_ = true;
             } else if (key_ == kKeyAimNothing) {
@@ -908,11 +911,11 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 gameplay_ = false;   // back to OPTIONS
                 dirty_ = true;
             } else if (key_ == 3 && (checklist_ || options_)) {
-                checklist_ = options_ = false;
+                checklist_ = options_ = controls_ = false;
                 dirty_ = true;
             } else if (key_ == kKeyOptions) {
                 options_ = true;
-                gameplay_ = false;
+                gameplay_ = controls_ = false;
                 opt_page_ = 0;
                 dirty_ = true;
             } else if (key_ == kKeyOptMore) {
@@ -1079,6 +1082,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     bool redraw = dirty_ || kind != last_kind_ || tab != last_tab_ || (panel_sides_ != 0) != last_panel_tab_;
     v.kind = kind;
     v.tab = tab;
+    v.aim = aim_;   // (OPTIONS' "controls" button is lit by them; the CONTROLS page shows them)
     v.panel_tab = panel_sides_ != 0;
     v.note.clear();
     v.notice = notice_;
@@ -1175,7 +1179,6 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         break;
     }
     case BottomView::kAim:
-        v.aim = aim_;
         v.aim_faq = aim_faq_;
         v.aim_faq_top = aim_faq_top_;
         redraw |= aim_faq_top_ != last_aim_faq_top_;
@@ -1244,14 +1247,13 @@ void draw_bar(const Canvas &cv, const BottomView &v)
 {
     static const char *const kNames[] = {"MAP", "KEYS", "ZOOM", "INFO", "PANEL"};
     const int n = v.panel_tab ? 5 : 4, w = kW / n;
-    const bool aim = v.tab == BottomTab::Aim;   // the auto-target's page, in KEYS' place
     cv.fill(0, 0, kW, kBarH, kBarBg);
     for (int i = 0; i < n; i++) {
-        const bool on = aim ? i == (int)BottomTab::Keys : (int)v.tab == i;
+        const bool on = (int)v.tab == i;
         const int x = i * w;
         if (on)
             cv.fill(x + 1, 1, w - 2, kBarH - 3, kGold);
-        const char *name = i == 0 && v.kind == BottomView::kHelp ? "HELP" : aim && on ? "CONTROLS" : kNames[i];
+        const char *name = i == 0 && v.kind == BottomView::kHelp ? "HELP" : kNames[i];
         cv.centred(x, 5, w, name, on ? kBg : kBarText);
         if (i)
             cv.fill(x, 3, 1, kBarH - 7, kHint);
@@ -1455,7 +1457,8 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         // The pages' buttons: the one shown is lit.
         const int y = SecondScreen::kMapBtnY, w = SecondScreen::kAimBtnW;
         const struct { int x; const char *label; bool on; } pages[] = {
-            {SecondScreen::kAimSettingsBtnX, "SETTINGS", !v.aim_faq}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq}};
+            {SecondScreen::kAimSettingsBtnX, "CONTROLS", !v.aim_faq}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
+            {SecondScreen::kAimBackBtnX, "back", false}};
         for (const auto &page : pages) {
             if (page.on) {
                 cv.fill(page.x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
@@ -1569,19 +1572,24 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         }
         if (v.checklist || v.options) {
             if (v.options && !v.gameplay) {
-                // OPTIONS' three buttons, where INFO's are: GAMEPLAY (lit while a gameplay option
-                // is on: the game is not the vanilla one), its next page, back.
-                const int x = SecondScreen::kInfoBtnX0, w = SecondScreen::kInfoBtnW, y = SecondScreen::kMapBtnY;
-                if (v.play) {
-                    cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
-                    cv.centred(x, y + 4, w, "gameplay", kBg);
-                } else {
-                    draw_map_button(cv, x, w, "gameplay");
-                }
+                // OPTIONS' four buttons: GAMEPLAY (lit while a gameplay option is on: the game is
+                // not the vanilla one), CONTROLS (lit while one of its switches is on), its next page, back.
+                const int w = SecondScreen::kOptBtnW, y = SecondScreen::kMapBtnY;
+                const auto lit = [&](int n, const char *label, bool on) {   // lit while one of its options is on
+                    const int x = SecondScreen::kOptBtnX0 + n * SecondScreen::kOptBtnStep;
+                    if (on) {
+                        cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
+                        cv.centred(x, y + 4, w, label, kBg);
+                    } else {
+                        draw_map_button(cv, x, w, label);
+                    }
+                };
+                lit(0, "gameplay", v.play != 0);
+                lit(1, "controls", v.aim.enabled || v.aim.menu_nav);
                 char more[24];
-                std::snprintf(more, sizeof more, "more (%d/%d)", v.opt_page + 1, SecondScreen::kOptPages);
-                draw_map_button(cv, SecondScreen::kInfoBtnX1, w, more);
-                draw_map_button(cv, SecondScreen::kInfoBtnX2, w, "back to INFO");
+                std::snprintf(more, sizeof more, "more %d/%d", v.opt_page + 1, SecondScreen::kOptPages);   // (78 pixels: nine letters)
+                draw_map_button(cv, SecondScreen::kOptBtnX0 + 2 * SecondScreen::kOptBtnStep, w, more);
+                draw_map_button(cv, SecondScreen::kOptBtnX0 + 3 * SecondScreen::kOptBtnStep, w, "back");
             } else {
                 draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW,
                                 v.gameplay ? "back to OPTIONS" : "back to INFO");

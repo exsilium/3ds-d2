@@ -1,7 +1,7 @@
 # Auto-target (A and B)
 
 An option, off in a new install (`aim=1` in `settings.txt`, or the first row of
-the bottom screen's CONTROLS page: KEYS tapped a second time): with it off the
+the bottom screen's CONTROLS page: INFO > OPTIONS > controls): with it off the
 controls are the ones in [controls.md](controls.md) and nothing here applies.
 It is Poganyi-Priklad's work (discussion #150), taken in with issue #208.
 
@@ -125,7 +125,7 @@ writes the game's memory.
 | `src/game/aim_faq.h` | The text of the CONTROLS page's FAQ |
 | `src/game/d2_units.cpp` (`GameAimWorld`) | Reads the hero, the camera, the hover and the nearby units from Diablo II 1.14d's memory (read only), and a warp's click rectangle from LvlWarp.txt |
 | `src/game/controls.cpp` | Runs the auto-target on every poll for plain A and B, the ZR + D-pad loot commands, and the stick walk (keep off units and warps, the stop click) |
-| `src/game/second_screen.cpp` | The CONTROLS page (SETTINGS and FAQ), in KEYS' place when KEYS is tapped again |
+| `src/game/second_screen.cpp` | The CONTROLS page (its settings and FAQ), a page of OPTIONS' |
 | `src/game/settings_file.h` | Rewrites `settings.txt` keeping the lines the port doesn't own, and the delayed save |
 | `src/app/ctr_game.cpp` | Loads and saves the `aim*` keys, and logs what the auto-target runs with |
 

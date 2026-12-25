@@ -58,9 +58,7 @@
 
 namespace game {
 
-// (Aim is no tab of the bar: KEYS tapped again shows it in KEYS' place, and again goes back. The
-// bar's tabs are where they were, issue #208.)
-enum class BottomTab : uint8_t { Map, Keys, Zoom, Info, Panel, Aim };
+enum class BottomTab : uint8_t { Map, Keys, Zoom, Info, Panel };
 
 const char *bottom_tab_name(BottomTab t);              // "map", "keys"... (settings files)
 bool bottom_tab_from_name(const char *s, BottomTab &t);
@@ -228,7 +226,10 @@ public:
     // AIM: its two pages' buttons in the strip at the bottom, and the
     // SETTINGS rows (aim_settings.h's aim_setting_*): the label, then "-",
     // the value and "+" to tap.
-    static constexpr int kAimBtnW = 156, kAimSettingsBtnX = 2, kAimFaqBtnX = 162;
+    // (CONTROLS is a page of OPTIONS', as GAMEPLAY is, issue #208: its three buttons are where INFO's
+    // are, and OPTIONS' own four are kOptBtnW wide from kOptBtnX0: gameplay, controls, more, back.)
+    static constexpr int kAimBtnW = 104, kAimSettingsBtnX = 2, kAimFaqBtnX = 108, kAimBackBtnX = 214;
+    static constexpr int kOptBtnW = 78, kOptBtnX0 = 2, kOptBtnStep = 80;
     static constexpr int kAimRowY = kBarH + 5, kAimRowH = 12;   // 16 rows (aim_settings.h's kAimSettingRows)
     static constexpr int kAimMinusX = 150, kAimValueX = 198, kAimPlusX = 270, kAimButtonW = 48;
     static_assert(kAimRowY + 16 * kAimRowH <= kMapBtnY, "the AIM settings run into the buttons under them");
@@ -363,6 +364,7 @@ private:
     uint32_t port_note_bit_ = 0;
     char port_note_[40] = {};
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
+    bool controls_ = false;           // ... or its CONTROLS page (the auto-target's and the menus' options)
     std::vector<BottomView::ItemRow> item_rows_;
     std::vector<std::string> notice_;
     std::vector<std::string> choice_;
@@ -405,7 +407,8 @@ private:
     // AIM's keys, over every other page's (the item rows' are 300 on): the
     // SETTINGS rows from kKeyAimRows, two a row ("-", then "+"), under them
     // a tap on a row's label or value, and the two pages' buttons.
-    static constexpr int kKeyAimNothing = 999, kKeyAimRows = 1000, kKeyAimPage = 900;
+    static constexpr int kKeyAimNothing = 999, kKeyAimRows = 1000, kKeyAimPage = 900;   // (kKeyAimPage + 2: back to OPTIONS)
+    static constexpr int kKeyOptControls = 97;   // OPTIONS' second button: the CONTROLS page
     int tx0_ = 0, ty0_ = 0, moved_ = 0;
     uint64_t t0_ = 0, moved_at_ = 0;
     bool long_fired_ = false, scrolled_ = false;

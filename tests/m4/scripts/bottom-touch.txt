@@ -9,11 +9,6 @@
 # The tabs.
 20000 touchbtn tab:keys
 20100 wait bottom:keys
-# KEYS again: the auto-target's page in its place (issue #208), and KEYS once more goes back.
-20200 touchbtn tab:keys
-20300 wait bottom:aim
-20400 touchbtn tab:keys
-20500 wait bottom:keys
 20600 touchbtn tab:zoom
 20700 wait bottom:zoom
 21200 touchbtn tab:info
@@ -41,6 +36,15 @@
 26700 wait bottom:gameplay:2
 27200 touchbtn gameplay:back
 27300 wait bottom:options
+# OPTIONS' CONTROLS page (issue #208): its FAQ, and back.
+27350 touchbtn options:controls
+27400 wait bottom:controls
+27450 touchbtn controls:faq
+27500 wait bottom:controls:faq
+27550 touchbtn controls:settings
+27600 wait bottom:controls
+27650 touchbtn controls:back
+27700 wait bottom:options
 27800 touchbtn options:back
 27900 wait bottom:info
 # HELP and back.

@@ -1,7 +1,7 @@
 # Menu navigation (flicks in menus and panels)
 
 An option, off in a new install: the second row of the bottom screen's
-CONTROLS page (KEYS tapped a second time), "Menu flicks" (`menunav=1` in
+CONTROLS page (INFO > OPTIONS > controls), "Menu flicks" (`menunav=1` in
 `settings.txt`). Off, the circle
 pad moves the cursor freely in menus and panels and nothing here applies. It is
 Poganyi-Priklad's work (discussion #150), taken in with issue #208, and uses

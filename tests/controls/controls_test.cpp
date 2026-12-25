@@ -467,6 +467,7 @@ static void help_says_what_is_on()
         for (const HelpRow &r : rows)
             CHECK((int)r.keys.size() <= kHelpKeysWidth && (int)r.action.size() <= kHelpActionWidth && !r.action.empty());
         CHECK(rows.back().keys == "INFO>options");
+        CHECK(has(rows, "Touch"));   // nothing is left out for want of room, with whatever is on
         // The keyboard's and the screenshot's buttons are the ones that work now.
         CHECK(has(rows, s.skill_buttons ? "ZR+Select" : "R+Select") && !has(rows, s.skill_buttons ? "R+Select" : "ZR+Select"));
         CHECK(has(rows, s.skill_buttons ? "L+ZR+Select" : "L+R+Select"));

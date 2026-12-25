@@ -1,7 +1,10 @@
-// The bottom screen's AIM > FAQ page (second_screen.cpp): how the
-// auto-target works, in lines of at most 39 characters (the screen's 40
-// columns, one for the margin). A line with no small letters is a heading.
-// The text is the fork author's own wording; keep it as written.
+// The CONTROLS page's FAQ (second_screen.cpp): how the auto-target works,
+// in lines of at most 39 characters (the screen's 40 columns, one for the
+// margin). A line with no small letters is a heading.
+// The text is Poganyi-Priklad's own wording (discussion #150); keep it as
+// written. Changed since only where the port is no longer as it says: where
+// the settings are, the items' key with skills on the buttons, and gold
+// while the gold pickup is on (issue #208).
 #ifndef D2_GAME_AIM_FAQ_H
 #define D2_GAME_AIM_FAQ_H
 
@@ -58,7 +61,8 @@ constexpr const char *kAimFaq[] = {
     "",
     "ITEM NAMES (ALT)",
     "Alt is for highlighting items. While",
-    "Alt is on (Y held, or Items on KEYS),",
+    "Alt is on (Y held, ZR with skills on",
+    "the buttons, or Items on KEYS),",
     "the game itself shows no monster under",
     "the cursor, so A and B can't attack.",
     "A on an item's name picks it up.",
@@ -74,6 +78,8 @@ constexpr const char *kAimFaq[] = {
     "- ZR+Left: not used yet",
     "An item that doesn't fit in the",
     "inventory is skipped.",
+    "With GAMEPLAY's gold pickup on, gold",
+    "is left to it: A and ZR skip gold.",
     "",
     "CORPSES (NECROMANCER)",
     "When the right button's skill is cast",
@@ -85,7 +91,10 @@ constexpr const char *kAimFaq[] = {
     "THE SETTINGS",
     "Tap - or + to change a value. Changes",
     "apply at once and are saved.",
+    "Pad controls (page 1): the one switch",
+    "  for all of this. Off: none of it.",
     "Auto-target: on or off for A and B.",
+    "The rows below are on pages 2 and 3.",
     "A aims at, B aims at: enemies,",
     "  corpses, or off (the button clicks",
     "  where the cursor is).",

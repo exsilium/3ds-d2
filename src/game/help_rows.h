@@ -30,8 +30,7 @@ inline std::vector<HelpRow> help_rows(const AimSettings &s)
     if (pad) {
         r.push_back({"A", s.enabled ? "aims, then left button" : "left mouse button"});
         r.push_back({"B Y X R", s.enabled ? "skills 1-4, at the target" : "skills 1-4"});
-        r.push_back({"ZL+B Y X R", "skills 5-8"});
-        r.push_back({"ZL (tap)", "weapon swap"});
+        r.push_back({"ZL", "held: skills 5-8; tap: swap"});
         r.push_back({"Y (panel)", "sell or drop the item"});
     } else {
         r.push_back({"A / B", s.enabled ? "aim, then left / right" : "left / right mouse button"});
@@ -44,8 +43,12 @@ inline std::vector<HelpRow> help_rows(const AimSettings &s)
         r.push_back({"ZL / ZR", "store tabs, stash pages"});
     r.push_back({"Start", "game menu, close panels"});
     r.push_back({"Select", "top: whole frame / 1:1 zoom"});
+    const size_t start_row = r.size() - 2;
     if (pad) {
-        r.push_back({"ZR (held)", "items shown"});
+        if (s.enabled)   // (one row for what ZR does by itself and with the D-pad)
+            r.push_back({"ZR, ZR+\x18\x1a\x19", "items shown; pick up"});
+        else
+            r.push_back({"ZR (held)", "items shown"});
         r.push_back({"ZR+A / ZR+B", "character / skill tree"});
         r.push_back({"ZR+X / ZR+Y", "inventory / quests"});
     } else {
@@ -53,22 +56,24 @@ inline std::vector<HelpRow> help_rows(const AimSettings &s)
         r.push_back({"R+X / R+Y", "automap / quests"});
         r.push_back({"ZR+A/B/Y/X", "skills F1-F4, or R+D-pad"});
     }
-    if (s.enabled)
+    if (s.enabled && !pad)
         r.push_back({"ZR+\x18/\x1a/\x19", "pick up: best / gold / all"});
     r.push_back({layer + "+Start", "Enter (confirm)"});
     r.push_back({layer + "+Select", "on-screen keyboard"});
     r.push_back({"L+" + layer + "+Select", "screenshot to Camera album"});
-    r.push_back({"Sel+\x1b/\x1a", "previous / next tab"});
-    r.push_back({"Sel+\x18/\x19", "map / map size"});
+    r.push_back({"Sel+\x1b\x1a\x18\x19", "tabs; map and its size"});
     if (s.menu_nav)
         r.push_back({"Flick", "menus: one cell or option"});
     r.push_back({"Touch", "touchpad; ZOOM: tap, hold"});
     if (!s.menu_nav && !s.enabled)
         r.push_back({"A,B,Start", "skip a cinematic"});
     r.push_back({"INFO>options", "controls: all of these"});
-    if ((int)r.size() > kHelpMostRows) {   // (the last row says where the options are: it stays)
-        r.erase(r.begin() + kHelpMostRows - 1, r.end() - 1);
+    if ((int)r.size() > kHelpMostRows) {   // one row too many: Start and Select share one
+        r[start_row] = {"Start/Select", "game menu / top screen zoom"};
+        r.erase(r.begin() + start_row + 1);
     }
+    if ((int)r.size() > kHelpMostRows)     // (the last row says where the options are: it stays)
+        r.erase(r.begin() + kHelpMostRows - 1, r.end() - 1);
     return r;
 }
 

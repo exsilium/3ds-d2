@@ -372,6 +372,23 @@ static void the_games_own_walk()
     r.run(400);
     CHECK(asked.size() == n + 1 && asked.back().x == 400 && asked.back().y > 270 && asked.back().y < 300 && !asked.back().run);
     CHECK(!g_left);
+    // A pressed with the pad still out, the auto-target taking a monster: no stop is asked for beside its click.
+    {
+        OneMonster w;
+        AimSettings t = s;
+        t.enabled = true;
+        Rig a(false);
+        a.c.set_auto_target(t, &w);
+        asked.clear();
+        a.c.set_walk_to([](int x, int y, bool run) { asked.push_back({x, y, run}); return true; });
+        a.pad.circle_y = -150;   // down the screen, the monster's way
+        a.run(200);
+        const size_t walking = asked.size();
+        CHECK(walking >= 1);
+        a.pad.held = kA;         // the pad still out
+        a.run(300);
+        CHECK(asked.size() == walking);   // nothing more asked: neither a walk nor a stop
+    }
     // Panels open on both sides: nothing is asked. (With one side's alone the pad held out walks on
     // the free half, as the menus' navigation has it.)
     r.panel(kInventory | (1ull << 2));

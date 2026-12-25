@@ -561,7 +561,12 @@ void Controls::walk(float vx, float vy, float m, bool aiming, uint64_t now_ms)
                 walk_ask_ms_ = now_ms + kWalkAskMs;
             }
         } else if (walk_asked_) {
-            walk_to_(ox, oy, false);   // where he stands: he stops
+            // Let go: asked for where he stands, and he stops. Not when it is the auto-target's turn
+            // (A or B pressed with the pad still out): its click on the target is the hero's next
+            // order, and a stop asked for beside it could be taken after it (as the walk by clicks
+            // makes no stop click then).
+            if (!aiming)
+                walk_to_(ox, oy, false);
             walk_asked_ = false;
             run_key_ = false;
         }

@@ -189,6 +189,7 @@ std::string SecondScreen::state() const
             return "gameplay:" + std::to_string(play_page_ + 1);
         // (OPTIONS' first page is "options", as it was when there was one; the others say which.)
         return options_ ? (opt_page_ ? "options:" + std::to_string(opt_page_ + 1) : "options") : "info";
+    case BottomView::kAim: return aim_faq_ ? "aim:faq" : "aim";   // the auto-target's page, in KEYS' place
     default: return "none";
     }
 }

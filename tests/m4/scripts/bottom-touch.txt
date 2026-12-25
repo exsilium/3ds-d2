@@ -9,6 +9,11 @@
 # The tabs.
 20000 touchbtn tab:keys
 20100 wait bottom:keys
+# KEYS again: the auto-target's page in its place (issue #208), and KEYS once more goes back.
+20200 touchbtn tab:keys
+20300 wait bottom:aim
+20400 touchbtn tab:keys
+20500 wait bottom:keys
 20600 touchbtn tab:zoom
 20700 wait bottom:zoom
 21200 touchbtn tab:info

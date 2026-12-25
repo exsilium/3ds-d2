@@ -43,6 +43,7 @@
 #ifndef D2_GAME_SECOND_SCREEN_H
 #define D2_GAME_SECOND_SCREEN_H
 
+#include "game/aim_settings.h"
 #include "game/auto_target.h"
 #include "game/controls.h"
 #include "game/d2_state.h"

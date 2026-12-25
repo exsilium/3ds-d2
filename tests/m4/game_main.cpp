@@ -60,6 +60,7 @@
 #include "game/autoplay.h"
 #include "game/bot_port.h"
 #include "game/d2_units.h"
+#include "game/d2_walk.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
 #include "game/controls.h"
@@ -754,6 +755,7 @@ int main(int argc, char **argv)
         }
         controls.set_auto_target(aim, &game::game_aim_world());
         g_menu_nav = aim.menu_nav;
+        controls.set_walk_to([](int x, int y, bool run) { return g_bot_cpu && game::game_walk_to(*g_bot_cpu, x, y, run); });   // M4_AIM_SETTINGS="walknative=1"
         if (aim.menu_nav)
             controls.set_menu_nav(&game::game_menu_world());   // M4_AIM_SETTINGS="menunav=1"
         second_screen.set_aim_settings(aim);   // AIM > SETTINGS, as on the console
@@ -763,9 +765,10 @@ int main(int argc, char **argv)
                 .count();
         });
         std::fprintf(stderr, "[rt] aim: %s (M4_AIM, M4_AIM_SETTINGS); a panel on one side: the stick held %d ms walks; "
-                             "menus by flicks %s, skills on the buttons %s, run by tilt %s\n",
+                             "menus by flicks %s, skills on the buttons %s, run by tilt %s, what A will take %s, the game's own walk %s\n",
                      aim.enabled ? "on" : "off", aim.panel_walk_ms, aim.menu_nav ? "on" : "off",
-                     aim.skill_buttons ? "on" : "off", aim.run_tilt ? "on" : "off");
+                     aim.skill_buttons ? "on" : "off", aim.run_tilt ? "on" : "off", aim.preview ? "on" : "off",
+                     aim.walk_native ? "on" : "off");
     }
     opt.poll_input = [] {
         const uint64_t now = rt::now_ms();

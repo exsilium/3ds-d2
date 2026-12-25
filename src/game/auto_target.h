@@ -119,6 +119,10 @@ struct AimSettings {
     // with the pad let go and no button held, the cursor rests on what a press of A would take, so
     // that the game itself names it (and shows a monster's life) as it does under a mouse.
     bool preview = false;
+    // The pad's walk asks the game itself (walknative=, issue #208; d2_walk.h): the routine a left
+    // click on the ground ends in, with a place the pad's way and nothing selected, in place of a
+    // click of the cursor's. The cursor stays where it is; let go, the hero stops where he stands.
+    bool walk_native = false;
 };
 
 // One unit as the game's memory has it: a monster or NPC (type 1), an

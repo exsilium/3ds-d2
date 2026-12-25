@@ -67,6 +67,7 @@
 #include "game/profiler.h"
 #include "game/second_screen.h"
 #include "game/settings_file.h"
+#include "game/d2_walk.h"
 #include "game/aim_settings.h"
 #include "game/d2_menus.h"
 #include "game/sprite_trace.h"
@@ -2078,7 +2079,7 @@ void load_settings()
         else if (std::strncmp(line, "drawphases=", 11) == 0)   // the draw natives timed (issue #80)
             game::draw_phases_set(std::atoi(line + 11) != 0);
         else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0 || std::strncmp(line, "skillpad=", 9) == 0 ||
-                  std::strncmp(line, "runtilt=", 8) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
+                  std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
             g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
             g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }
@@ -3279,6 +3280,8 @@ int main()
     g_controls.set_auto_target(g_aim_settings, &game::game_aim_world());
     __atomic_store_n(&g_menu_nav_on, g_aim_settings.menu_nav, __ATOMIC_RELAXED);
     g_controls.set_menu_nav(g_aim_settings.menu_nav ? &game::game_menu_world() : nullptr);
+    // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
+    g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
     g_ss.set_aim_settings(g_aim_settings);   // AIM > SETTINGS shows and changes them
     {
         char line[400];

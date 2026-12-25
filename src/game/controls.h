@@ -49,6 +49,7 @@
 #include "game/menu_nav.h"
 
 #include <cstdint>
+#include <functional>
 
 namespace game {
 
@@ -130,6 +131,10 @@ public:
     // are the auto-target's (aim_flick_ms, aim_flick_light). No world (the
     // default, and the pad test): neither.
     void set_menu_nav(MenuWorld *world) { menu_world_ = world; }
+    // The game's own walk (d2_walk.h), for AimSettings::walk_native: asked to go towards a place of
+    // the frame, running or not; false when it cannot be asked. None set: the pad walks by clicks.
+    using WalkTo = std::function<bool(int x, int y, bool run)>;
+    void set_walk_to(WalkTo f) { walk_to_ = std::move(f); }
     // Puts the cursor at x,y (scripted tests; a touchpad has no absolute position).
     void warp_cursor(int x, int y);
     // The left button down from the next poll, as a tap's is (the item
@@ -237,6 +242,10 @@ private:
     uint64_t zl_down_ms_ = 0;         // ZL as the second set: a short press with no skill is the weapon swap
     bool zl_used_ = false;
     bool run_key_ = false;            // the Run key is held for a full push of the pad (run_tilt)
+    WalkTo walk_to_;                  // the game's own walk, where the platform has one
+    bool walk_asked_ = false;         // ...is walking the hero now (asked again at walk_ask_ms_)
+    uint64_t walk_ask_ms_ = 0;
+    float walk_tilt_ = 0;             // the pad's push at this poll, 0 to 1
     // What A will take, shown before the press (AimSettings::preview): asked again at kPreviewMs,
     // and whether the cursor is where the last answer put it.
     uint64_t preview_next_ms_ = 0;

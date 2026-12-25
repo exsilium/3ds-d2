@@ -317,8 +317,58 @@ static void what_a_will_take()
     CHECK(n.c.cursor_x() == nx && n.c.cursor_y() == ny && !g_left);
 }
 
+// The game's own walk: asked for places the pad's way, then for the hero's feet, with no cursor
+// moved and no button.
+static void the_games_own_walk()
+{
+    struct Asked { int x, y; bool run; };
+    static std::vector<Asked> asked;
+    asked.clear();
+    Rig r(false);
+    AimSettings s;
+    s.enabled = false;
+    s.walk_native = true;
+    s.run_tilt = true;
+    r.c.set_auto_target(s, nullptr);
+    r.c.set_walk_to([](int x, int y, bool run) { asked.push_back({x, y, run}); return true; });
+    const int cx = r.c.cursor_x(), cy = r.c.cursor_y();
+    r.pad.circle_x = 80;   // to the right, half way
+    r.run(400);
+    CHECK(asked.size() >= 2 && asked.size() <= 4);                  // at once, then every 150 ms
+    CHECK(asked[0].x > 400 + 100 && asked[0].y > 250 && asked[0].y < 320 && !asked[0].run);   // a place to his right
+    CHECK(!g_left && !g_right && r.c.cursor_x() == cx && r.c.cursor_y() == cy && !g_keys[kCtrl]);   // no click, no cursor, no key
+    r.pad.circle_x = 0;
+    r.pad.circle_y = 156;  // up the screen, all the way: a run
+    const size_t before = asked.size();
+    r.run(200);
+    CHECK(asked.size() > before && asked.back().y < 200 && asked.back().run && !g_keys[kCtrl]);
+    r.pad.circle_y = 0;    // let go: one more, for where he stands
+    const size_t n = asked.size();
+    r.run(400);
+    CHECK(asked.size() == n + 1 && asked.back().x == 400 && asked.back().y > 270 && asked.back().y < 300 && !asked.back().run);
+    CHECK(!g_left);
+    // Panels open on both sides: nothing is asked. (With one side's alone the pad held out walks on
+    // the free half, as the menus' navigation has it.)
+    r.panel(kInventory | (1ull << 2));
+    r.pad.circle_x = 150;
+    const size_t m = asked.size();
+    r.run(300);
+    CHECK(asked.size() == m);
+    // Off: the walk is the click's.
+    asked.clear();
+    AimSettings off = s;
+    off.walk_native = false;
+    Rig q(false);
+    q.c.set_auto_target(off, nullptr);
+    q.c.set_walk_to([](int x, int y, bool run) { asked.push_back({x, y, run}); return true; });
+    q.pad.circle_x = 100;
+    q.run(300);
+    CHECK(asked.empty() && g_left);
+}
+
 int main()
 {
+    the_games_own_walk();
     what_a_will_take();
     off_is_as_before();
     a_skill_in_one_press();
@@ -331,6 +381,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (8 tests)\n");
+    std::printf("RESULT controls PASS (9 tests)\n");
     return 0;
 }

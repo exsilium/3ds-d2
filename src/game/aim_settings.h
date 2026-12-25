@@ -114,6 +114,7 @@ inline const SwitchKey *switch_keys(int &count)
         {"skillpad", &AimSettings::skill_buttons},
         {"runtilt", &AimSettings::run_tilt},
         {"aim_preview", &AimSettings::preview},
+        {"walknative", &AimSettings::walk_native},
     };
     count = (int)(sizeof keys / sizeof keys[0]);
     return keys;
@@ -208,7 +209,7 @@ inline void aim_settings_lines(const AimSettings &s, std::vector<SettingLine> &o
 
 // The rows of the bottom screen's AIM > SETTINGS page: a label, the value
 // as text, and "-" and "+" to change it (aim_setting_step).
-constexpr int kAimSettingRows = 19;
+constexpr int kAimSettingRows = 20;
 // The CONTROLS page shows them on two pages of at most kAimPageRows: the switches (what is on),
 // then the auto-target's own numbers. `at` is a place on a page from its top; the answer is a row,
 // or -1 for none there.
@@ -216,7 +217,7 @@ constexpr int kAimPages = 2, kAimPageRows = 10;
 inline int aim_setting_row_at(int page, int at)
 {
     static const signed char rows[kAimPages][kAimPageRows] = {
-        {0, 18, 15, 16, 17, 11, 12, 13, 14, -1},
+        {0, 18, 15, 16, 17, 19, 11, 12, 13, 14},
         {1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
     };
     return page >= 0 && page < kAimPages && at >= 0 && at < kAimPageRows ? rows[page][at] : -1;
@@ -227,7 +228,7 @@ inline const char *aim_setting_label(int row)
     static const char *const labels[kAimSettingRows] = {
         "Auto-target", "A aims at", "A cone", "A range", "B aims at", "B cone", "B range",
         "Flick cone", "Flick time", "Light flick", "Strong flick", "Objects", "Loot", "Gold first",
-        "Walk stop", "Menu flicks", "Skill buttons", "Run by tilt", "A preview",
+        "Walk stop", "Menu flicks", "Skill buttons", "Run by tilt", "A preview", "Game's walk",
     };
     return row >= 0 && row < kAimSettingRows ? labels[row] : "";
 }
@@ -255,6 +256,7 @@ inline std::string aim_setting_value(const AimSettings &s, int row)
     case 16: return on_off(s.skill_buttons);
     case 17: return on_off(s.run_tilt);
     case 18: return on_off(s.preview);
+    case 19: return on_off(s.walk_native);
     default: return "";
     }
 }
@@ -296,6 +298,7 @@ inline bool aim_setting_step(AimSettings &s, int row, int direction)
     case 16: s.skill_buttons = !s.skill_buttons; return true;
     case 17: s.run_tilt = !s.run_tilt; return true;
     case 18: s.preview = !s.preview; return true;
+    case 19: s.walk_native = !s.walk_native; return true;
     default: return false;
     }
 }

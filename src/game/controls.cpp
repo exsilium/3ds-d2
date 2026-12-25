@@ -119,6 +119,11 @@ constexpr uint64_t kUiSkillList = 1ull << 0x03;
 // this much later, so that the game has taken the skill; ZL let go sooner than this, with no skill
 // pressed meanwhile, is the weapon swap it always was.
 constexpr uint64_t kTapKeyMs = 60, kSkillClickAfterMs = 90, kSwapTapMs = 350;
+// The game's own walk is asked again this often while the pad is held (the place moves with the
+// hero), for a place this far from him on the screen (of a 600-row frame: beyond the reach of one
+// step, so he does not stop between two askings), and at his feet when the pad is let go.
+constexpr uint64_t kWalkAskMs = 150;
+constexpr float kWalkAskReach = 150.0f;
 constexpr uint64_t kPreviewMs = 200;   // what A will take is asked this often while the hero stands
 constexpr float kRunTilt = 0.85f;   // of the pad's reach: beyond it, the Run key
 constexpr uint8_t kVkRun = 0x11;    // VK_CONTROL: the game's Run key as it comes (Configure Controls)
@@ -525,6 +530,41 @@ int Controls::hero_screen_x(const AimView *v) const
 
 void Controls::walk(float vx, float vy, float m, bool aiming, uint64_t now_ms)
 {
+    walk_tilt_ = m > 1.0f ? 1.0f : m;
+    // The game's own walk (issue #208): no cursor and no button. Asked while the pad is out, for a
+    // place its way; let go (or the auto-target's turn), asked once for the hero's own feet.
+    if (aim_.settings().walk_native && walk_to_) {
+        const bool out = walking_ ? m >= kWalkRelease : m > kWalkEngage;
+        walking_ = out;
+        walk_left_ = walk_press_pending_ = false;
+        walk_stop_ = 0;
+        const float scale = h_ / 600.0f;
+        // The hero's feet on the screen: read from the game where the auto-target's world is, else
+        // the walk's own middle (his feet are kStopCentreDy under it).
+        int ox = hero_screen_x(nullptr), oy = (int)(h_ * 0.47f) - (int)(kStopCentreDy * scale);
+        AimView v;
+        if (aim_world_ && aim_world_->view(v)) {
+            ox = v.hero_x;
+            oy = v.hero_y;
+        }
+        if (out && !aiming) {
+            const float len = std::sqrt(vx * vx + vy * vy);
+            const float nx = len > 0 ? vx / len : 0.0f, ny = len > 0 ? vy / len : 1.0f;
+            walk_nx_ = nx, walk_ny_ = ny;
+            if (!walk_asked_ || now_ms >= walk_ask_ms_) {
+                const bool run = aim_.settings().run_tilt && walk_tilt_ >= kRunTilt - (run_key_ ? 0.1f : 0.0f);
+                run_key_ = run;
+                walk_asked_ = walk_to_(ox + (int)std::lround(nx * kWalkAskReach * scale),
+                                       oy - (int)std::lround(ny * kWalkAskReach * scale), run);
+                walk_ask_ms_ = now_ms + kWalkAskMs;
+            }
+        } else if (walk_asked_) {
+            walk_to_(ox, oy, false);   // where he stands: he stops
+            walk_asked_ = false;
+            run_key_ = false;
+        }
+        return;
+    }
     if (!walking_ && m > kWalkEngage) {
         walking_ = true;
         walk_press_pending_ = true;
@@ -1129,6 +1169,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             walking_ = walk_press_pending_ = walk_left_ = false;
             walk_stop_ = 0;
         }
+        walk_asked_ = false;   // (the game's own walk: nothing more is asked with a panel open)
         // A flick's cell step: the stick moves the cursor again once
         // centred. The game menu: never (game_menu_flick).
         if (!flick_held_ && !game_menu_on_)
@@ -1139,8 +1180,11 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
 
     // ---- run by the pad's tilt (issue #208): pushed all the way, the game's Run key ----
     {
+        const bool native_walk = aim_.settings().walk_native && walk_to_;   // (it says "run" itself: no key)
         const bool run = aim_.settings().run_tilt && walking_ && cm >= (run_key_ ? kRunTilt - 0.1f : kRunTilt);
-        if (run != run_key_) {
+        if (native_walk) {
+            key(kVkRun, false);
+        } else if (run != run_key_) {
             key(kVkRun, run);
             run_key_ = run;
         }

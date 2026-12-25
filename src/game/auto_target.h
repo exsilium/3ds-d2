@@ -60,7 +60,7 @@ enum class AimKind : uint8_t { kNone, kEnemy, kNpc, kCorpse, kObject, kItem };
 // stairs, a passage to the next area; a click on one takes the hero
 // there). Other objects (quest objects, braziers, the stash...) are never
 // targets.
-enum class AimObject : uint8_t { kNone, kShrine, kChest, kWaypoint, kPortal, kDoor, kLever, kBarrel, kWarp };
+enum class AimObject : uint8_t { kNone, kShrine, kChest, kWaypoint, kPortal, kDoor, kLever, kBarrel, kWarp, kStash };
 
 // What an item on the ground is, for the order it is picked up in.
 enum class AimLoot : uint8_t { kOther, kGold, kRune, kUniqueOrSet };

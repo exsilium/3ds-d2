@@ -3331,6 +3331,8 @@ int main()
         const game::GameState gs = game::read_game_state();
         if (g_guest_cpu && (gs.ui & (1ull << 0x0C)))
             return game::shop_tab_step(*g_guest_cpu, dir);
+        if (g_guest_cpu && (gs.ui & (1ull << 0x14)))
+            return game::waypoint_act_step(*g_guest_cpu, dir);   // the waypoints' act tabs
         if ((gs.ui & (1ull << 0x19)) && plugy::stash_view().active) {
             plugy::stash_ask(dir > 0 ? plugy::kSelectNext : plugy::kSelectPrevious);
             return true;

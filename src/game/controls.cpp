@@ -116,7 +116,7 @@ constexpr uint64_t kUiInventory = 1ull << 0x01, kUiShop = 1ull << 0x0C;
 // the skill under the cursor that key (the game's own way of setting its sixteen skill keys).
 constexpr uint64_t kUiSkillList = 1ull << 0x03;
 // A store, or the stash: what ZL and ZR step the tabs or pages of.
-constexpr uint64_t kUiTabbed = (1ull << 0x0C) | (1ull << 0x19);
+constexpr uint64_t kUiTabbed = (1ull << 0x0C) | (1ull << 0x19) | (1ull << 0x14);   // a store, the stash, the waypoints
 // Skills on the buttons: a tapped key is held this long; the right button follows the skill's key
 // this much later, so that the game has taken the skill; ZL let go sooner than this, with no skill
 // pressed meanwhile, is the weapon swap it always was.

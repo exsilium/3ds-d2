@@ -334,8 +334,16 @@ void log_units(bool all)
     });
     each_unit(kObject, [&](const UnitSpot &s) {
         if (all || s.distance <= kNear)
-            rt::logf("units: object class %u id %u mode %u \"%s\", %.1f subtiles away, at %d,%d", s.cls, s.id, s.mode,
-                     object_name(s.unit).c_str(), s.distance, s.x, s.y);
+        {
+            // (With what the auto-target goes by: objects.txt's OperateFn and the unit's two flag words.)
+            const uint32_t data = rd32(s.unit + 0x14), txt = data ? rd32(data) : 0;
+            uint8_t fn = 0;
+            if (txt)
+                rt::guest_read(txt + 0x1B3, &fn, 1);   // (objects.txt's OperateFn, kObjectOperateFn below)
+            rt::logf("units: object class %u id %u mode %u \"%s\", %.1f subtiles away, at %d,%d; operate %u, flags %08x %08x",
+                     s.cls, s.id, s.mode, object_name(s.unit).c_str(), s.distance, s.x, s.y, (unsigned)fn, rd32(s.unit + 0xC4),
+                     rd32(s.unit + 0xC8));
+        }
     });
     if (all) {   // and the level's preset objects (type 2), loaded or not
         double px = 0, py = 0;

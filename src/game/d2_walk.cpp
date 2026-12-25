@@ -60,4 +60,28 @@ bool shop_tab_step(d2rt::Cpu &c, int dir)
     return false;
 }
 
+bool waypoint_act_step(d2rt::Cpu &c, int dir)
+{
+    constexpr uint32_t kSetArea = 0x0049C760, kPopulate = 0x0049C7F0, kActShown = 0x007BF086, kActCount = 0x007224E4;
+    constexpr uint64_t kUiWaypoints = 1ull << 0x14;
+    const GameState gs = read_game_state();
+    uint32_t shown = 0, count = 0;
+    if (!gs.known || !gs.in_game || !(gs.ui & kUiWaypoints) || !dir || !rt::guest_read(kActShown, &shown, 4) ||
+        !rt::guest_read(kActCount, &count, 4) || count < 2 || count > 5 || shown >= count)
+        return false;
+    const uint32_t eax = c.reg(d2rt::R_EAX);
+    uint32_t now = shown;
+    for (uint32_t k = 1; k < count; k++) {
+        const uint32_t to = (shown + (dir > 0 ? k : count - k)) % count;
+        c.set_reg(d2rt::R_EAX, to);
+        rt::guest_call(c, kSetArea, {});
+        if (rt::guest_read(kActShown, &now, 4) && now == to)
+            break;   // (an act not reached: the game shows another, and the next is tried)
+    }
+    rt::guest_call(c, kPopulate, {});
+    c.set_reg(d2rt::R_EAX, eax);
+    rt::logf("menu: the waypoints' act %u (from %u, %s)", (unsigned)now + 1, (unsigned)shown + 1, dir > 0 ? "next" : "previous");
+    return now != shown;
+}
+
 }  // namespace game

@@ -40,7 +40,7 @@ inline std::vector<HelpRow> help_rows(const AimSettings &s)
     r.push_back({"L", "stand still (held)"});
     r.push_back({"D-pad", s.menu_nav ? "belt 1-4; menus: one step" : "belt potions 1-4"});
     if (s.menu_nav)
-        r.push_back({"ZL / ZR", "store tabs, stash pages"});
+        r.push_back({"ZL / ZR", "store/stash/waypoint tabs"});
     r.push_back({"Start", "game menu, close panels"});
     r.push_back({"Select", "top: whole frame / 1:1 zoom"});
     const size_t start_row = r.size() - 2;

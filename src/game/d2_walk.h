@@ -34,6 +34,14 @@ bool game_walk_to(d2rt::Cpu &c, int x, int y, bool run);
 //   0x0072211E  whether tab 0 has things (a dword; each tab's 18 bytes on)
 bool shop_tab_step(d2rt::Cpu &c, int dir);
 
+// The waypoints' panel: the act before (dir -1) or after (1) the one shown, as a click on its tab
+// would choose it (issue #208). An act the hero has not reached is the game's own to refuse (it
+// shows another), and is passed over. False when the panel is not open.
+//   0x0049C760  sSetWaypointArea: the act (0 to 4) in EAX
+//   0x0049C7F0  PopulateList: the act's waypoints into the list, after it
+//   0x007BF086  the act shown (a dword);  0x007224E4  how many acts there are
+bool waypoint_act_step(d2rt::Cpu &c, int dir);
+
 }  // namespace game
 
 #endif

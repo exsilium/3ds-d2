@@ -1317,7 +1317,7 @@ static void test_objects_and_items_order()
     objects.add_object(5, dx, dy + 0.3, 2);     // a shrine, furthest
     right_of_hero(4, dx, dy);
     objects.add_object(6, dx, dy, 7);           // an exploding barrel: never
-    objects.add_object(7, dx, dy + 0.1, 32);    // the stash: never
+    objects.add_object(7, dx, dy + 0.1, 32);    // the stash: the last of all (issue #208; "never" before)
     CHECK(choose(objects, s.a, kAimRight, nullptr, s) == 5);
     objects.find(5)->flags_a &= ~aim_bits::kSelectable;   // used shrine
     CHECK(choose(objects, s.a, kAimRight, nullptr, s) == 4);
@@ -1328,6 +1328,8 @@ static void test_objects_and_items_order()
     objects.find(2)->mode = 1;   // opened door
     CHECK(choose(objects, s.a, kAimRight, nullptr, s) == 1);
     objects.find(1)->mode = 1;
+    CHECK(choose(objects, s.a, kAimRight, nullptr, s) == 7);   // nothing else left: the stash
+    objects.find(7)->flags_a &= ~aim_bits::kSelectable;
     CHECK(choose(objects, s.a, kAimRight, nullptr, s) == 0);
     AimSettings no_objects = s;
     no_objects.objects = false;

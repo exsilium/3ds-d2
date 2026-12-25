@@ -49,7 +49,7 @@ AimKind classify_unit(const AimUnit &unit, bool in_town)
         const AimObject kind = object_kind(unit);
         if (kind == AimObject::kNone || !(unit.flags_a & kSelectable) || !(unit.flags_b & kPickable))
             return AimKind::kNone;
-        if (kind != AimObject::kWaypoint && kind != AimObject::kPortal && unit.mode != kObjectClosed)
+        if (kind != AimObject::kWaypoint && kind != AimObject::kPortal && kind != AimObject::kStash && unit.mode != kObjectClosed)
             return AimKind::kNone;
         return AimKind::kObject;
     }
@@ -96,6 +96,7 @@ AimObject object_kind(const AimUnit &unit)
     case 51:   // the jungle's containers
         return AimObject::kChest;
     case 23: return AimObject::kWaypoint;
+    case 32: return AimObject::kStash;   // the stash (a town's "bank"): used again and again, and the last of all (issue #208)
     case 15:   // a town portal, a red portal
     case 27:   // the Arcane Sanctuary's teleport pads
     case 34:   // the Arcane Sanctuary's portal
@@ -122,6 +123,7 @@ int object_rank(AimObject kind)
     case AimObject::kLever:
     case AimObject::kWarp: return 3;   // a warp beside doors and levers (the player's choice)
     case AimObject::kBarrel: return 4;
+    case AimObject::kStash: return 5;   // only with nothing else to take
     case AimObject::kNone: break;
     }
     return 99;

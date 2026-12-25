@@ -241,7 +241,7 @@ On its second page is **test: bot port, this session only**, for testing ([bot-l
 
 Changes to how the game plays, for those who want more than the game as it was made. They are apart from the engine's options and **all off unless you switch them on**; with all of them off the game is the vanilla one.
 
-- **Where:** INFO → **options** → **gameplay** (the left-hand button, lit while any gameplay option is on). Tap a row to switch it, at once; **back to OPTIONS** returns. The rows are on several pages, seven to a page: **more (1/5)** in the bottom row goes on to the next.
+- **Where:** INFO → **options** → **gameplay** (the left-hand button). Tap a row to switch it, at once; **back to OPTIONS** returns. The rows are on several pages, seven to a page: **more (1/5)** in the bottom row goes on to the next.
 - **Rows with a number** (PlugY's points a level and `/players`): a tap steps to the next value, round to the first, which is the game's own.
 - **A greyed row** needs another row on to do anything; its note says which ("needs: stash pages").
 - **Saved** in `settings.txt` as `play=` (the names of those on, a number as `name:value`, or `-`).

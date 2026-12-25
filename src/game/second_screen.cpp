@@ -1622,20 +1622,11 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         }
         if (v.checklist || v.options) {
             if (v.options && !v.gameplay) {
-                // OPTIONS' four buttons: GAMEPLAY (lit while a gameplay option is on: the game is
-                // not the vanilla one), CONTROLS (lit while one of its switches is on), its next page, back.
-                const int w = SecondScreen::kOptBtnW, y = SecondScreen::kMapBtnY;
-                const auto lit = [&](int n, const char *label, bool on) {   // lit while one of its options is on
-                    const int x = SecondScreen::kOptBtnX0 + n * SecondScreen::kOptBtnStep;
-                    if (on) {
-                        cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
-                        cv.centred(x, y + 4, w, label, kBg);
-                    } else {
-                        draw_map_button(cv, x, w, label);
-                    }
-                };
-                lit(0, "gameplay", v.play != 0);
-                lit(1, "controls", v.aim.pad && pad_any_option(v.aim));
+                // OPTIONS' four buttons: GAMEPLAY, CONTROLS, its next page, back. All drawn alike: a
+                // button lit for "something on its page is on" read as the page being chosen.
+                const int w = SecondScreen::kOptBtnW;
+                draw_map_button(cv, SecondScreen::kOptBtnX0, w, "gameplay");
+                draw_map_button(cv, SecondScreen::kOptBtnX0 + SecondScreen::kOptBtnStep, w, "controls");
                 char more[24];
                 std::snprintf(more, sizeof more, "more %d/%d", v.opt_page + 1, SecondScreen::kOptPages);   // (78 pixels: nine letters)
                 draw_map_button(cv, SecondScreen::kOptBtnX0 + 2 * SecondScreen::kOptBtnStep, w, more);

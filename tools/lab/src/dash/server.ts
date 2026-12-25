@@ -1,6 +1,6 @@
 // The dashboard's server: a JSON API over the database, and the files of web/.
 //   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--session-cmd file]
-//                           [--follow <branch> [--follow-agent <name>] [--follow-every <seconds>]]
+//                           [--follow <branch> [--follow-agent <name>] [--follow-every <seconds>] [--follow-play <seconds>]]
 // It listens on 127.0.0.1 unless told otherwise: it reads any log path it is given, starts bot
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
@@ -70,6 +70,8 @@ export interface DashOpts {
   localControl?: boolean;
   /** The experiments' runner in place of tools/lab/scripts/session.sh (LAB_SESSION_CMD says the same). */
   sessionCmd?: string;
+  /** The builder of a named commit's package for the server's own machine, in place of scripts/package-at.sh. */
+  packageCmd?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
   root?: string;
   /** The server's own machine as an agent: its name, and what it is in place of asking it (a test's). */
@@ -83,10 +85,10 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
   const dbFile = opts.db ?? DEFAULT_DB;
   const db: DatabaseSync = openDb(dbFile);
-  const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
+  const experiments = startExperiments(db, { cmd: opts.sessionCmd, packageCmd: opts.packageCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
   const tests = startTests(db, experiments.core);
   const agents = startAgents(db, experiments.core, tests);
-  const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }) : null;
+  const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
   // (Asked from the machine itself, they are always taken, whatever the server listens on.)
@@ -328,6 +330,11 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       return removeProfile(m[1], experiments.core.root);
     }
     if (p === "/api/agents" && get) return experiments.agents();
+    // A machine's baseline asked for (#210): its fixed sample run, queued as an experiment is.
+    if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/baseline$/.exec(p)) && post) {
+      controlled(req);
+      return experiments.baseline(m[1], await body(req));
+    }
     if (p === "/api/experiments" && get) return experiments.list();
     if (p === "/api/experiments" && post) {
       controlled(req);
@@ -550,7 +557,9 @@ if (import.meta.main) {
   // then started and cancelled only with --allow-remote-control as well.
   const every = Number(opts["follow-every"] ?? 300);
   if (opts.follow && (!Number.isFinite(every) || every < 30)) { console.error("--follow-every: seconds, 30 or more"); process.exit(2); }
-  const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000 } : undefined;
+  const play = opts["follow-play"] != null ? Number(opts["follow-play"]) : undefined;
+  if (play != null && (!Number.isInteger(play) || play < 30 || play > 14400)) { console.error("--follow-play: seconds in Azahar for each commit, 30 to 14400"); process.exit(2); }
+  const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000, playSeconds: play } : undefined;
   startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], sessionCmd: opts["session-cmd"], follow }).then(
     (d) => {
       console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`);

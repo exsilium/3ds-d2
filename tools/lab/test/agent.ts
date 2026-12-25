@@ -26,8 +26,8 @@ const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${
 
 // (The branch the lab follows is where this says: nothing is asked of a remote here.)
 let branchAt: string | null = null;
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, sessionCmd: fake, localName: "labmac", localSpec: machine("labmac", 40),
-  follow: { branch: "development", everyMs: 3600000, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+  follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
   const r = await fetch(base + p, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -299,6 +299,37 @@ try {
   const a4d = await tended((await autos())[2].id);
   eq("a lane that came out otherwise is named", a4d?.since?.changed, [{ lane: "m3", was: "fail", now: "pass" }]);
   eq("a job asked for by hand is set against nothing", (await tjob(t1.json.id)).job.since, null);
+
+  // ---- each commit of the branch is played in Azahar too, and set against the one before ----
+  const plays = async () => ((await j("GET", "/api/experiments")).json as any[]).filter((e) => e.purpose === "commit:development").sort((a, b) => a.id - b.id);
+  await until("the commits' runs in Azahar end", async () => (await plays()).every((e) => !["queued", "running"].includes(e.status)), 40000);
+  const pl = await plays();
+  eq("played: the first commit, and of the two that came while the agent was busy the newest, then the next", pl.map((e) => [e.commit_asked, e.target, e.seconds, e.agent, e.status]),
+    [[c1, "azahar", 30, "far", "done"], [c3, "azahar", 30, "far", "done"], ["4".repeat(40), "azahar", 30, "far", "done"]]);
+  eq("the first has nothing before it", pl[0].since, null);
+  check("the next is set against it: the frames per 10 s of each, and which way", pl[1].since?.experiment === pl[0].id && pl[1].since.commit === c1 && typeof pl[1].since.now === "number" && pl[1].since.verdict.verdict === "same", pl[1].since);
+  eq("the lab says what it plays", [(await followed()).play_s, (await followed()).played], [30, pl[2].id]);
+
+  // ---- a machine's baseline: the same few minutes on each, its figures kept with the machine ----
+  const base1 = (name: string, more: Record<string, unknown> = {}) => j("POST", `/api/agents/${name}/baseline`, { commit: "abc1234", ...more });
+  eq("a baseline with no commit", (await j("POST", "/api/agents/far/baseline", {})).status, 400);
+  eq("a baseline of a machine that never registered", (await base1("nobody")).status, 404);
+  const b1 = await base1("far");
+  check("a baseline is an experiment of a fixed kind", b1.status === 200 && b1.json.purpose === "baseline" && b1.json.target === "azahar" && b1.json.mode === "free" && b1.json.seconds === 300 && b1.json.commit_asked === "abc1234", b1.json);
+  eq("asked again while it waits or runs", (await base1("far")).status, 409);
+  await ended(b1.json.id);
+  const farNow = async (n = "far") => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === n);
+  const fb = (await farNow()).baseline;
+  check("its figures are kept with the machine", fb?.experiment === b1.json.id && fb.commit === "abc1234" && typeof fb.frames_median === "number" && fb.frames_p10 <= fb.frames_median && fb.frames_median <= fb.frames_p90 && fb.windows > 0, fb);
+  eq("measured on the machine as it is", (await farNow()).baseline_stale, false);
+  const b2 = await base1("labmac");
+  const b2d = await ended(b2.json.id);
+  check("the lab's own machine builds the commit's package for its own, and has a baseline too", b2d?.status === "done" && b2d.ran_commit === "abc1234" && (await farNow("labmac")).baseline?.experiment === b2.json.id, [b2d?.status, b2d?.error]);
+  const noPkg = await ended((await base1("labmac", { commit: "bad0bad" })).json.id);
+  check("a commit whose package does not build here: failed, the baseline as it was", noPkg?.status === "failed" && /was not built/.test(noPkg.error ?? "") && (await farNow("labmac")).baseline?.experiment === b2.json.id, noPkg?.error);
+  // (The machine is another now: a new emulator. Its baseline is of what it was.)
+  await j("POST", "/api/agent/register", { name: "far", protocol: 1, spec: { ...machine("far", 90).spec, azahar: { version: "9999.1" } }, can: machine("far", 90).can }, token);
+  eq("a baseline of what the machine no longer is, is said to be", (await farNow()).baseline_stale, true);
 
   // (An agent of a checkout from before tests jobs never said it runs them.)
   await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, token);

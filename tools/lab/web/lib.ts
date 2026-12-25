@@ -45,7 +45,8 @@ export interface Comparison { sessions: SessionSummary[]; metrics: MetricRow[]; 
 export interface Agent {
   name: string; local: boolean; online: boolean; registered: number; last_seen: number; running: number | null;
   can: { targets?: string[]; why_not?: Record<string, string> };
-  baseline: Record<string, unknown> | null;
+  baseline: { experiment?: number; commit?: string; at?: number; frames_median?: number | null; frames_p10?: number | null; frames_p90?: number | null; windows?: number; seconds?: number } | null;
+  baseline_stale?: boolean;
   spec: {
     host?: string; arch?: string; memory_mb?: number; gpu?: string | null; gpus?: string[]; node?: string; virtual?: boolean | null;
     os?: { platform?: string; version?: string }; cpu?: { model?: string; cores?: number; performance_cores?: number | null };
@@ -65,6 +66,9 @@ export interface Experiment {
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null;
   session_id: number | null; session_there: boolean; error: string | null;
   agent: string | null; agent_spec: string | null; commit_asked: string | null; ran_commit: string | null; ran_dirty: number | null;
+  /** "baseline", "commit:<branch>" (queued by the lab itself), or null; and such a commit's run against the one before it on the same machine. */
+  purpose?: string | null;
+  since?: { experiment: number; commit: string | null; was: number | null; now: number | null; verdict: Verdict } | null;
   progress?: { elapsed_s: number; latest: BotState | null; run: number | null; deaths: number };
 }
 export interface BotRecord {

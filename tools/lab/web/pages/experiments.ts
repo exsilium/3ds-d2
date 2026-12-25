@@ -19,6 +19,16 @@ const defaultMode = (target: string) => (target === "lane" ? "held" : "free");
 // (An empty label is the one made from the choices.)
 const form = { agent: "", commit: "", profile: "", target: "lane", mode: "held", seconds: 600, runs: 1, label: "", entry: "", cia: "", host: "", port: 4777, character: "", newCharacter: "", fresh: false };
 
+// A followed branch's commit, played, against the commit before it on the same machine: the frames per 10 s.
+function sinceChip(e: Experiment): (HTMLElement | string)[] {
+  const s = e.since;
+  if (!s || s.was == null || s.now == null) return [];
+  const v = s.verdict.verdict;
+  return [" ", h("a", { class: `chip st ${v === "worse" ? "st-failed" : v === "better" ? "st-done" : ""}`, href: `#/experiments/${s.experiment}`,
+    title: `Frames per 10 s, median: ${num(s.was, 0)} at ${(s.commit ?? "").slice(0, 12)} (#${s.experiment}), ${num(s.now, 0)} here. On the same machine.` },
+    `${num(s.was, 0)} → ${num(s.now, 0)}${s.verdict.pct != null && v !== "same" ? ` (${s.verdict.pct > 0 ? "+" : ""}${s.verdict.pct.toFixed(1)}%)` : ""}`)];
+}
+
 export function statusChip(status: string): HTMLElement {
   return h("span", { class: `chip st st-${status}` }, status);
 }
@@ -584,7 +594,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
         if (e === running) ranCell = ranTd;
         const active = e.status === "queued" || e.status === "running";
         return h("tr", null,
-          h("td", null, statusChip(e.status)),
+          h("td", null, statusChip(e.status), sinceChip(e)),
           h("td", { class: e.error ? "wrap" : "" }, h("a", { class: "name", href: `#/experiments/${e.id}`, title: "Show its record and its log" }, e.label),
             e.error ? h("small", { class: "error" }, e.error) : null),
           h("td", null, sourceChip(e.target), " ", h("span", { class: "dim" }, e.mode), e.host ? h("small", { class: "mono" }, `${e.host}:${e.port ?? 4777}`) : null),
@@ -669,12 +679,21 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
           !(sp.gpus?.length || sp.gpu) ? h("span", { class: "dim" }, "–") : null, h("small", null, [sp.os?.platform, sp.os?.version].filter(Boolean).join(" "))),
         h("td", null, sp.azahar ? `Azahar ${sp.azahar.version ?? "?"}` : h("span", { class: "dim" }, "no Azahar"), h("small", null, sp.docker ? `Docker ${sp.docker.version}` : "no Docker")),
         h("td", { class: "n", title: `One core's time for a fixed piece of work (${sp.bench?.work ?? "not measured"}): less is faster. Beside a machine's results, never a correction of them.` }, sp.bench?.single_ms != null ? `${sp.bench.single_ms} ms` : "–"),
+        h("td", { class: "n", title: "The same five minutes on every machine (the Baal run in Azahar, a named commit's package): frames per 10 s. What the machine is, beside its results, never a correction of them." },
+          a.baseline?.frames_median != null ? [h("a", { href: `#/experiments/${a.baseline.experiment}` }, num(a.baseline.frames_median, 0)),
+            h("small", null, `${num(a.baseline.frames_p10 ?? null, 0)}–${num(a.baseline.frames_p90 ?? null, 0)} · ${(a.baseline.commit ?? "").slice(0, 9)}`),
+            a.baseline_stale ? h("small", { class: "error", title: "Its Azahar, its processor, its system or its graphics is another now" }, "of what it was: measure again") : null] : "–",
+          h("small", null, h("button", { type: "button", class: "chip", disabled: !control || !(a.can.targets ?? []).includes("azahar"), onclick: async () => {
+            const commit = (window.prompt(`The commit whose package ${a.name}'s baseline is run with (the same on every machine):`, agents.find((x) => x.baseline?.commit)?.baseline?.commit ?? "") ?? "").trim();
+            if (!commit) return;
+            try { await api(`/api/agents/${encodeURIComponent(a.name)}/baseline`, { commit }); } catch (e) { window.alert((e as Error).message); }
+          } }, a.baseline ? "again" : "measure"))),
         h("td", { class: "mono" }, sp.repo?.commit ? `${sp.repo.commit.slice(0, 9)}${sp.repo.dirty ? "+" : ""}` : "–", sp.repo?.branch ? h("small", null, sp.repo.branch) : null));
     }));
   }
   const agentsCard = h("div", { class: "card scroll" }, h("table", { class: "agents" },
     h("thead", null, h("tr", null, h("th", null, "Machine"), h("th", null, ""), h("th", null, "Can run"), h("th", null, "Processor"), h("th", { class: "n" }, "Memory"),
-      h("th", null, "Graphics", h("small", null, "system")), h("th", null, "Has"), h("th", { class: "n" }, "One core", h("small", null, "fixed work")), h("th", null, "Checkout"))),
+      h("th", null, "Graphics", h("small", null, "system")), h("th", null, "Has"), h("th", { class: "n" }, "One core", h("small", null, "fixed work")), h("th", { class: "n" }, "Baseline", h("small", null, "frames / 10 s")), h("th", null, "Checkout"))),
     agentsBody),
     h("div", { class: "dim", style: "padding:10px 14px 12px" }, "Another machine joins with ", h("span", { class: "mono" }, "node src/agent/main.ts --server <this lab's address>"),
       " in its own checkout's tools/lab, the lab's token (build/lab/agent-token here) copied to the same place there. Its game files are its own: nothing of the game is sent."));

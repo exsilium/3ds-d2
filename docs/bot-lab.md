@@ -251,6 +251,21 @@ lanes by name (`tools/lab/src/lanes.ts`: `host`, `x86`, `cpu`, `m3`, `release`, 
   overtaken before its turn is dropped. A job of the branch is set against the one before it on
   the same machine, and a lane that came out otherwise (passed and now fails, or the other way)
   is named beside it. Nothing in the repository's CI knows of the lab.
+- **And played:** with `--follow-play <seconds>` each commit is also played in Azahar on the agent
+  (the Baal run at the game's own speed, with the commit's package, built there once). Its frames
+  per 10 s are set against the run of the commit before on the same machine, beside its status
+  in the Experiments list. Off unless asked: it opens the emulator on that machine.
+
+### A machine's baseline
+
+The same five minutes on every machine: the Baal run in Azahar at the game's own speed, with the
+package of a commit that is named, so that every machine runs the same one. The Machines table
+has it (frames per 10 s: the median, and the tenth and ninetieth of its windows) beside the one
+core's fixed work, with a button to measure it; `POST /api/agents/<name>/baseline {"commit":"<hash>"}`
+does the same. It says what the machine is, beside its results: it corrects none of them. When
+the machine's Azahar, processor, system or graphics is another, the table says the baseline is of
+what the machine was. The lab's own machine has one too: a commit named for it is built beside
+its checkout as on an agent.
 
 ## What a bot's session is good for
 

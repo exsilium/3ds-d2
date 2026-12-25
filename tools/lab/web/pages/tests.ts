@@ -12,7 +12,7 @@ interface Job {
   results: LaneResult[]; passed: number; failed: number; all_passed: boolean;
   auto: string | null; since: { id: number; commit: string; changed: { lane: string; was: string; now: string }[] } | null;
 }
-interface Followed { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null }
+interface Followed { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; play_s: number | null }
 interface Detail { job: Job; lane: string | null; log: string[] }
 
 const form = { agent: "", commit: "", label: "", lanes: null as Set<string> | null };
@@ -164,7 +164,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
     h("div", { class: "head" }, h("h1", null, "Tests"), h("span", { class: "sub" }, "a commit's test lanes, run by another machine")),
     followed
       ? h("div", { class: "card", style: "margin-bottom:8px" }, h("header", null,
-          h("span", null, "Following ", h("b", null, followed.branch), followed.agent ? ` on ${followed.agent}` : "", ": each new commit's usual lanes are queued by the lab itself."),
+          h("span", null, "Following ", h("b", null, followed.branch), followed.agent ? ` on ${followed.agent}` : "", ": each new commit's usual lanes are queued by the lab itself", followed.play_s ? `, and it is played in Azahar for ${mss(followed.play_s)} (Experiments).` : "."),
           followed.head ? h("span", { class: "dim mono" }, `at ${followed.head.slice(0, 12)}`) : null,
           followed.checked ? h("span", { class: "dim" }, `asked ${when(followed.checked)}`) : h("span", { class: "dim" }, "not asked yet"),
           followed.error ? h("span", { class: "error" }, followed.error) : null))

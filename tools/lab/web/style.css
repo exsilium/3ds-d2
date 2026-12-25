@@ -220,6 +220,9 @@ td.first, th.first { border-left: 1px solid var(--grid); }
 .form input[type="text"], .form select { width: 100%; }
 .form input[type="number"] { width: 9ch; font-family: var(--mono); }
 .form .full { grid-column: 1 / -1; }
+.form .lanes .pick { display: block; color: var(--ink); font-size: inherit; margin: 1px 0; cursor: pointer; }
+.form .lanes .pick input { vertical-align: -2px; }
+tr.on > td { background: var(--wash); }
 .form .console { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; background: var(--wash); }
 .form .console .row { align-items: flex-end; gap: 10px 14px; flex-wrap: wrap; }
 .form .console input[type="text"] { width: 22ch; }

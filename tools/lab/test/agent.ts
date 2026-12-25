@@ -22,7 +22,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-agent-"));
 const labRoot = path.join(tmp, "lab"), farRoot = path.join(tmp, "far");
 const fake = path.resolve(import.meta.dirname, "fake-session.mjs");
-const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${host}'s`, cores: 4 }, memory_mb: 8192, bench: { single_ms: ms, work: "test" } }, can: { targets: ["lane", "azahar"], why_not: {} } });
+const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${host}'s`, cores: 4 }, memory_mb: 8192, bench: { single_ms: ms, work: "test" } }, can: { targets: ["lane", "azahar"], why_not: {}, tests: true } });
 
 const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, sessionCmd: fake, localName: "labmac", localSpec: machine("labmac", 40) });
 const base = `http://127.0.0.1:${dash.port}`;
@@ -84,7 +84,7 @@ try {
   eq("a file the lab gives, and nothing else of its dist", [(await j("GET", "/api/agent/given/dspfirm.cdc", undefined, token)).status, (await j("GET", "/api/agent/given/secret.txt", undefined, token)).status, (await j("GET", "/api/agent/given/dspfirm.cdc")).status], [200, 404, 401]);
   eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
 
-  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {} });
+  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {} });
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
   eq("and the file the lab gives", fs.readFileSync(path.join(farRoot, "dist/dspfirm.cdc"), "utf8"), "the lab's firmware");
@@ -200,6 +200,70 @@ try {
   eq("files outside the folder are refused", [await put("../outside.txt"), await put("/etc/x"), await put("a/../../b"), await put("shots/ok.txt")], [400, 400, 400, 200]);
   eq("another agent's experiment is not this one's", (await fetch(`${base}/api/agent/other/jobs/${stay.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 404);
   await ended(stay.json.id);
+
+  // ---- a commit's test lanes on the agent (#210) ----
+  const tests = (more: Record<string, unknown>) => j("POST", "/api/tests", { agent: "far", commit: "0123abc", ...more });
+  const tjob = async (id: number, q = "") => (await j("GET", `/api/tests/${id}${q}`)).json;
+  const tended = (id: number) => until(`tests job ${id} ends`, async () => { const t = (await tjob(id))?.job; return t && !["queued", "running"].includes(t.status) ? t : null; }, 30000);
+  const lanes = (await j("GET", "/api/lanes")).json as { name: string; usual: boolean }[];
+  check("the lanes that can be asked for are listed", lanes.length >= 10 && lanes.some((l) => l.name === "aot") && lanes.some((l) => l.name === "tls" && !l.usual), lanes.map((l) => l.name));
+  // (What a name runs is the agent's script's to say: each name the lab knows is one the script knows.)
+  const script = fs.readFileSync(path.resolve(import.meta.dirname, "../scripts/tests-at.sh"), "utf8");
+  const known = /^KNOWN=" (.*) "$/m.exec(script)?.[1].split(" ");
+  eq("the script's lanes are the list's, in its order", known, lanes.map((l) => l.name));
+  eq("tests for a machine that never registered", (await tests({ agent: "nobody" })).status, 404);
+  eq("tests for the lab's own machine", (await tests({ agent: "labmac" })).status, 409);
+  eq("a commit that is no hash", (await tests({ commit: "development" })).status, 400);
+  eq("a lane that is none", (await tests({ lanes: ["host", "rm -rf"] })).status, 400);
+  eq("lanes that are no list", (await tests({ lanes: "host" })).status, 400);
+  eq("no lanes", (await tests({ lanes: [] })).status, 400);
+  eq("a command where a lane is", (await tests({ lanes: ["host; echo x"] })).status, 400);
+
+  const t1 = await tests({ lanes: ["m3", "host", "host", "x86"], label: "three lanes" });
+  eq("a tests job is taken", t1.status, 200);
+  eq("its lanes once each, in the order they run", t1.json.lanes, ["host", "x86", "m3"]);
+  eq("each waiting", t1.json.results.map((r: any) => r.state), ["waiting", "waiting", "waiting"]);
+  const t1d = await tended(t1.json.id);
+  eq("it is done: every lane was run", t1d?.status, "done");
+  eq("each lane's result", t1d?.results.map((r: any) => [r.lane, r.state, r.code]), [["host", "pass", 0], ["x86", "pass", 0], ["m3", "fail", 1]]);
+  eq("counted", [t1d?.passed, t1d?.failed, t1d?.all_passed], [2, 1, false]);
+  eq("a lane's result line", t1d?.results[2].line, "RESULT m3 FAIL");
+  const laneLog = await tjob(t1.json.id, "?lane=m3&tail=5");
+  check("a lane's own output is the lab's", laneLog.log.join("\n").includes("the lane m3 of 0123abc") && laneLog.log.join("\n").includes("RESULT m3 FAIL"), laneLog.log);
+  check("and what the script said of the job", (await tjob(t1.json.id)).log.join("\n").includes("lane m3: fail"));
+  eq("a lane the job has not", (await j("GET", `/api/tests/${t1.json.id}?lane=aot`)).status, 404);
+  check("the job is listed", ((await j("GET", "/api/tests")).json as any[]).some((t) => t.id === t1.json.id && t.label === "three lanes"));
+
+  const t2 = await tests({ lanes: ["host", "x86"] });
+  const t2d = await tended(t2.json.id);
+  eq("lanes that all pass", [t2d?.status, t2d?.all_passed], ["done", true]);
+  const usual = await tests({});
+  eq("no lanes named: the usual ones", usual.json.lanes, lanes.filter((l) => l.usual).map((l) => l.name));
+  eq("one that waits is removed by its cancelling", (await j("POST", `/api/tests/${usual.json.id}/cancel`, {})).json?.removed, usual.json.status === "queued" ? true : false);
+
+  const gone = await tests({ commit: "dead123", lanes: ["host"] });
+  const goneD = await tended(gone.json.id);
+  check("a commit that is not there fails, its lanes not run", goneD?.status === "failed" && /not all run/.test(goneD.error ?? "") && goneD.results[0].state === "not run", goneD);
+  check("with what the script said", (await tjob(gone.json.id)).log.join("\n").includes("no commit dead123"));
+
+  const slow = await tests({ commit: "5100abc", lanes: ["host", "x86"] });
+  await until("the slow job runs its first lane", async () => (await tjob(slow.json.id))?.job.results[0].state === "running");
+  eq("a second job waits while the agent is at one", (await tjob((await tests({ lanes: ["host"], label: "after" })).json.id))?.job.status, "queued");
+  eq("an experiment's file route is not a tests job's", (await fetch(`${base}/api/agent/far/jobs/${slow.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status === 200, false);
+  eq("a file outside the job's folder is refused", (await fetch(`${base}/api/agent/far/tests/${slow.json.id}/file?path=${encodeURIComponent("../x")}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 400);
+  eq("the tests routes want the token", (await fetch(`${base}/api/agent/far/tests/${slow.json.id}/done`, { method: "POST", body: "{}" })).status, 401);
+  eq("removing one that runs", (await j("DELETE", `/api/tests/${slow.json.id}`)).status, 409);
+  eq("cancel", (await j("POST", `/api/tests/${slow.json.id}/cancel`, {})).status, 200);
+  await until("the agent stops its lanes and takes the next job", async () => { const l = (await j("GET", "/api/tests")).json as any[]; return l.find((t) => t.label === "after")?.status === "done"; }, 30000);
+  const slowD = (await tjob(slow.json.id)).job;
+  eq("the cancelled job stays cancelled, its lane cut short", [slowD.status, slowD.results.map((r: any) => r.state)], ["cancelled", ["not run", "not run"]]);
+  eq("removed", (await j("DELETE", `/api/tests/${slow.json.id}`)).json?.removed, true);
+  check("with its folder", !fs.existsSync(path.join(labRoot, "build/lab/tests", String(slow.json.id))));
+
+  // (An agent of a checkout from before tests jobs never said it runs them.)
+  await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, token);
+  const old = await tests({ agent: "old" });
+  check("an agent that does not run tests jobs is not given one", old.status === 409 && /from before them/.test(old.json?.error ?? ""), old.json);
 } finally {
   if (agent) await agent.stop();
   await dash.close();

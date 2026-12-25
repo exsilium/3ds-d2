@@ -1,0 +1,98 @@
+#!/bin/bash
+# The test lanes of a named commit, run beside this checkout and not in it (#210):
+#   tools/lab/scripts/tests-at.sh <commit> <out-dir> <lane> [<lane> ...]
+# The lanes are the cloud's CI's, by name (src/lanes.ts has the list): each name is one command of
+# this script's own, run in a clone of the commit (at-common.sh) with this checkout's game files
+# and saves. A name that is not in the list is refused; nothing else of what is asked is run.
+# In <out-dir>: tests.txt (what this script said), lane-<name>.txt (what each lane said) and
+# results.jsonl (a line as a lane begins and one as it ends: pass or fail, its exit status, its
+# seconds and its result line). Every lane asked for is run, whatever the ones before it did.
+# Ends with 0 when all passed, 1 when one did not.
+set -uo pipefail
+cd "$(dirname "$0")/../../.."
+ROOT="$PWD"
+commit="${1:-}" out="${2:-}"
+[[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && [ -n "$out" ] && [ $# -ge 3 ] || { echo "tests-at.sh <commit's hash> <out-dir> <lane> [<lane> ...]" >&2; exit 2; }
+shift 2
+KNOWN=" host x86 cpu m3 release governor tls m4-touch m4-act4 m4-act4-queue net aot cia "
+for lane in "$@"; do
+  case "$KNOWN" in *" $lane "*) ;; *) echo "tests-at.sh: no lane $lane (one of:$KNOWN)" >&2; exit 2 ;; esac
+done
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+exec > "$out/tests.txt" 2>&1
+
+. "$ROOT/tools/lab/scripts/at-common.sh"
+checkout_at "$commit" || { echo "tests-at.sh: the commit was not checked out"; exit 3; }
+game="$ROOT/dist/game" saves="$ROOT/dist/save"
+
+# A result's line, for JSON: the printable characters of it, without the two that would end the string.
+clean() { LC_ALL=C tr -d '"\\' | LC_ALL=C tr -c '[:print:]' ' ' | cut -c1-200; }
+note() {   # <lane> <state> <status> <seconds> <line>
+  printf '{"lane":"%s","state":"%s","code":%s,"seconds":%s,"line":"%s"}\n' "$1" "$2" "$3" "$4" "$(printf '%s' "$5" | clean)" >> "$out/results.jsonl"
+}
+# The lane's last line that says how it went, from its own output or a file it leaves.
+result_of() { grep -a "$1" "$2" 2>/dev/null | tail -1; }
+needs() {   # the game's files, and the saves named
+  [ -f "$game/Game.exe" ] || { echo "no game files in dist/game"; return 1; }
+  local s
+  for s in "$@"; do [ -f "$saves/$s/save/registry.txt" ] || { echo "no save folder dist/save/$s"; return 1; }; done
+}
+m4() {   # <out folder's name> <script> <guest ms> <save> [VAR=value ...]: the game on the lane, with a script
+  local name="$1" script="$2" ms="$3" save="$4"; shift 4
+  rm -f "$wt/build/$name/err.txt"
+  ( cd "$wt" && env "$@" M4_SAVE="$saves/$save/save" M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 M4_OUT="build/$name" \
+      M4_SCRIPT="$(cat "tests/m4/scripts/$script")" scripts/docker.sh test m4 "$game" "$ms" )
+}
+
+failed=0
+for lane in $KNOWN; do
+  case " $* " in *" $lane "*) ;; *) continue ;; esac
+  log="$out/lane-$lane.txt"
+  began=$(date +%s)
+  note "$lane" running null null ""
+  echo "lane $lane"
+  line="" code=0 want=""
+  case "$lane" in
+  host|x86|cpu|m3|governor|tls)
+    ( cd "$wt" && scripts/docker.sh test "$lane" ) > "$log" 2>&1; code=$?
+    line="$(result_of 'RESULT' "$log")"
+    # (The cpu lane's last line sets the backend against the x86 golden file, where upstream
+    # Box86's known gaps always differ: tests/cpu/baseline. The lane's status is its verdict.)
+    [ "$lane" != cpu ] || line="status $code; against the golden file, upstream's known gaps included: $(printf '%s' "$line" | sed 's/^RESULT cpu.compare [A-Z]* //')"
+    [ "$lane" != governor ] || line="$(result_of '^governor:' "$log")" ;;
+  release)
+    ( cd "$wt" && scripts/docker.sh build release ) > "$log" 2>&1; code=$?
+    line="$(result_of '^built\|RESULT' "$log")" ;;
+  m4-touch)
+    if needs BeforeCh1End > "$log" 2>&1; then m4 m4-touch bottom-touch.txt 90000 BeforeCh1End >> "$log" 2>&1; code=$?; else code=2; fi
+    line="$(result_of 'RESULT script' "$wt/build/m4-touch/err.txt")"; want="RESULT script PASS" ;;
+  m4-act4)
+    if needs DuringCh4Mid > "$log" 2>&1; then m4 m4-act4 act4-river.txt 110000 DuringCh4Mid D2_NATIVE_CHECK=1 >> "$log" 2>&1; code=$?; else code=2; fi
+    line="$(result_of 'RESULT script' "$wt/build/m4-act4/err.txt")"; want="RESULT script PASS" ;;
+  m4-act4-queue)
+    if needs DuringCh4Mid > "$log" 2>&1; then m4 m4-act4-queue act4-river.txt 110000 DuringCh4Mid D2_FLOOR_QUEUE=3 >> "$log" 2>&1; code=$?; else code=2; fi
+    line="$(result_of 'RESULT script' "$wt/build/m4-act4-queue/err.txt")"; want="RESULT script PASS" ;;
+  net)
+    if needs BeforeCh1End > "$log" 2>&1; then ( cd "$wt" && scripts/docker.sh test net "$game" "$saves/BeforeCh1End/save" ) >> "$log" 2>&1; code=$?; else code=2; fi
+    line="$(result_of 'RESULT net' "$log")"; want="RESULT net PASS" ;;
+  aot)
+    if needs BeforeCh1End > "$log" 2>&1; then ( cd "$wt" && D2_AOT_BUILD=1 scripts/docker.sh test aot "$game" "$saves/BeforeCh1End/save" ) >> "$log" 2>&1; code=$?; else code=2; fi
+    line="$(grep -a 'RESULT aot' "$log" | grep -av ' PASS' | tail -1)"
+    [ -n "$line" ] && code=$(( code ? code : 1 ))   # (a check that did not pass, whatever the lane's status)
+    [ -n "$line" ] || line="$(grep -ac 'RESULT aot.* PASS' "$log") checks passed"
+    grep -aq 'RESULT aot.* PASS' "$log" || code=$(( code ? code : 1 )) ;;
+  cia)
+    if needs > "$log" 2>&1; then ( cd "$wt" && D2_CIA_CPU=aot D2_AOT_BUILD=1 AOT_JOBS="${AOT_JOBS:-3}" scripts/docker.sh package-cia "$game" ) >> "$log" 2>&1; code=$?; else code=2; fi
+    line="$(result_of '^sha256:\|^size:' "$log")" ;;
+  esac
+  [ -n "$line" ] || line="$(tail -1 "$log" 2>/dev/null)"
+  state=pass
+  [ "$code" = 0 ] || state=fail
+  if [ -n "$want" ]; then case "$line" in *"$want"*) ;; *) state=fail ;; esac; fi
+  [ "$state" = pass ] || failed=1
+  note "$lane" "$state" "$code" "$(( $(date +%s) - began ))" "$line"
+  echo "lane $lane: $state (status $code)"
+done
+used_at
+exit $failed

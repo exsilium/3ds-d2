@@ -31,7 +31,7 @@ export interface Spec {
   /** A fixed piece of work, timed: one core's speed as a number to set results beside. */
   bench: { single_ms: number; work: string };
 }
-export interface Capabilities { targets: string[]; why_not: Record<string, string> }
+export interface Capabilities { targets: string[]; why_not: Record<string, string>; tests?: boolean }
 
 function say(cmd: string, args: string[], ms = 4000): string | null {
   try {
@@ -167,7 +167,10 @@ export function capabilities(s: Spec): Capabilities {
   if (!why_not.azahar && s.gnu_sed === false) why_not.azahar = "GNU sed is not installed, which the emulator's script needs on a Mac: brew install gnu-sed";
   if (!why_not.azahar && !s.azahar) why_not.azahar = "Azahar is not installed (AZAHAR=<its path> if it is elsewhere)";
   if (!why_not.azahar && !s.cias.length && !s.docker) why_not.azahar = "no package in dist/cia and no Docker to build one";
-  return { targets: ["lane", "azahar"].filter((t) => !why_not[t]), why_not };
+  // A commit's test lanes (#210): each a build in Docker, in a clone of the commit. The lanes that
+  // play the game say for themselves when its files or a save are not here.
+  if (!s.docker) why_not.tests = "Docker is not running";
+  return { targets: ["lane", "azahar"].filter((t) => !why_not[t]), why_not, tests: !why_not.tests };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

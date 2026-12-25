@@ -17,6 +17,7 @@ import type { Summary } from "./metrics.ts";
 import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
 import { startAgents } from "./agents.ts";
+import { startTests } from "./tests.ts";
 import { itemSprite } from "./sprites.ts";
 import { characterDetail, characterMedia, listCharacters, removeProfile, saveProfile, soloInfo } from "./solo.ts";
 import { mediaFile, shotOf } from "./shots.ts";
@@ -76,7 +77,8 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const dbFile = opts.db ?? DEFAULT_DB;
   const db: DatabaseSync = openDb(dbFile);
   const experiments = startExperiments(db, { cmd: opts.sessionCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
-  const agents = startAgents(db, experiments.core);
+  const tests = startTests(db, experiments.core);
+  const agents = startAgents(db, experiments.core, tests);
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
   // (Asked from the machine itself, they are always taken, whatever the server listens on.)
@@ -251,6 +253,14 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       if (m[3] === "character" && post) return agents.characterIn(name, id, await json(96 << 20));
       if (m[3] === "done" && post) return agents.done(name, id, await json());
     }
+    // A tests job's files and its end (#210), as an experiment's.
+    if ((m = /^\/api\/agent\/([^/]+)\/tests\/(\d+)\/(file|done)$/.exec(p))) {
+      const name = agents.known(m[1]), id = Number(m[2]);
+      agents.seen(name);
+      if (m[3] === "file" && req.method === "PUT")
+        return tests.file(name, id, url.searchParams.get("path") ?? "", Number(url.searchParams.get("offset") ?? 0), await raw(req, 8 << 20));
+      if (m[3] === "done" && post) return tests.done(name, id, await json());
+    }
     throw new HttpError(404, `no such route for an agent: ${req.method} ${p}`);
   }
 
@@ -330,6 +340,30 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const tail = Number(url.searchParams.get("tail") ?? 200);
       if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
       return experiments.detail(id, tail);
+    }
+    // Tests jobs (#210): a commit's test lanes on an agent. Asked for and cancelled as experiments are.
+    if (p === "/api/lanes" && get) return tests.lanes();
+    if (p === "/api/tests" && get) return tests.list();
+    if (p === "/api/tests" && post) {
+      controlled(req);
+      return tests.create(await body(req));
+    }
+    if ((m = /^\/api\/tests\/(\d+)\/cancel$/.exec(p)) && post) {
+      controlled(req);
+      await body(req);
+      return tests.cancel(Number(m[1]));
+    }
+    if ((m = /^\/api\/tests\/(\d+)$/.exec(p))) {
+      const id = Number(m[1]);
+      if (del) {
+        sameSite(req);
+        return tests.remove(id);
+      }
+      if (!get) throw new HttpError(405, "GET or DELETE");
+      const tail = Number(url.searchParams.get("tail") ?? 200);
+      if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
+      const lane = url.searchParams.get("lane");
+      return tests.detail(id, lane, tail);
     }
     throw new HttpError(404, `no such route: ${req.method} ${p}`);
   }
@@ -489,7 +523,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
         server,
         port: (server.address() as AddressInfo).port,
         // (The experiment running is ended first: its end is written to the database.)
-        close: () => (agents.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
+        close: () => (agents.stop(), tests.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
           server.close(() => { db.close(); done(); });
           server.closeAllConnections();
         })),

@@ -204,6 +204,48 @@ level 1: quests, levels, skills and stats, gear, the mercenary, the acts in thei
 - **So far:** a new paladin, in the lane: the Den of Evil, the cave, Blood Raven, the Dark Wood's
   tree and into Tristram in one game of 25 minutes without a death, level 7, 160 things picked up.
 
+## Other machines: agents
+
+A second machine with a checkout of this repository, Docker, Node 24 and its own game files in
+`dist/game` can run the lab's work (#195, #210):
+
+```sh
+# on the lab's machine: the dashboard, reachable from the other one
+node tools/lab/src/dash/server.ts --host 0.0.0.0 --port 4780 --allow-remote-control
+# on the other machine: the lab's token copied to build/lab/agent-token (scp, mode 600), then
+node tools/lab/src/agent/main.ts --server http://<the lab>:4780
+```
+
+- **The token** is made by the server at its first start (`build/lab/agent-token`). Every call of
+  an agent carries it. It is never committed and never printed: when it is refused, the agent
+  prints a fingerprint to set beside the lab's.
+- **A job is words, never a command line:** a profile's name, a target, a time, a character, a
+  commit, the names of lanes. What each word runs is the agent's own checkout's to say.
+- **What the lab gives an agent:** the save folders and `dist/dspfirm.cdc` where it has none, a
+  character for a run, a profile made in the dashboard (checked again there). The game's files
+  are never sent: each machine has its own.
+- **Figures belong to the machine they were measured on:** the comparison says better or worse
+  only between runs of one machine.
+
+### A commit's test lanes on an agent
+
+The lanes the cloud's CI runs take about 45 minutes on one machine, and its sources can't be
+edited meanwhile. The **Tests** page asks another machine for them: a pushed commit's hash and the
+lanes by name (`tools/lab/src/lanes.ts`: `host`, `x86`, `cpu`, `m3`, `release`, `governor`, `tls`,
+`m4-touch`, `m4-act4`, `m4-act4-queue`, `net`, `aot`, `cia`).
+
+- The agent checks the commit out in a clone beside its checkout
+  (`build/lab/agent/checkouts/<commit>`, the two used last are kept) and runs
+  `tools/lab/scripts/tests-at.sh` there: each name is one command of that script, with the
+  machine's own game files and saves. A name it does not know is refused.
+- Every lane asked for is run, whatever the ones before it did. Each shows as waiting, running,
+  passed, failed or not run, with its result line; its output is a click away.
+- The commit has to be one the agent can fetch. Work that is not pushed can't be tested this way.
+- From a shell: `curl -X POST http://127.0.0.1:4780/api/tests -H 'content-type: application/json'
+  -d '{"agent":"<name>","commit":"<hash>","lanes":["host","aot"]}'` (no `lanes`: the usual ones,
+  all but `tls`), then `GET /api/tests/<id>` and `GET /api/tests/<id>?lane=aot`.
+- The lab's own machine takes no tests job: it is the one the lanes are taken away from.
+
 ## What a bot's session is good for
 
 - **Memory, the sprite cache, sounds, crashes:** yes, in the lane and in Azahar.

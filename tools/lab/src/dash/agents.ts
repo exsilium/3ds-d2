@@ -14,6 +14,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { AGENT_NAME } from "./experiments.ts";
 import type { Core, Experiment } from "./experiments.ts";
+import type { Tests, TestsJob } from "./tests.ts";
 import { Refused } from "./refused.ts";
 import { CHARACTER, PROFILE_NAME, ownProfilesDir } from "./solo.ts";
 
@@ -47,7 +48,10 @@ export interface Agents {
   tokenFile: string;
   register(b: Record<string, unknown>): { name: string; protocol: number; silent_s: number };
   /** An agent asks: its job if it has none, and whether the one it runs is to stop. */
-  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean };
+  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null };
+  /** Whether an agent, by name, has registered and is not the lab's own machine: its name, or a refusal. */
+  known(name: unknown): string;
+  seen(name: string): void;
   file(name: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
   characterOut(name: string, id: number): CharacterFiles;
   characterIn(name: string, id: number, b: Record<string, unknown>): { kept: number };
@@ -101,9 +105,28 @@ export function writeTree(dir: string, files: unknown): number {
   }
   return files.length;
 }
+/** An agent's file into a job's folder: from its start (replacing what was there) or on from where the last sending ended. */
+export function putFile(outDir: string, relGiven: unknown, offset: number, bytes: Buffer): { size: number } {
+  const rel = safeRel(relGiven);
+  if (!Number.isInteger(offset) || offset < 0 || offset + bytes.length > FILE_MOST) throw new Refused(400, "offset: where the bytes go in the file");
+  const to = path.join(outDir, rel);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  const size = (() => { try { return fs.statSync(to).size; } catch { return 0; } })();
+  // A file from its start replaces what was there; more of one goes where the last ended.
+  if (offset !== 0 && offset !== size) throw new Refused(409, `offset: ${rel} is ${size} bytes here`);
+  if (offset === 0) {
+    const tmp = `${to}.part`;
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, to);   // (a picture is never read half written)
+  } else fs.appendFileSync(to, bytes);
+  let total = 0;
+  const sum = (d: string) => { for (const x of fs.readdirSync(d, { withFileTypes: true })) { if (x.isDirectory()) sum(path.join(d, x.name)); else total += fs.statSync(path.join(d, x.name)).size; } };
+  if (offset === 0 && bytes.length > (8 << 20)) { sum(outDir); if (total > FOLDER_MOST) throw new Refused(413, "the job's folder is full"); }
+  return { size: offset + bytes.length };
+}
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 
-export function startAgents(db: DatabaseSync, core: Core): Agents {
+export function startAgents(db: DatabaseSync, core: Core, tests?: Tests): Agents {
   const tokenFile = path.join(core.root, "build/lab/agent-token");
   let token = "";
   try { token = fs.readFileSync(tokenFile, "utf8").trim(); } catch { /* made below */ }
@@ -144,6 +167,8 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
 
   return {
     tokenFile,
+    known,
+    seen(name) { seen(name); },
     allowed(given) {
       if (!given) return false;
       const got = crypto.createHash("sha256").update(given).digest();
@@ -165,6 +190,8 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
     poll(b) {
       const name = known(b.name);
       seen(name);
+      // (A tests job it runs, #210: asked the same way whether to stop.)
+      if (b.running_tests != null) return { job: null, cancel: tests ? tests.stopAsked(name, Number(b.running_tests)) : true };
       if (b.running != null) {
         const e = core.row(Number(b.running));
         // (One it does not know of any more, removed here meanwhile, is to stop as well.)
@@ -174,10 +201,13 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
       // there without a word (the agent was restarted).
       for (const r of db.prepare("SELECT id FROM experiments WHERE status = 'running' AND agent = ?").all(name) as { id: number }[])
         core.set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+      tests?.lost(name);
       const can = JSON.parse((db.prepare("SELECT can FROM agents WHERE name = ?").get(name) as { can: string }).can) as { targets?: string[] };
       const next = (db.prepare("SELECT * FROM experiments WHERE status = 'queued' AND agent = ? ORDER BY id").all(name) as unknown as Experiment[])
         .find((e) => (can.targets ?? []).includes(e.target));
-      if (!next) return { job: null, cancel: false };
+      // No experiment waits for it: a commit's test lanes, if it runs those (an agent of a checkout
+      // from before them never said so, and is not given one).
+      if (!next) return { job: null, cancel: false, tests: (can as { tests?: boolean }).tests && tests ? tests.take(name) : null };
       const dir = core.folder(next);
       fs.mkdirSync(dir, { recursive: true });
       let profile_def: Record<string, unknown> | null = null;
@@ -199,22 +229,7 @@ export function startAgents(db: DatabaseSync, core: Core): Agents {
       known(name);
       seen(name);
       const e = mine(name, id);
-      const rel = safeRel(relGiven);
-      if (!Number.isInteger(offset) || offset < 0 || offset + bytes.length > FILE_MOST) throw new Refused(400, "offset: where the bytes go in the file");
-      const to = path.join(e.out_dir!, rel);
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      const size = (() => { try { return fs.statSync(to).size; } catch { return 0; } })();
-      // A file from its start replaces what was there; more of one goes where the last ended.
-      if (offset !== 0 && offset !== size) throw new Refused(409, `offset: ${rel} is ${size} bytes here`);
-      if (offset === 0) {
-        const tmp = `${to}.part`;
-        fs.writeFileSync(tmp, bytes);
-        fs.renameSync(tmp, to);   // (a picture is never read half written)
-      } else fs.appendFileSync(to, bytes);
-      let total = 0;
-      const sum = (d: string) => { for (const x of fs.readdirSync(d, { withFileTypes: true })) { if (x.isDirectory()) sum(path.join(d, x.name)); else total += fs.statSync(path.join(d, x.name)).size; } };
-      if (offset === 0 && bytes.length > (8 << 20)) { sum(e.out_dir!); if (total > FOLDER_MOST) throw new Refused(413, "the experiment's folder is full"); }
-      return { size: offset + bytes.length };
+      return putFile(e.out_dir!, relGiven, offset, bytes);
     },
     characterOut(name, id) {
       known(name);

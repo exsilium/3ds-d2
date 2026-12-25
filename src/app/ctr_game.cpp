@@ -2077,7 +2077,8 @@ void load_settings()
             g_lock_test = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "drawphases=", 11) == 0)   // the draw natives timed (issue #80)
             game::draw_phases_set(std::atoi(line + 11) != 0);
-        else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
+        else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0 || std::strncmp(line, "skillpad=", 9) == 0 ||
+                  std::strncmp(line, "runtilt=", 8) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
             g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
             g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }

@@ -26,6 +26,7 @@ export const LANES: Lane[] = [
   { name: "settings", about: "settings.txt rewritten keeping the lines the port does not own", game: false, usual: true },
   { name: "aim", about: "the auto-target's rules against made-up units", game: false, usual: true },
   { name: "menu", about: "menu navigation's rules against made-up windows", game: false, usual: true },
+  { name: "controls", about: "skills on the buttons and run by the pad's tilt, against the keys sent", game: false, usual: true },
   { name: "tls", about: "the TLS module: one test event sent, an untrusted server refused (needs the network)", game: false, usual: false },
   { name: "m4-touch", about: "the game on the lane: the bottom screen's touches", game: true, usual: true },
   { name: "m4-act4", about: "the game on the lane: Act IV's river, natives checked", game: true, usual: true },

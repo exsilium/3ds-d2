@@ -225,6 +225,18 @@ private:
     bool zoom_toggle_ = false, keyboard_ = false, screenshot_ = false;
     Bottom bottom_ = Bottom::kNone;
     bool item_buttons_ = false, item_alt_ = false, item_alt_hidden_ = false;
+    // Skills on the buttons (issue #208, AimSettings::skill_buttons): the button that chose the
+    // skill last and is held for it (0: none), from when it is the right button (the game takes
+    // the skill's key first), and the keys tapped that are still to be let go.
+    uint32_t skill_button_ = 0, skill_owned_ = 0;
+    uint64_t skill_from_ms_ = 0;
+    bool skill_right_ = false;        // ...and the right button is down for it at this poll
+    struct TapKey { uint8_t vk = 0; uint64_t up_ms = 0; } tap_keys_[4];
+    void tap_key(uint8_t vk, uint64_t now_ms);
+    void tap_keys_step(uint64_t now_ms);
+    uint64_t zl_down_ms_ = 0;         // ZL as the second set: a short press with no skill is the weapon swap
+    bool zl_used_ = false;
+    bool run_key_ = false;            // the Run key is held for a full push of the pad (run_tilt)
     ItemRequest item_request_ = ItemRequest::kNone;
     // The auto-target.
     AutoTarget aim_;

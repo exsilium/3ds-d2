@@ -187,7 +187,8 @@ std::string SecondScreen::state() const
             return "gameplay:" + std::to_string(play_page_ + 1);
         // (OPTIONS' first page is "options", as it was when there was one; the others say which.)
         return options_ ? (opt_page_ ? "options:" + std::to_string(opt_page_ + 1) : "options") : "info";
-    case BottomView::kAim: return aim_faq_ ? "controls:faq" : "controls";   // OPTIONS' CONTROLS page
+    case BottomView::kAim:   // OPTIONS' CONTROLS page ("controls", "controls:2" its second page)
+        return aim_faq_ ? "controls:faq" : aim_page_ ? "controls:" + std::to_string(aim_page_ + 1) : "controls";
     default: return "none";
     }
 }
@@ -793,9 +794,9 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             } else if (kind == BottomView::kAim) {
                 // A SETTINGS row's "-" or "+" (key 200 + row * 2, + 1 for "+").
                 const int row = (pad.touch_y - kAimRowY) / kAimRowH;
-                const bool on_row = pad.touch_y >= kAimRowY && row < kAimSettingRows;
+                const int which = pad.touch_y >= kAimRowY ? aim_setting_row_at(aim_page_, row) : -1;   // the row at that place on the page
+                const bool on_row = which >= 0;
                 grip_ = Grip::MapButton;
-                const int which = aim_setting_row_at(row);   // the row at that place on the page
                 key_ = !on_row                                                   ? kKeyAimNothing
                        : pad.touch_x >= kAimMinusX && pad.touch_x < kAimValueX ? kKeyAimRows + which * 2
                        : pad.touch_x >= kAimPlusX                               ? kKeyAimRows + 1 + which * 2
@@ -896,6 +897,9 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 gameplay_ = false;
                 dirty_ = true;
             } else if (key_ == kKeyAimPage || key_ == kKeyAimPage + 1) {
+                // The settings' button: from the FAQ back to them, and from them on to their next page.
+                if (key_ == kKeyAimPage && !aim_faq_)
+                    aim_page_ = (aim_page_ + 1) % kAimPages;
                 aim_faq_ = key_ == kKeyAimPage + 1;
                 dirty_ = true;
             } else if (key_ == kKeyAimNothing) {
@@ -1180,6 +1184,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     }
     case BottomView::kAim:
         v.aim_faq = aim_faq_;
+        v.aim_page = aim_page_;
         v.aim_faq_top = aim_faq_top_;
         redraw |= aim_faq_top_ != last_aim_faq_top_;
         last_aim_faq_top_ = aim_faq_top_;
@@ -1440,24 +1445,26 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             }
         } else {
             // SETTINGS: a row each, "label   - value +".
-            for (int at = 0; at < kAimSettingRows; at++) {
-                const int row = aim_setting_row_at(at);
+            for (int at = 0; at < kAimPageRows; at++) {
+                const int row = aim_setting_row_at(v.aim_page, at);
+                if (row < 0)
+                    continue;
                 const int y = SecondScreen::kAimRowY + at * SecondScreen::kAimRowH;
-                cv.text(4, y + 3, aim_setting_label(row), ink);
+                cv.text(4, y + 4, aim_setting_label(row), ink);
                 cv.fill(SecondScreen::kAimMinusX + 2, y + 1, SecondScreen::kAimButtonW - 4,
                         SecondScreen::kAimRowH - 2, kKeyBg);
-                cv.centred(SecondScreen::kAimMinusX, y + 3, SecondScreen::kAimButtonW, "-", ink);
-                cv.centred(SecondScreen::kAimValueX, y + 3, SecondScreen::kAimPlusX - SecondScreen::kAimValueX,
+                cv.centred(SecondScreen::kAimMinusX, y + 4, SecondScreen::kAimButtonW, "-", ink);
+                cv.centred(SecondScreen::kAimValueX, y + 4, SecondScreen::kAimPlusX - SecondScreen::kAimValueX,
                            aim_setting_value(v.aim, row).c_str(), kGold);
                 cv.fill(SecondScreen::kAimPlusX + 2, y + 1, SecondScreen::kAimButtonW - 4,
                         SecondScreen::kAimRowH - 2, kKeyBg);
-                cv.centred(SecondScreen::kAimPlusX, y + 3, SecondScreen::kAimButtonW, "+", ink);
+                cv.centred(SecondScreen::kAimPlusX, y + 4, SecondScreen::kAimButtonW, "+", ink);
             }
         }
         // The pages' buttons: the one shown is lit.
         const int y = SecondScreen::kMapBtnY, w = SecondScreen::kAimBtnW;
         const struct { int x; const char *label; bool on; } pages[] = {
-            {SecondScreen::kAimSettingsBtnX, "CONTROLS", !v.aim_faq}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
+            {SecondScreen::kAimSettingsBtnX, v.aim_page ? "CONTROLS 2/2" : "CONTROLS 1/2", !v.aim_faq}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
             {SecondScreen::kAimBackBtnX, "back", false}};
         for (const auto &page : pages) {
             if (page.on) {

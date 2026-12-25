@@ -116,6 +116,30 @@ An older file's `aim_turn` line is ignored and dropped when the file is written 
 
 game.log's `aim:` lines say what it chose and why it let go, and every 30 s of use a `aim: stats:` line counts it all.
 
+## Skills on the buttons
+
+An option, off in a new install: "Skill buttons" on the CONTROLS page (INFO > OPTIONS > controls; `skillpad=1` in `settings.txt`). Off, every button is what the tables above say. It is this port's own (issue #208), after Sanctuary Pocket's and Diablo II: Resurrected's pads: a skill is a button, not a key chosen first and a click after.
+
+With it on, in the game world (no panel open):
+
+| Button | Does |
+| --- | --- |
+| A | As before: the left button (with the auto-target on, at what the pad points at) |
+| B, Y, X, R | Each chooses a skill and casts it, in one press: the game's skill keys 1 to 4 (F1 to F4), then the right button for as long as the button is held. With the auto-target on, at its target |
+| ZL held + B, Y, X, R | Skill keys 5 to 8 |
+| ZL, a short press alone | The weapon swap, as before (when it is let go, not when it goes down) |
+| L | Stand still (held), as before: L with a skill casts where the hero stands |
+| ZR held | Shows the items on the ground (what Y held did), and is the layer R was: ZR + A the character sheet, ZR + B the skill tree, ZR + X the inventory, ZR + Y the quests, ZR + Start Enter, ZR + Select the keyboard. ZR + D-pad picks up with the auto-target, as before |
+
+- **Giving a button its skill** is the game's own way: open the list of skills over the right-hand skill's button, put the cursor on a skill and press the button that is to have it. The game keeps it with the character.
+- **With a panel open** the buttons are what they always were: B the right button (use, equip), X the inventory's own key, Y sells or drops.
+- **Not with it:** the item pickup helper on Y (Y is a skill's): the auto-target's pickup is A and ZR + D-pad. The automap's key (R + X before) is the KEYS page's "Map". ZR + A/B/Y/X as skill keys 1 to 4 are not needed.
+- The game's skill keys have to be the ones it comes with (F1 to F8 in Configure Controls).
+
+## Run by the pad's tilt
+
+An option, off in a new install: "Run by tilt" on the CONTROLS page (`runtilt=1`). The circle pad pushed all the way (85% of its reach and more) holds the game's Run key (Ctrl, as the game comes) while it walks; a lighter push walks. Set the game's own Run/Walk switch to walk (the KEYS page's "Run/Walk"): with it at run the hero runs either way.
+
 ## Menu navigation
 
 An option, off in a new install: the second row of the bottom screen's CONTROLS page (INFO > OPTIONS > controls), "Menu flicks" (`menunav=1` in `settings.txt`). Off, the circle pad moves the cursor freely in menus and panels, B is what it was, and nothing in this section applies. It is Poganyi-Priklad's work (discussion #150, issue #208); [menu-nav.md](menu-nav.md) is the short version with a picture.

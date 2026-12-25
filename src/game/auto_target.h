@@ -108,6 +108,13 @@ struct AimSettings {
     // page): menus by flicks of the circle pad and the D-pad (menu_nav.h, issue #208). menunav=;
     // off, the pad moves the cursor freely in menus and panels as before.
     bool menu_nav = false;
+    // Skills on the buttons (skillpad=, issue #208): in the game world B, Y, X and R each choose a
+    // skill (the game's skill keys F1 to F4; F5 to F8 with ZL held) and cast it as the right
+    // button does, in one press. ZR is then the layer R was, and shows the items while held.
+    bool skill_buttons = false;
+    // The circle pad pushed all the way holds the game's Run key (runtilt=): a walk by a light
+    // push, a run by a full one, with the game's own Run/Walk switch at walk.
+    bool run_tilt = false;
 };
 
 // One unit as the game's memory has it: a monster or NPC (type 1), an

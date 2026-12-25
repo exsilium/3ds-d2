@@ -112,6 +112,17 @@ void Controls::set_context(bool in_game, bool panel_open, uint64_t ui, bool hold
 // would land on the panel: character sheet, socketing, quest log, waypoints,
 // party, trade, stash, cube, mercenary.
 constexpr uint64_t kUiInventory = 1ull << 0x01, kUiShop = 1ull << 0x0C;
+// The list of skills the game opens over a skill's button, to choose one: there a skill key gives
+// the skill under the cursor that key (the game's own way of setting its sixteen skill keys).
+constexpr uint64_t kUiSkillList = 1ull << 0x03;
+// Skills on the buttons: a tapped key is held this long; the right button follows the skill's key
+// this much later, so that the game has taken the skill; ZL let go sooner than this, with no skill
+// pressed meanwhile, is the weapon swap it always was.
+constexpr uint64_t kTapKeyMs = 60, kSkillClickAfterMs = 90, kSwapTapMs = 350;
+constexpr float kRunTilt = 0.85f;   // of the pad's reach: beyond it, the Run key
+constexpr uint8_t kVkRun = 0x11;    // VK_CONTROL: the game's Run key as it comes (Configure Controls)
+// B, Y, X and R: the first to the fourth skill key (the fifth to the eighth with ZL held).
+int skill_slot(uint32_t button) { return button == kB ? 0 : button == kY ? 1 : button == kX ? 2 : button == kR ? 3 : -1; }
 constexpr uint64_t kUiLeftPanels = 1ull << 0x02 | 1ull << 0x0C | 1ull << 0x0E | 1ull << 0x0F | 1ull << 0x14 |
                                    1ull << 0x16 | 1ull << 0x17 | 1ull << 0x19 | 1ull << 0x1A | 1ull << 0x24;
 constexpr uint64_t kItemStepMs = 80;   // two game frames
@@ -658,11 +669,38 @@ void Controls::key(uint8_t vk, bool down)
     rt::input_key(vk, down);
 }
 
+void Controls::tap_key(uint8_t vk, uint64_t now_ms)
+{
+    for (TapKey &t : tap_keys_)
+        if (!t.vk || t.vk == vk) {
+            if (t.vk == vk)
+                key(vk, false);   // pressed again before it was let go: let go first
+            key(vk, true);
+            t.vk = vk;
+            t.up_ms = now_ms + kTapKeyMs;
+            return;
+        }
+}
+
+void Controls::tap_keys_step(uint64_t now_ms)
+{
+    for (TapKey &t : tap_keys_)
+        if (t.vk && now_ms >= t.up_ms) {
+            key(t.vk, false);
+            t.vk = 0;
+        }
+}
+
 void Controls::update(const Pad &pad, uint64_t now_ms)
 {
     const uint32_t held = pad.held, pressed = held & ~prev_, released = prev_ & ~held;
-    const bool r_layer = (held & kR) != 0;
-    const bool zr_layer = (held & kZR) != 0;
+    // Skills on the buttons (issue #208): R is a skill's button, so ZR is the layer R was (the
+    // panels' keys), and its own chords for the skill keys are not needed.
+    const bool skill_pad = aim_.settings().skill_buttons;
+    const bool r_layer = ((skill_pad ? held & kZR : held & kR)) != 0;
+    const bool zr_layer = !skill_pad && (held & kZR) != 0;
+    const bool loot_layer = (held & kZR) != 0;   // ZR + D-pad, the auto-target's pickup, either way
+    tap_keys_step(now_ms);
 
     // ---- the game menu's rows, while it is open (menu_nav.h) ----
     menu_now_ms_ = now_ms;
@@ -729,9 +767,61 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     // ---- bound buttons: the layer chosen at press time is the one released ----
     bool a_left = false, b_right = false;
     // The item pickup helper (issue #174): Y held in the game world.
-    item_alt_ = item_buttons_ && (held & kY) && in_game_ && !panel_open_ && !r_layer && !zr_layer && !select_layer;
+    item_alt_ = item_buttons_ && !skill_pad && (held & kY) && in_game_ && !panel_open_ && !r_layer && !zr_layer && !select_layer;
+
+    // ---- skills on the buttons: B, Y, X and R in the game world ----
+    // A press taps the skill's key and, a moment later, is the right button for as long as it is
+    // held: the skill is chosen and cast in one, at the auto-target's target when that is on. With
+    // the game's list of skills open it taps the key alone, which gives the skill under the cursor
+    // that key (the game's own way). With a panel open the buttons are what they always were.
+    const bool skill_list = (ui_ & kUiSkillList) != 0;
+    const bool skill_world = skill_pad && in_game_ && !select_layer && !r_layer && (!panel_open_ || skill_list);
+    const bool skill_right_was = skill_right_;
+    for (uint32_t button : {(uint32_t)kB, (uint32_t)kY, (uint32_t)kX, (uint32_t)kR}) {
+        if ((pressed & button) && skill_world) {
+            const int slot = skill_slot(button) + ((held & kZL) ? 4 : 0);
+            tap_key((uint8_t)(VK_F1 + slot), now_ms);
+            skill_owned_ |= button;
+            zl_used_ |= (held & kZL) != 0;
+            if (!skill_list) {
+                skill_button_ = button;
+                skill_from_ms_ = now_ms + kSkillClickAfterMs;
+            }
+            rt::logf("skill: button %s%s: skill key %d%s", (held & kZL) ? "ZL+" : "",
+                     button == kB ? "B" : button == kY ? "Y" : button == kX ? "X" : "R", slot + 1,
+                     skill_list ? " given the skill under the cursor" : "");
+        }
+        if (released & button) {
+            skill_owned_ &= ~button;
+            if (skill_button_ == button)
+                skill_button_ = 0;
+        }
+    }
+    if (skill_button_ && (!in_game_ || (panel_open_ && !skill_list)))
+        skill_button_ = 0;   // a panel opened under the held button: no click on it
+    skill_right_ = skill_button_ && (held & skill_button_) && now_ms >= skill_from_ms_;
+    // ZL: the second set while held; let go soon with no skill pressed, the weapon swap.
+    if (skill_pad) {
+        if (pressed & kZL) {
+            zl_down_ms_ = now_ms;
+            zl_used_ = false;
+        }
+        if ((released & kZL) && !zl_used_ && now_ms - zl_down_ms_ < kSwapTapMs)
+            tap_key('W', now_ms);
+        // ZR held in the game world shows the items on the ground (as Y held did).
+        key(VK_MENU, (held & kZR) && in_game_ && !panel_open_);
+    }
+
     for (size_t i = 0; i < sizeof kBindings / sizeof kBindings[0]; i++) {
         const Binding &b = kBindings[i];
+        if (skill_owned_ & b.button) {   // a skill's, from its press to its release
+            bound_[i] = 0;
+            continue;
+        }
+        if (skill_pad && b.button == kZL) {
+            bound_[i] = 0;   // (above)
+            continue;
+        }
         if ((pressed & b.button) && item_alt_ && (b.button == kLeft || b.button == kRight || b.button == kB)) {
             bound_[i] = 0;   // the helper's: previous, next, pick
             item_request_ = b.button == kLeft ? ItemRequest::kPrev : b.button == kRight ? ItemRequest::kNext : ItemRequest::kPick;
@@ -753,7 +843,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
                    ((ui_ & kUiShop) || ((ui_ & kUiInventory) && !(ui_ & kUiLeftPanels)))) {
             bound_[i] = 0;   // Y with the inventory open: sell or drop, not Alt (issue #99)
             item_move_start((ui_ & kUiShop) != 0, now_ms);
-        } else if ((pressed & b.button) && zr_layer && (b.button & (kUp | kDown | kRight))) {
+        } else if ((pressed & b.button) && loot_layer && (zr_layer || aim_world_) && (b.button & (kUp | kDown | kRight))) {
             bound_[i] = 0;   // ZR + D-pad: a loot command for the auto-target (below)
             loot_button_ = b.button;
             loot_pressed_ = true;
@@ -778,6 +868,10 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             key(bound_[i], true);
         } else if (pressed & b.button) {
             bound_[i] = zr_layer ? (b.with_zr == kAsNormal ? b.normal : b.with_zr) : r_layer ? b.with_r : b.normal;
+            // (With skills on the buttons X is a skill's in the game world, and the layer's X is
+            // the inventory, which X alone was; the automap is the KEYS page's.)
+            if (skill_pad && r_layer && b.button == kX)
+                bound_[i] = 'I';
             if (bound_[i] != kMouseLeft && bound_[i] != kMouseRight)
                 key(bound_[i], true);
         }
@@ -905,9 +999,9 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
             poll.area_right = aim_side > 0 ? w_ / 2 : w_;
         }
         poll.a_held = (held & kA) && bound_[0] == kMouseLeft;
-        poll.b_held = (held & kB) && bound_[1] == kMouseRight;
+        poll.b_held = ((held & kB) && bound_[1] == kMouseRight) || skill_right_;
         poll.a_pressed = poll.a_held && (pressed & kA);
-        poll.b_pressed = poll.b_held && (pressed & kB);
+        poll.b_pressed = (poll.b_held && (pressed & kB) && bound_[1] == kMouseRight) || (skill_right_ && !skill_right_was);
         poll.stick_engaged = stick_engaged;
         poll.dir_x = walk_dir_x_;
         poll.dir_y = walk_dir_y_;
@@ -1010,7 +1104,17 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         scroll_button_check(held);
     }
 
+    // ---- run by the pad's tilt (issue #208): pushed all the way, the game's Run key ----
+    {
+        const bool run = aim_.settings().run_tilt && walking_ && cm >= (run_key_ ? kRunTilt - 0.1f : kRunTilt);
+        if (run != run_key_) {
+            key(kVkRun, run);
+            run_key_ = run;
+        }
+    }
+
     // ---- the mouse buttons, from all their sources ----
+    b_right |= skill_right_;   // a skill's button, once the game has its key
     const bool item_left = item_move_step(now_ms);
     if (aim.aiming) {
         move_cursor(aim.cursor_x, aim.cursor_y);

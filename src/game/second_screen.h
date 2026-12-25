@@ -119,6 +119,7 @@ struct BottomView {
     AimSettings aim;
     bool aim_faq = false;
     int aim_faq_top = 0;
+    int aim_page = 0;                 // which of the settings' pages
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -230,9 +231,9 @@ public:
     // are, and OPTIONS' own four are kOptBtnW wide from kOptBtnX0: gameplay, controls, more, back.)
     static constexpr int kAimBtnW = 104, kAimSettingsBtnX = 2, kAimFaqBtnX = 108, kAimBackBtnX = 214;
     static constexpr int kOptBtnW = 78, kOptBtnX0 = 2, kOptBtnStep = 80;
-    static constexpr int kAimRowY = kBarH + 5, kAimRowH = 12;   // 16 rows (aim_settings.h's kAimSettingRows)
+    static constexpr int kAimRowY = kBarH + 5, kAimRowH = 16;   // a page's rows (aim_settings.h's kAimPageRows)
     static constexpr int kAimMinusX = 150, kAimValueX = 198, kAimPlusX = 270, kAimButtonW = 48;
-    static_assert(kAimRowY + 16 * kAimRowH <= kMapBtnY, "the AIM settings run into the buttons under them");
+    static_assert(kAimRowY + kAimPageRows * kAimRowH <= kMapBtnY, "the AIM settings run into the buttons under them");
     // The FAQ's lines: 10 pixels each, as many as fit above the buttons.
     static constexpr int kAimFaqY = kBarH + 3, kAimFaqRowH = 10;
     static constexpr int kAimFaqRows = (kMapBtnY - kAimFaqY) / kAimFaqRowH;
@@ -376,6 +377,7 @@ private:
     AimSettings aim_;
     bool aim_changed_ = false;
     bool aim_faq_ = false;            // the FAQ page, not SETTINGS
+    int aim_page_ = 0;                // which of the settings' pages (aim_settings.h's kAimPages)
     int aim_faq_top_ = 0;             // the FAQ's first line shown
     int aim_faq_grab_top_ = 0;        // ...when the finger went down
     const Osk *osk_ = nullptr;

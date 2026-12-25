@@ -14,7 +14,7 @@ ROOT="$PWD"
 commit="${1:-}" out="${2:-}"
 [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && [ -n "$out" ] && [ $# -ge 3 ] || { echo "tests-at.sh <commit's hash> <out-dir> <lane> [<lane> ...]" >&2; exit 2; }
 shift 2
-KNOWN=" host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu tls m4-touch m4-act4 m4-act4-queue net aot cia "
+KNOWN=" host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu controls tls m4-touch m4-act4 m4-act4-queue net aot cia "
 for lane in "$@"; do
   case "$KNOWN" in *" $lane "*) ;; *) echo "tests-at.sh: no lane $lane (one of:$KNOWN)" >&2; exit 2 ;; esac
 done
@@ -54,7 +54,7 @@ for lane in $KNOWN; do
   echo "lane $lane"
   line="" code=0 want=""
   case "$lane" in
-  host|x86|cpu|m3|report|governor|gameexe|frames|pad|pool|link|settings|aim|menu|tls)
+  host|x86|cpu|m3|report|governor|gameexe|frames|pad|pool|link|settings|aim|menu|controls|tls)
     ( cd "$wt" && scripts/docker.sh test "$lane" ) > "$log" 2>&1; code=$?
     line="$(result_of 'RESULT' "$log")"
     # (The cpu lane's last line sets the backend against the x86 golden file, where upstream

@@ -230,6 +230,7 @@ test)
     settings) run_in "$HOSTTEST_IMAGE" make -C tests/settings run ;;   # settings.txt rewritten keeping the lines the port doesn't own
     aim)  run_in "$HOSTTEST_IMAGE" make -C tests/aim run ;;   # the auto-target's rules against made-up units
     menu) run_in "$HOSTTEST_IMAGE" make -C tests/menu run ;;  # menu navigation against made-up windows
+    controls) run_in "$HOSTTEST_IMAGE" make -C tests/controls run ;;   # skills on the buttons, run by the pad's tilt
     d2d)  # [<game-dir>]: d2d's work tree, prepared and patched (issue #106); with the game directory
           # (mounted read-only), d2d's emulator-made cases against our natives (issue #108)
         if [ -n "${2:-}" ]; then

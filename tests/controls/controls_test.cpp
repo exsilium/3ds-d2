@@ -1,0 +1,256 @@
+// The controls' options that turn buttons into other keys (issue #208): skills on the buttons and
+// run by the pad's tilt, against what the game would be sent. No game: rt::input_* are here.
+// Run through `scripts/docker.sh test controls`.
+#include "game/controls.h"
+#include "runtime/rt_host.h"
+
+#include <cstdio>
+#include <cstring>
+
+using namespace game;
+
+static int g_fail = 0;
+#define CHECK(c)                                                     \
+    do {                                                             \
+        if (!(c)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            g_fail++;                                                \
+        }                                                            \
+    } while (0)
+
+static bool g_keys[256];
+static int g_downs[256];
+static bool g_left, g_right;
+static int g_right_downs;
+
+namespace rt {
+void input_button(bool right, bool down)
+{
+    if (right && down && !g_right)
+        g_right_downs++;
+    (right ? g_right : g_left) = down;
+}
+void input_key(uint8_t vk, bool down)
+{
+    if (down && !g_keys[vk])
+        g_downs[vk]++;
+    g_keys[vk] = down;
+}
+void input_char(uint32_t) {}
+void input_mouse_move(int, int) {}
+void logf(const char *, ...) {}
+}  // namespace rt
+
+constexpr uint8_t F1 = 0x70, kAlt = 0x12, kCtrl = 0x11, kShift = 0x10;
+constexpr uint64_t kSkillList = 1ull << 3, kInventory = 1ull << 1;
+
+struct Rig {
+    Controls c;
+    uint64_t t = 1000;
+    Pad pad;
+    Rig(bool skills, bool run = false)
+    {
+        std::memset(g_keys, 0, sizeof g_keys);
+        std::memset(g_downs, 0, sizeof g_downs);
+        g_left = g_right = false;
+        g_right_downs = 0;
+        AimSettings s;
+        s.enabled = false;   // the auto-target off: the buttons alone
+        s.skill_buttons = skills;
+        s.run_tilt = run;
+        c.set_frame(800, 600);
+        c.set_auto_target(s, nullptr);
+        world();
+    }
+    void world() { c.set_context(true, false, 0, false); }
+    void panel(uint64_t ui) { c.set_context(true, true, ui, false); }
+    // The pad as it is, for `ms`, a poll every 10 ms.
+    void run(uint64_t ms)
+    {
+        for (uint64_t end = t + ms; t < end; t += 10)
+            c.update(pad, t);
+    }
+    void hold(uint32_t buttons, uint64_t ms) { pad.held = buttons; run(ms); }
+};
+
+static void off_is_as_before()
+{
+    Rig r(false);
+    r.hold(kB, 30);
+    CHECK(g_right && !g_downs[F1]);   // B: the right button, at once, and no skill's key
+    r.hold(0, 30);
+    CHECK(!g_right);
+    r.hold(kR | kA, 30);
+    CHECK(g_keys['C']);               // R + A: the character sheet
+    r.hold(0, 30);
+    r.hold(kZR | kA, 30);
+    CHECK(g_keys[F1]);                // ZR + A: the first skill key, held as it was
+    r.hold(0, 30);
+    r.hold(kZL, 30);
+    CHECK(g_keys['W']);               // ZL: the weapon swap, at once
+    r.hold(0, 30);
+    r.hold(kX, 30);
+    CHECK(g_keys['I']);
+    r.hold(0, 30);
+    r.hold(kY, 30);
+    CHECK(g_keys[kAlt]);
+    r.hold(0, 30);
+    r.hold(kZR, 30);
+    CHECK(!g_keys[kAlt]);             // ZR alone: nothing
+}
+
+static void a_skill_in_one_press()
+{
+    Rig r(true);
+    r.pad.held = kB;
+    r.run(10);
+    CHECK(g_keys[F1] && !g_right);            // the skill's key first, the button not yet
+    r.run(60);
+    CHECK(!g_keys[F1] && !g_right);           // the key let go; the game has the skill
+    r.run(60);
+    CHECK(g_right && g_downs[F1] == 1);       // then the right button, for as long as B is held
+    r.run(500);
+    CHECK(g_right && g_right_downs == 1);
+    r.hold(0, 30);
+    CHECK(!g_right);
+    // Each button its key.
+    const struct { uint32_t button; int slot; } each[] = {{kY, 1}, {kX, 2}, {kR, 3}};
+    for (const auto &e : each) {
+        r.hold(e.button, 200);
+        CHECK(g_downs[F1 + e.slot] == 1 && g_right);
+        CHECK(!g_keys['I'] && !g_keys[kAlt] && !g_keys['C']);   // not what the button was
+        r.hold(0, 30);
+        CHECK(!g_right);
+    }
+    CHECK(g_right_downs == 4);
+    // A tap shorter than the wait: the key, and no click.
+    r.hold(kB, 40);
+    r.hold(0, 200);
+    CHECK(g_downs[F1] == 2 && g_right_downs == 4 && !g_right && !g_keys[F1]);
+}
+
+static void the_second_set_and_the_swap()
+{
+    Rig r(true);
+    r.hold(kZL, 100);
+    CHECK(!g_keys['W'] && !g_downs['W']);     // held: not the swap yet
+    r.hold(kZL | kB, 200);
+    CHECK(g_downs[F1 + 4] == 1 && !g_downs[F1] && g_right);   // ZL + B: the fifth key
+    r.hold(kZL, 30);
+    r.hold(kZL | kR, 200);
+    CHECK(g_downs[F1 + 7] == 1);              // ZL + R: the eighth
+    r.hold(0, 200);
+    CHECK(!g_downs['W']);                     // used for skills: no swap when let go
+    r.hold(kZL, 120);
+    r.hold(0, 30);
+    CHECK(g_downs['W'] == 1 && g_keys['W']);  // a short press alone: the swap
+    r.hold(0, 100);
+    CHECK(!g_keys['W']);
+    r.hold(kZL, 600);
+    r.hold(0, 100);
+    CHECK(g_downs['W'] == 1);                 // held long and let go: nothing
+}
+
+static void the_games_list_of_skills()
+{
+    Rig r(true);
+    r.panel(kSkillList);
+    r.hold(kY, 300);
+    CHECK(g_downs[F1 + 1] == 1 && !g_right && g_right_downs == 0);   // the key alone: the skill under the cursor gets it
+    r.hold(0, 30);
+    r.hold(kZL | kX, 300);
+    CHECK(g_downs[F1 + 6] == 1 && g_right_downs == 0);
+    r.hold(0, 30);
+}
+
+static void a_panel_keeps_the_buttons()
+{
+    Rig r(true);
+    r.panel(kInventory);
+    r.hold(kB, 200);
+    CHECK(g_right && !g_downs[F1]);           // the inventory: B is the right button (use, equip)
+    r.hold(0, 30);
+    r.hold(kX, 30);
+    CHECK(g_keys['I'] && !g_downs[F1 + 2]);   // X closes it, as it opened it
+    r.hold(0, 30);
+    // A skill's button held while a panel opens under it: no click on the panel.
+    r.world();
+    r.hold(kB, 200);
+    CHECK(g_right);
+    r.panel(kInventory);
+    r.run(30);
+    CHECK(!g_right);
+    r.hold(0, 30);
+}
+
+static void zr_is_the_layer()
+{
+    Rig r(true);
+    r.hold(kZR, 30);
+    CHECK(g_keys[kAlt]);                      // held in the game world: the items shown
+    r.hold(kZR | kA, 30);
+    CHECK(g_keys['C'] && !g_downs[F1]);       // ZR + A: the character sheet (R + A before)
+    r.hold(kZR, 30);
+    r.hold(kZR | kB, 30);
+    CHECK(g_keys['T'] && !g_downs[F1] && !g_right);   // ZR + B: the skill tree, not a skill
+    r.hold(kZR, 30);
+    r.hold(kZR | kX, 30);
+    CHECK(g_keys['I']);                       // ZR + X: the inventory (X alone before)
+    r.hold(kZR, 30);
+    r.hold(kZR | kY, 30);
+    CHECK(g_keys['Q']);                       // ZR + Y: the quests
+    r.hold(0, 30);
+    CHECK(!g_keys[kAlt] && !g_keys['Q']);
+    r.hold(kL, 30);
+    CHECK(g_keys[kShift]);                    // L: stand still, as always
+    r.hold(kL | kB, 200);
+    CHECK(g_keys[kShift] && g_right && g_downs[F1] == 1);   // ...with a skill: cast where he stands
+    r.hold(0, 30);
+    r.hold(kR | kA, 100);
+    CHECK(!g_keys['C'] && g_downs[F1 + 3] == 1);   // R is a skill's button, not a layer
+    r.hold(0, 30);
+}
+
+static void run_by_the_tilt()
+{
+    Rig r(false, true);
+    r.pad.circle_x = 80;     // half way: a walk
+    r.run(200);
+    CHECK(g_left && !g_keys[kCtrl]);
+    r.pad.circle_x = 150;    // all the way: the Run key with it
+    r.run(100);
+    CHECK(g_left && g_keys[kCtrl]);
+    r.pad.circle_x = 122;    // a little back (within the slack): still a run
+    r.run(100);
+    CHECK(g_keys[kCtrl]);
+    r.pad.circle_x = 80;
+    r.run(100);
+    CHECK(!g_keys[kCtrl] && g_left);
+    r.pad.circle_x = 150;
+    r.run(100);
+    r.pad.circle_x = 0;      // let go: neither
+    r.run(100);
+    CHECK(!g_keys[kCtrl] && !g_left);
+    // Off: never the Run key.
+    Rig off(false, false);
+    off.pad.circle_x = 156;
+    off.run(300);
+    CHECK(g_left && !g_keys[kCtrl]);
+}
+
+int main()
+{
+    off_is_as_before();
+    a_skill_in_one_press();
+    the_second_set_and_the_swap();
+    the_games_list_of_skills();
+    a_panel_keeps_the_buttons();
+    zr_is_the_layer();
+    run_by_the_tilt();
+    if (g_fail) {
+        std::printf("RESULT controls FAIL (%d)\n", g_fail);
+        return 1;
+    }
+    std::printf("RESULT controls PASS (7 tests)\n");
+    return 0;
+}

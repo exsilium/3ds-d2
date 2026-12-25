@@ -111,6 +111,8 @@ inline const SwitchKey *switch_keys(int &count)
         {"aim_gold_first", &AimSettings::gold_first},
         {"aim_walk_stop", &AimSettings::walk_stop},
         {"menunav", &AimSettings::menu_nav},
+        {"skillpad", &AimSettings::skill_buttons},
+        {"runtilt", &AimSettings::run_tilt},
     };
     count = (int)(sizeof keys / sizeof keys[0]);
     return keys;
@@ -205,17 +207,26 @@ inline void aim_settings_lines(const AimSettings &s, std::vector<SettingLine> &o
 
 // The rows of the bottom screen's AIM > SETTINGS page: a label, the value
 // as text, and "-" and "+" to change it (aim_setting_step).
-constexpr int kAimSettingRows = 16;
-// The page's order: the two switches first (the auto-target, the menus' flicks), then the
-// auto-target's own rows. `at` is a place on the page from its top; the answer is a row.
-constexpr int aim_setting_row_at(int at) { return at == 0 ? 0 : at == 1 ? 15 : at - 1; }
+constexpr int kAimSettingRows = 18;
+// The CONTROLS page shows them on two pages of at most kAimPageRows: the switches (what is on),
+// then the auto-target's own numbers. `at` is a place on a page from its top; the answer is a row,
+// or -1 for none there.
+constexpr int kAimPages = 2, kAimPageRows = 10;
+inline int aim_setting_row_at(int page, int at)
+{
+    static const signed char rows[kAimPages][kAimPageRows] = {
+        {0, 15, 16, 17, 11, 12, 13, 14, -1, -1},
+        {1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+    };
+    return page >= 0 && page < kAimPages && at >= 0 && at < kAimPageRows ? rows[page][at] : -1;
+}
 
 inline const char *aim_setting_label(int row)
 {
     static const char *const labels[kAimSettingRows] = {
         "Auto-target", "A aims at", "A cone", "A range", "B aims at", "B cone", "B range",
         "Flick cone", "Flick time", "Light flick", "Strong flick", "Objects", "Loot", "Gold first",
-        "Walk stop", "Menu flicks",
+        "Walk stop", "Menu flicks", "Skill buttons", "Run by tilt",
     };
     return row >= 0 && row < kAimSettingRows ? labels[row] : "";
 }
@@ -240,6 +251,8 @@ inline std::string aim_setting_value(const AimSettings &s, int row)
     case 13: return on_off(s.gold_first);
     case 14: return on_off(s.walk_stop);
     case 15: return on_off(s.menu_nav);
+    case 16: return on_off(s.skill_buttons);
+    case 17: return on_off(s.run_tilt);
     default: return "";
     }
 }
@@ -278,6 +291,8 @@ inline bool aim_setting_step(AimSettings &s, int row, int direction)
     case 13: s.gold_first = !s.gold_first; return true;
     case 14: s.walk_stop = !s.walk_stop; return true;
     case 15: s.menu_nav = !s.menu_nav; return true;
+    case 16: s.skill_buttons = !s.skill_buttons; return true;
+    case 17: s.run_tilt = !s.run_tilt; return true;
     default: return false;
     }
 }

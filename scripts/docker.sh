@@ -683,7 +683,7 @@ redivivus-arm32)   # (issue #206): Redivivus' headless server built from its sou
     [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-arm32: no third_party/redivivus (git submodule update --init third_party/redivivus)"
     ensure_image hosttest "$HOSTTEST_IMAGE"
     redivivus_image
-    RUN_EXTRA=(-e "TARGET=${TARGET:-}" -e "BUILD_TYPE=${BUILD_TYPE:-}" -e "JOBS=${JOBS:-}" -e "OPT=${OPT:-}" -e "WHAT=${WHAT:-}" -e "CC=${CC:-}")
+    RUN_EXTRA=(-e "TARGET=${TARGET:-}" -e "BUILD_TYPE=${BUILD_TYPE:-}" -e "JOBS=${JOBS:-}" -e "OPT=${OPT:-}" -e "WHAT=${WHAT:-}" -e "CC=${CC:-}" -e "DEBUG=${DEBUG:-}")
     run_in "$REDIVIVUS_IMAGE" sh -c 'TARGET=${TARGET:-} BUILD_TYPE=${BUILD_TYPE:-} JOBS=${JOBS:-6} OPT=${OPT:-} WHAT=${WHAT:-server} CC=${CC:-} tools/redivivus/arm32-build.sh' ;;
 redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, with the 3DS's own toolchain
                # (devkitARM, newlib, libctru, SDL3's 3DS port): build/redivivus/ctr/summary.txt says what does

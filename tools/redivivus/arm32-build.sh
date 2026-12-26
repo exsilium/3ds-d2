@@ -16,6 +16,8 @@ else
     out="build/redivivus/arm32${CC:+-$CC}${OPT:-}" which="-DREDIVIVUS_SERVER=ON" TARGET="${TARGET:-d2host}"
 fi
 mkdir -p "$out"
+# (No debug records unless DEBUG=1 asks: cc-skip.sh says why.)
+[ "${DEBUG:-}" = 1 ] || export CC_NO_DEBUG=1
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/arm32-linux.cmake" \
     $which -DD2_COMPILER="${CC:-gcc}" -DD2_OPT="${OPT:-}" ${BUILD_TYPE:+-DCMAKE_BUILD_TYPE="$BUILD_TYPE"} > "$out/configure.txt" 2>&1
 code=$?

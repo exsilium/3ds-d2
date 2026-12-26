@@ -1,0 +1,6 @@
+# Units compiled with -fno-inline in an optimised clang build (cc-skip.sh).
+# D2Game defines three functions "inline" in a header that some of its units read and calls them
+# from units that do not (CalcPerDelayInterval, GetQuestBitBuffer,
+# GetWaypointsForCurrentDifficulty): inlined everywhere they are defined, they are nowhere for
+# the others.
+Source/D2Game/ the game's server logic: three inline functions called across units

@@ -3,6 +3,30 @@
 # arm32-linux.cmake): a unit named in the list (tools/redivivus/skip-units.txt, or CC_SKIP_LIST's
 # file: a path's end a line, or a folder's with its "/"; "#" a note) is compiled as an empty one, and every other unit as it is. For units that are not
 # part of what is measured and that the build would otherwise stop at before reaching the rest.
+# CC_NO_DEBUG=1 (arm32-build.sh's default): "-g" is left out of every command. Redivivus' build
+# has it on every unit, and the debug records of one build of the whole game are several GB,
+# which filled the disk these builds are made on. A size or a run needs none of them.
+if [ "${CC_NO_DEBUG:-}" = 1 ]; then
+    n=$#; i=0
+    while [ $i -lt $n ]; do
+        cur="$1"; shift; i=$((i + 1))
+        [ "$cur" = "-g" ] || set -- "$@" "$cur"
+    done
+fi
+# A unit named in noinline-units.txt is compiled with -fno-inline where the build is clang's and
+# optimised: clang has no way but that to emit a function the source defines "inline" in one
+# unit and calls from others (GCC has -fkeep-inline-functions).
+case "$1 $*" in *clang*" -O"[2s]*)
+    noinl="$(dirname "$0")/noinline-units.txt"
+    for a in "$@"; do
+        case "$a" in *.cpp)
+            while read -r end note; do
+                case "$end" in ''|'#'*) continue ;; esac
+                case "$a" in *"$end"*) set -- "$@" -fno-inline; break ;; esac
+            done < "$noinl" ;;
+        esac
+    done ;;
+esac
 skip="${CC_SKIP_LIST:-$(dirname "$0")/skip-units.txt}"
 # ...and a unit named in gcc-units.txt is compiled by the cross GCC whatever the build's compiler
 # is (the same ABI, the same object format): clang's own options are left out of its command.

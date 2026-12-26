@@ -1972,6 +1972,7 @@ uint32_t g_sd_model[3] = {7000, 170, 20};
 // (rt::stall_probe). "stallms=" (a measurement's).
 uint32_t g_stall_ms = 150;
 bool g_net_trace = false;
+bool g_aim_trace_setting = false;   // aimtrace=1: the controls' lines from the start (else the profiler run's "controls trace")
 // The auto-target on A and B (game/auto_target.h): off unless aim=1 (the AIM tab's first row), every
 // number in settings.txt as aim=, aim_a_mode=... (game/aim_settings.h lists
 // them), read at the start and written back so they can be edited.
@@ -2065,7 +2066,7 @@ void load_settings()
             g_ss.set_play_numbers(game::play_numbers(line + 5));
         }
         else if (std::strncmp(line, "aimtrace=", 9) == 0)   // the controls' "aim:", "walk:" and "menu:" lines (issue #208)
-            game::controls_trace() = std::atoi(line + 9) != 0;
+            game::controls_trace() = g_aim_trace_setting = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
             g_net_trace = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)
@@ -2938,6 +2939,8 @@ void profiler_switch(uint32_t want)
         frame_trace_file_stop();
     if (stop & game::kProfSound)
         d2rt::dsound::set_diag(false);
+    if (stop & game::kProfControls)
+        game::controls_trace() = g_aim_trace_setting;   // (aimtrace=1 in settings.txt keeps it on)
     g_prof_on &= ~stop;
     uint32_t refused = 0;
     if ((start & game::kProfSprites) && !game::sprite_trace_start(kTracePath))
@@ -2954,6 +2957,8 @@ void profiler_switch(uint32_t want)
         refused |= game::kProfFrames;
     if (start & game::kProfSdBench)
         sd_benchmark(g_bench_path);   // once, as the run starts
+    if (start & game::kProfControls)   // issue #208: the "aim:", "walk:" and "menu:" lines
+        game::controls_trace() = true;
     if (start & game::kProfSound)   // issue #117: the "sondiag" line each 10 s window, from the next one
         d2rt::dsound::set_diag(true);
     if (refused)

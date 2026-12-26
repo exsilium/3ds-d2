@@ -378,7 +378,15 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
             x = kReportBtnX + kReportBtnW / 2;
             return true;
         }
-        if ((group == "checklist" && what == "run") || (group == "options" && what == "gameplay") ||
+        if (group == "checklist" && what == "next") {
+            x = kInfoBtnX1 + kInfoBtnW / 2;
+            return true;
+        }
+        if (group == "checklist" && what == "run") {
+            x = kInfoBtnX0 + kInfoBtnW / 2;
+            return true;
+        }
+        if ((group == "options" && what == "gameplay") ||
             (group == "gameplay" && what == "next")) {
             x = kProfBtnX + kProfBtnW / 2;
             return true;
@@ -388,7 +396,12 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
         if (group == "checklist") {
             row = what == "writes" ? kProfileOptionCount
                                    : row_of(what, kProfileOptionCount, [](int k) { return std::string(kProfileOptions[k].name); });
-            y = kProfRowY + row * kProfRowH + kProfRowH / 2;
+            if (row >= 0 && row < kProfileOptionCount && row / kProfPageRows != prof_page_) {
+                why = name + " is on the checklist's page " + std::to_string(row / kProfPageRows + 1) + ", and page " +
+                      std::to_string(prof_page_ + 1) + " is shown";
+                return false;
+            }
+            y = kProfRowY + (row == kProfileOptionCount ? kProfPageRows : row % kProfPageRows) * kProfRowH + kProfRowH / 2;
         } else if (group == "options") {
             row = row_of(what, kPortOptionCount, [](int k) { return std::string(kPortOptions[k].name); });
             row = row >= 0 ? opt_row(row) : row;
@@ -834,6 +847,10 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 // OPTIONS is 99: 5 and up are the checklist's rows, and its third
                 // (5 + 2) used to open OPTIONS instead of ticking the file-read trace.
                 key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyOptions : 3;
+            } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && checklist_) {
+                // The checklist's three: the run, its next page, back to INFO.
+                grip_ = Grip::MapButton;
+                key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyProfMore : 3;
             } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && options_ && !gameplay_) {
                 // OPTIONS' four: GAMEPLAY, CONTROLS, its next page, back to INFO.
                 grip_ = Grip::MapButton;
@@ -849,7 +866,11 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             } else if (kind == BottomView::kInfo && checklist_ && pad.touch_y >= kProfRowY &&
                        pad.touch_y < kProfRowY + kProfRows * kProfRowH) {
                 grip_ = Grip::MapButton;
-                key_ = 5 + (pad.touch_y - kProfRowY) / kProfRowH;   // a row of the checklist
+                // A row of the checklist: an option of the page shown, or under them the log writes.
+                const int slot = (pad.touch_y - kProfRowY) / kProfRowH, option = prof_page_ * kProfPageRows + slot;
+                key_ = slot == kProfPageRows          ? 5 + kProfileOptionCount
+                       : option < kProfileOptionCount ? 5 + option
+                                                      : kKeyAimNothing;
             } else if (kind == BottomView::kInfo && options_ && gameplay_ && pad.touch_y >= kOptRowY &&
                        pad.touch_y < kOptRowY + kPlayPageRows * kOptRowH) {
                 grip_ = Grip::MapButton;
@@ -997,9 +1018,12 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             } else if (key_ == 4) {
                 profiling_ = !profiling_ && profile_ != 0;
                 dirty_ = true;
+            } else if (key_ == kKeyProfMore) {
+                prof_page_ = (prof_page_ + 1) % kProfPages;
+                dirty_ = true;
             } else if (key_ == 5 + kProfileOptionCount) {
                 set_trace_writes(next_trace_writes(trace_writes_));   // a run on or not
-            } else if (key_ >= 5) {
+            } else if (key_ >= 5 && key_ < 5 + kProfileOptionCount) {
                 if (!profiling_)
                     set_profile_choice(profile_ ^ kProfileOptions[key_ - 5].bit);
             } else if (key_ == 2) {
@@ -1183,6 +1207,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.report = report_;
             v.profiling = profiling_;
             v.checklist = checklist_;
+            v.prof_page = prof_page_;
             v.profile = profile_;
             v.trace_writes = trace_writes_;
             v.options = options_;
@@ -1526,9 +1551,10 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             // it writes and costs; greyed while the run is on.
             cv.text(4, kBarH + 6, v.profiling ? "PROFILER RUN: on, until stopped" : "PROFILER RUN: tap what to measure",
                     kGold);
-            for (int i = 0; i < kProfileOptionCount; i++) {
+            for (int i = v.prof_page * SecondScreen::kProfPageRows;
+                 i < kProfileOptionCount && i < (v.prof_page + 1) * SecondScreen::kProfPageRows; i++) {
                 const ProfileOptionInfo &o = kProfileOptions[i];
-                const int y = SecondScreen::kProfRowY + i * SecondScreen::kProfRowH + 3;
+                const int y = SecondScreen::kProfRowY + (i % SecondScreen::kProfPageRows) * SecondScreen::kProfRowH + 3;
                 const bool ticked = (v.profile & o.bit) != 0;
                 const uint16_t ink = v.profiling ? kHint : rgb(230, 220, 200);
                 cv.fill(8, y, 14, 14, ink);
@@ -1540,7 +1566,7 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 // How the traces are written: no box, a tap steps it on;
                 // never greyed, it changes during a run too.
                 const TraceWritesInfo &w = trace_writes_info(v.trace_writes);
-                const int y = SecondScreen::kProfRowY + kProfileOptionCount * SecondScreen::kProfRowH + 3;
+                const int y = SecondScreen::kProfRowY + SecondScreen::kProfPageRows * SecondScreen::kProfRowH + 3;
                 cv.text(32, y + 3, w.label, w.mode == TraceWrites::Buffered ? rgb(230, 220, 200) : kGold);
                 cv.text(32, y + 15, w.note, kHint);
             }
@@ -1631,6 +1657,11 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 std::snprintf(more, sizeof more, "more %d/%d", v.opt_page + 1, SecondScreen::kOptPages);   // (78 pixels: nine letters)
                 draw_map_button(cv, SecondScreen::kOptBtnX0 + 2 * SecondScreen::kOptBtnStep, w, more);
                 draw_map_button(cv, SecondScreen::kOptBtnX0 + 3 * SecondScreen::kOptBtnStep, w, "back");
+            } else if (v.checklist) {
+                char more[24];
+                std::snprintf(more, sizeof more, "more %d/%d", v.prof_page + 1, SecondScreen::kProfPages);
+                draw_map_button(cv, SecondScreen::kInfoBtnX1, SecondScreen::kInfoBtnW, more);
+                draw_map_button(cv, SecondScreen::kInfoBtnX2, SecondScreen::kInfoBtnW, "back to INFO");
             } else {
                 draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW,
                                 v.gameplay ? "back to OPTIONS" : "back to INFO");
@@ -1641,11 +1672,11 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 draw_map_button(cv, SecondScreen::kProfBtnX, SecondScreen::kProfBtnW, more);
             }
             if (v.checklist && v.profiling) {
-                const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;
+                const int x = SecondScreen::kInfoBtnX0, w = SecondScreen::kInfoBtnW, y = SecondScreen::kMapBtnY;
                 cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
                 cv.centred(x, y + 4, w, "stop the run", kBg);
             } else if (v.checklist) {
-                draw_map_button(cv, SecondScreen::kProfBtnX, SecondScreen::kProfBtnW,
+                draw_map_button(cv, SecondScreen::kInfoBtnX0, SecondScreen::kInfoBtnW,
                                 v.profile ? "start the run" : "nothing ticked");
             }
         } else {

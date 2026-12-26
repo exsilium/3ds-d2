@@ -37,7 +37,7 @@ Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00
 
 **Measuring:**
 - every build counts hitches and memory on a 10 s heartbeat;
-- a profiler run adds frame timing, the guest code profile, the sprite and file-read traces, and an SD card benchmark;
+- a profiler run adds frame timing, the guest code profile, the sprite and file-read traces, an SD card benchmark, and the controls' trace (the checklist has two pages);
 - reports go to Sentry ([build-and-run.md](build-and-run.md#reading-console-reports-in-sentry)).
 
 The m4 lane runs the real Game.exe under qemu with scripted play, for exact block counts and per-call checks ([hardware-test.md](hardware-test.md)). The AOT lanes run the same scripts on the compiled code. With Box86 beside it, each compiled function is checked against Box86's run of the same call, and must show 0 differ. Without Box86, on `CpuAot` alone, the run must reach the scripts' frames and state lines.

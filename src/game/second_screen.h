@@ -105,6 +105,7 @@ struct BottomView {
     bool report = false;              // kInfo: a report is asked for (its button lit)
     bool profiling = false;           // kInfo: a profiler run is on (its button lit)
     bool checklist = false;           // kInfo: the profiler run's checklist instead of the lines
+    int prof_page = 0;                // ...and its page shown
     uint32_t profile = 0;             // the checklist's ticks (profiler.h)
     TraceWrites trace_writes = TraceWrites::Buffered;   // the checklist's last row
     bool options = false;             // kInfo: the OPTIONS page instead of the lines (port_options.h)
@@ -178,7 +179,11 @@ public:
     // traces are written (profiler.h's TraceWrites): a tap steps it on, a
     // run on or not, and the platform applies it at once.
     static constexpr int kProfBtnX = 4, kProfBtnW = 156;
-    static constexpr int kProfRows = kProfileOptionCount + 1;
+    // Six options a page and under them, on every page, the log writes' row; "more n/N" between
+    // the run's button and the way back goes to the next page (issue #208: a seventh option).
+    static constexpr int kProfPageRows = 6;
+    static constexpr int kProfPages = (kProfileOptionCount + kProfPageRows - 1) / kProfPageRows;
+    static constexpr int kProfRows = kProfPageRows + 1;
     // A row: its box and label, the note under it (y+3 to y+23). 26 pixels
     // each, so that seven rows end above the buttons (issue #117).
     static constexpr int kProfRowY = kBarH + 20, kProfRowH = 26;
@@ -373,6 +378,7 @@ private:
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     int play_page_ = 0;
+    int prof_page_ = 0;               // the checklist's page shown
     int opt_page_ = 0;
     int stereo_mode_ = kStereoCutouts, stereo_max_ = 8;
     uint32_t port_note_bit_ = 0;
@@ -420,8 +426,9 @@ private:
     Grip grip_ = Grip::None;
     int key_ = -1;                    // KEYS: the button held
     static constexpr int kKeyOptions = 99;   // INFO's OPTIONS button: under the OPTIONS rows' 100, over the checklist's
+    static constexpr int kKeyProfMore = 96;  // the checklist's middle button: its next page
     static constexpr int kKeyOptMore = 98;   // the OPTIONS page's middle button: its next page
-    static_assert(5 + kProfileOptionCount < kKeyOptMore, "a checklist row's key would be an OPTIONS button's");
+    static_assert(5 + kProfileOptionCount < kKeyProfMore, "a checklist row's key would be an OPTIONS button's");
     // AIM's keys, over every other page's (the item rows' are 300 on): the
     // SETTINGS rows from kKeyAimRows, two a row ("-", then "+"), under them
     // a tap on a row's label or value, and the two pages' buttons.

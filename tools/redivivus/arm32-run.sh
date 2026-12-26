@@ -9,7 +9,7 @@ set -u
 if [ "${WHAT:-server}" = game ]; then
     # The whole game: SDL's dummy video and audio (a frame is drawn to memory, and
     # Win32Posix's scripted run saves the ones its script asks for), the software renderer.
-    out="build/redivivus/arm32-game${OPT:-}"
+    out="build/redivivus/arm32-game${CC:+-$CC}${OPT:-}"
     bin="$out/b/${BIN:-diablo2}"
     [ -x "$bin" ] || { echo "no $bin: WHAT=game scripts/docker.sh redivivus-arm32 first"; exit 1; }
     home="$PWD/$out/home" shots="$PWD/$out/shots"
@@ -28,7 +28,7 @@ if [ "${WHAT:-server}" = game ]; then
     ls -la "$shots"
     exit 0
 fi
-out="build/redivivus/arm32${OPT:-}"
+out="build/redivivus/arm32${CC:+-$CC}${OPT:-}"
 bin="$out/b/${BIN:-d2host}"
 [ -x "$bin" ] || { echo "no $bin: scripts/docker.sh redivivus-arm32 first"; exit 1; }
 home="$out/home"

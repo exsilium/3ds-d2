@@ -121,7 +121,7 @@ RUN dpkg --add-architecture armhf \
  && cd / && rm -rf /tmp/debs /var/lib/apt/lists/* \
  && dpkg --remove-architecture armhf
 RUN apt-get -o Acquire::Check-Valid-Until=false update \
- && apt-get install -y --no-install-recommends pkgconf \
+ && apt-get install -y --no-install-recommends pkgconf clang lld \
  && rm -rf /var/lib/apt/lists/*
 # SDL3 for 32-bit ARM, built here as a static library with its dummy video and audio alone: the
 # system's own is linked to a desktop's nineteen libraries (X11, Wayland, ALSA, PipeWire...), and a
@@ -147,6 +147,20 @@ RUN git clone -q --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SD
       -DSDL_HIDAPI=ON -DSDL_HIDAPI_LIBUSB=OFF -DSDL_VIRTUAL_JOYSTICK=ON \
       -DSDL_DUMMYVIDEO=ON -DSDL_OFFSCREEN=OFF -DSDL_DUMMYAUDIO=ON >/dev/null \
  && ninja -C /tmp/sdl/b install >/dev/null \
+ && rm -rf /tmp/sdl
+
+# The same source against the 3DS's own toolchain (issue #206): devkitARM with SDL3 built for the
+# 3DS (SDL3 has a port to it: video, audio, threads, timers, files), as a static library, at the
+# same release as above.
+FROM toolchain AS redivivus-ctr
+ARG SDL3_TAG=release-3.2.10
+ARG SDL3_COMMIT=877399b2b2cf21e67554ed9046410f268ce1d1b2
+RUN git clone -q --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SDL.git /tmp/sdl \
+ && [ "$(git -C /tmp/sdl rev-parse HEAD)" = "$SDL3_COMMIT" ] \
+ && cmake -S /tmp/sdl -B /tmp/sdl/b -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/3DS.cmake -DCMAKE_INSTALL_PREFIX=/opt/ctr-sdl3 \
+      -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF >/tmp/sdl-configure.txt 2>&1 \
+ && ninja -C /tmp/sdl/b install >/tmp/sdl-build.txt 2>&1 \
  && rm -rf /tmp/sdl
 
 # --- HOME-menu banner lane ------------------------------------------------------

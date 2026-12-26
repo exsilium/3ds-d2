@@ -14,9 +14,27 @@ set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 
 set(_triple arm-linux-gnueabihf)
-set(CMAKE_C_COMPILER   ${_triple}-gcc)
-set(CMAKE_CXX_COMPILER ${_triple}-g++)
-set(CMAKE_ASM_COMPILER ${_triple}-gcc)
+# D2_COMPILER: gcc (the cross GCC), or clang with the cross GCC's libraries and linker. clang
+# is Redivivus' own compiler for Linux, and has what GCC has not: -fmax-type-align=1, which has
+# every pointer taken as one that may be unaligned. The game's records are packed as the
+# original's are, a float in one can sit at any address, and the source reads it through a plain
+# pointer: x86 and arm64 load that as it is, a 32-bit ARM's VFP load faults (the first run in a
+# game ended there, in the sound's positions). With the flag a float is loaded through the
+# integer registers, which take any address.
+set(D2_COMPILER "gcc" CACHE STRING "gcc or clang")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_COMPILER)
+if(D2_COMPILER STREQUAL "clang")
+    set(CMAKE_C_COMPILER   clang)
+    set(CMAKE_CXX_COMPILER clang++)
+    set(CMAKE_ASM_COMPILER clang)
+    set(CMAKE_C_COMPILER_TARGET   ${_triple})
+    set(CMAKE_CXX_COMPILER_TARGET ${_triple})
+    set(CMAKE_ASM_COMPILER_TARGET ${_triple})
+else()
+    set(CMAKE_C_COMPILER   ${_triple}-gcc)
+    set(CMAKE_CXX_COMPILER ${_triple}-g++)
+    set(CMAKE_ASM_COMPILER ${_triple}-gcc)
+endif()
 # (Units listed in skip-units.txt are compiled as empty ones: cc-skip.sh says which and why.)
 set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_CURRENT_LIST_DIR}/cc-skip.sh")
 set(_cpu "-march=armv6k -mtune=mpcore -mfpu=vfp -mfloat-abi=hard -marm")
@@ -42,7 +60,13 @@ if(D2_PAST)
     # (Files stay 64-bit, said again because this compiler takes the two together: with 32-bit
     # ones readdir() gives no entry of a file system whose numbers do not fit in 32 bits, and the
     # game then finds no MPQ in a folder that has them all.)
-    string(APPEND _cpu " -U_TIME_BITS -D_FILE_OFFSET_BITS=64 -fpermissive")
+    if(D2_COMPILER STREQUAL "clang")
+        # (clang has the 32-bit time by itself, and no -fpermissive: the unit with the 48-bit
+        # constant is compiled by GCC, gcc-units.txt.)
+        string(APPEND _cpu " -D_FILE_OFFSET_BITS=64 -fmax-type-align=1")
+    else()
+        string(APPEND _cpu " -U_TIME_BITS -D_FILE_OFFSET_BITS=64 -fpermissive")
+    endif()
 endif()
 # Redivivus builds with no optimisation. D2_OPT gives one (-O2, -Os) for the sizes and the speed
 # of an optimised build. With it the link lacked nine functions the source defines "inline" in
@@ -53,7 +77,11 @@ list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_OPT)
 # (Kept, some of them name data only the client has: each function in a section of its own, and
 # the link drops the ones nothing reaches, as a build for a small machine would anyway.)
 if(D2_OPT)
-    string(APPEND _cpu " ${D2_OPT} -fkeep-inline-functions -ffunction-sections -fdata-sections")
+    if(D2_COMPILER STREQUAL "clang")
+        string(APPEND _cpu " ${D2_OPT} -ffunction-sections -fdata-sections")
+    else()
+        string(APPEND _cpu " ${D2_OPT} -fkeep-inline-functions -ffunction-sections -fdata-sections")
+    endif()
     set(CMAKE_EXE_LINKER_FLAGS_INIT    "-Wl,--gc-sections")
     set(CMAKE_SHARED_LINKER_FLAGS_INIT "-Wl,--gc-sections")
 endif()
@@ -74,6 +102,11 @@ if(EXISTS /opt/armhf/usr/include)
     string(APPEND CMAKE_SHARED_LINKER_FLAGS_INIT " -L${_armhf_lib} -Wl,-rpath-link,${_armhf_lib}")
     list(APPEND CMAKE_PREFIX_PATH /opt/armhf/usr ${_armhf_lib}/cmake)
     set(CMAKE_LIBRARY_ARCHITECTURE ${_triple})
+endif()
+if(D2_COMPILER STREQUAL "clang")
+    # (clang calls libatomic for the 64-bit atomics an ARMv6K has no instruction for.)
+    set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "-latomic")
+    set(CMAKE_C_STANDARD_LIBRARIES_INIT "-latomic")
 endif()
 set(CMAKE_FIND_ROOT_PATH /usr/${_triple} /opt/armhf)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)

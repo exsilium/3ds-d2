@@ -5,17 +5,19 @@
 # Leaves in build/redivivus/arm32<OPT>: configure.txt, build.txt, and summary.txt (the
 # units that compiled and that did not, the first error of each that did not, the sizes).
 set -u
+# CC=clang: clang in place of the cross GCC (arm32-linux.cmake's D2_COMPILER), in a folder with
+# "-clang" in its name.
 # WHAT=game: the whole game (d2_modern: the client too, on SDL3) in place of the server, in
 # build/redivivus/arm32-game<OPT>.
 src=third_party/redivivus
 if [ "${WHAT:-server}" = game ]; then
-    out="build/redivivus/arm32-game${OPT:-}" which="-DREDIVIVUS_OPENGL=OFF" TARGET="${TARGET:-d2_modern}"
+    out="build/redivivus/arm32-game${CC:+-$CC}${OPT:-}" which="-DREDIVIVUS_OPENGL=OFF" TARGET="${TARGET:-d2_modern}"
 else
-    out="build/redivivus/arm32${OPT:-}" which="-DREDIVIVUS_SERVER=ON" TARGET="${TARGET:-d2host}"
+    out="build/redivivus/arm32${CC:+-$CC}${OPT:-}" which="-DREDIVIVUS_SERVER=ON" TARGET="${TARGET:-d2host}"
 fi
 mkdir -p "$out"
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/arm32-linux.cmake" \
-    $which -DD2_OPT="${OPT:-}" ${BUILD_TYPE:+-DCMAKE_BUILD_TYPE="$BUILD_TYPE"} > "$out/configure.txt" 2>&1
+    $which -DD2_COMPILER="${CC:-gcc}" -DD2_OPT="${OPT:-}" ${BUILD_TYPE:+-DCMAKE_BUILD_TYPE="$BUILD_TYPE"} > "$out/configure.txt" 2>&1
 code=$?
 tail -3 "$out/configure.txt"
 [ $code = 0 ] || { echo "redivivus-arm32: the configure step failed ($out/configure.txt)"; exit 1; }

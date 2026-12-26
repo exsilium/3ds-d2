@@ -130,6 +130,9 @@ constexpr uint64_t kTapWaitMs = 700, kTapClickMs = 100;
 constexpr uint64_t kWalkAskMs = 150;
 constexpr float kWalkAskReach = 150.0f;
 constexpr int kMenuRepeatFirstMs = 350;   // a held flick's first repeat comes no sooner (then at menu_repeat_ms)
+constexpr float kPreviewKeepRange = 1.25f, kPreviewKeepCone = 1.5f;   // the unit it rests on is kept this far out of A's
+constexpr float kRivalNearer = 0.67f;   // another unit takes its place when this much nearer...
+constexpr uint64_t kRivalMs = 400;      // ...for this long
 constexpr uint64_t kPreviewMs = 200;   // what A will take is asked this often while the hero stands
 constexpr float kRunTilt = 0.85f;   // of the pad's reach: beyond it, the Run key
 constexpr uint8_t kVkRun = 0x11;    // VK_CONTROL: the game's Run key as it comes (Configure Controls)
@@ -265,6 +268,91 @@ void Controls::menu_flick(const Pad &pad)
     flick_held_ = std::sqrt(x * x + y * y) >= AimFlicks::kCentre;
     flick_repeat_ms_ = menu_now_ms_ + (uint64_t)(every > kMenuRepeatFirstMs / 2 ? every * 2 : kMenuRepeatFirstMs);
     menu_step(nav_direction(flick.dir_x, flick.dir_y), "flick");
+}
+
+// What A will take, with the hero standing and nothing held: the cursor rests on it. The rules are
+// asked every kPreviewMs, apart from the auto-target's own state; between two askings the unit
+// chosen is followed, every poll, and it is kept: while it is still a target within reach
+// (aim_still_fits, a little wider than A's cone and range), another takes its place only by being
+// clearly nearer (kRivalNearer) for kRivalMs, or by being an enemy where it is none. Two monsters
+// about as near as each other do not take the cursor from one another as they step about.
+void Controls::preview_step(const AimPoll &poll, uint64_t now_ms)
+{
+    const AimSettings &s = aim_.settings();
+    auto read = [this](uint32_t type, uint32_t id, AimUnit &out) {
+        return type == 1 ? aim_world_->unit(id, out) : aim_world_->ground_unit(type, id, out);
+    };
+    auto take = [&](uint32_t type, uint32_t id, AimKind kind, const AimUnit &u, int x, int y) {
+        if (preview_id_ != id || preview_type_ != type)
+            previews_++;
+        preview_type_ = type;
+        preview_id_ = id;
+        preview_kind_ = kind;
+        preview_dx_ = x - u.feet_x;
+        preview_dy_ = y - u.feet_y;
+        rival_id_ = 0;
+    };
+    AimUnit kept;
+    if (preview_id_ && !read(preview_type_, preview_id_, kept)) {
+        preview_id_ = 0;        // gone (dead and cleared, picked up): asked again now
+        preview_next_ms_ = 0;
+    }
+    if (now_ms >= preview_next_ms_) {
+        preview_next_ms_ = now_ms + kPreviewMs;
+        AimView view;
+        const bool viewed = aim_world_->view(view);
+        view.area_left = poll.area_left;
+        view.area_right = poll.area_right;
+        // After a fight the unit the auto-target still has (an enemy A was held on) is where it starts.
+        if (!preview_id_ && viewed && aim_.target_id() && read(aim_.target_type(), aim_.target_id(), kept) &&
+            classify_unit(kept, view.in_town) == AimKind::kEnemy && s.a.mode == AimMode::kEnemies &&
+            aim_still_fits(kept, AimKind::kEnemy, view, s.a, s, poll.dir_x, poll.dir_y, 1.0f, kPreviewKeepCone))
+            take(aim_.target_type(), aim_.target_id(), AimKind::kEnemy, kept, kept.feet_x, kept.feet_y - s.height_px);
+        AutoTarget ask;
+        ask.set_settings(s);
+        AimPoll p = poll;
+        p.a_held = p.a_pressed = true;
+        p.b_held = p.b_pressed = false;
+        p.loot = AimLootCommand::kNone;
+        p.loot_pressed = false;
+        p.cursor_x = p.cursor_y = -1;   // (not what is under the cursor: what the rules choose)
+        const AimResult would = ask.update(p, *aim_world_);
+        const uint32_t type = ask.target_type(), id = would.aiming ? ask.target_id() : 0;
+        AimUnit rival;
+        const bool have_rival = id && viewed && read(type, id, rival);
+        const AimKind rival_kind = have_rival ? classify_unit(rival, view.in_town) : AimKind::kNone;
+        const bool keeps = preview_id_ && viewed &&
+                           aim_still_fits(kept, preview_kind_, view, s.a, s, poll.dir_x, poll.dir_y, kPreviewKeepRange,
+                                          kPreviewKeepCone);
+        if (!keeps) {
+            if (have_rival)
+                take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);
+            else
+                preview_id_ = 0;
+        } else if (!have_rival) {
+            rival_id_ = 0;
+        } else if (id == preview_id_ && type == preview_type_) {
+            take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);   // (its point on it, as asked now)
+        } else if (rival_kind == AimKind::kEnemy && preview_kind_ != AimKind::kEnemy) {
+            take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);   // an enemy comes first, at once
+        } else if (rival.distance <= kept.distance * kRivalNearer &&
+                   !(preview_kind_ == AimKind::kEnemy && rival_kind != AimKind::kEnemy)) {
+            if (rival_id_ != id || rival_type_ != type) {
+                rival_type_ = type;
+                rival_id_ = id;
+                rival_since_ms_ = now_ms;
+            } else if (now_ms - rival_since_ms_ >= kRivalMs) {
+                take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);
+            }
+        } else {
+            rival_id_ = 0;
+        }
+        if (preview_id_ && !read(preview_type_, preview_id_, kept))
+            preview_id_ = 0;
+    }
+    previewing_ = preview_id_ != 0;
+    if (previewing_)
+        move_cursor(kept.feet_x + preview_dx_, kept.feet_y + preview_dy_);
 }
 
 // One cell step `dir` from where the flick began (or, for the D-pad, the
@@ -1168,29 +1256,11 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         const bool idle = poll.allowed && !aim.aiming && !stick_engaged && !walking_ && !walk_stop_ && !held &&
                           !pad.touching && !pad.touchpad && pad.cstick_x == 0 && pad.cstick_y == 0 && !skill_button_;
         if (aim_.settings().preview && idle) {
-            if (now_ms >= preview_next_ms_) {
-                preview_next_ms_ = now_ms + kPreviewMs;
-                AutoTarget ask;
-                ask.set_settings(aim_.settings());
-                AimPoll p = poll;
-                p.a_held = p.a_pressed = true;
-                p.b_held = p.b_pressed = false;
-                p.loot = AimLootCommand::kNone;
-                p.loot_pressed = false;
-                p.cursor_x = p.cursor_y = -1;   // (not what is under the cursor: what the rules choose)
-                const AimResult would = ask.update(p, *aim_world_);
-                if (would.aiming) {
-                    if (!previewing_ || would.cursor_x != cx_ || would.cursor_y != cy_)
-                        previews_++;
-                    move_cursor(would.cursor_x, would.cursor_y);
-                    previewing_ = true;
-                } else {
-                    previewing_ = false;
-                }
-            }
+            preview_step(poll, now_ms);
         } else {
             previewing_ = false;
             preview_next_ms_ = 0;
+            preview_id_ = rival_id_ = 0;
         }
         // Every 30 s of use, one summary line in game.log: how often each
         // rule fired and what the memory reads cost (for tuning and reports).

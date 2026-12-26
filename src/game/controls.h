@@ -276,6 +276,14 @@ private:
     // and whether the cursor is where the last answer put it.
     uint64_t preview_next_ms_ = 0;
     bool previewing_ = false;
+    // ...and the unit it rests on, kept and followed every poll: another takes its place only when
+    // it is gone or far out of A's cone, or after a rival has been clearly nearer for a while.
+    uint32_t preview_type_ = 0, preview_id_ = 0;
+    AimKind preview_kind_ = AimKind::kNone;
+    int preview_dx_ = 0, preview_dy_ = 0;   // the cursor from its feet
+    uint32_t rival_type_ = 0, rival_id_ = 0;
+    uint64_t rival_since_ms_ = 0;
+    void preview_step(const AimPoll &poll, uint64_t now_ms);
     uint32_t previews_ = 0;
     ItemRequest item_request_ = ItemRequest::kNone;
     // The auto-target.

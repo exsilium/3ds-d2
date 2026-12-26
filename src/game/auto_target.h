@@ -272,6 +272,13 @@ constexpr uint32_t kGoldCode = 0x20646c67;        // "gld ", little-endian
 // hero to a point, both on the screen (y down). A point on the hero: 0.
 float aim_angle_degrees(float dir_x, float dir_y, int from_x, int from_y, int to_x, int to_y);
 
+// Whether a unit chosen a moment ago is still one to rest the cursor on (what A will take, issue
+// #208): what it was (`kind`: not dead, not used), where the cursor can go, and no further out of
+// the profile's range and cone than `range_scale` and `cone_scale` times them (the circle round
+// the hero has no cone). A unit that moves a step out of the cone is then not let go for it.
+bool aim_still_fits(const AimUnit &unit, AimKind kind, const AimView &view, const AimProfile &profile,
+                    const AimSettings &settings, float dir_x, float dir_y, float range_scale, float cone_scale);
+
 // The best unit for a profile, or -1. units and kinds side by side; skip:
 // keys (aim_key) not to choose (tried and failed a moment ago). button_a:
 // the profile is plain A's, which also takes objects and items. near_rule

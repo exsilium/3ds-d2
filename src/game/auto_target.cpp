@@ -310,6 +310,23 @@ int visible_height(uint32_t type, int height_px, bool corpse = false)
 
 }  // namespace
 
+bool aim_still_fits(const AimUnit &unit, AimKind kind, const AimView &view, const AimProfile &profile,
+                    const AimSettings &settings, float dir_x, float dir_y, float range_scale, float cone_scale)
+{
+    if (classify_unit(unit, view.in_town) != kind)
+        return false;
+    if (!point_visible(view, unit.feet_x,
+                       unit.feet_y - visible_height(unit.type, settings.height_px, kind == AimKind::kCorpse)))
+        return false;
+    if (unit.distance > (float)profile.range_subtiles * range_scale)
+        return false;
+    if (kind == AimKind::kEnemy && unit.distance <= (float)settings.near_subtiles)
+        return true;
+    const float cone = (float)profile.cone_degrees * cone_scale;
+    return cone >= 180.0f ||
+           aim_angle_degrees(dir_x, dir_y, view.hero_x, view.hero_y, unit.feet_x, unit.feet_y) <= cone;
+}
+
 int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> &kinds, const AimView &view,
                   const AimProfile &profile, const AimSettings &settings, float dir_x, float dir_y,
                   const std::vector<uint64_t> &skip, bool *near_rule, bool button_a)

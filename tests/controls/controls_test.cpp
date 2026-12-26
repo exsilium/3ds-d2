@@ -737,6 +737,97 @@ static void a_tap_is_a_click()
     CHECK(g_downs[F1] == 1 && g_right_downs == 1 && !g_right);
 }
 
+// Two monsters below the hero (the way he faces), each where the test puts it.
+struct TwoMonsters : AimWorld {
+    struct M {
+        bool there = true;
+        int x = 400, y = 370;
+        float distance = 6;
+    } m[2];
+    bool view(AimView &v) override
+    {
+        v = AimView();
+        v.hero_x = 400;
+        v.hero_y = 300;
+        v.width = 800;
+        v.height = 600;
+        v.hero_mode = 1;
+        return true;
+    }
+    AimUnit monster(int i) const
+    {
+        AimUnit u;
+        u.type = 1;
+        u.id = 7 + (uint32_t)i;
+        u.cls = 5;
+        u.mode = 1;
+        u.flags_a = 0x0000000F;
+        u.flags_b = 0x80;
+        u.feet_x = m[i].x;
+        u.feet_y = m[i].y;
+        u.distance = m[i].distance;
+        return u;
+    }
+    void units(std::vector<AimUnit> &out) override
+    {
+        for (int i = 0; i < 2; i++)
+            if (m[i].there)
+                out.push_back(monster(i));
+    }
+    bool unit(uint32_t id, AimUnit &out) override
+    {
+        for (int i = 0; i < 2; i++)
+            if (m[i].there && id == 7u + (uint32_t)i) {
+                out = monster(i);
+                return true;
+            }
+        return false;
+    }
+};
+
+// What A will take is followed every poll, and kept: a rival has to be clearly nearer, for a while.
+static void the_preview_keeps_its_target()
+{
+    TwoMonsters w;
+    w.m[0] = {true, 380, 370, 6};
+    w.m[1] = {true, 430, 380, 7};
+    AimSettings s;
+    s.enabled = true;
+    s.preview = true;
+    Rig r(false);
+    r.c.set_auto_target(s, &w);
+    r.run(300);
+    CHECK(r.c.cursor_x() == 380 && r.c.cursor_y() == 370 - s.height_px);   // the nearer one
+    // It moves: the cursor with it, at the next poll (not at the next asking, 200 ms apart).
+    for (int i = 1; i <= 12; i++) {
+        w.m[0].x = 380 + i * 2;
+        r.run(10);
+        CHECK(r.c.cursor_x() == 380 + i * 2 && r.c.cursor_y() == 370 - s.height_px);
+    }
+    // The other a little nearer now, as two monsters stepping about are: kept.
+    w.m[1].distance = 5.5f;
+    r.run(1500);
+    CHECK(r.c.cursor_x() == w.m[0].x);
+    // Clearly nearer: not at once...
+    w.m[1].distance = 3;
+    r.run(300);
+    CHECK(r.c.cursor_x() == w.m[0].x);
+    // ...and back before the wait is over, nothing changes.
+    w.m[1].distance = 5.5f;
+    r.run(600);
+    CHECK(r.c.cursor_x() == w.m[0].x);
+    // Clearly nearer and staying so: taken.
+    w.m[1].distance = 3;
+    r.run(900);
+    CHECK(r.c.cursor_x() == 430 && r.c.cursor_y() == 380 - s.height_px);
+    // The one it rests on dies: the other at once.
+    w.m[0].distance = 6;
+    w.m[1].there = false;
+    r.run(20);
+    CHECK(r.c.cursor_x() == w.m[0].x && r.c.cursor_y() == 370 - s.height_px);
+    CHECK(!g_left && !g_right);
+}
+
 // A panel of one row of six cells, for the menus' flicks.
 struct RowOfCells : MenuWorld {
     void windows(uint64_t, int, int, std::vector<NavWindow> &out) override
@@ -811,6 +902,7 @@ static void a_held_flick_repeats()
 int main()
 {
     a_held_flick_repeats();
+    the_preview_keeps_its_target();
     a_tap_is_a_click();
     the_one_switch();
     gold_is_the_gold_pickups();
@@ -830,6 +922,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (16 tests)\n");
+    std::printf("RESULT controls PASS (17 tests)\n");
     return 0;
 }

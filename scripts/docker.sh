@@ -29,6 +29,7 @@
 #   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
 #   scripts/docker.sh redivivus-arm32         Redivivus' headless server built for 32-bit ARM: build/redivivus/arm32/ (issue #206)
+#   scripts/docker.sh redivivus-ctr           Redivivus' units against the 3DS's own toolchain: build/redivivus/ctr/ (issue #206)
 #   scripts/docker.sh redivivus-arm32-run <game-dir>   that server started under qemu with the game's files (issue #206)
 #   scripts/docker.sh redivivus-bridge        what the port changes in Game.exe, by Redivivus' function and file: build/redivivus/ (issue #197)
 #   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
@@ -43,6 +44,7 @@ HOSTTEST_IMAGE=3ds-d2/hosttest:local
 CTRTOOLS_IMAGE=3ds-d2/ctrtools:local
 BANNER_IMAGE=3ds-d2/banner:local
 REDIVIVUS_IMAGE=3ds-d2/redivivus:local
+REDIVIVUS_CTR_IMAGE=3ds-d2/redivivus-ctr:local
 
 die() { echo "docker.sh: $*" >&2; exit 1; }
 
@@ -683,6 +685,14 @@ redivivus-arm32)   # (issue #206): Redivivus' headless server built from its sou
     redivivus_image
     RUN_EXTRA=(-e "TARGET=${TARGET:-}" -e "BUILD_TYPE=${BUILD_TYPE:-}" -e "JOBS=${JOBS:-}" -e "OPT=${OPT:-}" -e "WHAT=${WHAT:-}" -e "CC=${CC:-}")
     run_in "$REDIVIVUS_IMAGE" sh -c 'TARGET=${TARGET:-} BUILD_TYPE=${BUILD_TYPE:-} JOBS=${JOBS:-6} OPT=${OPT:-} WHAT=${WHAT:-server} CC=${CC:-} tools/redivivus/arm32-build.sh' ;;
+redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, with the 3DS's own toolchain
+               # (devkitARM, newlib, libctru, SDL3's 3DS port): build/redivivus/ctr/summary.txt says what does
+               # not compile, which is what its layer asks of a system that a 3DS has not. No game files.
+    [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-ctr: no third_party/redivivus (git submodule update --init third_party/redivivus)"
+    ensure_image toolchain "$TOOLCHAIN_IMAGE"
+    docker build -q --target redivivus-ctr -t "$REDIVIVUS_CTR_IMAGE" "$(host_path "$ROOT")" >/dev/null
+    RUN_EXTRA=(-e "JOBS=${JOBS:-}")
+    run_in "$REDIVIVUS_CTR_IMAGE" sh -c 'JOBS=${JOBS:-6} tools/redivivus/ctr-build.sh' ;;
 redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu's user emulation with the game's
                # files, for SECONDS_RUN (60): build/redivivus/arm32<OPT>/run.txt. WHAT=game: the whole game,
                # with no screen and no sound, by a script of tools/redivivus/scripts (SCRIPT=title) whose

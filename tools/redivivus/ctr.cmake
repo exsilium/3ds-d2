@@ -14,7 +14,7 @@ set(D2_LINUX_MODERN ON CACHE BOOL "The native Linux build (cmake/linux-modern.cm
 # nowhere else.)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_CURRENT_LIST_DIR}/cc-skip.sh")
-string(APPEND CMAKE_C_FLAGS_INIT   " -DD2_OS_LINUX=1 -DD2_ARCH_X86=1 -fpermissive")
-string(APPEND CMAKE_CXX_FLAGS_INIT " -DD2_OS_LINUX=1 -DD2_ARCH_X86=1 -fpermissive")
+# (The two given names and -fpermissive come by CFLAGS and CXXFLAGS, which ctr-build.sh sets:
+# devkitPro's file has its own flags after anything appended here.)
 list(APPEND CMAKE_PREFIX_PATH /opt/ctr-sdl3)
 list(APPEND CMAKE_FIND_ROOT_PATH /opt/ctr-sdl3)

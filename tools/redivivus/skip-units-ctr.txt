@@ -1,0 +1,5 @@
+# Units compiled as empty in the survey with the 3DS's own toolchain (ctr-build.sh, cc-skip.sh).
+# The OpenGL renderer and its textures: not part of a 3DS build (the software renderer is), and
+# the build compiles them before anything else of the game.
+Source/D2OpenGL/Src/ the OpenGL renderer: not part of a 3DS build
+Source/MacSpecific/Source/CD2Textures/ the OpenGL renderer's textures: not part of a 3DS build

@@ -1401,12 +1401,16 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     if (lead_ && !aim.aiming && pad.cstick_x == 0 && pad.cstick_y == 0 && !pad.touching && !pad.touchpad)
         move_cursor(lead_x_, lead_y_);   // (the C-stick and the touch screen keep the cursor while they have it)
     lead_ = false;
+    // A skill's button casts whatever the auto-target is waiting for: a skill that needs no target
+    // (Blessed Hammer, a nova, an aura) is cast with none shown, and one that does is cast at the
+    // cursor, which is on the target or where it was (issue #208).
     if (aim.aiming) {
         move_cursor(aim.cursor_x, aim.cursor_y);
         a_left = aim.left;
-        b_right = aim.right;
+        b_right = aim.right || skill_right_;
     } else if (aim.hold_plain_buttons) {
-        a_left = b_right = false;   // the target is gone under a held button: no click onto its corpse
+        a_left = false;   // the target is gone under a held button: no click onto its corpse
+        b_right = skill_right_;
     }
     const bool menu_left = game_menu_buttons(now_ms);
     button(false, a_left || walk_left_ || tap_left || pad.point_left || item_left || menu_left);

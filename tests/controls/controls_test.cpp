@@ -908,6 +908,28 @@ static void all_round_at_rest()
     CHECK(on(k, 520, 300));
 }
 
+// A skill's button casts with the auto-target on whether or not the game shows a target under the
+// cursor (Blessed Hammer needs none), as it does with nothing to aim at.
+static void a_skill_button_casts_at_once()
+{
+    for (int there = 0; there < 2; there++) {
+        OneMonster w;   // (the game never shows it under the cursor here)
+        w.there = there != 0;
+        AimSettings s;
+        s.enabled = true;
+        s.skill_buttons = true;
+        Rig r(true);
+        r.c.set_auto_target(s, &w);
+        r.run(50);
+        r.hold(kR, 400);
+        CHECK(g_right && g_downs[F1 + 3] == 1);
+        r.run(1500);   // held on: still down
+        CHECK(g_right);
+        r.hold(0, 100);
+        CHECK(!g_right);
+    }
+}
+
 // A panel of one row of six cells, for the menus' flicks.
 struct RowOfCells : MenuWorld {
     void windows(uint64_t, int, int, std::vector<NavWindow> &out) override
@@ -1011,6 +1033,7 @@ int main()
     the_preview_keeps_its_target();
     the_cursor_leads_the_walk();
     all_round_at_rest();
+    a_skill_button_casts_at_once();
     a_tap_is_a_click();
     the_one_switch();
     gold_is_the_gold_pickups();
@@ -1030,6 +1053,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (19 tests)\n");
+    std::printf("RESULT controls PASS (20 tests)\n");
     return 0;
 }

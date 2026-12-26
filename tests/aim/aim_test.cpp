@@ -590,7 +590,7 @@ static void test_press_waits_for_hover()
     w.place(w.list[0], -4, 4);   // left of the hero now
     r = poll(aim, w, 80, true, false, false, false, kAimRight, false);
     CHECK(r.aiming && r.cursor_x == w.list[0].feet_x);
-    CHECK(!r.left);   // the game showed the old spot: the button waits a frame
+    CHECK(r.left);    // the button stays down: the game keeps to the enemy it went down on (issue #208)
     r = poll(aim, w, 120, true, false, false, false, kAimRight, false);
     CHECK(r.left);
 }
@@ -618,7 +618,8 @@ static void test_never_shown()
     CHECK(r.aiming && r.left);   // the plain click at it
     CHECK(aim.stats().fallbacks == 1);
 
-    // With a second enemy, that one is tried instead.
+    // With a second enemy: the first stays the target, clicked at plainly (issue #208; the second
+    // was tried instead, and among many the cursor went from one to the next without a press).
     FakeWorld two;
     two.hover_follows_cursor = false;
     right_of_hero(4, dx, dy);
@@ -628,9 +629,15 @@ static void test_never_shown()
     AutoTarget aim2;
     poll(aim2, two, 0, true, false, true, false, kAimRight);
     CHECK(aim2.target_id() == 7);
-    for (int f = 1; f <= 4; f++)
-        poll(aim2, two, (uint64_t)f * 40, true, false, false, false, kAimRight);
-    CHECK(aim2.target_id() == 8);
+    AimResult r2;
+    for (int f = 1; f <= 5; f++)
+        r2 = poll(aim2, two, (uint64_t)f * 40, true, false, false, false, kAimRight);
+    CHECK(aim2.target_id() == 7 && r2.aiming && r2.left && aim2.stats().fallbacks == 1);
+    // ...let go for a poll now and then and pressed again, in case the first press was beside it.
+    int ups = 0;
+    for (int f = 6; f <= 40; f++)
+        ups += !poll(aim2, two, (uint64_t)f * 40, true, false, false, false, kAimRight).left;
+    CHECK(aim2.target_id() == 7 && ups == 2);
 }
 
 static void test_adopt_hovered_enemy()

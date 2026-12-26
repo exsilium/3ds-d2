@@ -187,6 +187,9 @@ float aim_angle_degrees(float dir_x, float dir_y, int from_x, int from_y, int to
 }
 
 namespace {
+constexpr uint64_t kReclickMs = 600;   // a plain click at a target is made again this often
+constexpr int kLostFromCursor = 4;     // a held enemy not shown under the cursor for this many times confirm_polls: clicked again
+
 
 // Whether the cursor can go to x,y: inside the frame, and not on the
 // control panel at the bottom (its middle is low, the two globes in the
@@ -1025,22 +1028,14 @@ AimResult AutoTarget::update(const AimPoll &poll, AimWorld &world)
                 phase_ = Phase::kConfirmed;
                 stats_.adopted++;
             } else if (confirm_frames_ >= settings_.confirm_polls) {
-                // Never shown: try another unit, else a plain click at it.
-                const uint32_t failed = target_id_, failed_type = target_type_;
-                const AimKind failed_kind = target_kind_;
-                skip(aim_key(failed_type, failed), now + 2000);
-                target_id_ = 0;
-                if (pick(poll, view, world, profile, false) && look_up(world, target_type_, target_id_, current)) {
-                    say(now, "target %u never under the cursor, trying %u", failed, target_id_);
-                } else {
-                    target_id_ = failed;
-                    target_type_ = failed_type;
-                    target_kind_ = failed_kind;
-                    look_up(world, target_type_, target_id_, current);
-                    phase_ = Phase::kFallback;
-                    stats_.fallbacks++;
-                    say(now, "target %u never under the cursor: a plain click at it", failed);
-                }
+                // Never shown: a plain click at it, and it stays the target. (Another unit was
+                // tried first: among many enemies the cursor then went from one to the next,
+                // each for a few frames, further and further off, and the button was never
+                // pressed; issue #208. One the hero can't get to is given up below, after lost_ms.)
+                phase_ = Phase::kFallback;
+                reclick_ms_ = now + kReclickMs;
+                stats_.fallbacks++;
+                say(now, "target %u never under the cursor: a plain click at it", target_id_);
             } else {
                 height_index_ = (height_index_ + 1) % 4;   // the next height
             }
@@ -1057,17 +1052,32 @@ AimResult AutoTarget::update(const AimPoll &poll, AimWorld &world)
         // a while when the hero gets to an NPC (seen on the lane).
         press = true;
     } else if (phase_ == Phase::kConfirmed) {
+        // The button went down with the game showing the enemy there, and the game keeps to that
+        // enemy while it is held: it stays down. (It was let go whenever the game showed nothing
+        // there for a frame, and the cursor sent over the target's heights again: on a large
+        // monster the hero walked about it and did not hit. Issue #208.) Not shown for long, it is
+        // clicked again as a target never shown is.
         if (poll.new_frame)
             missed_frames_ = on_target ? 0 : missed_frames_ + 1;
+        press = true;
         if (missed_frames_ >= settings_.confirm_polls)
-            start_confirming(now);   // lost under the cursor for a while: look for it again
-        else
-            press = missed_frames_ == 0;   // hold only while the game shows it (else a click is a walk)
+            hover_pinned_ = false;   // (taken where the player's cursor was, and gone from there: the cursor goes with it)
+        if (missed_frames_ >= settings_.confirm_polls * kLostFromCursor) {
+            phase_ = Phase::kFallback;
+            reclick_ms_ = now;
+        }
     } else if (phase_ == Phase::kFallback) {
+        // Held at the target, and now and then let go for a poll and pressed again, a height
+        // further: a button that went down beside it is a walk, and the next may be on it.
         press = true;
         if (on_target && poll.new_frame) {
             phase_ = Phase::kConfirmed;
             missed_frames_ = 0;
+            press = false;      // let go this poll: it goes down again with the game showing it
+        } else if (now >= reclick_ms_) {
+            reclick_ms_ = now + kReclickMs;
+            height_index_ = (height_index_ + 1) % 4;
+            press = false;
         }
     }
 

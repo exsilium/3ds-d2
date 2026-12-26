@@ -466,6 +466,7 @@ private:
     bool pressed_now_ = false;     // A or B went down this poll
     uint64_t last_scan_ms_ = 0;
     bool scan_now_ = false;        // the target was just dropped: look for the next one now
+    uint64_t reclick_ms_ = 0;      // a plain click at the target (kFallback): let go for a poll and pressed again then
     bool after_kill_ = false;      // ...an enemy, dead or gone under a held button: the next one all round
     // Units not to choose for a while: tried a moment ago and never shown
     // under the cursor, out of reach, or an item that didn't fit.

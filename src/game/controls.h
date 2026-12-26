@@ -282,6 +282,8 @@ private:
     uint32_t preview_type_ = 0, preview_id_ = 0;
     AimKind preview_kind_ = AimKind::kNone;
     int preview_dx_ = 0, preview_dy_ = 0;   // the cursor from its feet
+    int preview_x_ = 0, preview_y_ = 0;     // ...and where that put it this poll
+    bool preview_moving_ = false;           // it rests on a unit while the hero walks (the pad out)
     uint32_t rival_type_ = 0, rival_id_ = 0;
     uint64_t rival_since_ms_ = 0;
     void preview_step(const AimPoll &poll, uint64_t now_ms);

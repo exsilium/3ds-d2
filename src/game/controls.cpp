@@ -287,7 +287,7 @@ void Controls::preview_step(const AimPoll &poll, uint64_t now_ms)
 {
     const AimSettings &s = aim_.settings();
     AimProfile a = s.a;
-    a.enemies_all_round = true;   // (it rests with the pad let go: an enemy all round, as the press will take it)
+    a.enemies_all_round = poll.all_round;   // (the pad let go: an enemy all round, as the press will take it)
     auto read = [this](uint32_t type, uint32_t id, AimUnit &out) {
         return type == 1 ? aim_world_->unit(id, out) : aim_world_->ground_unit(type, id, out);
     };
@@ -360,8 +360,11 @@ void Controls::preview_step(const AimPoll &poll, uint64_t now_ms)
             preview_id_ = 0;
     }
     previewing_ = preview_id_ != 0;
-    if (previewing_)
-        move_cursor(kept.feet_x + preview_dx_, kept.feet_y + preview_dy_);
+    if (previewing_) {
+        preview_x_ = kept.feet_x + preview_dx_;
+        preview_y_ = kept.feet_y + preview_dy_;
+        move_cursor(preview_x_, preview_y_);
+    }
 }
 
 // One cell step `dir` from where the flick began (or, for the D-pad, the
@@ -1299,10 +1302,15 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         // asked of the rules apart (no target kept, nothing counted, no button), and the cursor
         // rests where it would go: the game then names what is there, and the press that follows
         // finds it under the cursor and takes that one (the rules' "hover first").
-        const bool idle = poll.allowed && !aim.aiming && !stick_engaged && !walking_ && !walk_stop_ && !held &&
-                          !pad.touching && !pad.touchpad && pad.cstick_x == 0 && pad.cstick_y == 0 && !skill_button_;
+        // Walking too (the pad out): what is in the cone that way is kept under the cursor as the
+        // hero goes to it, and the cursor leads him only with nothing there. (It was the rest's
+        // alone: the cursor went ahead of him, over the NPC he walked at and on past it.)
+        const bool idle = poll.allowed && !aim.aiming && !walk_stop_ && !held && !pad.touching && !pad.touchpad &&
+                          pad.cstick_x == 0 && pad.cstick_y == 0 && !skill_button_;
+        preview_moving_ = false;
         if (aim_.settings().preview && idle) {
             preview_step(poll, now_ms);
+            preview_moving_ = previewing_ && (stick_engaged || walking_);
         } else {
             previewing_ = false;
             preview_next_ms_ = 0;
@@ -1399,7 +1407,9 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     // ---- the mouse buttons, from all their sources ----
     b_right |= skill_right_;   // a skill's button, once the game has its key
     const bool item_left = item_move_step(now_ms);
-    if (lead_ && !aim.aiming && pad.cstick_x == 0 && pad.cstick_y == 0 && !pad.touching && !pad.touchpad)
+    if (preview_moving_ && !aim.aiming)
+        move_cursor(preview_x_, preview_y_);   // the unit the cursor rests on, over the walk's own point: he goes to it
+    else if (lead_ && !aim.aiming && pad.cstick_x == 0 && pad.cstick_y == 0 && !pad.touching && !pad.touchpad)
         move_cursor(lead_x_, lead_y_);   // (the C-stick and the touch screen keep the cursor while they have it)
     lead_ = false;
     // A skill's button casts whatever the auto-target is waiting for: a skill that needs no target

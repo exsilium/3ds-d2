@@ -317,10 +317,17 @@ static void what_a_will_take()
     r.run(300);   // standing, nothing held: the cursor goes to the monster, and no button
     CHECK(r.c.cursor_x() == 400 && r.c.cursor_y() == 370 - s.height_px && !g_left && !g_right);
     (void)x0, (void)y0;
-    // The pad pushed: the walk has the cursor, not the preview.
-    r.pad.circle_y = -150;   // (down the screen, the monster's way: it stays the way he faces)
+    // The pad pushed its way (down the screen): the cursor stays on it as he walks to it, and no button
+    // of the auto-target's (issue #208; the walk had the cursor at first).
+    r.pad.circle_y = -150;
     r.run(200);
+    CHECK(r.c.cursor_x() == 400 && r.c.cursor_y() == 370 - s.height_px && !g_right);
+    // Pushed away from it (up the screen): out of the cone, the walk has the cursor.
+    r.pad.circle_y = 150;
+    r.run(600);
     CHECK(r.c.cursor_x() != 400 || r.c.cursor_y() != 370 - s.height_px);
+    r.pad.circle_y = -150;   // (and its way again, so that he faces it when the pad is let go)
+    r.run(300);
     r.pad.circle_y = 0;
     r.run(800);   // let go (the stop click over): back onto it
     CHECK(r.c.cursor_x() == 400 && r.c.cursor_y() == 370 - s.height_px);

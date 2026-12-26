@@ -1350,6 +1350,19 @@ static void test_objects_and_items_order()
     CHECK(choose(town, s.a, kAimRight, nullptr, s) == 10);
     town.remove(10);
     CHECK(choose(town, s.a, kAimRight, nullptr, s) == 20);
+    // An NPC is a little ahead of an object, no more (issue #208; it came before every object): the
+    // waypoint in front of the hero before an NPC well behind it.
+    right_of_hero(9, dx, dy);
+    town.add(11, dx, dy, AimKind::kNpc);
+    CHECK(choose(town, s.a, kAimRight, nullptr, s) == 20);
+    town.remove(11);
+    // Of two NPCs about as near, the one the pad points at most exactly.
+    FakeWorld two_npcs;
+    two_npcs.v.in_town = true;
+    two_npcs.add(12, 5.0, 1.5, AimKind::kNpc);                     // nearer, well to one side of the pad's way
+    right_of_hero(5.6, dx, dy);
+    two_npcs.add(13, dx, dy, AimKind::kNpc);                       // a little further, straight that way
+    CHECK(choose(two_npcs, s.a, kAimRight, nullptr, s) == 13);
     town.remove(20);
     CHECK(choose(town, s.a, kAimRight, nullptr, s) == 30);
 }

@@ -113,6 +113,7 @@ AimObject object_kind(const AimUnit &unit)
 
 // A step of the order below counts as this much further away, in subtiles.
 constexpr float kObjectRankSubtiles = 1.5f;
+constexpr float kTownNpcFirstSubtiles = 2.0f;   // in town an NPC comes before an object this much nearer
 
 // Plain A's order among objects of about the same distance: lower comes first.
 int object_rank(AimObject kind)
@@ -343,7 +344,7 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
         return -1;
     int nearest_near_enemy = -1, best_enemy = -1, nearest_npc = -1, nearest_corpse = -1, best_object = -1,
         best_item = -1;
-    float best_enemy_score = 0, best_object_score = 0;
+    float best_enemy_score = 0, best_object_score = 0, best_npc_score = 0, best_object_plain = 0;
     for (size_t i = 0; i < units.size() && i < kinds.size(); i++) {
         const AimUnit &u = units[i];
         const AimKind kind = kinds[i];
@@ -373,8 +374,14 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
                 }
             }
         } else if (kind == AimKind::kNpc) {
-            if (in_cone && (nearest_npc < 0 || u.distance < units[nearest_npc].distance))
-                nearest_npc = (int)i;
+            // The nearest, a little in favour of the one the stick points at most exactly (as an enemy).
+            if (in_cone) {
+                const float score = u.distance * (1.0f + 0.5f * (1.0f - std::cos(angle * 3.14159265f / 180.0f)));
+                if (nearest_npc < 0 || score < best_npc_score) {
+                    nearest_npc = (int)i;
+                    best_npc_score = score;
+                }
+            }
         } else if (kind == AimKind::kCorpse) {
             if (in_cone && (nearest_corpse < 0 || u.distance < units[nearest_corpse].distance))
                 nearest_corpse = (int)i;
@@ -393,6 +400,8 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
                 if (best_object < 0 || score < best_object_score) {
                     best_object = (int)i;
                     best_object_score = score;
+                    // (in town, beside an NPC: its distance and the stick's way alone, the stash still last)
+                    best_object_plain = score - (what == AimObject::kStash ? 0.0f : (float)object_rank(what) * kObjectRankSubtiles);
                 }
             }
         } else if (kind == AimKind::kItem) {
@@ -409,9 +418,11 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
     if (profile.mode == AimMode::kCorpses && !view.in_town)
         return nearest_corpse;
     if (view.in_town) {
-        // No enemies in town: NPCs to talk to first, then objects (the
-        // waypoint, a portal), then items.
-        if (nearest_npc >= 0)
+        // No enemies in town: an NPC to talk to or an object (the waypoint, a portal), whichever
+        // is nearer the way the stick points, an NPC a little ahead (kTownNpcFirstSubtiles); then
+        // items. (An NPC anywhere in the cone came before every object: the waypoint in front
+        // of the hero was not taken for an NPC behind it. Issue #208.)
+        if (nearest_npc >= 0 && (best_object < 0 || best_npc_score <= best_object_plain + kTownNpcFirstSubtiles))
             return nearest_npc;
         return best_object >= 0 ? best_object : best_item;
     }

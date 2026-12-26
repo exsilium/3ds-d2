@@ -1216,7 +1216,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     // ---- circle pad: walk in the game world; elsewhere (menus, open
     // panels) it moves the cursor like the C-stick ----
     // A panel on one side only: a flick steps the cursor, the stick held
-    // out (aim_panel_walk_ms) walks, on the free half of the screen.
+    // out (panel_walk_ms) walks, on the free half of the screen.
     const bool walk_mode = in_game_ && !panel_open_;
     const float cvx = pad.circle_x / kStickMax, cvy = pad.circle_y / kStickMax;
     const float cm = std::sqrt(cvx * cvx + cvy * cvy);

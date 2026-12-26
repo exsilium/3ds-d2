@@ -1982,8 +1982,6 @@ game::AimSettings g_aim_settings = [] {
     game::AimSettings s;
     s.pad = false;
     s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
-    s.panel_walk_ms = 0;      // the pad held out with a panel open does not walk the hero (CONTROLS' "Panel walk")
-    s.menu_repeat_ms = 150;   // ...and repeats a flick's step this often ("Menu repeat")
     return s;
 }();
 // What the controls run with: nothing of it with "Pad controls" off, and gold left to GAMEPLAY's
@@ -2004,10 +2002,7 @@ void apply_controls()
     // The items on the ground are read for the helper's buttons, which skills on the buttons has on ZR.
     game::set_item_scan((g_ss.play_options() & (game::kPlayItemButtons | game::kPlayItemList)) != 0 || s.skill_buttons);
 }
-// settings.txt had "padcontrols=", and one of the options that hang on it (a file of before the switch).
-bool g_pad_in_settings = false, g_pad_options_in_settings = false;
-// ...and "menu_repeat_ms=": a file of before it kept the panel walk's 280 ms as what a new install had.
-bool g_repeat_in_settings = false;
+
 // settings.txt already has aim= and the newest aim key (else it's written
 // once at start, so that the new keys show up to edit).
 bool g_aim_in_settings = false, g_aim_newest_in_settings = false;
@@ -2118,12 +2113,8 @@ void load_settings()
         else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0 || std::strncmp(line, "skillpad=", 9) == 0 ||
                   std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0 ||
                   std::strncmp(line, "mapplaces=", 10) == 0 || std::strncmp(line, "padcontrols=", 12) == 0 ||
-                  std::strncmp(line, "menu_repeat_ms=", 15) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
+                  std::strncmp(line, "menu_repeat_ms=", 15) == 0 || std::strncmp(line, "panel_walk_ms=", 14) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
             g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
-            g_pad_in_settings |= std::strncmp(line, "padcontrols=", 12) == 0;
-            g_repeat_in_settings |= std::strncmp(line, "menu_repeat_ms=", 15) == 0;
-            for (const char *k : {"aim=", "aim_preview=", "skillpad=", "runtilt=", "walknative=", "mapplaces="})
-                g_pad_options_in_settings |= std::strncmp(line, k, std::strlen(k)) == 0;
             g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }
 
@@ -2132,13 +2123,6 @@ void load_settings()
     // A file from before the flicks: its A range of 10 (the default then) becomes 20.
     if (g_aim_in_settings && !g_aim_newest_in_settings)
         game::migrate_older_aim_settings(g_aim_settings);
-    // A file of before "Menu repeat" and "Panel walk" were rows: its 280 ms of panel walk was the
-    // default of then, not a choice, and is the off of now.
-    if (!g_repeat_in_settings && g_aim_in_settings && g_aim_settings.panel_walk_ms == 280)
-        g_aim_settings.panel_walk_ms = 0;
-    // A file of before "Pad controls": the switch is on if one of the options under it was.
-    if (!g_pad_in_settings && g_pad_options_in_settings)
-        g_aim_settings.pad = game::pad_any_option(g_aim_settings);
     g_ss.take_settings_changed();
 }
 
@@ -2181,7 +2165,7 @@ void save_settings()
             old_text.append(chunk, got);
         std::fclose(f);
     }
-    const std::string new_text = game::merge_settings_text(old_text, port_settings_lines(), {"floorqueue", "aim_turn"});
+    const std::string new_text = game::merge_settings_text(old_text, port_settings_lines(), {"floorqueue", "aim_turn", "aim_panel_walk_ms"});
     if (FILE *f = std::fopen(kSettings, "w")) {
         std::fwrite(new_text.data(), 1, new_text.size(), f);
         std::fclose(f);
@@ -3356,7 +3340,7 @@ int main()
                       "pad controls: %s; aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles %d "
                       "degrees; flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
                       "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames; a panel on one side: the stick "
-                      "held %d ms walks (aim_panel_walk_ms, 0: never)",
+                      "held %d ms walks (panel_walk_ms, 0: never)",
                       g_aim_settings.pad ? "on" : "off", g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
                       g_aim_settings.a.cone_degrees, g_aim_settings.a.range_subtiles,
                       game::aim_mode_name(g_aim_settings.b.mode), g_aim_settings.b.cone_degrees,

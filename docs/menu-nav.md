@@ -66,7 +66,7 @@ down, left or right:
   stops, round from the last to the first.
 - **With one side panel open** (inventory or skill tree on the right; character
   screen, quest log, party or mercenary on the left): hold the circle pad out
-  for `aim_panel_walk_ms` (280 ms; `0`: never) to walk the hero on the free
+  for `panel_walk_ms` (off in a new install; "Panel walk" on the CONTROLS page) to walk the hero on the free
   half. The walk itself is the auto-target's (it keeps off units and warps,
   and stops when you let go). A shorter flick still moves between cells.
 
@@ -76,7 +76,7 @@ down, left or right:
 | --- | --- | --- |
 | Circle pad flick, panel or menu open | Moves the free cursor a little | Moves the cursor one cell or option |
 | Circle pad slow tilt, panel or menu open | Moves the free cursor | Unchanged |
-| Circle pad held, one side panel open | Moves the free cursor | Held for `aim_panel_walk_ms` (280 ms): starts the auto-target's walk on the free half of the screen; a flick still moves between cells |
+| Circle pad held, one side panel open | Moves the free cursor | Held for `panel_walk_ms`, where that is set: starts the auto-target's walk on the free half of the screen; a flick still moves between cells |
 | A or B with the cursor on the free half, one side panel open | Plain button | Aims as with no panel, only at targets on the free half, from the hero's real place on the screen |
 | B, panel or NPC menu open | Right mouse button | Unchanged: the right mouse button (Start closes panels) |
 | B, gold dialog open | Right mouse button | Unchanged: the right mouse button (Cancel is a cell; a right click outside the dialog closes it, as the game does) |
@@ -92,7 +92,7 @@ down, left or right:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `aim_panel_walk_ms` | `280` | With one side panel open, holding the circle pad this long starts the auto-target's walk (`0`: never) |
+| `panel_walk_ms` | `0` (off) | With one side panel open, holding the circle pad this long starts the auto-target's walk (`0`: never) |
 
 The flick itself uses the auto-target's `aim_flick_ms` and `aim_flick_light`.
 

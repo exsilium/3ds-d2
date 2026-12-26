@@ -924,7 +924,7 @@ static void test_settings()
     CHECK(text == "bottom=map\naim=1\naim_a_mode=enemies\naim_b_mode=enemies\naim_a_cone=45\naim_a_range=20\n"
                   "aim_b_cone=45\naim_b_range=20\naim_near=4\naim_near_cone=90\naim_flick_cone=30\n"
                   "aim_flick_ms=150\naim_flick_light=40\naim_flick_strong=80\naim_lost_ms=1500\n"
-                  "aim_forget_ms=2500\naim_height=30\naim_confirm=4\naim_panel_walk_ms=280\nmenu_repeat_ms=0\naim_objects=1\naim_loot=1\n"
+                  "aim_forget_ms=2500\naim_height=30\naim_confirm=4\npanel_walk_ms=0\nmenu_repeat_ms=150\naim_objects=1\naim_loot=1\n"
                   "aim_gold_first=0\naim_walk_stop=1\nmenunav=0\nskillpad=0\nruntilt=0\naim_preview=0\nwalknative=0\nmapplaces=0\npadcontrols=0\n");   // (menunav: the menus' flicks, kept with these, issue #208)
     // An older file (Stage 2: aim_turn, A's range of 10, its default then):
     // read, its A range moved to the new default 20, and its aim_turn line

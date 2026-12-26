@@ -9,7 +9,7 @@
 //                walk never talks, opens, picks up or attacks; let go, the
 //                hero stops where he is); in menus and open panels: move the
 //                cursor; with a panel open on one side only, held out
-//                (aim_panel_walk_ms) it walks on the free half;
+//                (panel_walk_ms) it walks on the free half;
 //                a flick moves it one cell or option (menu_nav.h):
 //                in the game with a panel open, and on the screens out of
 //                the game (their buttons, fields, heroes...). In the game
@@ -205,7 +205,7 @@ private:
     int walk_x_min_ = 0, walk_x_max_ = 1 << 20;   // a panel's half: the walk's points stay off it
     bool panel_hold_ = false;     // a panel on one side: the stick out since panel_hold_ms_
     uint64_t panel_hold_ms_ = 0;
-    bool panel_walking_ = false;  // ...held long enough (aim_panel_walk_ms): walking
+    bool panel_walking_ = false;  // ...held long enough (panel_walk_ms): walking
     int walk_stop_ = 0;           // let go: 1 the cursor just ahead of the hero, 2 a click there, until walk_stop_ms_
     float walk_nx_ = 0, walk_ny_ = 1;   // the walk's last direction (y up)
     uint64_t walk_stop_ms_ = 0;

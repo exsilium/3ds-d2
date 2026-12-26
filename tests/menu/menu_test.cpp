@@ -23,6 +23,17 @@ using namespace game;
 
 static int g_fail = 0;
 
+// The settings these cases were written with (the fork's): the pad held out with a side panel
+// open walks after 280 ms, and a held flick is one step. Both are rows of their own now, off and
+// 150 ms in a new install (issue #208).
+static game::AimSettings fork_defaults()
+{
+    game::AimSettings s;
+    s.panel_walk_ms = 280;
+    s.menu_repeat_ms = 0;
+    return s;
+}
+
 #define CHECK(c)                                                         \
     do {                                                                 \
         if (!(c)) {                                                      \
@@ -940,7 +951,7 @@ static void test_panel_hold_walks()
     Controls c;
     c.set_frame(640, 480);
     c.set_menu_nav(&menus);
-    c.set_auto_target(AimSettings(), &world);   // aim_panel_walk_ms 280
+    c.set_auto_target(fork_defaults(), &world);   // panel_walk_ms 280
     c.set_context(true, true, 1ull | 1ull << 0x01, false);   // the inventory (the right half)
     int x, y;
     inv_cell(3, 1, x, y);
@@ -1002,7 +1013,7 @@ static void test_panel_hold_walks()
         CHECK(!g_left);
     }
     c.update(pad_with(0), t += 16);
-    // aim_panel_walk_ms=0: never.
+    // panel_walk_ms=0: never.
     AimSettings never;
     never.panel_walk_ms = 0;
     c.set_auto_target(never, &world);
@@ -1049,7 +1060,7 @@ static void test_control_panel_plain_click()
     FakeMenus menus;
     Controls c;
     c.set_frame(640, 480);
-    c.set_auto_target(AimSettings(), &world);
+    c.set_auto_target(fork_defaults(), &world);
     c.set_menu_nav(&menus);
     c.set_context(true, false, 1, false);
     uint64_t t = 1000;
@@ -1194,7 +1205,7 @@ static void test_controls()
     c.update(pad_with(0), t += 16);
     inv_cell(4, 0, x, y);
     CHECK(c.cursor_x() == x && c.cursor_y() == y);
-    // A slow tilt with the panel walk off (aim_panel_walk_ms=0): the cursor
+    // A slow tilt with the panel walk off (panel_walk_ms=0): the cursor
     // moves freely, no cell steps.
     AimSettings no_walk;
     no_walk.panel_walk_ms = 0;
@@ -1338,7 +1349,7 @@ static void test_panel_side_hero_place()
     Controls c;
     c.set_frame(640, 480);
     c.set_menu_nav(&menus);
-    c.set_auto_target(AimSettings(), &world);
+    c.set_auto_target(fork_defaults(), &world);
     c.set_context(true, true, 1ull | 1ull << 0x01, false);
     int x, y;
     inv_cell(3, 1, x, y);
@@ -1367,7 +1378,7 @@ static void test_panel_side_hero_place()
     struct NoView : FakeAim {
         bool view(AimView &) override { return false; }
     } none;
-    blind.set_auto_target(AimSettings(), &none);
+    blind.set_auto_target(fork_defaults(), &none);
     for (int i = 0; i < 25; i++)
         blind.update(pad_with(0, -156, 0), t += 16);
     CHECK(g_left && blind.cursor_x() == (324 + 640) / 2 - 88);

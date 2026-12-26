@@ -1286,16 +1286,17 @@ static void test_objects_and_items_order()
     AimSettings no_loot = s;
     no_loot.loot = false;
     CHECK(choose(w, s.a, kAimRight, nullptr, no_loot) == 0);
+    // (About as far as each other: the kind decides. Issue #208: the distance counts with it.)
     FakeWorld objects;
-    right_of_hero(3, dx, dy);
-    objects.add_object(1, dx, dy, 5);           // a barrel, nearest
     right_of_hero(5, dx, dy);
+    objects.add_object(1, dx, dy, 5);           // a barrel, nearest
+    right_of_hero(5.2, dx, dy);
     objects.add_object(2, dx, dy - 0.2, 8);     // a door
-    right_of_hero(6, dx, dy);
+    right_of_hero(5.4, dx, dy);
     objects.add_object(3, dx, dy + 0.2, 23, 2); // a waypoint (active: mode 2, still used)
-    right_of_hero(7, dx, dy);
+    right_of_hero(5.6, dx, dy);
     objects.add_object(4, dx, dy - 0.3, 4);     // a chest
-    right_of_hero(8, dx, dy);
+    right_of_hero(5.8, dx, dy);
     objects.add_object(5, dx, dy + 0.3, 2);     // a shrine, furthest
     right_of_hero(4, dx, dy);
     objects.add_object(6, dx, dy, 7);           // an exploding barrel: never
@@ -1581,25 +1582,38 @@ static void test_warps()
     CHECK(choose(w, s.a, kAimRight, nullptr, no_objects) == 0);   // aim_objects=0: none
     // The order: shrine, chest, waypoint, then a door, lever or warp (the
     // nearest of those), then a barrel; an enemy before all of them.
+    // (Of about the same distance; a much nearer one comes before a better kind, below.)
     FakeWorld order;
-    right_of_hero(3, dx, dy);
-    order.add_object(1, dx, dy, 5);            // a barrel, nearest
     right_of_hero(5, dx, dy);
+    order.add_object(1, dx, dy, 5);            // a barrel, nearest
+    right_of_hero(5.2, dx, dy);
     order.add_warp(2, dx, dy - 0.2);           // a warp
-    right_of_hero(7, dx, dy);
+    right_of_hero(5.6, dx, dy);
     order.add_object(3, dx, dy + 0.2, 8);      // a door, further
-    right_of_hero(8, dx, dy);
+    right_of_hero(5.8, dx, dy);
     order.add_object(4, dx, dy - 0.3, 4);      // a chest, furthest
     CHECK(choose(order, s.a, kAimRight, nullptr, s) == 4);
     order.find(4)->mode = 1;   // opened
     CHECK(choose(order, s.a, kAimRight, nullptr, s) == 2);   // the warp: nearer than the door
-    order.place(*order.find(2), dx + 2, dy - 2);   // the warp now further than the door
+    order.place(*order.find(2), dx + 0.3, dy - 0.3);   // the warp now further than the door
     CHECK(choose(order, s.a, kAimRight, nullptr, s) == 3);
     order.find(3)->mode = 1;   // the door opened
     CHECK(choose(order, s.a, kAimRight, nullptr, s) == 2);
     right_of_hero(9, dx, dy);
     order.add(9, dx, dy);   // an enemy comes first
     CHECK(choose(order, s.a, kAimRight, nullptr, s) == 9);
+    // A door in front of the hero before a chest across the room behind it, and a shrine there too
+    // (issue #208: the kind alone decided, and the far chest was walked to round the wall).
+    FakeWorld room;
+    right_of_hero(3, dx, dy);
+    room.add_object(1, dx, dy, 8);             // a door, near
+    right_of_hero(13, dx, dy);
+    room.add_object(2, dx, dy + 0.2, 4);       // a chest, far
+    right_of_hero(15, dx, dy);
+    room.add_object(3, dx, dy - 0.2, 2);       // a shrine, further
+    CHECK(choose(room, s.a, kAimRight, nullptr, s) == 1);
+    room.find(1)->mode = 1;   // opened: the chest, the nearer of the two left
+    CHECK(choose(room, s.a, kAimRight, nullptr, s) == 2);
     // Pressed: the cursor goes below the warp's spot (where the stairs are
     // drawn), and A clicks once the game shows the warp there.
     FakeWorld press;

@@ -111,7 +111,10 @@ AimObject object_kind(const AimUnit &unit)
     }
 }
 
-// Plain A's order among objects: lower comes first.
+// A step of the order below counts as this much further away, in subtiles.
+constexpr float kObjectRankSubtiles = 1.5f;
+
+// Plain A's order among objects of about the same distance: lower comes first.
 int object_rank(AimObject kind)
 {
     switch (kind) {
@@ -337,7 +340,7 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
         return -1;
     int nearest_near_enemy = -1, best_enemy = -1, nearest_npc = -1, nearest_corpse = -1, best_object = -1,
         best_item = -1;
-    float best_enemy_score = 0;
+    float best_enemy_score = 0, best_object_score = 0;
     for (size_t i = 0; i < units.size() && i < kinds.size(); i++) {
         const AimUnit &u = units[i];
         const AimKind kind = kinds[i];
@@ -373,13 +376,21 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
             if (in_cone && (nearest_corpse < 0 || u.distance < units[nearest_corpse].distance))
                 nearest_corpse = (int)i;
         } else if (kind == AimKind::kObject) {
-            // The best kind first (a shrine before a chest...), then the nearest.
+            // The nearest, a little in favour of the one the stick points at most exactly (as an
+            // enemy), and the kind counted as distance: a shrine before a chest before a door of
+            // about the same distance, but a door in front of the hero before a chest across the
+            // room behind it (issue #208; the kind alone decided at first). The stash stays the
+            // last of all: only with nothing else to take.
             if (in_cone) {
-                const int rank = object_rank(object_kind(u));
-                const int best_rank = best_object < 0 ? 0 : object_rank(object_kind(units[best_object]));
-                if (best_object < 0 || rank < best_rank ||
-                    (rank == best_rank && u.distance < units[best_object].distance))
+                const AimObject what = object_kind(u);
+                const float score = what == AimObject::kStash
+                                        ? 1000.0f + u.distance
+                                        : u.distance * (1.0f + 0.5f * (1.0f - std::cos(angle * 3.14159265f / 180.0f))) +
+                                              (float)object_rank(what) * kObjectRankSubtiles;
+                if (best_object < 0 || score < best_object_score) {
                     best_object = (int)i;
+                    best_object_score = score;
+                }
             }
         } else if (kind == AimKind::kItem) {
             // The nearest; with "gold first", the nearest gold before any other.

@@ -3,7 +3,7 @@
 # game.log's "item pick: ... left the ground" says it was picked up. For a save with a character
 # whose inventory's top row has three things in its first three squares:
 #   M4_AIM=1 M4_AIM_SETTINGS="skillpad=1" M4_SAVE=dist/save/BeforeCh1End/save \
-#       M4_SCRIPT="$(cat tests/m4/scripts/pad-items.txt)" scripts/docker.sh test m4 dist/game 66000
+#       M4_SCRIPT="$(cat tests/m4/scripts/pad-items.txt)" scripts/docker.sh test m4 dist/game 70000
 0 skipvideos
 30200 tap 400 307
 36200 tapuntil ingame 690 555
@@ -37,5 +37,9 @@
 55200 release LEFT
 56500 press DOWN
 56700 release DOWN
-60000 release ZR
-61000 shot
+# ZR still held: the next item is chosen by itself once the first is picked up, and down takes it.
+60000 shot
+60500 press DOWN
+60700 release DOWN
+64500 release ZR
+65000 shot

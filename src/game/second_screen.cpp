@@ -698,6 +698,27 @@ void SecondScreen::panel_geometry()
         side_ = cx_ < fw_ / 2 ? 0 : 1;   // both: the cursor's half
 }
 
+bool SecondScreen::wants_tip() const
+{
+    return gs_.in_game && gs_.panel_open && shown_kind() == BottomView::kViewport;
+}
+
+void SecondScreen::set_tip(bool has, int x0, int y0, int x1, int y1, uint64_t now_ms)
+{
+    has = has && wants_tip() && x1 > x0 && y1 > y0;
+    // Another box (another item, or the same one moved): its top first.
+    if (has && (!tip_.has || std::abs(x0 - tip_.x0) > 2 || std::abs(y0 - tip_.y0) > 2 || std::abs(x1 - tip_.x1) > 2 ||
+                std::abs(y1 - tip_.y1) > 2))
+        tip_since_ms_ = now_ms;
+    tip_ = {has, x0, y0, x1, y1};
+}
+
+// Shown in place of the panel: while nothing touches the screen (a touch points at the panel, as it did).
+bool SecondScreen::tip_focus() const
+{
+    return tip_.has && wants_tip() && grip_ == Grip::None;
+}
+
 // The viewport, while nothing holds it: ZOOM centres the cursor; PANEL keeps
 // its half and scrolls only to keep the cursor in view.
 void SecondScreen::follow_cursor()
@@ -1193,6 +1214,29 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.vx = vx_;
         v.vy = vy_;
         v.scroll_h = scroll_h_;
+        if (tip_focus()) {
+            // The box with a margin, as wide as the screen: enlarged at most twice, made smaller
+            // at most by half. Not as high as the screen at that size: in its middle. Higher: its
+            // top for a while, down to its foot, that for a while, and up again.
+            const int w = tip_.x1 - tip_.x0 + 2 * kTipMargin, h = tip_.y1 - tip_.y0 + 2 * kTipMargin;
+            v.tip_scale = clampi(kW * 256 / w, 128, 512);
+            v.tip_step = 256 * 256 / v.tip_scale;
+            const int shown_w = kW * v.tip_step, shown_h = kAreaH * v.tip_step;   // of the frame, 1/256 pixel
+            v.tip_x = (tip_.x0 - kTipMargin) * 256 - (shown_w - w * 256) / 2;
+            v.tip_y = (tip_.y0 - kTipMargin) * 256 - (shown_h - h * 256) / 2;
+            if (h * 256 > shown_h) {
+                const int range = h * 256 - shown_h;   // 1/256 pixel of the frame
+                const uint64_t move_ms = (uint64_t)range * 1000 / (256 * kTipPanPxS) + 1;
+                const uint64_t t = (now_ms - tip_since_ms_) % (2 * (kTipHoldMs + move_ms));
+                const uint64_t down = t < kTipHoldMs ? 0 : t < kTipHoldMs + move_ms ? t - kTipHoldMs : move_ms;
+                const uint64_t back = t < 2 * kTipHoldMs + move_ms ? 0 : t - (2 * kTipHoldMs + move_ms);
+                const int at = (int)((uint64_t)range * (down - back) / move_ms);
+                v.tip_y = (tip_.y0 - kTipMargin) * 256 + at;
+                v.tip_pan = at;
+                v.tip_pans = range;
+            }
+            redraw = true;
+        }
         // The frame changes all the time: every other present is enough.
         redraw |= vx_ != last_vx_ || vy_ != last_vy_ || (presents_ & 1) == 0;
         last_vx_ = vx_;
@@ -1472,6 +1516,40 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
     case BottomView::kViewport: {
         if (!frame || fw < kW || fh < kAreaH) {
             cv.fill(0, kBarH, kW, kAreaH, kBg);
+            break;
+        }
+        if (v.tip_scale) {
+            // An item's description, scaled: each screen pixel from the four of the frame about
+            // its place (the letters stay letters at a size that is no whole number of times
+            // theirs); off the frame, black.
+            auto mix = [](uint32_t a, uint32_t b, uint32_t f) {   // 565, f of 32 parts b
+                a = (a | a << 16) & 0x07E0F81F;
+                b = (b | b << 16) & 0x07E0F81F;
+                const uint32_t m = (a + (((b - a) * f) >> 5)) & 0x07E0F81F;
+                return (uint16_t)(m | m >> 16);
+            };
+            auto at = [&](int x, int y) -> uint32_t {
+                return x < 0 || y < 0 || x >= fw || y >= fh ? 0u : pal565[frame[(size_t)y * fw + x]];
+            };
+            for (int x = 0; x < kW; x++) {
+                uint16_t *col = fb + x * 240 + (239 - kBarH);
+                const int sx = v.tip_x + x * v.tip_step, x0 = sx >> 8;
+                const uint32_t fx = (uint32_t)(sx & 255) >> 3;
+                int sy = v.tip_y;
+                for (int y = 0; y < kAreaH; y++, sy += v.tip_step) {
+                    const int y0 = sy >> 8;
+                    const uint32_t fy = (uint32_t)(sy & 255) >> 3;
+                    const uint16_t top = mix(at(x0, y0), at(x0 + 1, y0), fx), low = mix(at(x0, y0 + 1), at(x0 + 1, y0 + 1), fx);
+                    *col-- = mix(top, low, fy);
+                }
+            }
+            if (v.tip_pans > 0) {
+                // Where the view is in the box: a thin bar on the right.
+                const int shown = kAreaH * v.tip_step, all = shown + v.tip_pans;
+                const int h = (int)((int64_t)kAreaH * shown / all), y = kBarH + (int)((int64_t)kAreaH * v.tip_pan / all);
+                cv.fill(kW - 3, kBarH, 3, kAreaH, kBarBg);
+                cv.fill(kW - 3, y, 3, h, kGold);
+            }
             break;
         }
         const int vx = clampi(v.vx, 0, fw - kW), vy = clampi(v.vy, 0, fh - kAreaH);

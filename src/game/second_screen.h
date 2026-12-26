@@ -24,6 +24,9 @@
 //          of the frame at 1:1 (D2's panels are 320 pixels wide at 640x480),
 //          touched directly. Tapping PANEL again with panels on both sides
 //          moves the cursor to the other side.
+//          With the cursor on an item, PANEL and ZOOM show its description
+//          alone (the game's pop-up box), as wide as the screen, while nothing
+//          touches the screen; one too high goes down and up by itself.
 // The on-screen keyboard (osk.h) takes the whole screen while it is open.
 // While a cinematic plays (issue #59), a panel of its own replaces the tabs:
 // the video's title, how far it has played, and how to skip it. The touch
@@ -77,6 +80,10 @@ struct BottomView {
     // kViewport: the frame from (vx, vy) at 1:1 under the bar; a scroll
     // bar when the frame area it moves over (scroll_h) is taller than it.
     int vx = 0, vy = 0, scroll_h = 0;
+    // ...or, tip_scale not 0, an item's description (the game's pop-up box) alone: the frame from
+    // (tip_x, tip_y), 1/256 of a pixel, each screen pixel tip_step of them on (scaled to the
+    // screen's width); tip_pan and tip_pans, a box taller than the screen: where the view is in it.
+    int tip_scale = 0, tip_x = 0, tip_y = 0, tip_step = 256, tip_pan = 0, tip_pans = 0;
     // kMap: 320x222 indices into the frame's palette, 0 = nothing; empty
     // until the first capture.
     // kMap: the item pickup helper's list over the map's right side (issue
@@ -357,6 +364,10 @@ public:
     // screen needs drawing (something changed, or the frame did and the view
     // shows it).
     bool stage(BottomView &view, uint64_t now_ms);
+    // The description's box this poll (has: one is drawn), and whether it is wanted (a panel open
+    // with PANEL or ZOOM shown): the platform asks the game for it only then.
+    void set_tip(bool has, int x0, int y0, int x1, int y1, uint64_t now_ms);
+    bool wants_tip() const;
 
 private:
     BottomView::Kind shown_kind() const;
@@ -364,6 +375,18 @@ private:
     void tab_tapped(int x, Pad &pad);
     void panel_geometry();
     void follow_cursor();
+    // An item's description on the frame (the game's pop-up box, depth_tags.h's tip_rect), each
+    // poll: PANEL and ZOOM show it whole while nothing touches the screen, scaled to the screen's
+    // width, and one taller than the screen goes slowly down and up again by itself.
+    struct Tip {
+        bool has = false;
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    };
+    Tip tip_;
+    static constexpr int kTipMargin = 4, kTipPanPxS = 30;   // frame pixels round the box; a second's way down a high one
+    static constexpr uint64_t kTipHoldMs = 1500;            // its top and its foot each stay this long
+    uint64_t tip_since_ms_ = 0;
+    bool tip_focus() const;
 
     BottomTab tab_ = BottomTab::Map;
     bool help_ = false;

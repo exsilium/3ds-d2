@@ -2657,6 +2657,16 @@ uint32_t depth_cel(Cpu &c)
     return c.reg(R_EAX);
 }
 
+// An item's description (depth_tags.h's tip_rect): the box being drawn, and the last frame's.
+struct TipRect {
+    int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+TipRect g_tip_now, g_tip_shown;
+bool g_tip_on = false;                 // the rectangle entry's native keeps them (game thread)
+std::atomic<bool> g_tip_want{false};
+constexpr int kTipMinW = 60, kTipMinH = 20;
+constexpr uint32_t kTipSlot = 11;      // kDepthSlots' 0xb8
+
 // The mercenary's and the pets' portraits at the frame's top, with their names and life bars, are
 // the game's interface: on the glass in the full mode too, where what is drawn over the world has
 // its own row's depth and the frame's top row is the furthest back. They are drawn by 494020 (a
@@ -2724,6 +2734,13 @@ uint32_t depth_slot(Cpu &c, uint32_t k)
     case kSlotRect: {
         // Over the world, a box (a label's): the whole of it one tag, which its text then shares.
         const int32_t y1 = (int32_t)c.arg(1);
+        if (g_tip_on && s.off == 0xb8 && !g.world && c.arg(2) == 0 && c.arg(3) == 2) {
+            // A pop-up's box: black, drawn through. The largest of the frame is the description.
+            const int32_t x0 = (int32_t)c.reg(R_ECX), y0 = (int32_t)c.reg(R_EDX), x1 = (int32_t)c.arg(0);
+            const int32_t w = x1 - x0, h = y1 - y0;
+            if (w >= kTipMinW && h >= kTipMinH && w * h > (g_tip_now.x1 - g_tip_now.x0) * (g_tip_now.y1 - g_tip_now.y0))
+                g_tip_now = {x0, y0, x1, y1};
+        }
         g.cur = depth::tag_over();
         if (g.cur >= 0) {
             g.cur = pets_draw(c, y1 - 1) ? (int)kTagGlass : depth::tag_at(y1 - 1);
@@ -5081,14 +5098,46 @@ void renderer_unguard()
 
 void depth_tags_want(int level) { g_depth_want.store(level < 0 ? 0 : level > 2 ? 2 : level, std::memory_order_relaxed); }
 
+void tip_rect_want(bool on) { g_tip_want.store(on, std::memory_order_relaxed); }
+
+bool tip_rect(int &x0, int &y0, int &x1, int &y1)
+{
+    x0 = g_tip_shown.x0, y0 = g_tip_shown.y0, x1 = g_tip_shown.x1, y1 = g_tip_shown.y1;
+    return g_tip_on && x1 > x0;
+}
+
 void depth_tags_present()
 {
     depth::State &g = depth::g;
+    static_assert(kDepthSlots[kTipSlot].off == 0xb8, "the description's box is the 0xb8 rectangle's");
+    g_tip_shown = g_tip_now;   // the frame presented now; the next begins with none
+    g_tip_now = TipRect();
     const int want = g_depth_want.load(std::memory_order_relaxed);
-    if (want == g.level)
+    const bool tip = g_tip_want.load(std::memory_order_relaxed);
+    if (want == g.level && (g.level || tip == g_tip_on))
         return;
     if (want && g.level) {   // cut-outs to full or back: the natives stay
         g.level = want;
+        return;
+    }
+    if (!want && !g.level) {
+        // The tags off: the rectangle's native alone, for the description's box, put there or taken away.
+        static bool tip_refused = false;
+        if (!g_base || !g_depth_native[0] || g_guarded.load(std::memory_order_acquire) || tip_refused)
+            return;
+        const uint32_t t = U32(kRendererTable), at = t + kDepthSlots[kTipSlot].off;
+        if (tip) {
+            if (t != kGdiTable || U32(at) != kDepthSlots[kTipSlot].fn) {
+                tip_refused = true;
+                rt::logf("item description: the renderer's table (%08x) isn't the software renderer's as known: not followed", t);
+                return;
+            }
+            std::memcpy(H(at), &g_depth_native[kTipSlot], 4);
+        } else if (t == kGdiTable && U32(at) == g_depth_native[kTipSlot]) {
+            std::memcpy(H(at), &kDepthSlots[kTipSlot].fn, 4);
+        }
+        g_tip_on = tip;
+        g_tip_shown = TipRect();
         return;
     }
     // Not while the guard holds the table (the copy's thread puts its entries back): at the next present.
@@ -5100,8 +5149,9 @@ void depth_tags_present()
         if (refused)
             return;
         bool ours = table == kGdiTable && U32(kCelKinds) == kCelDraw;
-        for (uint32_t k = 0; ours && k < kDepthSlotCount; k++)
-            ours = U32(table + kDepthSlots[k].off) == kDepthSlots[k].fn;
+        for (uint32_t k = 0; ours && k < kDepthSlotCount; k++)   // (the rectangle's may hold its native already)
+            ours = U32(table + kDepthSlots[k].off) == kDepthSlots[k].fn ||
+                   (k == kTipSlot && g_tip_on && U32(table + kDepthSlots[k].off) == g_depth_native[k]);
         if (!ours) {
             refused = true;
             rt::logf("depth tags: the renderer's table (%08x) isn't the software renderer's as known: no tags, the 3D's "
@@ -5111,6 +5161,7 @@ void depth_tags_present()
         for (uint32_t k = 0; k < kDepthSlotCount; k++)
             std::memcpy(H(table + kDepthSlots[k].off), &g_depth_native[k], 4);
         std::memcpy(H(kCelKinds), &g_depth_cel_native, 4);
+        g_tip_on = true;   // (the rectangle's native is among them)
         rt::logf("depth tags: on (%u entries of the renderer's table at %08x)", (unsigned)kDepthSlotCount, table);
     } else {
         if (table == kGdiTable)
@@ -5119,6 +5170,7 @@ void depth_tags_present()
                     std::memcpy(H(table + kDepthSlots[k].off), &kDepthSlots[k].fn, 4);
         if (U32(kCelKinds) == g_depth_cel_native)
             std::memcpy(H(kCelKinds), &kCelDraw, 4);
+        g_tip_on = false;   // (put back at the next present if wanted)
         rt::logf("depth tags: off");
     }
     g.level = want;

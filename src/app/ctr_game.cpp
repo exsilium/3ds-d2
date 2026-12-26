@@ -2531,6 +2531,12 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     // and while open it has the touch screen and the buttons.
     static game::OskPump osk_pump;
     osk_pump.step(g_osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
+    {   // An item's description for PANEL and ZOOM: asked of the game only while they would show it.
+        int x0, y0, x1, y1;
+        const bool has = game::tip_rect(x0, y0, x1, y1);
+        g_ss.set_tip(has, x0, y0, x1, y1, now);
+        game::tip_rect_want(g_ss.wants_tip());
+    }
     g_ss.update(pad, gs, g_controls.cursor_x(), g_controls.cursor_y(), now);
     if (g_ss.take_aim_changed()) {
         // AIM > SETTINGS: the auto-target runs with the new value at once.

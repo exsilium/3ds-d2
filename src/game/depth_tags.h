@@ -65,6 +65,13 @@ bool depth_tags_take(StereoTags &out, bool taken);
 // that set a tag, and the runs written. Cleared by the read.
 void depth_tags_stats(uint32_t &worlds, uint32_t &calls, uint32_t &runs);
 
+// The box of an item's description (and of the other pop-ups the game draws the same way: a
+// skill's, a stat's), for the bottom screen to show whole. While wanted, the renderer's rectangle
+// entry holds its native by itself (no tags), which keeps the largest such box of a frame.
+// tip_rect: the box of the last frame presented, frame pixels; false: none. Game thread.
+void tip_rect_want(bool on);
+bool tip_rect(int &x0, int &y0, int &x1, int &y1);
+
 namespace depth {
 
 struct State {

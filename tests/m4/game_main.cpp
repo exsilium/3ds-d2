@@ -589,6 +589,8 @@ int main(int argc, char **argv)
         static const int stereo_most = stereo_env && std::strchr(stereo_env, ':') ? std::atoi(std::strchr(stereo_env, ':') + 1) : 8;
         game::StereoTags stereo_tags;
         bool stereo_has_tags = false;
+        if (!stereo_env)
+            game::depth_tags_present();   // (the description's box is kept at a present, the tags on or not)
         if (stereo_env) {
             game::depth_tags_want(game::stereo_uses_tags(stereo_mode) ? (stereo_mode == game::kStereoFull ? 2 : 1) : 0);
             game::depth_tags_present();
@@ -826,6 +828,12 @@ int main(int argc, char **argv)
             shot_now = true;
         autoplay.take_finished();   // its verdict in the log, once
         osk_pump.step(osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
+        {   // An item's description for PANEL and ZOOM (as the console's apply_pad).
+            int x0, y0, x1, y1;
+            const bool has = game::tip_rect(x0, y0, x1, y1);
+            second_screen.set_tip(has, x0, y0, x1, y1, now);
+            game::tip_rect_want(second_screen.wants_tip());
+        }
         second_screen.update(pad, gs, controls.cursor_x(), controls.cursor_y(), now);
         if (second_screen.take_aim_changed()) {
             controls.set_auto_target(game::pad_effective(second_screen.aim_settings()), &game::game_aim_world());

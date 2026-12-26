@@ -1,0 +1,19 @@
+# A flick held out in the inventory (issue #208): the cursor steps a cell, then again while the pad
+# is held (game.log's "menu: held right ..." lines), and the hero stands where he was ("units"
+# before and after say how far the waypoint is). For a save with a character:
+#   M4_AIM_SETTINGS="menunav=1,panel_walk_ms=0,menu_repeat_ms=150" M4_SAVE=dist/save/BeforeCh1End/save \
+#       M4_SCRIPT="$(cat tests/m4/scripts/menu-repeat.txt)" scripts/docker.sh test m4 dist/game 48000
+0 skipvideos
+30200 tap 400 307
+36200 tapuntil ingame 690 555
+36300 wait ingame
+38000 press X
+38200 release X
+39000 wait ui1
+39500 hover 430 330
+40000 units
+40500 circle 150 0
+42000 shot
+42100 circle 0 0
+42500 units
+43000 expect ui1

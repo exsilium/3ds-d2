@@ -66,6 +66,11 @@
 #include "game/osk.h"
 #include "game/profiler.h"
 #include "game/second_screen.h"
+#include "game/settings_file.h"
+#include "game/d2_walk.h"
+#include "game/journey.h"
+#include "game/aim_settings.h"
+#include "game/d2_menus.h"
 #include "game/sprite_trace.h"
 #include "game/storm_reads.h"
 #include "runtime/ds_emul.h"
@@ -1625,6 +1630,10 @@ void second_screen_active()
            g_ss.tab() == game::BottomTab::Map && g_ss.map_help() ? "help" : game::bottom_tab_name(g_ss.tab()));
 }
 
+// Menus by flicks of the pad (menunav=, a row of the CONTROLS page's): read by the frame's thread.
+bool g_menu_nav_on = false;
+void apply_controls();   // below: the controls' options as they are now, given to the controls
+
 void present(const rt::Frame &f)
 {
     if (g_guest_cpu) {   // issue #89: the tiles the next frames will load, read ahead (the OPTIONS row)
@@ -1651,6 +1660,8 @@ void present(const rt::Frame &f)
         g_ss.set_frame((int)f.width, (int)f.height);
         g_item_picker.set_frame((int)f.width, (int)f.height);
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
+        if (__atomic_load_n(&g_menu_nav_on, __ATOMIC_RELAXED))   // (it reads the frame for an NPC's menu: only when asked for)
+            game::menus_frame(f.pixels, f.palette, f.width, f.height, f.stride);
         game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
     }
     const uint64_t t_automap = host_us();
@@ -1732,7 +1743,9 @@ void present(const rt::Frame &f)
             logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
-            game::set_item_scan((play & (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+            // (Gold left to the gold pickup while that is on, and the items' scan: for these rows, or
+            // for ZR's items with skills on the buttons.)
+            apply_controls();
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
                               (play & game::kPlayPlugySkillOneForOne) != 0);
@@ -1959,6 +1972,41 @@ uint32_t g_sd_model[3] = {7000, 170, 20};
 // (rt::stall_probe). "stallms=" (a measurement's).
 uint32_t g_stall_ms = 150;
 bool g_net_trace = false;
+bool g_aim_trace_setting = false;   // aimtrace=1: the controls' lines from the start (else the profiler run's "controls trace")
+// The auto-target on A and B (game/auto_target.h): off unless aim=1 (the AIM tab's first row), every
+// number in settings.txt as aim=, aim_a_mode=... (game/aim_settings.h lists
+// them), read at the start and written back so they can be edited.
+// On in a new install (issue #208; off at first, until it had been played with): "Pad controls"
+// and under it every option but Loot. Off, the controls are as they were before it.
+// The menus' flicks are on by themselves (menunav=1), whatever that switch is.
+game::AimSettings g_aim_settings = [] {
+    game::AimSettings s;
+    s.pad = true;
+    s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
+    // A takes no item off the ground (CONTROLS' "Loot"): in a fight what falls would be taken between
+    // two enemies. Items are ZR's with the skill buttons, Y's without.
+    s.loot = false;
+    return s;
+}();
+// What the controls run with: nothing of it with "Pad controls" off, and gold left to GAMEPLAY's
+// gold pickup while that is on.
+game::AimSettings controls_now()
+{
+    game::AimSettings s = game::pad_effective(g_aim_settings);
+    s.leave_gold = (g_ss.play_options() & game::kPlayGoldPickup) != 0;
+    return s;
+}
+void apply_controls()
+{
+    const game::AimSettings s = controls_now();
+    g_controls.set_auto_target(s, &game::game_aim_world());
+    // (The menus' flicks: off, the controls and the frame are not touched by them.)
+    __atomic_store_n(&g_menu_nav_on, s.menu_nav, __ATOMIC_RELAXED);
+    g_controls.set_menu_nav(s.menu_nav ? &game::game_menu_world() : nullptr);
+    // The items on the ground are read for the helper's buttons, which skills on the buttons has on ZR.
+    game::set_item_scan((g_ss.play_options() & (game::kPlayItemButtons | game::kPlayItemList)) != 0 || s.skill_buttons);
+}
+
 
 void load_settings()
 {
@@ -1979,6 +2027,8 @@ void load_settings()
             g_ss.set_map_ms((uint32_t)std::atoi(value));
         else if (std::sscanf(line, "maphelp=%31s", value) == 1)
             g_ss.set_map_help(std::atoi(value) != 0);
+        else if (std::sscanf(line, "maplists=%31s", value) == 1)
+            g_ss.set_map_lists(std::atoi(value) != 0);
         else if (std::sscanf(line, "stereomode=%31s", value) == 1)   // the 3D experiment's two (game/stereo.h)
             g_ss.set_stereo_mode(std::atoi(value));
         else if (std::sscanf(line, "stereomax=%31s", value) == 1)
@@ -2015,14 +2065,13 @@ void load_settings()
             g_ss.set_play_options(game::play_bits(line + 5));
             g_ss.set_play_numbers(game::play_numbers(line + 5));
         }
+        else if (std::strncmp(line, "aimtrace=", 9) == 0)   // the controls' "aim:", "walk:" and "menu:" lines (issue #208)
+            game::controls_trace() = g_aim_trace_setting = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
             g_net_trace = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)
             g_ss.set_play_options(std::atoi(line + 9) ? g_ss.play_options() | game::kPlayWireless
                                                       : g_ss.play_options() & ~game::kPlayWireless);
-        else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
-            g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
-                                                       : g_ss.port_options() & ~game::kPortCore2Draw);
         else if (std::strncmp(line, "copycheck=", 10) == 0)   // a measurement's (Azahar), issue #80
             g_copy_check = std::atoi(line + 10) != 0;
         else if (std::strncmp(line, "bigroomtest=", 12) == 0)   // issue #153: the room made for a large sprite, at every one
@@ -2061,22 +2110,83 @@ void load_settings()
             g_lock_test = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "drawphases=", 11) == 0)   // the draw natives timed (issue #80)
             game::draw_phases_set(std::atoi(line + 11) != 0);
+        else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0 || std::strncmp(line, "skillpad=", 9) == 0 ||
+                  std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0 ||
+                  std::strncmp(line, "mapplaces=", 10) == 0 || std::strncmp(line, "padcontrols=", 12) == 0 ||
+                  std::strncmp(line, "menu_repeat_ms=", 15) == 0 || std::strncmp(line, "panel_walk_ms=", 14) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
+        }
 
     }
     std::fclose(f);
     g_ss.take_settings_changed();
 }
 
+// settings.txt as the port sees it now: the port's own keys, in the order
+// they are written (src/game/settings_file.h keeps every other line of the
+// file as the player left it).
+std::vector<game::SettingLine> port_settings_lines()
+{
+    std::vector<game::SettingLine> lines = {
+        {"stereomode", std::to_string(g_ss.stereo_mode())},
+        {"stereomax", std::to_string(g_ss.stereo_max())},
+        {"bottom", game::bottom_tab_name(g_ss.tab())},
+        {"mapscale", std::to_string(g_ss.map_scale())},
+        {"mapms", std::to_string((unsigned)g_ss.map_ms())},
+        {"maphelp", g_ss.map_help() ? "1" : "0"},
+        {"maplists", g_ss.map_lists() ? "1" : "0"},
+        {"profile", game::profile_names(g_ss.profile_choice())},
+        {"tracewrites", game::trace_writes_info(g_ss.trace_writes()).name},
+        {"port", game::port_names(g_ss.port_options())},
+        {"play", game::play_names(g_ss.play_options(), g_ss.play_numbers())},
+    };
+    game::aim_settings_lines(g_aim_settings, lines);
+    return lines;
+}
+
+// Writes settings.txt. The file is read first and only the port's own lines
+// change: the keys the port reads but never writes (bgquantum=, stormrate=,
+// stallms=, aotfns=, classahead=, ...), comments and anything else stay where they were.
 void save_settings()
 {
-    if (FILE *f = std::fopen(kSettings, "w")) {
-        std::fprintf(f, "stereomode=%d\nstereomax=%d\n", g_ss.stereo_mode(), g_ss.stereo_max());
-        std::fprintf(f, "bottom=%s\nmapscale=%d\nmapms=%u\nmaphelp=%d\nprofile=%s\ntracewrites=%s\nport=%s\nplay=%s\n",
-                     game::bottom_tab_name(g_ss.tab()), g_ss.map_scale(), (unsigned)g_ss.map_ms(),
-                     g_ss.map_help() ? 1 : 0, game::profile_names(g_ss.profile_choice()).c_str(),
-                     game::trace_writes_info(g_ss.trace_writes()).name, game::port_names(g_ss.port_options()).c_str(),
-                     game::play_names(g_ss.play_options(), g_ss.play_numbers()).c_str());
+    std::string old_text;
+    if (FILE *f = std::fopen(kSettings, "r")) {
+        char chunk[512];
+        size_t got;
+        while ((got = std::fread(chunk, 1, sizeof chunk, f)) > 0 && old_text.size() < 64 * 1024)
+            old_text.append(chunk, got);
         std::fclose(f);
+    }
+    const std::string new_text = game::merge_settings_text(old_text, port_settings_lines());
+    if (FILE *f = std::fopen(kSettings, "w")) {
+        std::fwrite(new_text.data(), 1, new_text.size(), f);
+        std::fclose(f);
+    }
+}
+
+// A change on the bottom screen is saved about a second after the last one
+// (settings_file.h), not at once: a run of taps costs one SD card write on
+// the game's core instead of one each. Host clock (osGetTime), ms.
+game::SettingsSaveDelay g_settings_save_delay;
+
+// Called from apt_service (every 50 ms, also while a level loads): writes
+// settings.txt once the changes have stopped. Never while the HOME menu has
+// the SD card (the storage is closed then; close_storage saved first).
+bool g_storage_closed = false;
+void save_settings_when_due()
+{
+    if (!g_storage_closed && g_settings_save_delay.due(osGetTime())) {
+        save_settings();
+        g_settings_save_delay.saved();
+    }
+}
+
+// Writes a change still waiting, now: before the HOME menu takes the SD
+// card, and when the game ends, so nothing tapped just before is lost.
+void save_settings_now_if_pending()
+{
+    if (!g_storage_closed && g_settings_save_delay.pending()) {
+        save_settings();
+        g_settings_save_delay.saved();
     }
 }
 
@@ -2086,7 +2196,6 @@ void save_settings()
 // before, a press during a load waited for the load to end. False: the HOME
 // menu's "close", or the system shutting down.
 u32 g_apt_thread = 0;   // the thread in aptMainLoop (the game's)
-bool g_storage_closed = false;
 void open_storage();
 void trace_writes_service();
 
@@ -2184,6 +2293,7 @@ bool apt_service()
     svcGetThreadId(&g_apt_thread, CUR_THREAD_HANDLE);
     trace_writes_service();
     net_hold_service();
+    save_settings_when_due();
     // libctru takes the system's signals (the HOME press among them) on its
     // APT thread, priority 0x31 on core 0, below this thread (0x30), which
     // runs the game there and seldom blocks: a press waited seconds for it
@@ -2205,6 +2315,7 @@ bool apt_service()
     }
     if (g_storage_closed)
         open_storage();   // closed from the HOME menu: the game may still write on its way out
+    save_settings_now_if_pending();   // closing: a change tapped just before still saved
     rt::request_exit(0);
     return false;
 }
@@ -2246,6 +2357,7 @@ void close_storage()
 {
     // What is queued goes out now, and nothing more while the archive is
     // closed: the traces keep queueing, game.log is closed below.
+    save_settings_now_if_pending();   // the SD card is about to close: a change still waiting goes now
     app::writer_pause(true);
     rt::suspend_files();
     if (FILE *f = g_log) {
@@ -2420,11 +2532,21 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     static game::OskPump osk_pump;
     osk_pump.step(g_osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
     g_ss.update(pad, gs, g_controls.cursor_x(), g_controls.cursor_y(), now);
+    if (g_ss.take_aim_changed()) {
+        // AIM > SETTINGS: the auto-target runs with the new value at once.
+        g_aim_settings = g_ss.aim_settings();
+        apply_controls();
+    }
     if (g_ss.take_settings_changed())
-        save_settings();
+        g_settings_save_delay.note_change(osGetTime());   // written by apt_service once the taps stop
     g_controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
     g_lock_in_game.store(gs.in_game, std::memory_order_relaxed);
     g_stereo_world.store(gs.in_game && !gs.panel_open, std::memory_order_relaxed);   // the 3D experiment: depth only there
+    {   // CONTROLS' "Map places" (issue #208): the MAP page's list, and the pad held for a walk to one
+        static game::MapPlaces places;
+        const game::AimSettings s = game::pad_effective(g_aim_settings);
+        places.step(g_ss, pad, s.map_places, gs.in_game, gs.panel_open, now, &g_controls, s.walk_native);
+    }
     g_controls.update(pad, now);
     if (g_controls.take_zoom_toggle())
         g_zoom = !g_zoom;
@@ -2432,7 +2554,9 @@ void apply_pad(game::Pad pad, uint64_t now, bool last)
     {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
         game::ItemPicker &picker = g_item_picker;
         const uint32_t play = g_play_now.load(std::memory_order_relaxed);
-        const bool buttons = (play & game::kPlayItemButtons) != 0, list = (play & game::kPlayItemList) != 0;
+        // (With skills on the buttons the helper's buttons are ZR's: on with them, issue #208.)
+        const bool buttons = (play & game::kPlayItemButtons) != 0 || game::pad_effective(g_aim_settings).skill_buttons,
+                   list = (play & game::kPlayItemList) != 0;
         picker.set_options(buttons, list);
         g_controls.set_item_buttons(buttons);
         const int script_row = g_autoplay.take_pick_item(), tapped = g_ss.take_item_tap();
@@ -2547,8 +2671,34 @@ void poll()
         rt::logf("input: a press shorter than a pump replayed (%u changes since the last)%s", (unsigned)replayed,
                  g_input_replays == 10 ? "; the next ones not logged" : "");
     g_controls.begin_pump();
+    const uint64_t pad_t0 = host_us();
     for (size_t i = 0; i < samples.size(); i++)
         apply_pad(samples[i].pad, samples[i].ms, i + 1 == samples.size());
+    // What the pad's part costs the game's thread (the bottom screen's taps, the controls, the
+    // auto-target's reading of the game), with the controls' trace on: a line every ten seconds.
+    if (game::controls_trace()) {
+        static uint64_t since = 0, total = 0, longest = 0, pumps = 0, readings = 0;
+        static game::AimReadCost before;
+        const uint64_t t = host_us(), took = t - pad_t0;
+        total += took;
+        longest = took > longest ? took : longest;
+        pumps++;
+        readings += samples.size();
+        if (!since)
+            since = t;
+        if (t - since >= 10000000) {
+            const game::AimReadCost c = game::game_aim_world().read_cost();
+            rt::logf("controls: cost: %u pumps (%u pad readings) in %u ms: %u us in all, %u us a pump, %u us the longest, "
+                     "%.2f%% of the time; of it the game read for targets: %u scans of %u units, %u us",
+                     (unsigned)pumps, (unsigned)readings, (unsigned)((t - since) / 1000), (unsigned)total,
+                     (unsigned)(total / (pumps ? pumps : 1)), (unsigned)longest, 100.0 * (double)total / (double)(t - since),
+                     (unsigned)(c.scans - before.scans), (unsigned)(c.units - before.units),
+                     (unsigned)(c.total_us - before.total_us));
+            before = c;
+            since = t;
+            total = longest = pumps = readings = 0;
+        }
+    }
     if (__atomic_load_n(&g_shot_done, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&g_shot_done, false, __ATOMIC_RELAXED);
         status("%s", g_shot_msg.c_str());
@@ -2815,6 +2965,8 @@ void profiler_switch(uint32_t want)
         frame_trace_file_stop();
     if (stop & game::kProfSound)
         d2rt::dsound::set_diag(false);
+    if (stop & game::kProfControls)
+        game::controls_trace() = g_aim_trace_setting;   // (aimtrace=1 in settings.txt keeps it on)
     g_prof_on &= ~stop;
     uint32_t refused = 0;
     if ((start & game::kProfSprites) && !game::sprite_trace_start(kTracePath))
@@ -2831,6 +2983,8 @@ void profiler_switch(uint32_t want)
         refused |= game::kProfFrames;
     if (start & game::kProfSdBench)
         sd_benchmark(g_bench_path);   // once, as the run starts
+    if (start & game::kProfControls)   // issue #208: the "aim:", "walk:" and "menu:" lines
+        game::controls_trace() = true;
     if (start & game::kProfSound)   // issue #117: the "sondiag" line each 10 s window, from the next one
         d2rt::dsound::set_diag(true);
     if (refused)
@@ -3181,6 +3335,42 @@ int main()
     // and one without do not agree about a character's stash, so no network game with it until that is
     // settled between them (issue #178).
     rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
+    apply_controls();
+    // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
+    g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
+    g_controls.set_loot_commands(false);   // ZR + D-pad's "pick up all of a kind": not offered for now (issue #208)
+    // A store's tabs and PlugY's stash pages, stepped by ZL and ZR (issue #208).
+    g_controls.set_panel_step([](int dir) {
+        const game::GameState gs = game::read_game_state();
+        if (g_guest_cpu && (gs.ui & (1ull << 0x0C)))
+            return game::shop_tab_step(*g_guest_cpu, dir);
+        if (g_guest_cpu && (gs.ui & (1ull << 0x14)))
+            return game::waypoint_act_step(*g_guest_cpu, dir);   // the waypoints' act tabs
+        if ((gs.ui & (1ull << 0x19)) && plugy::stash_view().active) {
+            plugy::stash_ask(dir > 0 ? plugy::kSelectNext : plugy::kSelectPrevious);
+            return true;
+        }
+        return false;
+    });
+    g_ss.set_aim_settings(g_aim_settings);   // AIM > SETTINGS shows and changes them
+    {
+        char line[400];
+        std::snprintf(line, sizeof line,
+                      "pad controls: %s; aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles; "
+                      "flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
+                      "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames; a panel on one side: the stick "
+                      "held %d ms walks (panel_walk_ms, 0: never)",
+                      g_aim_settings.pad ? "on" : "off", g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
+                      g_aim_settings.a.cone_degrees, g_aim_settings.a.range_subtiles,
+                      game::aim_mode_name(g_aim_settings.b.mode), g_aim_settings.b.cone_degrees,
+                      g_aim_settings.b.range_subtiles, g_aim_settings.near_subtiles,
+                      g_aim_settings.flick_cone_degrees, g_aim_settings.flick_ms, g_aim_settings.flick_light_percent,
+                      g_aim_settings.flick_strong_percent, g_aim_settings.objects ? "on" : "off",
+                      g_aim_settings.loot ? "on" : "off", g_aim_settings.gold_first ? "on" : "off",
+                      g_aim_settings.lost_ms, g_aim_settings.forget_ms, g_aim_settings.height_px,
+                      g_aim_settings.confirm_polls, g_aim_settings.panel_walk_ms);
+        logline(line);   // game.log: what the auto-target runs with (settings.txt)
+    }
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {
@@ -3505,6 +3695,7 @@ int main()
     if (g_prof_on)
         profiler_switch(0);   // a run still on: its traces closed, in time for the report
     aptUnhook(&g_apt_cookie);
+    save_settings_now_if_pending();   // the game ended: a change tapped in its last second still saved
     stop_render_thread();
     screen_hz_set(false);   // the console's own rate, whatever the game's end
     console_again();   // the game's end shows on the console, as before the second screen

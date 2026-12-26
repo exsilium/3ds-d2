@@ -29,6 +29,7 @@ enum ProfileOption : uint32_t {
     kProfSdBench = 1u << 3,   // the SD card's read costs, measured once as the run starts
     kProfFrames = 1u << 4,    // every frame's timing (frame_trace.h): logs/frames.trc
     kProfSound = 1u << 5,     // ds_emul's mix counters (issue #117): game.log's "sondiag" line each 10 s
+    kProfControls = 1u << 6,  // the controls' lines (controls_trace.h, issue #208): game.log's "aim:", "walk:", "menu:"
 };
 
 struct ProfileOptionInfo {
@@ -51,9 +52,10 @@ inline constexpr ProfileOptionInfo kProfileOptions[] = {
     {kProfSdBench, "sdbench", "SD card benchmark", "read costs; a 1 s pause at start"},
     {kProfFrames, "frames", "frame timing", "every frame to logs/frames.trc"},
     {kProfSound, "sound", "sound clipping", "mix peaks, limiter, late writes"},
+    {kProfControls, "controls", "controls trace", "aim, walk, menu lines to game.log"},
 };
 inline constexpr int kProfileOptionCount = sizeof kProfileOptions / sizeof kProfileOptions[0];
-inline constexpr uint32_t kProfileAll = kProfSprites | kProfGuest | kProfFiles | kProfSdBench | kProfFrames | kProfSound;
+inline constexpr uint32_t kProfileAll = kProfSprites | kProfGuest | kProfFiles | kProfSdBench | kProfFrames | kProfSound | kProfControls;
 
 // How game.log and the traces reach the SD card (issues #66, #71): the
 // checklist's last row, "log writes", which steps through these on a tap, a

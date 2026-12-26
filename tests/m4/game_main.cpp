@@ -55,9 +55,13 @@
 #include "plugy/uber_quest.h"
 #include "plugy/world_event.h"
 #include "game/sprite_headers.h"
+#include "game/aim_settings.h"
+#include "game/d2_menus.h"
 #include "game/autoplay.h"
 #include "game/bot_port.h"
 #include "game/d2_units.h"
+#include "game/d2_walk.h"
+#include "game/journey.h"
 #include "game/automap.h"
 #include "game/cinematics.h"
 #include "game/controls.h"
@@ -120,6 +124,10 @@ static bool shot_now = false;   // M4_SCRIPT "shot": save the next frame
 // pad; each "shot" also saves it, as the console would show it, as b<ms>.png.
 static game::SecondScreen second_screen;
 static game::Autoplay *g_autoplay = nullptr;   // the script, for its verdict at the end
+// The game frame's size at the last present, for the controls (as the 3DS
+// app gives them: the cursor's bounds, menu navigation's windows).
+static int g_frame_w = 0, g_frame_h = 0;
+static bool g_menu_nav = false;   // menus by flicks of the pad (M4_AIM_SETTINGS="menunav=1")
 static game::BottomView bottom_view;
 
 // The cinematics' sound on the lane: a consumer that plays in real time on
@@ -332,8 +340,10 @@ int main(int argc, char **argv)
             plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
         }
         game::install_gold_pickup(c);
+        // (Or M4_AIM_SETTINGS has skills on the buttons, whose ZR is the helper's: issue #208.)
         game::set_item_scan((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") &
-                             (game::kPlayItemButtons | game::kPlayItemList)) != 0);
+                             (game::kPlayItemButtons | game::kPlayItemList)) != 0 ||
+                            (std::getenv("M4_AIM_SETTINGS") && std::strstr(std::getenv("M4_AIM_SETTINGS"), "skillpad=1")));
         game::set_gold_own_rule(!std::getenv("D2_PLAY_GOLD_OWN") || std::string(std::getenv("D2_PLAY_GOLD_OWN")) != "0");
         game::set_gold_pickup((game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayGoldPickup) != 0);
         // DCC headers kept (D2_SPRITE_HEADERS=0: each read; D2_SPRITE_HEADERS_FILE: kept there between runs).
@@ -622,6 +632,8 @@ int main(int argc, char **argv)
         game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);   // issue #189: a run's screenshots
         if (guest_cpu)
             game::draw_miss_frame(*guest_cpu);   // issue #183
+        if (g_menu_nav)   // M4_AIM_SETTINGS="menunav=1" (issue #208)
+            game::menus_frame(f.pixels, f.palette, f.width, f.height, f.stride);
         if (framehash) {
             static unsigned n = 0;
             uint32_t h = 2166136261u;
@@ -685,6 +697,8 @@ int main(int argc, char **argv)
         const uint64_t now = rt::now_ms();
         second_screen.set_frame((int)f.width, (int)f.height);
         g_item_picker.set_frame((int)f.width, (int)f.height);
+        g_frame_w = (int)f.width;
+        g_frame_h = (int)f.height;
         second_screen.stage(bottom_view, now);
         game::set_automap_capture(second_screen.wants_automap(), second_screen.map_ms(), second_screen.map_scale());
         if (shot_now) {
@@ -708,7 +722,7 @@ int main(int argc, char **argv)
             next_shot = next_shot < 15000 ? 15000 : next_shot < 30000 ? 30000 : next_shot + 30000;
         }
     };
-    // M4_BOTTOM=map|help|keys|zoom|info: the bottom screen's tab at the start.
+    // M4_BOTTOM=map|help|keys|zoom|info|aim: the bottom screen's tab at the start.
     if (const char *t = std::getenv("M4_BOTTOM")) {
         game::BottomTab tab;
         if (game::bottom_tab_from_name(t, tab))
@@ -725,6 +739,61 @@ int main(int argc, char **argv)
     static game::OskPump osk_pump;
     second_screen.set_keyboard(&osk);
     static game::Controls controls;
+    // The auto-target on A and B, as on the console (off unless asked for):
+    // M4_AIM=1 turns it on; M4_AIM_SETTINGS="aim_b_mode=corpses,aim_near=3"
+    // changes settings.txt's keys. The reads are timed by the host's clock
+    // (the virtual one doesn't move inside a poll).
+    {
+        game::controls_trace() = true;   // the lane's scripts read the controls' lines (aimtrace=1 on the console)
+        game::AimSettings aim;
+        aim.enabled = false;
+        aim.pad = true;   // (the lane's options are asked for one by one; M4_AIM_SETTINGS="padcontrols=0" for the switch itself)
+        if (const char *on = std::getenv("M4_AIM"))
+            aim.enabled = std::atoi(on) != 0;
+        if (const char *keys = std::getenv("M4_AIM_SETTINGS")) {
+            std::string all(keys);
+            for (size_t start = 0; start <= all.size();) {
+                const size_t comma = std::min(all.find(',', start), all.size());
+                game::parse_aim_setting(all.substr(start, comma - start).c_str(), aim);
+                start = comma + 1;
+            }
+        }
+        // What the lane runs with: nothing of it with "Pad controls" off, and gold left to the gold
+        // pickup while D2_PLAY has that on, as the console's app does.
+        static const bool leave_gold = (game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "") & game::kPlayGoldPickup) != 0;
+        static const auto effective = [](game::AimSettings s) { s = game::pad_effective(s); s.leave_gold = leave_gold; return s; };
+        const game::AimSettings asked = aim;
+        aim = effective(aim);
+        controls.set_auto_target(aim, &game::game_aim_world());
+        g_menu_nav = aim.menu_nav;
+        controls.set_panel_step([](int dir) {
+            const game::GameState gs = game::read_game_state();
+            if (g_bot_cpu && (gs.ui & (1ull << 0x0C)))
+                return game::shop_tab_step(*g_bot_cpu, dir);
+            if (g_bot_cpu && (gs.ui & (1ull << 0x14)))
+            return game::waypoint_act_step(*g_bot_cpu, dir);   // the waypoints' act tabs
+        if ((gs.ui & (1ull << 0x19)) && plugy::stash_view().active) {
+                plugy::stash_ask(dir > 0 ? plugy::kSelectNext : plugy::kSelectPrevious);
+                return true;
+            }
+            return false;
+        });   // a store's tabs, the stash's pages
+        controls.set_loot_commands(false);   // as the console's app: not offered for now
+        controls.set_walk_to([](int x, int y, bool run) { return g_bot_cpu && game::game_walk_to(*g_bot_cpu, x, y, run); });   // M4_AIM_SETTINGS="walknative=1"
+        if (aim.menu_nav)
+            controls.set_menu_nav(&game::game_menu_world());   // M4_AIM_SETTINGS="menunav=1"
+        second_screen.set_aim_settings(asked);   // CONTROLS' rows, as on the console
+        game::set_aim_clock([]() -> uint64_t {
+            return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+        });
+        std::fprintf(stderr, "[rt] aim: %s (M4_AIM, M4_AIM_SETTINGS); a panel on one side: the stick held %d ms walks; "
+                             "menus by flicks %s, skills on the buttons %s, run by tilt %s, what A will take %s, the game's own walk %s\n",
+                     aim.enabled ? "on" : "off", aim.panel_walk_ms, aim.menu_nav ? "on" : "off",
+                     aim.skill_buttons ? "on" : "off", aim.run_tilt ? "on" : "off", aim.preview ? "on" : "off",
+                     aim.walk_native ? "on" : "off");
+    }
     opt.poll_input = [] {
         const uint64_t now = rt::now_ms();
         bool shot = false;
@@ -758,7 +827,17 @@ int main(int argc, char **argv)
         autoplay.take_finished();   // its verdict in the log, once
         osk_pump.step(osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
         second_screen.update(pad, gs, controls.cursor_x(), controls.cursor_y(), now);
+        if (second_screen.take_aim_changed()) {
+            controls.set_auto_target(game::pad_effective(second_screen.aim_settings()), &game::game_aim_world());
+            std::fprintf(stderr, "[rt] aim: changed on the bottom screen\n");
+        }
+        controls.set_frame(g_frame_w, g_frame_h);
         controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
+        {   // M4_AIM_SETTINGS="mapplaces=1" (issue #208): the MAP page's places, as on the console
+            static game::MapPlaces places;
+            const game::AimSettings s = game::pad_effective(second_screen.aim_settings());
+            places.step(second_screen, pad, s.map_places, gs.in_game, gs.panel_open, now, &controls, s.walk_native);
+        }
         controls.update(pad, now);
         second_screen.request(controls.take_bottom_request());
         if (controls.take_keyboard_request()) {   // R+Select, as the console app: in the game, the chat line first
@@ -771,7 +850,8 @@ int main(int argc, char **argv)
         {   // the item pickup helper (item_pick.h; D2_PLAY=items,itemlist): a script's "pickitem <n>" too
             game::ItemPicker &picker = g_item_picker;
             static const uint32_t play = game::play_bits(std::getenv("D2_PLAY") ? std::getenv("D2_PLAY") : "");
-            picker.set_options((play & game::kPlayItemButtons) != 0, (play & game::kPlayItemList) != 0);
+            picker.set_options((play & game::kPlayItemButtons) != 0 || game::pad_effective(second_screen.aim_settings()).skill_buttons,
+                               (play & game::kPlayItemList) != 0);
             controls.set_item_buttons((play & game::kPlayItemButtons) != 0);
             const int row = autoplay.take_pick_item(), tapped = second_screen.take_item_tap();
             if (row >= 0 || tapped >= 0)

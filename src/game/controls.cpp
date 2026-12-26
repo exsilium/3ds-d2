@@ -1,15 +1,17 @@
 // See controls.h.
 #include "game/controls.h"
 
+#include "game/controls_trace.h"
 #include "runtime/rt_host.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace game {
 namespace {
 
 constexpr uint8_t VK_TAB = 0x09, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_MENU = 0x12, VK_ESCAPE = 0x1B,
-                  VK_F1 = 0x70;
+                  VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28, VK_F1 = 0x70;
 constexpr uint8_t kMouseLeft = 0xFE, kMouseRight = 0xFF;   // bindings that are mouse buttons, not keys
 constexpr uint8_t kAsNormal = 0xFD;                         // with_zr: the button's normal binding
 
@@ -20,6 +22,30 @@ constexpr int kTapHoldMs = 120;                               // how long a tap 
 constexpr float kTouchGain = 3.0f;                            // touchpad: frame pixels per touch pixel (800 wide)
 constexpr float kCstickSpeed = 18.0f;                         // pixels per poll at full tilt (800 wide)
 constexpr float kCircleCursorSpeed = 12.0f;                   // circle pad as a cursor (menus)
+constexpr float kMenuStepTilt = 0.5f;     // the game menu: a tilt this far out is one arrow key
+constexpr int kMenuKeyMs = 80;            // ...held this long (two game frames)
+constexpr int kMenuSnapMs = 300;          // the cursor follows the lit row once it moved, or after this long
+constexpr int kMenuClickWaitMs = 40;      // B: the cursor on "Previous" a frame before its button goes down
+// Let go of a walk: a click just ahead of the hero stops him there. The
+// numbers were measured on the lane (walks in every direction, with no
+// panel and with one on either side):
+// - the game moves the hero from 8 pixels above the feet point the view
+//   gives (the middle of his subtile on the screen), at any frame size;
+// - it ignores a click on the subtile he is on (he walks on to the walk's
+//   last point, 4 to 8 subtiles), which a click 1 to 8 pixels ahead
+//   mostly is; from 12 pixels on it takes it, and 20 lands on the next
+//   subtile in every direction (a subtile is 32 x 16 pixels);
+// - held longer than a frame, the click becomes a walk after the cursor
+//   (the camera keeps the hero in the middle), so it is one frame.
+// Drift after letting go, 26 walks: 3.2 subtiles on average (up to 6.8,
+// one in three turning back) at the feet, 1.4 (up to 2.1, none turning
+// back) this way.
+constexpr int kStopCentreDy = -8;         // the hero's middle: his feet point's y plus this
+constexpr float kStopAheadPx = 20.0f;     // the click this far ahead of it, the way he walked
+constexpr int kStopWaitMs = 0;            // the cursor there first; the click on the next frame
+constexpr int kStopHoldMs = 0;            // ...held for one frame
+constexpr int kHoverKeepOutMs = 1000;     // a spot the game showed a unit at is kept off this long
+constexpr uint64_t kUiGameMenu = 1ull << 0x09, kUiConfigure = 1ull << 0x0B;
 
 struct Binding {
     Button button;
@@ -28,8 +54,9 @@ struct Binding {
 
 // Buttons that act on press and release. Select and Start are handled apart.
 // R and ZR are modifiers (issue #95): ZR alone does nothing; ZR + A/B/Y/X are
-// the skill hotkeys F1-F4 (R + D-pad still are too); ZR + D-pad is left
-// free for later shortcuts; L and ZL do as they always do.
+// the skill hotkeys F1-F4 (R + D-pad still are too); ZR + D-pad, held, picks
+// up items with the auto-target (Up valuables, Right gold, Down everything,
+// Left kept free); L and ZL do as they always do.
 const Binding kBindings[] = {
     {kA, kMouseLeft, 'C', VK_F1},
     {kB, kMouseRight, 'T', VK_F1 + 1},
@@ -56,6 +83,20 @@ void Controls::set_frame(int width, int height)
 void Controls::warp_cursor(int x, int y) { move_cursor(x, y); }
 void Controls::click_now(uint64_t now_ms) { tap_hold_until_ms_ = now_ms + kTapHoldMs; }
 
+namespace {
+// The auto-target's "aim:" lines go to game.log like the port's others.
+void aim_log(const char *line) { CONTROLS_TRACE("%s", line); }
+}  // namespace
+
+void Controls::set_auto_target(const AimSettings &settings, AimWorld *world)
+{
+    aim_.set_settings(settings);
+    aim_.set_log(aim_log);
+    // Off (aim=0): the game is not read and the walk is as it was before there was an auto-target:
+    // no keeping off units and warps, no stop click (issue #208: off, the controls are the old ones).
+    aim_world_ = settings.enabled ? world : nullptr;
+}
+
 void Controls::set_context(bool in_game, bool panel_open, uint64_t ui, bool holding)
 {
     in_game_ = in_game;
@@ -72,6 +113,38 @@ void Controls::set_context(bool in_game, bool panel_open, uint64_t ui, bool hold
 // would land on the panel: character sheet, socketing, quest log, waypoints,
 // party, trade, stash, cube, mercenary.
 constexpr uint64_t kUiInventory = 1ull << 0x01, kUiShop = 1ull << 0x0C;
+// The list of skills the game opens over a skill's button, to choose one: there a skill key gives
+// the skill under the cursor that key (the game's own way of setting its sixteen skill keys).
+constexpr uint64_t kUiSkillList = 1ull << 0x03;
+// A store, or the stash: what ZL and ZR step the tabs or pages of.
+constexpr uint64_t kUiTabbed = (1ull << 0x0C) | (1ull << 0x19) | (1ull << 0x14);   // a store, the stash, the waypoints
+// Skills on the buttons: a tapped key is held this long; the right button follows the skill's key
+// this much later, so that the game has taken the skill; ZL let go sooner than this, with no skill
+// pressed meanwhile, is the weapon swap it always was.
+constexpr uint64_t kTapKeyMs = 60, kSkillClickAfterMs = 90, kSwapTapMs = 350;
+// A tap is a click too: a button let go before the auto-target's click is held for it this long
+// at most, and until the click has been down this long; a skill's click is down at least as long.
+constexpr uint64_t kTapWaitMs = 700, kTapClickMs = 100;
+// The game's own walk is asked again this often while the pad is held (the place moves with the
+// hero), for a place this far from him on the screen (of a 600-row frame: beyond the reach of one
+// step, so he does not stop between two askings), and at his feet when the pad is let go.
+constexpr uint64_t kWalkAskMs = 150;
+constexpr float kWalkAskReach = 150.0f;
+constexpr float kLeadPx = 110.0f, kLeadLiftPx = 30.0f;   // the cursor this far ahead of the hero's middle (at 800x600)
+constexpr int kMenuRepeatFirstMs = 350;   // a held flick's first repeat comes no sooner (then at menu_repeat_ms)
+// When a step held (a flick, the D-pad) is first made again, `every` being menu_repeat_ms.
+inline uint64_t menu_repeat_first(uint64_t now_ms, int every)
+{
+    return now_ms + (uint64_t)(every > kMenuRepeatFirstMs / 2 ? every * 2 : kMenuRepeatFirstMs);
+}
+constexpr float kPreviewKeepRange = 1.25f, kPreviewKeepCone = 1.5f;   // the unit it rests on is kept this far out of A's
+constexpr float kRivalNearer = 0.67f;   // another unit takes its place when this much nearer...
+constexpr uint64_t kRivalMs = 400;      // ...for this long
+constexpr uint64_t kPreviewMs = 200;   // what A will take is asked this often while the hero stands
+constexpr float kRunTilt = 0.85f;   // of the pad's reach: beyond it, the Run key
+constexpr uint8_t kVkRun = 0x11;    // VK_CONTROL: the game's Run key as it comes (Configure Controls)
+// B, Y, X and R: the first to the fourth skill key (the fifth to the eighth with ZL held).
+int skill_slot(uint32_t button) { return button == kB ? 0 : button == kY ? 1 : button == kX ? 2 : button == kR ? 3 : -1; }
 constexpr uint64_t kUiLeftPanels = 1ull << 0x02 | 1ull << 0x0C | 1ull << 0x0E | 1ull << 0x0F | 1ull << 0x14 |
                                    1ull << 0x16 | 1ull << 0x17 | 1ull << 0x19 | 1ull << 0x1A | 1ull << 0x24;
 constexpr uint64_t kItemStepMs = 80;   // two game frames
@@ -83,7 +156,7 @@ void Controls::item_move_start(bool sell, uint64_t now_ms)
     item_y_ = cy_;
     item_step_ = 1;
     item_at_ms_ = now_ms;
-    rt::logf("controls: %s the item at %d,%d", sell ? "selling" : "dropping", cx_, cy_);
+    CONTROLS_TRACE("controls: %s the item at %d,%d", sell ? "selling" : "dropping", cx_, cy_);
 }
 
 // Steps: 1 press (picks the item up) - 2 release - 3 the item on the cursor?
@@ -106,7 +179,7 @@ bool Controls::item_move_step(uint64_t now_ms)
         break;
     case 3:
         if (!holding_) {
-            rt::logf("controls: no item under the cursor");
+            CONTROLS_TRACE("controls: no item under the cursor");
             item_step_ = 0;
         }
         break;
@@ -120,11 +193,11 @@ bool Controls::item_move_step(uint64_t now_ms)
         move_cursor(item_x_, item_y_);
         if (!holding_) {
             item_step_ = 0;
-            rt::logf("controls: item %s", item_sell_ ? "sold" : "dropped");
+            CONTROLS_TRACE("controls: item %s", item_sell_ ? "sold" : "dropped");
         }
         break;
     case 8:
-        rt::logf("controls: the item came back; put where it was");
+        CONTROLS_TRACE("controls: the item came back; put where it was");
         item_left_ = true;
         break;
     case 9:
@@ -153,6 +226,615 @@ void Controls::stick_cursor(int sx, int sy, float speed_800, float &acc_x, float
     }
 }
 
+// ---- menu navigation (menu_nav.h) ----
+//
+// A slow tilt moves the cursor as before (stick_cursor); a flick, once read,
+// puts it a cell on from where it was when the stick left the centre, so
+// the bit the flick itself moved it doesn't count.
+void Controls::menu_flick(const Pad &pad)
+{
+    // In the game with a panel open; out of it, D2Win's screens.
+    const bool open = menu_world_ && (in_game_ ? panel_open_ : true);
+    if (!open) {
+        if (menu_was_open_)
+            menu_nav_.forget();
+        menu_was_open_ = flick_held_ = false;
+        return;
+    }
+    menu_was_open_ = true;
+    if ((in_game_ && (ui_ & kUiConfigure)) || game_menu_on_) {
+        // The flicks' own state kept current (the stick's last centring).
+        menu_flicks_.update(pad.circle_x / kStickMax, -pad.circle_y / kStickMax, menu_now_ms_, aim_.settings());
+        if (game_menu_on_)
+            game_menu_flick(pad);
+        else
+            flick_held_ = false;   // Configure Controls: a free cursor
+        return;
+    }
+    game_menu_armed_ = true;
+    const float x = pad.circle_x / kStickMax, y = -pad.circle_y / kStickMax;   // screen y down
+    if (std::sqrt(x * x + y * y) < AimFlicks::kCentre) {
+        flick_from_x_ = cx_;
+        flick_from_y_ = cy_;
+        flick_held_ = false;
+    }
+    const AimFlicks::Flick flick = menu_flicks_.update(x, y, menu_now_ms_, aim_.settings());
+    const int every = aim_.settings().menu_repeat_ms;
+    if (!flick.happened) {
+        // Held out after a flick: its step again, the way the pad points now, this often
+        // (menu_repeat_ms; 0: once a flick), from where the cursor has got to.
+        const float len = std::sqrt(x * x + y * y);
+        if (flick_held_ && every > 0 && len >= AimFlicks::kCentre && menu_now_ms_ >= flick_repeat_ms_) {
+            flick_from_x_ = cx_;
+            flick_from_y_ = cy_;
+            menu_step(nav_direction(x / len, y / len), "held");
+            flick_repeat_ms_ = menu_now_ms_ + (uint64_t)every;
+        }
+        return;
+    }
+    flick_held_ = std::sqrt(x * x + y * y) >= AimFlicks::kCentre;
+    flick_repeat_ms_ = menu_repeat_first(menu_now_ms_, every);
+    menu_step(nav_direction(flick.dir_x, flick.dir_y), "flick");
+}
+
+// What A will take, with the hero standing and nothing held: the cursor rests on it. The rules are
+// asked every kPreviewMs, apart from the auto-target's own state; between two askings the unit
+// chosen is followed, every poll, and it is kept: while it is still a target within reach
+// (aim_still_fits, a little wider than A's cone and range), another takes its place only by being
+// clearly nearer (kRivalNearer) for kRivalMs, or by being an enemy where it is none. Two monsters
+// about as near as each other do not take the cursor from one another as they step about.
+void Controls::preview_step(const AimPoll &poll, uint64_t now_ms)
+{
+    const AimSettings &s = aim_.settings();
+    AimProfile a = s.a;
+    a.enemies_all_round = poll.all_round;   // (the pad let go: an enemy all round, as the press will take it)
+    auto read = [this](uint32_t type, uint32_t id, AimUnit &out) {
+        return type == 1 ? aim_world_->unit(id, out) : aim_world_->ground_unit(type, id, out);
+    };
+    auto take = [&](uint32_t type, uint32_t id, AimKind kind, const AimUnit &u, int x, int y) {
+        if (preview_id_ != id || preview_type_ != type)
+            previews_++;
+        preview_type_ = type;
+        preview_id_ = id;
+        preview_kind_ = kind;
+        preview_dx_ = x - u.feet_x;
+        preview_dy_ = y - u.feet_y;
+        rival_id_ = 0;
+    };
+    AimUnit kept;
+    if (preview_id_ && !read(preview_type_, preview_id_, kept)) {
+        preview_id_ = 0;        // gone (dead and cleared, picked up): asked again now
+        preview_next_ms_ = 0;
+    }
+    if (now_ms >= preview_next_ms_) {
+        preview_next_ms_ = now_ms + kPreviewMs;
+        AimView view;
+        const bool viewed = aim_world_->view(view);
+        view.area_left = poll.area_left;
+        view.area_right = poll.area_right;
+        // After a fight the unit the auto-target still has (an enemy A was held on) is where it starts.
+        if (!preview_id_ && viewed && aim_.target_id() && read(aim_.target_type(), aim_.target_id(), kept) &&
+            classify_unit(kept, view.in_town) == AimKind::kEnemy && s.a.mode == AimMode::kEnemies &&
+            aim_still_fits(kept, AimKind::kEnemy, view, a, s, poll.dir_x, poll.dir_y, 1.0f, kPreviewKeepCone))
+            take(aim_.target_type(), aim_.target_id(), AimKind::kEnemy, kept, kept.feet_x, kept.feet_y - s.height_px);
+        AutoTarget ask;
+        ask.set_settings(s);
+        AimPoll p = poll;
+        p.a_held = p.a_pressed = true;
+        p.b_held = p.b_pressed = false;
+        p.loot = AimLootCommand::kNone;
+        p.loot_pressed = false;
+        p.cursor_x = p.cursor_y = -1;   // (not what is under the cursor: what the rules choose)
+        const AimResult would = ask.update(p, *aim_world_);
+        const uint32_t type = ask.target_type(), id = would.aiming ? ask.target_id() : 0;
+        AimUnit rival;
+        const bool have_rival = id && viewed && read(type, id, rival);
+        const AimKind rival_kind = have_rival ? classify_unit(rival, view.in_town) : AimKind::kNone;
+        const bool keeps = preview_id_ && viewed &&
+                           aim_still_fits(kept, preview_kind_, view, a, s, poll.dir_x, poll.dir_y, kPreviewKeepRange,
+                                          kPreviewKeepCone);
+        if (!keeps) {
+            if (have_rival)
+                take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);
+            else
+                preview_id_ = 0;
+        } else if (!have_rival) {
+            rival_id_ = 0;
+        } else if (id == preview_id_ && type == preview_type_) {
+            take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);   // (its point on it, as asked now)
+        } else if (rival_kind == AimKind::kEnemy && preview_kind_ != AimKind::kEnemy) {
+            take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);   // an enemy comes first, at once
+        } else if (rival.distance <= kept.distance * kRivalNearer &&
+                   !(preview_kind_ == AimKind::kEnemy && rival_kind != AimKind::kEnemy)) {
+            if (rival_id_ != id || rival_type_ != type) {
+                rival_type_ = type;
+                rival_id_ = id;
+                rival_since_ms_ = now_ms;
+            } else if (now_ms - rival_since_ms_ >= kRivalMs) {
+                take(type, id, rival_kind, rival, would.cursor_x, would.cursor_y);
+            }
+        } else {
+            rival_id_ = 0;
+        }
+        if (preview_id_ && !read(preview_type_, preview_id_, kept))
+            preview_id_ = 0;
+    }
+    previewing_ = preview_id_ != 0;
+    if (previewing_) {
+        preview_x_ = kept.feet_x + preview_dx_;
+        preview_y_ = kept.feet_y + preview_dy_;
+        move_cursor(preview_x_, preview_y_);
+    }
+}
+
+// One cell step `dir` from where the flick began (or, for the D-pad, the
+// cursor): `how` names it in game.log.
+void Controls::menu_step(NavDirection dir, const char *how)
+{
+    menu_world_->windows(ui_, w_, h_, menu_windows_);
+    menu_scroll_ = NavScroll();
+    for (const NavWindow &win : menu_windows_)
+        if (win.scroll.present)
+            menu_scroll_ = win.scroll;
+    const MenuNav::Step step =
+        menu_nav_.step(menu_windows_, flick_from_x_, flick_from_y_, dir, holding_, w_, h_);
+    if (step.moved) {
+        CONTROLS_TRACE("menu: %s %s from %d,%d: %s, to %d,%d", how, nav_direction_name(dir), flick_from_x_, flick_from_y_,
+                 step.why, step.x, step.y);
+        move_cursor(step.x, step.y);
+        circle_acc_x_ = circle_acc_y_ = 0;
+    } else {
+        CONTROLS_TRACE("menu: %s %s from %d,%d: nowhere to go (%u windows)", how, nav_direction_name(dir), flick_from_x_,
+                 flick_from_y_, (unsigned)menu_windows_.size());
+        move_cursor(flick_from_x_, flick_from_y_);
+    }
+    flick_from_x_ = cx_;
+    flick_from_y_ = cy_;
+}
+
+// A scroll button the cursor is on (a flick put it there; A clicks it, a
+// row a press) stops scrolling at the list's end: the cursor goes back to
+// the slot nearest in height (the list's first or last row), so A doesn't
+// click a button that does nothing. Read again each frame while the cursor
+// is on one, not while A is down.
+void Controls::scroll_button_check(uint32_t held)
+{
+    if (in_game_ || !menu_world_ || !menu_scroll_.present || (held & kA) || button_on_[0])
+        return;
+    const bool on_up = menu_scroll_.up.contains(cx_, cy_), on_down = menu_scroll_.down.contains(cx_, cy_);
+    if (!on_up && !on_down)
+        return;
+    menu_world_->windows(ui_, w_, h_, menu_windows_);
+    NavScroll now;
+    for (const NavWindow &win : menu_windows_)
+        if (win.scroll.present)
+            now = win.scroll;
+    menu_scroll_ = now;
+    if (!now.present || (on_up ? now.up_on : now.down_on))
+        return;
+    int x = cx_, y = cy_;
+    const char *why = "";
+    NavScroll back = now;
+    back.up_on = back.down_on = true;   // scroll_step's left rule, whatever is active
+    if (!scroll_step(back, cx_, cy_, NavDirection::kLeft, x, y, why))
+        return;
+    CONTROLS_TRACE("menu: the scroll button at %d,%d scrolls no further: to the slot at %d,%d", cx_, cy_, x, y);
+    move_cursor(x, y);
+    flick_from_x_ = cx_;
+    flick_from_y_ = cy_;
+}
+
+// ---- the game menu (Escape) and its submenus ----
+//
+// The game moves its own lit row with the arrow keys (past titles and
+// disabled rows, round at the ends) and re-picks it from the cursor only
+// when the mouse moves. So a tilt up or down is Up or Down, and once the
+// game has moved the light the cursor goes onto that row, for A; left and
+// right are Left and Right on a choice or a slider. The stick doesn't move
+// the cursor here: a move in the same frame as the key would re-pick the
+// row under the cursor over the key's.
+void Controls::game_menu_flick(const Pad &pad)
+{
+    const int n = (int)game_menu_.rows.size();
+    const int lit = game_menu_.lit;
+    if (menu_snap_ && !menu_click_ && lit >= 0 && lit < n &&
+        (lit != menu_snap_from_ || menu_now_ms_ >= menu_snap_until_ms_)) {
+        const NavRect &r = game_menu_.rows[lit].rect;
+        move_cursor(r.centre_x(), r.centre_y());
+        menu_snap_ = false;
+    }
+    const float x = pad.circle_x / kStickMax, y = -pad.circle_y / kStickMax;   // screen y down
+    const float tilt = std::sqrt(x * x + y * y);
+    if (tilt < AimFlicks::kCentre) {
+        game_menu_armed_ = true;
+        flick_held_ = false;
+        return;
+    }
+    const int every = aim_.settings().menu_repeat_ms;
+    if (!game_menu_armed_) {
+        // Held out after a step: again, this often (menu_repeat_ms; 0: once a push).
+        if (flick_held_ && every > 0 && tilt >= kMenuStepTilt && menu_now_ms_ >= flick_repeat_ms_) {
+            flick_repeat_ms_ = menu_now_ms_ + (uint64_t)every;
+            game_menu_step(nav_direction(x, y));
+        }
+        return;
+    }
+    if (tilt < kMenuStepTilt)
+        return;
+    game_menu_armed_ = false;
+    flick_held_ = true;
+    flick_repeat_ms_ = menu_repeat_first(menu_now_ms_, every);
+    game_menu_step(nav_direction(x, y));
+}
+
+// One step of the game menu `dir`: Up or Down moves the game's light (the
+// cursor follows it), Left or Right changes a choice or a slider.
+void Controls::game_menu_step(NavDirection dir)
+{
+    const int n = (int)game_menu_.rows.size();
+    const int lit = game_menu_.lit;
+    uint8_t vk = 0;
+    if (dir == NavDirection::kUp || dir == NavDirection::kDown) {
+        vk = dir == NavDirection::kUp ? VK_UP : VK_DOWN;
+        menu_snap_ = true;
+        menu_snap_from_ = lit;
+        menu_snap_until_ms_ = menu_now_ms_ + kMenuSnapMs;
+    } else if (lit >= 0 && lit < n &&
+               (game_menu_.rows[lit].kind == GameMenu::kChoice || game_menu_.rows[lit].kind == GameMenu::kSlider)) {
+        vk = dir == NavDirection::kLeft ? VK_LEFT : VK_RIGHT;
+    }
+    if (!vk) {
+        CONTROLS_TRACE("menu: game menu, %s on row %d: nothing to change", nav_direction_name(dir), lit);
+        return;
+    }
+    if (menu_key_)
+        key(menu_key_, false);
+    key(vk, true);
+    menu_key_ = vk;
+    menu_key_up_ms_ = menu_now_ms_ + kMenuKeyMs;
+    CONTROLS_TRACE("menu: game menu, %s from row %d of %d", nav_direction_name(dir), lit, n);
+}
+
+// ---- the D-pad in a menu ----
+//
+// Before the game (D2Win's screens) and in the game menu (Start) and its
+// submenus, a D-pad press is one step, as a flick is: no belt key. Not in
+// Configure Controls (a free cursor), and not in the game otherwise.
+bool Controls::dpad_menu() const
+{
+    if (!menu_world_)
+        return false;
+    return in_game_ ? game_menu_on_ : true;
+}
+
+// B in a submenu: a click on its "Previous" row, the cursor there a frame
+// before the button goes down (the game clicks what it showed under the
+// cursor in the frame before).
+void Controls::game_menu_click(int row, uint64_t now_ms)
+{
+    if (row < 0 || row >= (int)game_menu_.rows.size())
+        return;
+    const NavRect &r = game_menu_.rows[row].rect;
+    move_cursor(r.centre_x(), r.centre_y());
+    menu_click_ = 1;
+    menu_click_ms_ = now_ms + kMenuClickWaitMs;
+    menu_click_pump_ = pump_;
+    menu_snap_ = false;
+    CONTROLS_TRACE("menu: game menu, B: row %d (Previous) at %d,%d", row, cx_, cy_);
+}
+
+bool Controls::game_menu_buttons(uint64_t now_ms)
+{
+    if (menu_click_ == 1) {
+        if (now_ms < menu_click_ms_ || (pumps_ && pump_ == menu_click_pump_))
+            return false;
+        menu_click_ = 2;
+        menu_click_ms_ = now_ms + kTapHoldMs;
+        return true;
+    }
+    if (menu_click_ == 2) {
+        if (now_ms < menu_click_ms_)
+            return true;
+        menu_click_ = 0;
+    }
+    return false;
+}
+
+// The panels open: -1 on the left half only (the character sheet, the
+// quest log, the party screen, the mercenary), 1 on the right half only
+// (the inventory, the skill tree), 0 on both or any other (a shop, the
+// stash, the cube, a trade, the waypoints, an NPC's menu, the game menu,
+// Configure Controls, help).
+int one_side_panel(uint64_t ui)
+{
+    constexpr uint64_t kLeft = 1ull << 0x02 | 1ull << 0x0F | 1ull << 0x16 | 1ull << 0x24;
+    constexpr uint64_t kRight = 1ull << 0x01 | 1ull << 0x04;
+    constexpr uint64_t kOthers = 1ull << 0x08 | 1ull << 0x09 | 1ull << 0x0B | 1ull << 0x0C | 1ull << 0x0E |
+                                 1ull << 0x14 | 1ull << 0x17 | 1ull << 0x19 | 1ull << 0x1A | 1ull << 0x21;
+    if (ui & kOthers)
+        return 0;
+    const bool left = ui & kLeft, right = ui & kRight;
+    return left == right ? 0 : left ? -1 : 1;
+}
+
+// ---- walking: the point keeps off units ----
+//
+// A click (or the held button) on a unit is the game's action on it: a talk,
+// a chest or door opened, an item picked up, an attack. The walk's point
+// keeps off the places units take clicks at (a box over each one's feet,
+// from the auto-target's world); should the game still show a unit under
+// it (a box too small, a warp), the button goes up at once and that spot is
+// kept off for a moment. Picking up and talking stay on A.
+namespace {
+
+// Where a unit takes clicks, round its feet on the screen (game pixels).
+NavRect unit_box(const AimUnit &u)
+{
+    switch (u.type) {
+    case 2: return NavRect{u.feet_x - 36, u.feet_y - 80, u.feet_x + 36, u.feet_y + 20};   // an object
+    case 4: return NavRect{u.feet_x - 22, u.feet_y - 18, u.feet_x + 22, u.feet_y + 12};   // an item
+    case 5: return NavRect{u.feet_x - 38, u.feet_y - 128, u.feet_x + 98, u.feet_y + 54};  // a warp (warp_box)
+    default: return NavRect{u.feet_x - 28, u.feet_y - 95, u.feet_x + 28, u.feet_y + 12};  // a monster, an NPC
+    }
+}
+
+// A level warp (a cave entrance, stairs, a passage): where the game takes
+// its clicks (LvlWarp.txt's select rectangle, read by the world), with 8
+// pixels round it and 24 more below, where a hover scan on the lane still
+// found it (the Act I cave exit: its rectangle says 30 below the spot, the
+// game showed it to about 50). Unknown, a box like that cave exit's (unit_box).
+NavRect warp_box(const AimUnit &u, AimWorld *world)
+{
+    int left = 0, top = 0, width = 0, height = 0;
+    if (!world || !world->warp_area(u.cls, left, top, width, height) || width <= 0 || height <= 0)
+        return unit_box(u);
+    return NavRect{u.feet_x + left - 8, u.feet_y + top - 8, u.feet_x + left + width + 8, u.feet_y + top + height + 24};
+}
+
+// A monster's modes: 0 dying, 12 dead (a corpse takes no plain click).
+bool alive_other(const AimUnit &u) { return !u.owned && u.mode != 0 && u.mode != 12; }
+
+}  // namespace
+
+void Controls::walk_read_units(int hero_x, int hero_y)
+{
+    walk_hero_x_ = hero_x;
+    walk_hero_y_ = hero_y;
+    if (walk_units_read_ && pumps_ && walk_units_pump_ == pump_)
+        return;   // once a frame
+    walk_units_read_ = true;
+    walk_units_pump_ = pump_;
+    walk_units_.clear();
+    walk_on_warp_ = false;
+    if (!aim_world_)
+        return;
+    static std::vector<AimUnit> units, ground;
+    units.clear();
+    ground.clear();
+    aim_world_->units(units);
+    aim_world_->ground_units(ground);
+    for (const AimUnit &u : units)
+        if (u.type == 1 && alive_other(u))
+            walk_units_.push_back(KeepOut{unit_box(u)});
+    for (const AimUnit &u : ground) {
+        if (u.type == 2 && object_kind(u) == AimObject::kNone && !u.operate_fn)
+            continue;   // scenery: no click does anything to it
+        if (u.type == 2 || u.type == 4)
+            walk_units_.push_back(KeepOut{unit_box(u)});
+        else if (u.type == 5) {   // a warp: the stick never takes the hero to another level
+            KeepOut k{warp_box(u, aim_world_)};
+            k.spot_x = u.feet_x, k.spot_y = u.feet_y;
+            k.warp_round_hero = k.box.contains(hero_x, hero_y);
+            walk_on_warp_ = walk_on_warp_ || k.warp_round_hero;
+            walk_units_.push_back(k);
+        }
+    }
+}
+
+bool Controls::walk_blocked(int x, int y) const
+{
+    auto d2 = [](int ax, int ay, int bx, int by) { return (ax - bx) * (ax - bx) + (ay - by) * (ay - by); };
+    for (const KeepOut &k : walk_units_)
+        if (k.box.contains(x, y) &&
+            (!k.warp_round_hero || d2(x, y, k.spot_x, k.spot_y) < d2(walk_hero_x_, walk_hero_y_, k.spot_x, k.spot_y)))
+            return true;
+    return menu_now_ms_ < walk_hover_until_ms_ && walk_hover_box_.contains(x, y);
+}
+
+// Where the game draws the hero across: the auto-target's view (his feet,
+// the camera moved by a panel open on one side), else the middle of the
+// free half (walk_x_min_ / walk_x_max_ while a panel is open), else the
+// frame's middle.
+int Controls::hero_screen_x(const AimView *v) const
+{
+    if (v && v->hero_x > 0 && v->hero_x < w_)
+        return v->hero_x;
+    if (walk_x_min_ > 0)
+        return (walk_x_min_ + w_) / 2;
+    if (walk_x_max_ < w_ - 1)
+        return walk_x_max_ / 2;
+    return w_ / 2;
+}
+
+void Controls::walk(float vx, float vy, float m, bool aiming, uint64_t now_ms)
+{
+    walk_tilt_ = m > 1.0f ? 1.0f : m;
+    // The game's own walk (issue #208): no cursor and no button. Asked while the pad is out, for a
+    // place its way; let go (or the auto-target's turn), asked once for the hero's own feet.
+    if (aim_.settings().walk_native && walk_to_) {
+        const bool out = walking_ ? m >= kWalkRelease : m > kWalkEngage;
+        walking_ = out;
+        walk_left_ = walk_press_pending_ = false;
+        walk_stop_ = 0;
+        const float scale = h_ / 600.0f;
+        // The hero's feet on the screen: read from the game where the auto-target's world is, else
+        // the walk's own middle (his feet are kStopCentreDy under it).
+        int ox = hero_screen_x(nullptr), oy = (int)(h_ * 0.47f) - (int)(kStopCentreDy * scale);
+        AimView v;
+        if (aim_world_ && aim_world_->view(v)) {
+            ox = v.hero_x;
+            oy = v.hero_y;
+        }
+        if (out && !aiming) {
+            const float len = std::sqrt(vx * vx + vy * vy);
+            const float nx = len > 0 ? vx / len : 0.0f, ny = len > 0 ? vy / len : 1.0f;
+            walk_nx_ = nx, walk_ny_ = ny;
+            // The cursor ahead of him, that way (from his middle; inside the frame, over the panel).
+            lead_ = aim_world_ && aim_.settings().enabled;   // (the auto-target's: without it the cursor is the player's)
+            lead_x_ = ox + (int)std::lround(nx * kLeadPx * scale);
+            lead_y_ = oy - (int)std::lround(kLeadLiftPx * scale) - (int)std::lround(ny * kLeadPx * scale);
+            const int left = (walk_x_min_ > 0 ? walk_x_min_ : 0) + 16, right = (walk_x_max_ < w_ - 1 ? walk_x_max_ : w_) - 16;
+            lead_x_ = lead_x_ < left ? left : lead_x_ > right ? right : lead_x_;
+            lead_y_ = lead_y_ < 16 ? 16 : lead_y_ > (int)(h_ * 0.78f) ? (int)(h_ * 0.78f) : lead_y_;
+            if (!walk_asked_ || now_ms >= walk_ask_ms_) {
+                const bool run = aim_.settings().run_tilt && walk_tilt_ >= kRunTilt - (run_key_ ? 0.1f : 0.0f);
+                run_key_ = run;
+                walk_asked_ = walk_to_(ox + (int)std::lround(nx * kWalkAskReach * scale),
+                                       oy - (int)std::lround(ny * kWalkAskReach * scale), run);
+                walk_ask_ms_ = now_ms + kWalkAskMs;
+            }
+        } else if (walk_asked_) {
+            // Let go: asked for a place just ahead of where he stands, the way he walked, and he stops
+            // there. (His own feet were asked for at first: he has gone past them by the time the
+            // game takes the order, turns round for the step back and is left facing another way.
+            // The walk by clicks stops him the same way, kStopAheadPx ahead.) Not when it is the auto-target's turn
+            // (A or B pressed with the pad still out): its click on the target is the hero's next
+            // order, and a stop asked for beside it could be taken after it (as the walk by clicks
+            // makes no stop click then).
+            if (!aiming)
+                walk_to_(ox + (int)std::lround(walk_nx_ * kStopAheadPx * scale),
+                         oy - (int)std::lround(walk_ny_ * kStopAheadPx * scale), false);
+            walk_asked_ = false;
+            run_key_ = false;
+        }
+        return;
+    }
+    if (!walking_ && m > kWalkEngage) {
+        walking_ = true;
+        walk_press_pending_ = true;
+        walk_units_read_ = false;
+    } else if (walking_ && m < kWalkRelease) {
+        walking_ = false;
+        walk_press_pending_ = false;
+        // Let go: the hero stops where he stands, not where the point last
+        // was. The button goes up, the cursor just ahead of him (kStopAheadPx
+        // from his middle, the way he walked), and a frame later a one-frame
+        // click there: the walk's new goal is the next subtile.
+        bool stop = walk_left_ && !aiming && aim_world_ && aim_.settings().walk_stop;   // aim_walk_stop=0, or aim=0: no click
+        int hx = hero_screen_x(nullptr), hy = (int)(h_ * 0.47f);   // no view: the walk's own middle
+        AimView v;
+        if (stop && aim_world_ && aim_world_->view(v)) {
+            hx = v.hero_x;
+            hy = v.hero_y + kStopCentreDy;
+        }
+        int fx = hx + (int)std::lround(walk_nx_ * kStopAheadPx), fy = hy - (int)std::lround(walk_ny_ * kStopAheadPx);
+        fx = fx < walk_x_min_ ? walk_x_min_ : fx > walk_x_max_ ? walk_x_max_ : fx;
+        if (stop) {
+            walk_read_units(hx, hy - kStopCentreDy);
+            stop = !walk_blocked(fx, fy) && !walk_on_warp_;   // no click on a unit, nor on a warp he stands by
+        }
+        walk_left_ = false;
+        if (stop) {
+            move_cursor(fx, fy);
+            walk_stop_ = 1;
+            walk_stop_ms_ = now_ms + kStopWaitMs;
+            walk_stop_pump_ = pump_;
+        }
+        if (walk_dodges_ || walk_hover_releases_ || walk_blocked_polls_)
+            CONTROLS_TRACE("walk: kept off units: %u polls on another point, %u button releases for the game's hover, %u "
+                     "polls with every point taken",
+                     walk_dodges_, walk_hover_releases_, walk_blocked_polls_);
+        walk_dodges_ = walk_hover_releases_ = walk_blocked_polls_ = 0;
+    }
+    if (walk_stop_ && (walking_ || aiming)) {
+        if (!walking_)
+            walk_left_ = false;
+        walk_stop_ = 0;   // the stick again, or A: no stop click
+    } else if (walk_stop_ == 1 && now_ms >= walk_stop_ms_ && (!pumps_ || pump_ != walk_stop_pump_)) {
+        walk_stop_ = 2;   // the click ahead of him
+        walk_left_ = true;
+        walk_stop_ms_ = now_ms + kStopHoldMs;
+    } else if (walk_stop_ == 2 && now_ms >= walk_stop_ms_) {
+        walk_stop_ = 0;
+        walk_left_ = false;
+    }
+    if (walking_ && aiming) {
+        // The auto-target has the cursor: the stick only aims, the hero
+        // doesn't walk. Once it lets go, the walk moves the cursor first
+        // and presses on the next poll, as at a new tilt.
+        walk_left_ = false;
+        walk_press_pending_ = true;
+        return;
+    }
+    if (!walking_)
+        return;
+    // The click point orbits the character (drawn a little above the
+    // frame's centre); a fuller tilt reaches further. Across, it orbits the
+    // hero where the game draws him: a panel open on one side moves him to
+    // the middle of the other half (the game's camera, read by the
+    // auto-target's world), else the frame's middle.
+    if (m > 1.0f)
+        m = 1.0f;
+    const float scale = h_ / 600.0f;
+    const float radius = (50.0f + 60.0f * m) * scale;
+    const float len = std::sqrt(vx * vx + vy * vy);
+    const float nx = len > 0 ? vx / len : 0.0f, ny = len > 0 ? vy / len : 1.0f;
+    walk_nx_ = nx, walk_ny_ = ny;   // the stop click's direction
+    AimView v;
+    const bool seen = aim_world_ && aim_world_->view(v);
+    const int ox = hero_screen_x(seen ? &v : nullptr), oy = (int)(h_ * 0.47f);
+
+    // The game shows a unit under the cursor (where the walk put it a frame
+    // ago): the button up before the game acts on it, and that spot kept off.
+    bool hovered = false;
+    if (seen && v.hover_on && v.hover_type != 0) {
+        hovered = true;
+        AimUnit u;
+        if (v.hover_type == 1 && aim_world_->unit(v.hover_id, u) && !alive_other(u))
+            hovered = false;   // a pet or a corpse: a click there walks
+    }
+    if (hovered) {
+        if (walk_left_)
+            walk_hover_releases_++;
+        walk_left_ = false;
+        walk_press_pending_ = true;
+        walk_hover_box_ = NavRect{cx_ - 30, cy_ - 30, cx_ + 30, cy_ + 30};
+        walk_hover_until_ms_ = now_ms + kHoverKeepOutMs;
+    }
+    walk_read_units(seen ? v.hero_x : ox, seen ? v.hero_y : oy);
+    // The point the stick asks for, else the nearest free one round it.
+    static const struct {
+        float turn_deg, extra;
+    } kPoints[] = {{0, 0}, {0, 45}, {20, 0}, {-20, 0}, {20, 45}, {-20, 45}, {0, -25}, {40, 0}, {-40, 0}, {40, 45}, {-40, 45}};
+    for (size_t k = 0; k < sizeof kPoints / sizeof kPoints[0]; k++) {
+        const float a = kPoints[k].turn_deg * 3.14159265f / 180.0f;
+        const float rx = nx * std::cos(a) - ny * std::sin(a), ry = nx * std::sin(a) + ny * std::cos(a);
+        float r = radius + kPoints[k].extra * scale;
+        r = r < 35.0f * scale ? 35.0f * scale : r;
+        int x = ox + (int)(rx * r);
+        const int y = oy - (int)(ry * r);
+        x = x < walk_x_min_ ? walk_x_min_ : x > walk_x_max_ ? walk_x_max_ : x;   // a panel's half: off it
+        if (walk_blocked(x, y) || x < 0 || y < 0 || x >= w_ || y >= h_)
+            continue;
+        if (k)
+            walk_dodges_++;
+        move_cursor(x, y);
+        // Move first, press on the next poll: the game resolves a click
+        // against what the cursor hovered in the previous frame.
+        if (walk_press_pending_) {
+            if (!hovered)
+                walk_press_pending_ = false;
+        } else {
+            walk_left_ = true;
+        }
+        return;
+    }
+    // Every point is on a unit: the button up, the hero stops by it.
+    walk_blocked_polls_++;
+    walk_left_ = false;
+    walk_press_pending_ = true;
+}
+
 void Controls::move_cursor(int x, int y)
 {
     x = x < 0 ? 0 : x >= w_ ? w_ - 1 : x;
@@ -172,11 +854,69 @@ void Controls::key(uint8_t vk, bool down)
     rt::input_key(vk, down);
 }
 
+void Controls::tap_key(uint8_t vk, uint64_t now_ms)
+{
+    for (TapKey &t : tap_keys_)
+        if (!t.vk || t.vk == vk) {
+            if (t.vk == vk)
+                key(vk, false);   // pressed again before it was let go: let go first
+            key(vk, true);
+            t.vk = vk;
+            t.up_ms = now_ms + kTapKeyMs;
+            return;
+        }
+}
+
+void Controls::tap_keys_step(uint64_t now_ms)
+{
+    for (TapKey &t : tap_keys_)
+        if (t.vk && now_ms >= t.up_ms) {
+            key(t.vk, false);
+            t.vk = 0;
+        }
+}
+
 void Controls::update(const Pad &pad, uint64_t now_ms)
 {
     const uint32_t held = pad.held, pressed = held & ~prev_, released = prev_ & ~held;
-    const bool r_layer = (held & kR) != 0;
-    const bool zr_layer = (held & kZR) != 0;
+    // Skills on the buttons (issue #208): R is a skill's button, so ZR is the layer R was (the
+    // panels' keys), and its own chords for the skill keys are not needed.
+    const bool skill_pad = aim_.settings().skill_buttons;
+    const bool r_layer = ((skill_pad ? held & kZR : held & kR)) != 0;
+    const bool zr_layer = !skill_pad && (held & kZR) != 0;
+    const bool loot_layer = (held & kZR) != 0;   // ZR + D-pad, the auto-target's pickup, either way
+    tap_keys_step(now_ms);
+
+    // ---- the game menu's rows, while it is open (menu_nav.h) ----
+    menu_now_ms_ = now_ms;
+    if (menu_key_ && now_ms >= menu_key_up_ms_) {
+        key(menu_key_, false);
+        menu_key_ = 0;
+    }
+    const GameMenu was = game_menu_;
+    const bool was_on = game_menu_on_;
+    game_menu_on_ = menu_world_ && in_game_ && (ui_ & kUiGameMenu) && !(ui_ & kUiConfigure) &&
+                    menu_world_->game_menu(ui_, w_, h_, game_menu_) && !game_menu_.rows.empty() &&
+                    !game_menu_.free_cursor;
+    if (game_menu_on_ &&
+        (!was_on || was.rows.size() != game_menu_.rows.size() || was.previous != game_menu_.previous ||
+         was.rows[0].rect.top != game_menu_.rows[0].rect.top)) {
+        // A menu opened (or another in its place): the cursor onto its lit
+        // row (once a click for B is over).
+        menu_snap_ = true;
+        menu_snap_from_ = -2;
+    }
+    if (!game_menu_on_)
+        menu_snap_ = false;
+
+    // ---- the gold dialog, while it is open (menu_nav.h) ----
+    const bool gold_was = gold_on_;
+    gold_on_ = menu_world_ && in_game_ && menu_world_->gold_dialog(ui_, w_, h_, gold_);
+    if (gold_on_ && !gold_was) {
+        gold_typed_ = -1;
+        gold_repeat_ = GoldRepeat();
+        CONTROLS_TRACE("menu: gold dialog (form %d): %d of at most %d", gold_.mode, gold_.amount, gold_.max);
+    }
 
     // ---- Select / Start: zoom, keyboard, Escape, Enter ----
     if (pressed & kSelect) {
@@ -212,22 +952,153 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     // ---- bound buttons: the layer chosen at press time is the one released ----
     bool a_left = false, b_right = false;
     // The item pickup helper (issue #174): Y held in the game world.
-    item_alt_ = item_buttons_ && (held & kY) && in_game_ && !panel_open_ && !r_layer && !zr_layer && !select_layer;
+    // With skills on the buttons it is ZR's (issue #208): ZR held in the game world shows the items,
+    // the D-pad's left and right go round them (the helper puts the cursor on the one chosen and
+    // the game lights its name) and its up or down picks that one up.
+    const bool item_pad = skill_pad && (held & kZR) && in_game_ && !panel_open_ && !select_layer;
+    const bool item_alt_was = item_alt_;
+    item_alt_ = item_pad ||
+                (item_buttons_ && !skill_pad && (held & kY) && in_game_ && !panel_open_ && !r_layer && !zr_layer && !select_layer);
+
+    // ---- skills on the buttons: B, Y, X and R in the game world ----
+    // A press taps the skill's key and, a moment later, is the right button for as long as it is
+    // held: the skill is chosen and cast in one, at the auto-target's target when that is on. With
+    // the game's list of skills open it taps the key alone, which gives the skill under the cursor
+    // that key (the game's own way). With a panel open the buttons are what they always were.
+    const bool skill_list = (ui_ & kUiSkillList) != 0;
+    const bool skill_world = skill_pad && in_game_ && !select_layer && !r_layer && (!panel_open_ || skill_list);
+    const bool skill_right_was = skill_right_;
+    for (uint32_t button : {(uint32_t)kB, (uint32_t)kY, (uint32_t)kX, (uint32_t)kR}) {
+        if ((pressed & button) && skill_world) {
+            const int slot = skill_slot(button) + ((held & kZL) ? 4 : 0);
+            tap_key((uint8_t)(VK_F1 + slot), now_ms);
+            skill_owned_ |= button;
+            zl_used_ |= (held & kZL) != 0;
+            if (!skill_list) {
+                skill_button_ = button;
+                skill_from_ms_ = now_ms + kSkillClickAfterMs;
+                skill_until_ms_ = skill_from_ms_ + kTapClickMs;
+            }
+            CONTROLS_TRACE("skill: button %s%s: skill key %d%s", (held & kZL) ? "ZL+" : "",
+                     button == kB ? "B" : button == kY ? "Y" : button == kX ? "X" : "R", slot + 1,
+                     skill_list ? " given the skill under the cursor" : "");
+        }
+        if (released & button) {
+            skill_owned_ &= ~button;
+            if (skill_button_ == button && now_ms >= skill_until_ms_)
+                skill_button_ = 0;
+        }
+    }
+    if (skill_button_ && (!in_game_ || (panel_open_ && !skill_list)))
+        skill_button_ = 0;   // a panel opened under the held button: no click on it
+    // (A tap casts too: the click is down from when the game has the skill, for a moment at least.)
+    if (skill_button_ && !(held & skill_button_) && now_ms >= skill_until_ms_)
+        skill_button_ = 0;
+    skill_right_ = skill_button_ && now_ms >= skill_from_ms_ && ((held & skill_button_) || now_ms < skill_until_ms_);
+    // ZL: the second set while held; let go soon with no skill pressed, the weapon swap.
+    if (skill_pad) {
+        if (pressed & kZL) {
+            zl_down_ms_ = now_ms;
+            zl_used_ = false;
+        }
+        if ((released & kZL) && !zl_used_ && now_ms - zl_down_ms_ < kSwapTapMs)
+            tap_key('W', now_ms);
+        if (item_alt_was && !item_alt_)
+            key(VK_MENU, false);   // ZR let go: the items' names with it (Y's own release does it otherwise)
+    }
+
+    // ---- a store's tabs and the stash's pages: ZL the one before, ZR the next ----
+    // With the menus' navigation on. ZL at its press (the weapon swap is of no use there); ZR when
+    // it is let go with no other button pressed meanwhile, so that it is still the layer it is.
+    const bool tabbed = aim_.settings().menu_nav && panel_step_ && in_game_ && panel_open_ && (ui_ & kUiTabbed) && !select_layer;
+    bool zl_steps = false;
+    if (tabbed) {
+        if (pressed & kZL) {
+            panel_step_(-1);
+            zl_steps = true;
+            zl_used_ = true;   // (with skills on the buttons: not the swap when it is let go)
+        }
+        if (pressed & kZR)
+            zr_alone_ = true;
+        else if (pressed & ~(uint32_t)kZR)
+            zr_alone_ = false;
+        if ((released & kZR) && zr_alone_)
+            panel_step_(1);
+    }
+    if (!tabbed || !(held & kZR))
+        zr_alone_ = false;
+
     for (size_t i = 0; i < sizeof kBindings / sizeof kBindings[0]; i++) {
         const Binding &b = kBindings[i];
-        if ((pressed & b.button) && item_alt_ && (b.button == kLeft || b.button == kRight || b.button == kB)) {
+        if (b.button == kZL && (zl_steps || (tabbed && (held & kZL)))) {
+            bound_[i] = 0;   // (above: no weapon swap with it)
+            continue;
+        }
+        if (skill_owned_ & b.button) {   // a skill's, from its press to its release
+            bound_[i] = 0;
+            continue;
+        }
+        if (skill_pad && b.button == kZL) {
+            bound_[i] = 0;   // (above)
+            continue;
+        }
+        if ((pressed & b.button) && item_pad && (b.button & (kUp | kDown | kLeft | kRight))) {
+            bound_[i] = 0;   // the helper's, with skills on the buttons: left and right round the items, up or down picks
+            item_request_ = b.button == kLeft ? ItemRequest::kPrev : b.button == kRight ? ItemRequest::kNext : ItemRequest::kPick;
+            continue;
+        }
+        if ((pressed & b.button) && item_alt_ && !item_pad && (b.button == kLeft || b.button == kRight || b.button == kB)) {
             bound_[i] = 0;   // the helper's: previous, next, pick
             item_request_ = b.button == kLeft ? ItemRequest::kPrev : b.button == kRight ? ItemRequest::kNext : ItemRequest::kPick;
             continue;
         }
         if ((pressed & b.button) && select_layer && (b.button & (kUp | kDown | kLeft | kRight))) {
             bound_[i] = 0;   // taken by the Select layer above
+        } else if ((pressed & b.button) && gold_on_ && !r_layer && !zr_layer &&
+                   (b.button & (kUp | kDown | kLeft | kRight))) {
+            bound_[i] = 0;   // the gold dialog: the D-pad types its amount (gold_step), no belt key
+        } else if ((pressed & b.button) && !r_layer && !zr_layer && (b.button & (kUp | kDown | kLeft | kRight)) &&
+                   dpad_menu()) {
+            bound_[i] = 0;   // a menu: the D-pad steps it (below), no belt key
+            dpad_again_ = b.button;
+            dpad_again_ms_ = menu_repeat_first(now_ms, aim_.settings().menu_repeat_ms);
+            dpad_step_ = (int)(b.button == kUp     ? NavDirection::kUp
+                               : b.button == kDown ? NavDirection::kDown
+                               : b.button == kLeft ? NavDirection::kLeft
+                                                   : NavDirection::kRight);
         } else if ((pressed & b.button) && b.button == kY && !r_layer && !zr_layer && in_game_ && !item_step_ &&
                    ((ui_ & kUiShop) || ((ui_ & kUiInventory) && !(ui_ & kUiLeftPanels)))) {
             bound_[i] = 0;   // Y with the inventory open: sell or drop, not Alt (issue #99)
             item_move_start((ui_ & kUiShop) != 0, now_ms);
+        } else if (loot_commands_ && (pressed & b.button) && loot_layer && (zr_layer || aim_world_) && (b.button & (kUp | kDown | kRight))) {
+            bound_[i] = 0;   // ZR + D-pad: a loot command for the auto-target (below)
+            loot_button_ = b.button;
+            loot_pressed_ = true;
+        } else if ((pressed & b.button) && b.button == kB && !r_layer && !zr_layer && menu_world_ && in_game_ &&
+                   panel_open_ && game_menu_on_ && game_menu_.previous >= 0) {
+            bound_[i] = 0;   // a game menu's submenu: B is its "Previous", one menu back
+            game_menu_click(game_menu_.previous, now_ms);
+        } else if ((pressed & b.button) && b.button == kB && !r_layer && !zr_layer && menu_world_ && in_game_ &&
+                   (ui_ & (kUiGameMenu | kUiConfigure))) {
+            // The game menu's top (Start) and Configure Controls: B is
+            // Escape, one menu back. Everywhere else in the game B stays the
+            // right button (to use or equip an item), also in the gold
+            // dialog (its Cancel is a cell); Start closes panels.
+            bound_[i] = VK_ESCAPE;
+            key(bound_[i], true);
+        } else if ((pressed & b.button) && b.button == kB && !r_layer && !zr_layer && menu_world_ && !in_game_) {
+            // Out of the game (character select, the class screen, a
+            // difficulty or a message box): B is Escape, the screen's own
+            // Exit or Cancel, one screen back. Not on the main menu, whose
+            // Escape quits the game: there B does nothing.
+            bound_[i] = menu_world_->main_menu() ? 0 : VK_ESCAPE;
+            key(bound_[i], true);
         } else if (pressed & b.button) {
             bound_[i] = zr_layer ? (b.with_zr == kAsNormal ? b.normal : b.with_zr) : r_layer ? b.with_r : b.normal;
+            // (With skills on the buttons X is a skill's in the game world, and the layer's X is
+            // the inventory, which X alone was; the automap is the KEYS page's.)
+            if (skill_pad && r_layer && b.button == kX)
+                bound_[i] = 'I';
             if (bound_[i] != kMouseLeft && bound_[i] != kMouseRight)
                 key(bound_[i], true);
         }
@@ -244,6 +1115,32 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
 
     if (item_alt_)   // the helper's Y: Alt down, but not while an item is chosen
         key(VK_MENU, !item_alt_hidden_);
+    if (gold_on_)
+        gold_step(held, r_layer || zr_layer || select_layer, now_ms);
+    // The D-pad held in a menu: its step again, as a held key's (menu_repeat_ms; 0: once a press).
+    if (dpad_again_) {
+        const int every = aim_.settings().menu_repeat_ms;
+        if (!(held & dpad_again_) || r_layer || zr_layer || select_layer || gold_on_ || !dpad_menu()) {
+            dpad_again_ = 0;
+        } else if (dpad_step_ < 0 && every > 0 && now_ms >= dpad_again_ms_) {
+            dpad_again_ms_ = now_ms + (uint64_t)every;
+            dpad_step_ = (int)(dpad_again_ == kUp     ? NavDirection::kUp
+                               : dpad_again_ == kDown ? NavDirection::kDown
+                               : dpad_again_ == kLeft ? NavDirection::kLeft
+                                                      : NavDirection::kRight);
+        }
+    }
+    if (dpad_step_ >= 0) {
+        const NavDirection dir = (NavDirection)dpad_step_;
+        dpad_step_ = -1;
+        if (in_game_) {
+            game_menu_step(dir);
+        } else {
+            flick_from_x_ = cx_;
+            flick_from_y_ = cy_;
+            menu_step(dir, "D-pad");
+        }
+    }
 
     // ---- keys held by the bottom screen's buttons ----
     for (uint8_t old : pad_keys_) {
@@ -298,49 +1195,281 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         touch_acc_x_ = touch_acc_y_ = 0;
     touch_prev_ = pad.touching;
 
+    // ---- the auto-target on plain A and B (auto_target.h) ----
+    // A and B with no R or ZR layer (bound to the mouse buttons at press
+    // time), in the game world with no panel open, nothing on the cursor,
+    // L (stand still) not held and no script tap. It reads the game only
+    // while A or B is held.
+    AimResult aim;
+    if (aim_world_) {
+        const float vx = pad.circle_x / kStickMax, vy = pad.circle_y / kStickMax;
+        const float m = std::sqrt(vx * vx + vy * vy);
+        const bool stick_engaged = m > kWalkEngage || (walking_ && m >= kWalkRelease);
+        if (stick_engaged) {   // the screen's y is down, the pad's up
+            walk_dir_x_ = vx / m;
+            walk_dir_y_ = -vy / m;
+        }
+        // A or B pressed with the cursor on the game's own interface (the
+        // control panel, the open belt): a plain click there for the whole
+        // press, no auto-target.
+        if ((pressed & (kA | kB)) && !aiming_) {
+            aim_on_interface_ = in_game_ && !panel_open_ &&
+                                (menu_world_ ? menu_world_->on_interface(ui_, cx_, cy_, w_, h_)
+                                             : control_panel_at(cx_, cy_, w_, h_));
+            if (aim_on_interface_)
+                CONTROLS_TRACE("aim: %s on the game's interface at %d,%d: a plain click", (pressed & kA) ? "A" : "B", cx_,
+                         cy_);
+        }
+        if (!(held & (kA | kB)))
+            aim_on_interface_ = false;
+        // A panel open on one side only (the inventory, the character
+        // sheet...): the auto-target works on the free half, while the
+        // cursor is there (A on the panel's cells stays a plain click).
+        const int aim_side = in_game_ && panel_open_ && !holding_ && !game_menu_on_ && !item_step_
+                                 ? one_side_panel(ui_)
+                                 : 0;
+        const bool cursor_free_half = aim_side > 0 ? cx_ < w_ / 2 : aim_side < 0 ? cx_ >= w_ / 2 : false;
+        AimPoll poll;
+        poll.now_ms = now_ms;
+        poll.allowed = in_game_ && (!panel_open_ || (aim_side && (cursor_free_half || aiming_))) && !holding_ &&
+                       !item_step_ && !(held & kL) && !pad.aim_off && !pad.pointing && !select_layer &&
+                       !aim_on_interface_;
+        if (aim_side) {   // targets only on the free half
+            poll.area_left = aim_side > 0 ? 0 : w_ / 2;
+            poll.area_right = aim_side > 0 ? w_ / 2 : w_;
+        }
+        const bool real[2] = {(held & kA) && bound_[0] == kMouseLeft, ((held & kB) && bound_[1] == kMouseRight) || skill_right_};
+        bool for_aim[2];
+        for (int k = 0; k < 2; k++) {
+            Tap &t = tap_[k];
+            if (real[k] && !t.real_was) {   // pressed: held for the auto-target until its click, at least
+                t.until_ms = now_ms + kTapWaitMs;
+                t.clicked_ms = 0;
+                t.tapped = false;
+            }
+            if (!real[k] && t.real_was) {   // let go: with its click down already, that is the end of it
+                if (t.clicked_ms)
+                    t.until_ms = 0;
+                else
+                    t.tapped = true;        // before its click: a tap, which is still owed one
+            }
+            t.real_was = real[k];
+            if (t.tapped && t.clicked_ms && now_ms - t.clicked_ms >= kTapClickMs)
+                t.until_ms = 0;             // the tap's click has been down long enough
+            for_aim[k] = real[k] || (t.until_ms && now_ms < t.until_ms && aiming_);   // (only while it has a target)
+        }
+        poll.a_held = for_aim[0];
+        poll.b_held = for_aim[1];
+        poll.a_pressed = real[0] && (pressed & kA);
+        poll.b_pressed = (real[1] && (pressed & kB) && bound_[1] == kMouseRight) || (skill_right_ && !skill_right_was);
+        poll.stick_engaged = stick_engaged;
+        poll.all_round = !stick_engaged;
+        poll.dir_x = walk_dir_x_;
+        poll.dir_y = walk_dir_y_;
+        poll.stick_x = vx;
+        poll.stick_y = -vy;
+        poll.cursor_x = cx_;   // hover first: an item's name under the cursor
+        poll.cursor_y = cy_;
+        // ZR + D-pad: held until the D-pad button is let go.
+        if (loot_button_ && !(held & loot_button_))
+            loot_button_ = 0;
+        poll.loot = loot_button_ == kUp      ? AimLootCommand::kValuables
+                    : loot_button_ == kRight ? AimLootCommand::kGold
+                    : loot_button_ == kDown  ? AimLootCommand::kEverything
+                                             : AimLootCommand::kNone;
+        poll.loot_pressed = loot_pressed_ && poll.loot != AimLootCommand::kNone;
+        loot_pressed_ = false;
+        poll.new_frame = !pumps_ || pump_ != aim_pump_seen_;
+        aim_pump_seen_ = pump_;
+        aim = aim_.update(poll, *aim_world_);
+        // (A tap: when its click went down, and nothing more of it once there is no target.)
+        if (aim.aiming && aim.left && !tap_[0].clicked_ms)
+            tap_[0].clicked_ms = now_ms;
+        if (aim.aiming && aim.right && !tap_[1].clicked_ms)
+            tap_[1].clicked_ms = now_ms;
+        if (!aim.aiming)
+            tap_[0].until_ms = tap_[1].until_ms = 0;
+        if (aim.aiming && !aiming_) {
+            aim_saved_x_ = cx_;
+            aim_saved_y_ = cy_;
+        }
+        if (!aim.aiming && aiming_ && !poll.a_held && !poll.b_held && poll.loot == AimLootCommand::kNone &&
+            !stick_engaged)
+            move_cursor(aim_saved_x_, aim_saved_y_);   // let go: the cursor back where it was
+        aiming_ = aim.aiming;
+        // What A will take, before the press (issue #208): the hero stands, the pad and the buttons
+        // are let go and nothing else has the cursor. A press as the rules would take it now is
+        // asked of the rules apart (no target kept, nothing counted, no button), and the cursor
+        // rests where it would go: the game then names what is there, and the press that follows
+        // finds it under the cursor and takes that one (the rules' "hover first").
+        // Walking too (the pad out): what is in the cone that way is kept under the cursor as the
+        // hero goes to it, and the cursor leads him only with nothing there. (It was the rest's
+        // alone: the cursor went ahead of him, over the NPC he walked at and on past it.)
+        const bool idle = poll.allowed && !aim.aiming && !walk_stop_ && !held && !pad.touching && !pad.touchpad &&
+                          pad.cstick_x == 0 && pad.cstick_y == 0 && !skill_button_;
+        preview_moving_ = false;
+        if (aim_.settings().preview && idle) {
+            preview_step(poll, now_ms);
+            preview_moving_ = previewing_ && (stick_engaged || walking_);
+        } else {
+            previewing_ = false;
+            preview_next_ms_ = 0;
+            preview_id_ = rival_id_ = 0;
+        }
+        // Every 30 s of use, one summary line in game.log: how often each
+        // rule fired and what the memory reads cost (for tuning and reports).
+        const AimStats &st = aim_.stats();
+        if (st.presses != aim_stats_presses_ && now_ms - aim_stats_ms_ >= 30000) {
+            const AimReadCost cost = aim_world_->read_cost();
+            CONTROLS_TRACE("aim: stats: %u presses, %u targets (%u next to the hero), %u confirmed, %u taken from the "
+                     "hover, %u plain clicks at a target, %u with nothing in the cone; held %u frames, %u on the "
+                     "target; dropped %u dead, %u gone, %u unreachable, %u off the screen, %u forgotten; %u flicks "
+                     "(%u switched); %u objects, %u items (%u with no room); "
+                     "%u scans of %u units, %llu us on average, %llu at most",
+                     st.presses, st.targets, st.near_rule, st.confirmed, st.adopted, st.fallbacks, st.no_target,
+                     st.held_polls, st.held_on_target, st.dropped_dead, st.dropped_gone, st.dropped_lost,
+                     st.dropped_screen, st.forgotten, st.flicks, st.flick_switches, st.objects, st.items, st.no_room,
+                     cost.scans, cost.units,
+                     (unsigned long long)(cost.scans ? cost.total_us / cost.scans : 0),
+                     (unsigned long long)cost.longest_us);
+            aim_stats_ms_ = now_ms;
+            aim_stats_presses_ = st.presses;
+        }
+    }
+
     // ---- circle pad: walk in the game world; elsewhere (menus, open
     // panels) it moves the cursor like the C-stick ----
+    // A panel on one side only: a flick steps the cursor, the stick held
+    // out (panel_walk_ms) walks, on the free half of the screen.
     const bool walk_mode = in_game_ && !panel_open_;
-    if (!walk_mode) {
-        if (walking_) {   // the context changed under a held stick: stop walking
-            walking_ = walk_press_pending_ = walk_left_ = false;
+    const float cvx = pad.circle_x / kStickMax, cvy = pad.circle_y / kStickMax;
+    const float cm = std::sqrt(cvx * cvx + cvy * cvy);
+    const int side = in_game_ && panel_open_ && !holding_ && !game_menu_on_ && !item_step_ &&
+                             aim_.settings().panel_walk_ms > 0
+                         ? one_side_panel(ui_)
+                         : 0;
+    bool panel_walk = false;
+    if (side) {
+        if (cm > kWalkEngage && !panel_hold_) {
+            panel_hold_ = true;
+            panel_hold_ms_ = now_ms;
+        } else if (cm < kWalkRelease) {
+            panel_hold_ = false;
         }
-        stick_cursor(pad.circle_x, pad.circle_y, kCircleCursorSpeed, circle_acc_x_, circle_acc_y_);
+        if (!panel_walking_ && panel_hold_ && now_ms - panel_hold_ms_ >= (uint64_t)aim_.settings().panel_walk_ms) {
+            panel_walking_ = true;
+            CONTROLS_TRACE("walk: the stick held %d ms with a panel open on the %s: walking", aim_.settings().panel_walk_ms,
+                     side < 0 ? "left" : "right");
+        }
+        panel_walk = panel_walking_ || walk_stop_;
     } else {
-        const float vx = pad.circle_x / kStickMax, vy = pad.circle_y / kStickMax;
-        float m = std::sqrt(vx * vx + vy * vy);
-        if (!walking_ && m > kWalkEngage) {
-            walking_ = true;
-            walk_press_pending_ = true;
-        } else if (walking_ && m < kWalkRelease) {
-            walking_ = false;
-            walk_press_pending_ = false;
-            walk_left_ = false;
+        panel_walking_ = panel_hold_ = false;
+    }
+    if (walk_mode) {
+        panel_walking_ = false;
+        walk(cvx, cvy, cm, aim.aiming, now_ms);
+    } else if (panel_walk) {
+        // The walk's point and its stop stay off the panel's half.
+        walk_x_min_ = side < 0 ? w_ / 2 + 4 : 0;
+        walk_x_max_ = side > 0 ? w_ / 2 - 5 : w_ - 1;
+        walk(cvx, cvy, cm, aim.aiming, now_ms);
+        walk_x_min_ = 0;
+        walk_x_max_ = 1 << 20;
+        if (!walking_)
+            panel_walking_ = false;
+        flick_held_ = cm >= AimFlicks::kCentre;   // back to the cell steps once centred
+    } else {
+        if (walking_ || walk_stop_) {   // the context changed under a held stick: stop walking
+            walking_ = walk_press_pending_ = walk_left_ = false;
+            walk_stop_ = 0;
         }
-        if (walking_) {
-            // The click point orbits the character (drawn a little above the
-            // frame's centre); a fuller tilt reaches further.
-            if (m > 1.0f)
-                m = 1.0f;
-            const float scale = h_ / 600.0f;
-            const float radius = (50.0f + 60.0f * m) * scale;
-            const float nx = vx / (m > 0 ? std::sqrt(vx * vx + vy * vy) : 1.0f);
-            const float ny = vy / (m > 0 ? std::sqrt(vx * vx + vy * vy) : 1.0f);
-            move_cursor(w_ / 2 + (int)(nx * radius), (int)(h_ * 0.47f) - (int)(ny * radius));
-            // Move first, press on the next poll: the game resolves a click
-            // against what the cursor hovered in the previous frame.
-            if (walk_press_pending_)
-                walk_press_pending_ = false;
-            else
-                walk_left_ = true;
+        walk_asked_ = false;   // (the game's own walk: nothing more is asked with a panel open)
+        // A flick's cell step: the stick moves the cursor again once
+        // centred. The game menu: never (game_menu_flick).
+        if (!flick_held_ && !game_menu_on_)
+            stick_cursor(pad.circle_x, pad.circle_y, kCircleCursorSpeed, circle_acc_x_, circle_acc_y_);
+        menu_flick(pad);
+        scroll_button_check(held);
+    }
+
+    // ---- run by the pad's tilt (issue #208): pushed all the way, the game's Run key ----
+    {
+        const bool native_walk = aim_.settings().walk_native && walk_to_;   // (it says "run" itself: no key)
+        const bool run = aim_.settings().run_tilt && walking_ && cm >= (run_key_ ? kRunTilt - 0.1f : kRunTilt);
+        if (native_walk) {
+            key(kVkRun, false);
+        } else if (run != run_key_) {
+            key(kVkRun, run);
+            run_key_ = run;
         }
     }
 
     // ---- the mouse buttons, from all their sources ----
+    b_right |= skill_right_;   // a skill's button, once the game has its key
     const bool item_left = item_move_step(now_ms);
-    button(false, a_left || walk_left_ || tap_left || pad.point_left || item_left);
+    if (preview_moving_ && !aim.aiming)
+        move_cursor(preview_x_, preview_y_);   // the unit the cursor rests on, over the walk's own point: he goes to it
+    else if (lead_ && !aim.aiming && pad.cstick_x == 0 && pad.cstick_y == 0 && !pad.touching && !pad.touchpad)
+        move_cursor(lead_x_, lead_y_);   // (the C-stick and the touch screen keep the cursor while they have it)
+    lead_ = false;
+    // A skill's button casts whatever the auto-target is waiting for: a skill that needs no target
+    // (Blessed Hammer, a nova, an aura) is cast with none shown, and one that does is cast at the
+    // cursor, which is on the target or where it was (issue #208).
+    if (aim.aiming) {
+        move_cursor(aim.cursor_x, aim.cursor_y);
+        a_left = aim.left;
+        b_right = aim.right || skill_right_;
+    } else if (aim.hold_plain_buttons) {
+        a_left = false;   // the target is gone under a held button: no click onto its corpse
+        b_right = skill_right_;
+    }
+    const bool menu_left = game_menu_buttons(now_ms);
+    button(false, a_left || walk_left_ || tap_left || pad.point_left || item_left || menu_left);
     button(true, b_right || pad.point_right);
     prev_ = held;
+}
+
+// ---- the gold dialog: the D-pad types the amount ----
+//
+// Up and Down are +1 and -1, Right and Left +100 and -100, repeating faster
+// while held (GoldRepeat), from the amount the field shows (or the one last
+// typed, while the field still shows what it did before), clamped to 0 and
+// the dialog's most. The game's own up and down arrows don't step the amount by one, so
+// the field is typed over instead: Backspace to empty it, then the digits
+// (as the on-screen keyboard types), which the game takes as it takes typing.
+constexpr int kGoldFieldLength = 10;   // the field's most characters
+
+void Controls::gold_step(uint32_t held, bool layer, uint64_t now_ms)
+{
+    int step = 0;
+    if (!layer)
+        step = (held & kUp) ? 1 : (held & kDown) ? -1 : (held & kRight) ? 100 : (held & kLeft) ? -100 : 0;
+    const int change = gold_repeat_.update(step, now_ms);
+    if (!change)
+        return;
+    const int from = gold_typed_ >= 0 && gold_.amount == gold_typed_over_ ? gold_typed_ : gold_.amount;
+    long long to = (long long)from + change;
+    to = to < 0 ? 0 : to > gold_.max ? gold_.max : to;
+    if (to == from)
+        return;
+    gold_type((int)to);
+    gold_typed_ = (int)to;
+    gold_typed_over_ = gold_.amount;
+    CONTROLS_TRACE("menu: gold dialog (form %d): %d -> %lld of at most %d", gold_.mode, from, to, gold_.max);
+}
+
+void Controls::gold_type(int amount)
+{
+    for (int i = 0; i < kGoldFieldLength; i++) {
+        rt::input_key(0x08, true);   // VK_BACK (with its WM_CHAR)
+        rt::input_key(0x08, false);
+    }
+    if (amount <= 0)
+        return;   // empty: nothing to move
+    char digits[16];
+    const int n = std::snprintf(digits, sizeof digits, "%d", amount);
+    for (int i = 0; i < n; i++)
+        rt::input_char((uint32_t)digits[i]);
 }
 
 void Controls::button(bool right, bool want)

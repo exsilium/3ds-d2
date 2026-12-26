@@ -1,6 +1,9 @@
 // See second_screen.h.
 #include "game/second_screen.h"
 
+#include "game/aim_faq.h"
+#include "game/aim_settings.h"
+#include "game/help_rows.h"
 #include "game/automap.h"
 #include "game/profiler.h"
 
@@ -45,33 +48,7 @@ const KeyButton kKeys[SecondScreen::kKeyCount] = {
 };
 constexpr int kKeyCols = 4, kKeyW = kW / kKeyCols, kKeyH = 44;
 
-// HELP: the controls (docs/controls.md), a button and what it does. The
-// font is code page 437: 0x18-0x1B are the arrows up, down, right, left.
-struct HelpRow {
-    const char *keys, *action;
-};
-const HelpRow kHelp[] = {
-    {"Circle pad", "walk; cursor in menus"},
-    {"C-stick", "move the cursor"},
-    {"A / B", "left / right mouse button"},
-    {"X / Y", "inv. / items; sell or drop"},
-    {"L", "stand still (held)"},
-    {"D-pad", "belt potions 1-4"},
-    {"ZL", "weapon swap"},
-    {"Start", "game menu, close panels"},
-    {"Select", "top: whole frame / 1:1 zoom"},
-    {"R+A / R+B", "character / skill tree"},
-    {"R+X / R+Y", "automap / quests"},
-    {"ZR+A/B/Y/X", "skills F1-F4, or R+D-pad"},
-    {"R+Start", "Enter (confirm)"},
-    {"R+Select", "on-screen keyboard"},
-    {"L+R+Select", "screenshot to Camera album"},
-    {"Sel+\x1b/\x1a", "previous / next tab"},
-    {"Sel+\x18/\x19", "map / map size"},
-    {"Touch", "touchpad on MAP and INFO"},
-    {"Tap/hold", "L/R click in ZOOM and PANEL"},
-    {"A,B,Start", "skip a cinematic"},
-};
+// HELP: the controls as the options have them now (help_rows.h).
 constexpr int kHelpRowH = 10;
 
 // Panels: the UI table entries (d2_state.h) by the half of the frame they
@@ -162,7 +139,7 @@ BottomView::Kind SecondScreen::shown_kind() const
     case BottomTab::Keys: return BottomView::kKeys;
     case BottomTab::Zoom:
     case BottomTab::Panel: return BottomView::kViewport;
-    case BottomTab::Info: return BottomView::kInfo;
+    case BottomTab::Info: return options_ && controls_ ? BottomView::kAim : BottomView::kInfo;   // CONTROLS, a page of OPTIONS'
     }
     return BottomView::kInfo;
 }
@@ -185,6 +162,8 @@ std::string SecondScreen::state() const
             return "gameplay:" + std::to_string(play_page_ + 1);
         // (OPTIONS' first page is "options", as it was when there was one; the others say which.)
         return options_ ? (opt_page_ ? "options:" + std::to_string(opt_page_ + 1) : "options") : "info";
+    case BottomView::kAim:   // OPTIONS' CONTROLS page ("controls", "controls:2" its second page)
+        return aim_faq_ ? "controls:faq" : aim_page_ ? "controls:" + std::to_string(aim_page_ + 1) : "controls";
     default: return "none";
     }
 }
@@ -322,7 +301,7 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
         y = kBarH / 2;
         return true;
     }
-    if (group == "map" || group == "item") {
+    if (group == "map" || group == "item" || group == "place") {
         if (kind != BottomView::kMap)
             return not_shown("map");
         y = strip_y;
@@ -340,7 +319,10 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
             x = kScaleBtnX + kScaleBtnW / 2;
         else if (group == "map" && what == "nearest" && !item_rows_.empty())
             x = kNearBtnX + kNearBtnW / 2;
-        else if (group == "item" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)item_rows_.size()) {
+        else if (group == "place" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)place_rows_.size()) {
+            x = kPlaceRowX + kPlaceRowW / 2;
+            y = kPlaceRowY + (std::atoi(what.c_str()) - 1) * kPlaceRowH + kPlaceRowH / 2;
+        } else if (group == "item" && std::atoi(what.c_str()) >= 1 && std::atoi(what.c_str()) <= (int)item_rows_.size()) {
             x = kItemRowX + kItemRowW / 2;
             y = kItemRowY + (std::atoi(what.c_str()) - 1) * kItemRowH + kItemRowH / 2;
         } else if (group == "item" || what == "nearest") {
@@ -370,6 +352,13 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
         y = kBarH + (i / kKeyCols) * kKeyH + kKeyH / 2;
         return true;
     }
+    if (group == "controls") {   // OPTIONS' CONTROLS page: its three buttons
+        if (shown.compare(0, group.size(), group) != 0)
+            return not_shown(group.c_str());
+        y = strip_y;
+        x = what == "settings" ? kAimSettingsBtnX + kAimBtnW / 2 : what == "faq" ? kAimFaqBtnX + kAimBtnW / 2 : what == "back" ? kAimBackBtnX + kAimBtnW / 2 : -1;
+        return x >= 0 || no_such();
+    }
     if (group == "info" || group == "checklist" || group == "options" || group == "gameplay") {
         if (shown.compare(0, group.size(), group) != 0)
             return not_shown(group.c_str());
@@ -380,8 +369,8 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
             return x >= 0 || no_such();
         }
         if (group == "options") {   // its three buttons, where INFO's are
-            if (what == "gameplay" || what == "more" || what == "next" || what == "back") {
-                x = what == "gameplay" ? left : what == "back" ? right : kInfoBtnX1 + kInfoBtnW / 2;
+            if (what == "gameplay" || what == "controls" || what == "more" || what == "next" || what == "back") {
+                x = kOptBtnX0 + (what == "gameplay" ? 0 : what == "controls" ? 1 : what == "back" ? 3 : 2) * kOptBtnStep + kOptBtnW / 2;
                 return true;
             }
         }
@@ -389,7 +378,15 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
             x = kReportBtnX + kReportBtnW / 2;
             return true;
         }
-        if ((group == "checklist" && what == "run") || (group == "options" && what == "gameplay") ||
+        if (group == "checklist" && what == "next") {
+            x = kInfoBtnX1 + kInfoBtnW / 2;
+            return true;
+        }
+        if (group == "checklist" && what == "run") {
+            x = kInfoBtnX0 + kInfoBtnW / 2;
+            return true;
+        }
+        if ((group == "options" && what == "gameplay") ||
             (group == "gameplay" && what == "next")) {
             x = kProfBtnX + kProfBtnW / 2;
             return true;
@@ -399,7 +396,12 @@ bool SecondScreen::target(const std::string &name, int &x, int &y, std::string &
         if (group == "checklist") {
             row = what == "writes" ? kProfileOptionCount
                                    : row_of(what, kProfileOptionCount, [](int k) { return std::string(kProfileOptions[k].name); });
-            y = kProfRowY + row * kProfRowH + kProfRowH / 2;
+            if (row >= 0 && row < kProfileOptionCount && row / kProfPageRows != prof_page_) {
+                why = name + " is on the checklist's page " + std::to_string(row / kProfPageRows + 1) + ", and page " +
+                      std::to_string(prof_page_ + 1) + " is shown";
+                return false;
+            }
+            y = kProfRowY + (row == kProfileOptionCount ? kProfPageRows : row % kProfPageRows) * kProfRowH + kProfRowH / 2;
         } else if (group == "options") {
             row = row_of(what, kPortOptionCount, [](int k) { return std::string(kPortOptions[k].name); });
             row = row >= 0 ? opt_row(row) : row;
@@ -473,8 +475,27 @@ void SecondScreen::set_profiling(bool on)
     dirty_ = true;
 }
 
+void SecondScreen::set_place_rows(const std::vector<std::string> &rows, int walking)
+{
+    std::vector<std::string> r = rows;
+    if (!map_lists_)
+        r.clear();   // put away: the map is seen
+    if ((int)r.size() > kPlaceRows)
+        r.resize(kPlaceRows);
+    if (r != place_rows_ || walking != place_walking_)
+        dirty_ = true;
+    place_rows_ = r;
+    place_walking_ = walking;
+}
+
 void SecondScreen::set_item_rows(const std::vector<BottomView::ItemRow> &rows)
 {
+    if (!map_lists_) {   // put away: the map is seen
+        if (!item_rows_.empty())
+            dirty_ = true;
+        item_rows_.clear();
+        return;
+    }
     bool same = rows.size() == item_rows_.size();
     for (size_t i = 0; same && i < rows.size(); i++)
         same = rows[i].name == item_rows_[i].name && rows[i].chosen == item_rows_[i].chosen &&
@@ -575,10 +596,35 @@ void SecondScreen::request(Controls::Bottom r)
     switch (r) {
     case Controls::Bottom::kNextTab: step_tab(1); break;
     case Controls::Bottom::kPrevTab: step_tab(-1); break;
-    case Controls::Bottom::kMap: show_map(); break;
-    case Controls::Bottom::kMapSize: switch_map_size(); break;
+    case Controls::Bottom::kMap:   // Select + D-pad up: to the map; there already, its next size
+        if (shown_tab() == BottomTab::Map && !help_ && shown_kind() != BottomView::kKeyboard)
+            switch_map_size();
+        else
+            show_map();
+        break;
+    case Controls::Bottom::kMapSize:   // Select + D-pad down: the map's lists put away, or back
+        if (shown_kind() != BottomView::kKeyboard) {
+            if (shown_tab() != BottomTab::Map || help_)
+                show_map();
+            set_map_lists(!map_lists_);
+            settings_changed_ = true;
+        }
+        break;
     case Controls::Bottom::kNone: break;
     }
+}
+
+void SecondScreen::set_map_lists(bool on)
+{
+    if (on == map_lists_)
+        return;
+    map_lists_ = on;
+    if (!on) {   // put away at once (they come back at the app's next setting of them)
+        place_rows_.clear();
+        item_rows_.clear();
+        place_walking_ = -1;
+    }
+    dirty_ = true;
 }
 
 void SecondScreen::switch_map_size()
@@ -761,6 +807,11 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                 dirty_ = true;
             } else if (kind == BottomView::kViewport && gs_.in_game) {
                 grip_ = Grip::Point;
+            } else if (kind == BottomView::kMap && gs_.in_game && !place_rows_.empty() && pad.touch_x >= kPlaceRowX &&
+                       pad.touch_x < kPlaceRowX + kPlaceRowW && pad.touch_y >= kPlaceRowY &&
+                       pad.touch_y < kPlaceRowY + (int)place_rows_.size() * kPlaceRowH) {
+                grip_ = Grip::MapButton;
+                key_ = kKeyPlaceRows + (pad.touch_y - kPlaceRowY) / kPlaceRowH;   // a place to walk to
             } else if (kind == BottomView::kMap && gs_.in_game && !item_rows_.empty() && pad.touch_x >= kItemRowX &&
                        pad.touch_x < kItemRowX + kItemRowW && pad.touch_y >= kItemRowY &&
                        pad.touch_y < kItemRowY + (int)item_rows_.size() * kItemRowH) {
@@ -774,16 +825,37 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
                        map_button(pad.touch_x, pad.touch_y, kind == BottomView::kMap && gs_.in_game) >= 0) {
                 grip_ = Grip::MapButton;
                 key_ = map_button(pad.touch_x, pad.touch_y, kind == BottomView::kMap && gs_.in_game);
+            } else if (kind == BottomView::kAim && pad.touch_y >= kMapBtnY) {
+                grip_ = Grip::MapButton;   // CONTROLS' pages, SETTINGS and FAQ, and the way back to OPTIONS
+                key_ = pad.touch_x < kAimFaqBtnX ? kKeyAimPage : pad.touch_x < kAimBackBtnX ? kKeyAimPage + 1 : kKeyAimPage + 2;
+            } else if (kind == BottomView::kAim && aim_faq_) {
+                grip_ = Grip::Scroll;      // the FAQ follows the finger
+                aim_faq_grab_top_ = aim_faq_top_;
+            } else if (kind == BottomView::kAim) {
+                // A SETTINGS row's "-" or "+" (key 200 + row * 2, + 1 for "+").
+                const int row = (pad.touch_y - kAimRowY) / kAimRowH;
+                const int which = pad.touch_y >= kAimRowY ? aim_setting_row_at(aim_page_, row) : -1;   // the row at that place on the page
+                const bool on_row = which >= 0;
+                grip_ = Grip::MapButton;
+                key_ = !on_row                                                   ? kKeyAimNothing
+                       : pad.touch_x >= kAimMinusX && pad.touch_x < kAimValueX ? kKeyAimRows + which * 2
+                       : pad.touch_x >= kAimPlusX                               ? kKeyAimRows + 1 + which * 2
+                                                                                 : kKeyAimNothing;
             } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && !checklist_ && !options_) {
                 // INFO's own buttons: the profiler run, the OPTIONS page, the report.
                 grip_ = Grip::MapButton;
                 // OPTIONS is 99: 5 and up are the checklist's rows, and its third
                 // (5 + 2) used to open OPTIONS instead of ticking the file-read trace.
                 key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyOptions : 3;
-            } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && options_ && !gameplay_) {
-                // OPTIONS' three: GAMEPLAY, its next page, back to INFO.
+            } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && checklist_) {
+                // The checklist's three: the run, its next page, back to INFO.
                 grip_ = Grip::MapButton;
-                key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyOptMore : 3;
+                key_ = pad.touch_x < kInfoBtnX1 ? 4 : pad.touch_x < kInfoBtnX2 ? kKeyProfMore : 3;
+            } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && options_ && !gameplay_) {
+                // OPTIONS' four: GAMEPLAY, CONTROLS, its next page, back to INFO.
+                grip_ = Grip::MapButton;
+                const int b = clampi((pad.touch_x - kOptBtnX0) / kOptBtnStep, 0, 3);
+                key_ = b == 0 ? 4 : b == 1 ? kKeyOptControls : b == 2 ? kKeyOptMore : 3;
             } else if (kind == BottomView::kInfo && pad.touch_y >= kMapBtnY && pad.touch_x >= kReportBtnX) {
                 grip_ = Grip::MapButton;
                 key_ = 3;   // the checklist's and the OPTIONS page's way back
@@ -794,7 +866,11 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             } else if (kind == BottomView::kInfo && checklist_ && pad.touch_y >= kProfRowY &&
                        pad.touch_y < kProfRowY + kProfRows * kProfRowH) {
                 grip_ = Grip::MapButton;
-                key_ = 5 + (pad.touch_y - kProfRowY) / kProfRowH;   // a row of the checklist
+                // A row of the checklist: an option of the page shown, or under them the log writes.
+                const int slot = (pad.touch_y - kProfRowY) / kProfRowH, option = prof_page_ * kProfPageRows + slot;
+                key_ = slot == kProfPageRows          ? 5 + kProfileOptionCount
+                       : option < kProfileOptionCount ? 5 + option
+                                                      : kKeyAimNothing;
             } else if (kind == BottomView::kInfo && options_ && gameplay_ && pad.touch_y >= kOptRowY &&
                        pad.touch_y < kOptRowY + kPlayPageRows * kOptRowH) {
                 grip_ = Grip::MapButton;
@@ -813,6 +889,14 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             const int d = std::abs(pad.touch_x - tx0_) + std::abs(pad.touch_y - ty0_);
             if (d > moved_)
                 moved_ = d;
+        }
+        if (grip_ == Grip::Scroll && pad.touching) {
+            const int top = clampi(aim_faq_grab_top_ - (pad.touch_y - ty0_) / kAimFaqRowH, 0,
+                                   std::max(0, kAimFaqLines - kAimFaqRows));
+            if (top != aim_faq_top_) {
+                aim_faq_top_ = top;
+                dirty_ = true;
+            }
         }
         if (grip_ == Grip::Point && pad.touching) {
             // Resting at the edge scrolls (the spot under the finger moves on),
@@ -853,15 +937,40 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             // INFO's ask for a report, or take the request back; its
             // profiler run's checklist, where the ticks change only between
             // runs, and a run starts only with something ticked.
-            if (key_ == 3 && gameplay_) {
+            if (key_ >= kKeyPlaceRows && key_ < kKeyPlaceRows + kPlaceRows) {
+                if (key_ - kKeyPlaceRows < (int)place_rows_.size())
+                    place_tap_ = key_ - kKeyPlaceRows;
+            } else if (key_ == kKeyAimPage + 2) {
+                controls_ = false;   // back to OPTIONS
+                dirty_ = true;
+            } else if (key_ == kKeyOptControls) {
+                controls_ = true;
+                gameplay_ = false;
+                dirty_ = true;
+            } else if (key_ == kKeyAimPage || key_ == kKeyAimPage + 1) {
+                // The settings' button: from the FAQ back to them, and from them on to their next page.
+                if (key_ == kKeyAimPage && !aim_faq_)
+                    aim_page_ = (aim_page_ + 1) % kAimPages;
+                aim_faq_ = key_ == kKeyAimPage + 1;
+                dirty_ = true;
+            } else if (key_ == kKeyAimNothing) {
+                // a SETTINGS row's label or value: nothing
+            } else if (key_ >= kKeyAimRows) {
+                // AIM's "-" or "+": applied at once, saved like the other settings.
+                if (aim_setting_step(aim_, (key_ - kKeyAimRows) / 2, key_ & 1 ? 1 : -1)) {
+                    aim_changed_ = true;
+                    settings_changed_ = true;
+                    dirty_ = true;
+                }
+            } else if (key_ == 3 && gameplay_) {
                 gameplay_ = false;   // back to OPTIONS
                 dirty_ = true;
             } else if (key_ == 3 && (checklist_ || options_)) {
-                checklist_ = options_ = false;
+                checklist_ = options_ = controls_ = false;
                 dirty_ = true;
             } else if (key_ == kKeyOptions) {
                 options_ = true;
-                gameplay_ = false;
+                gameplay_ = controls_ = false;
                 opt_page_ = 0;
                 dirty_ = true;
             } else if (key_ == kKeyOptMore) {
@@ -909,9 +1018,12 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
             } else if (key_ == 4) {
                 profiling_ = !profiling_ && profile_ != 0;
                 dirty_ = true;
+            } else if (key_ == kKeyProfMore) {
+                prof_page_ = (prof_page_ + 1) % kProfPages;
+                dirty_ = true;
             } else if (key_ == 5 + kProfileOptionCount) {
                 set_trace_writes(next_trace_writes(trace_writes_));   // a run on or not
-            } else if (key_ >= 5) {
+            } else if (key_ >= 5 && key_ < 5 + kProfileOptionCount) {
                 if (!profiling_)
                     set_profile_choice(profile_ ^ kProfileOptions[key_ - 5].bit);
             } else if (key_ == 2) {
@@ -944,7 +1056,8 @@ void SecondScreen::update(Pad &pad, const GameState &gs, int cursor_x, int curso
         pad.keys[nk++] = kKeys[key_].vk;
     if (alt_latched_ && gs_.in_game && kind != BottomView::kKeyboard && kind != BottomView::kVideo)
         pad.keys[nk++] = VK_MENU;
-    if (grip_ == Grip::Bar || grip_ == Grip::Key || grip_ == Grip::Point || grip_ == Grip::MapButton)
+    if (grip_ == Grip::Bar || grip_ == Grip::Key || grip_ == Grip::Point || grip_ == Grip::MapButton ||
+        grip_ == Grip::Scroll)
         pad.touching = false;
     if (grip_ != Grip::Point)
         follow_cursor();
@@ -1027,6 +1140,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
     bool redraw = dirty_ || kind != last_kind_ || tab != last_tab_ || (panel_sides_ != 0) != last_panel_tab_;
     v.kind = kind;
     v.tab = tab;
+    v.aim = aim_;   // (OPTIONS' "controls" button is lit by them; the CONTROLS page shows them)
     v.panel_tab = panel_sides_ != 0;
     v.note.clear();
     v.notice = notice_;
@@ -1039,6 +1153,8 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         v.map_scale = map_scale_;
         if (gs_.in_game)
             v.items = item_rows_;
+            v.places = place_rows_;
+            v.place_walking = place_walking_;
         v.map_ms = map_ms_;
         const uint64_t state = gs_.in_game ? automap_state(map_scale_) : 0;
         if (!gs_.in_game) {
@@ -1091,6 +1207,7 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
             v.report = report_;
             v.profiling = profiling_;
             v.checklist = checklist_;
+            v.prof_page = prof_page_;
             v.profile = profile_;
             v.trace_writes = trace_writes_;
             v.options = options_;
@@ -1122,6 +1239,13 @@ bool SecondScreen::stage(BottomView &v, uint64_t now_ms)
         }
         break;
     }
+    case BottomView::kAim:
+        v.aim_faq = aim_faq_;
+        v.aim_page = aim_page_;
+        v.aim_faq_top = aim_faq_top_;
+        redraw |= aim_faq_top_ != last_aim_faq_top_;
+        last_aim_faq_top_ = aim_faq_top_;
+        break;
     case BottomView::kVideo:
         // Redrawn as the time shown changes: once a second.
         v.video_title = video_title_;
@@ -1276,6 +1400,15 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             draw_map_button(cv, SecondScreen::kScaleBtnX, SecondScreen::kScaleBtnW, v.map_scale == 1 ? "x1" : "x1/2");
             draw_map_button(cv, SecondScreen::kHelpBtnX, SecondScreen::kHelpBtnW, "?");
         }
+        // The places to walk to (issue #208): a row each over the map's left edge; the one the hero
+        // is walking to is lit, and a tap on it stops him.
+        for (size_t i = 0; i < v.places.size(); i++) {
+            const int x = SecondScreen::kPlaceRowX, w = SecondScreen::kPlaceRowW, h = SecondScreen::kPlaceRowH;
+            const int y = SecondScreen::kPlaceRowY + (int)i * h;
+            const bool on = (int)i == v.place_walking;
+            cv.fill(x, y, w, h - 2, on ? kGold : kKeyBg);
+            cv.text(x + 4, y + 5, v.places[i].c_str(), on ? kBg : rgb(230, 220, 200));
+        }
         if (!v.items.empty()) {
             // The item pickup helper's list (issue #174): a row an item,
             // nearest first, the name in its quality's colour, the
@@ -1317,11 +1450,11 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         break;
     case BottomView::kHelp: {
         cv.fill(0, kBarH, kW, kAreaH, kBg);
-        const int n = (int)(sizeof kHelp / sizeof kHelp[0]);
-        for (int i = 0; i < n; i++) {
+        const std::vector<HelpRow> rows = help_rows(pad_effective(v.aim));   // the mapping in force (issue #208)
+        for (int i = 0; i < (int)rows.size(); i++) {
             const int y = kBarH + 4 + i * kHelpRowH;
-            cv.text(4, y, kHelp[i].keys, kGold);
-            cv.text(4 + 12 * 8, y, kHelp[i].action, rgb(230, 220, 200));
+            cv.text(4, y, rows[i].keys.c_str(), kGold);
+            cv.text(4 + 12 * 8, y, rows[i].action.c_str(), rgb(230, 220, 200));
         }
         draw_map_button(cv, SecondScreen::kHelpBtnX, SecondScreen::kHelpBtnW, "MAP");
         break;
@@ -1356,6 +1489,61 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         }
         break;
     }
+    case BottomView::kAim: {
+        cv.fill(0, kBarH, kW, kAreaH, kBg);
+        const uint16_t ink = rgb(230, 220, 200);
+        if (v.aim_faq) {
+            // The FAQ: headings (no small letters) in gold; a thin bar on the
+            // right shows where the page is.
+            for (int i = 0; i < SecondScreen::kAimFaqRows && v.aim_faq_top + i < kAimFaqLines; i++) {
+                const char *line = kAimFaq[v.aim_faq_top + i];
+                bool heading = *line != 0;
+                for (const char *c = line; *c; c++)
+                    heading &= !(*c >= 'a' && *c <= 'z');
+                cv.text(4, SecondScreen::kAimFaqY + i * SecondScreen::kAimFaqRowH, line, heading ? kGold : ink);
+            }
+            if (kAimFaqLines > SecondScreen::kAimFaqRows) {
+                const int area = SecondScreen::kMapBtnY - kBarH;
+                const int h = area * SecondScreen::kAimFaqRows / kAimFaqLines;
+                const int y = kBarH + area * v.aim_faq_top / kAimFaqLines;
+                cv.fill(kW - 3, kBarH, 3, area, kBarBg);
+                cv.fill(kW - 3, y, 3, h, kGold);
+            }
+        } else {
+            // SETTINGS: a row each, "label   - value +".
+            for (int at = 0; at < kAimPageRows; at++) {
+                const int row = aim_setting_row_at(v.aim_page, at);
+                if (row < 0)
+                    continue;
+                const int y = SecondScreen::kAimRowY + at * SecondScreen::kAimRowH;
+                // The rows that hang on "Pad controls": set in a little, and dim while it is off.
+                const bool hangs = aim_setting_needs_pad(row), dim = hangs && !v.aim.pad;
+                cv.text(hangs ? 12 : 4, y + 4, aim_setting_label(row), dim ? kHint : row == kAimPadRow ? kGold : ink);
+                cv.fill(SecondScreen::kAimMinusX + 2, y + 1, SecondScreen::kAimButtonW - 4,
+                        SecondScreen::kAimRowH - 2, kKeyBg);
+                cv.centred(SecondScreen::kAimMinusX, y + 4, SecondScreen::kAimButtonW, "-", ink);
+                cv.centred(SecondScreen::kAimValueX, y + 4, SecondScreen::kAimPlusX - SecondScreen::kAimValueX,
+                           aim_setting_value(v.aim, row).c_str(), dim ? kHint : kGold);
+                cv.fill(SecondScreen::kAimPlusX + 2, y + 1, SecondScreen::kAimButtonW - 4,
+                        SecondScreen::kAimRowH - 2, kKeyBg);
+                cv.centred(SecondScreen::kAimPlusX, y + 4, SecondScreen::kAimButtonW, "+", ink);
+            }
+        }
+        // The pages' buttons: the one shown is lit.
+        const int y = SecondScreen::kMapBtnY, w = SecondScreen::kAimBtnW;
+        const struct { int x; const char *label; bool on; } pages[] = {
+            {SecondScreen::kAimSettingsBtnX, v.aim_faq ? "controls" : v.aim_page == 2 ? "more 3/3" : v.aim_page ? "more 2/3" : "more 1/3", false}, {SecondScreen::kAimFaqBtnX, "FAQ", v.aim_faq},
+            {SecondScreen::kAimBackBtnX, "back", false}};
+        for (const auto &page : pages) {
+            if (page.on) {
+                cv.fill(page.x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
+                cv.centred(page.x, y + 4, w, page.label, kBg);
+            } else {
+                draw_map_button(cv, page.x, w, page.label);
+            }
+        }
+        break;
+    }
     case BottomView::kInfo:
         cv.fill(0, kBarH, kW, kAreaH, kBg);
         if (v.checklist) {
@@ -1363,9 +1551,10 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
             // it writes and costs; greyed while the run is on.
             cv.text(4, kBarH + 6, v.profiling ? "PROFILER RUN: on, until stopped" : "PROFILER RUN: tap what to measure",
                     kGold);
-            for (int i = 0; i < kProfileOptionCount; i++) {
+            for (int i = v.prof_page * SecondScreen::kProfPageRows;
+                 i < kProfileOptionCount && i < (v.prof_page + 1) * SecondScreen::kProfPageRows; i++) {
                 const ProfileOptionInfo &o = kProfileOptions[i];
-                const int y = SecondScreen::kProfRowY + i * SecondScreen::kProfRowH + 3;
+                const int y = SecondScreen::kProfRowY + (i % SecondScreen::kProfPageRows) * SecondScreen::kProfRowH + 3;
                 const bool ticked = (v.profile & o.bit) != 0;
                 const uint16_t ink = v.profiling ? kHint : rgb(230, 220, 200);
                 cv.fill(8, y, 14, 14, ink);
@@ -1377,7 +1566,7 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 // How the traces are written: no box, a tap steps it on;
                 // never greyed, it changes during a run too.
                 const TraceWritesInfo &w = trace_writes_info(v.trace_writes);
-                const int y = SecondScreen::kProfRowY + kProfileOptionCount * SecondScreen::kProfRowH + 3;
+                const int y = SecondScreen::kProfRowY + SecondScreen::kProfPageRows * SecondScreen::kProfRowH + 3;
                 cv.text(32, y + 3, w.label, w.mode == TraceWrites::Buffered ? rgb(230, 220, 200) : kGold);
                 cv.text(32, y + 15, w.note, kHint);
             }
@@ -1459,19 +1648,20 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
         }
         if (v.checklist || v.options) {
             if (v.options && !v.gameplay) {
-                // OPTIONS' three buttons, where INFO's are: GAMEPLAY (lit while a gameplay option
-                // is on: the game is not the vanilla one), its next page, back.
-                const int x = SecondScreen::kInfoBtnX0, w = SecondScreen::kInfoBtnW, y = SecondScreen::kMapBtnY;
-                if (v.play) {
-                    cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
-                    cv.centred(x, y + 4, w, "gameplay", kBg);
-                } else {
-                    draw_map_button(cv, x, w, "gameplay");
-                }
+                // OPTIONS' four buttons: GAMEPLAY, CONTROLS, its next page, back. All drawn alike: a
+                // button lit for "something on its page is on" read as the page being chosen.
+                const int w = SecondScreen::kOptBtnW;
+                draw_map_button(cv, SecondScreen::kOptBtnX0, w, "gameplay");
+                draw_map_button(cv, SecondScreen::kOptBtnX0 + SecondScreen::kOptBtnStep, w, "controls");
                 char more[24];
-                std::snprintf(more, sizeof more, "more (%d/%d)", v.opt_page + 1, SecondScreen::kOptPages);
-                draw_map_button(cv, SecondScreen::kInfoBtnX1, w, more);
-                draw_map_button(cv, SecondScreen::kInfoBtnX2, w, "back to INFO");
+                std::snprintf(more, sizeof more, "more %d/%d", v.opt_page + 1, SecondScreen::kOptPages);   // (78 pixels: nine letters)
+                draw_map_button(cv, SecondScreen::kOptBtnX0 + 2 * SecondScreen::kOptBtnStep, w, more);
+                draw_map_button(cv, SecondScreen::kOptBtnX0 + 3 * SecondScreen::kOptBtnStep, w, "back");
+            } else if (v.checklist) {
+                char more[24];
+                std::snprintf(more, sizeof more, "more %d/%d", v.prof_page + 1, SecondScreen::kProfPages);
+                draw_map_button(cv, SecondScreen::kInfoBtnX1, SecondScreen::kInfoBtnW, more);
+                draw_map_button(cv, SecondScreen::kInfoBtnX2, SecondScreen::kInfoBtnW, "back to INFO");
             } else {
                 draw_map_button(cv, SecondScreen::kReportBtnX, SecondScreen::kReportBtnW,
                                 v.gameplay ? "back to OPTIONS" : "back to INFO");
@@ -1482,11 +1672,11 @@ void draw_bottom(uint16_t *fb, const BottomView &v, const uint8_t *frame, int fw
                 draw_map_button(cv, SecondScreen::kProfBtnX, SecondScreen::kProfBtnW, more);
             }
             if (v.checklist && v.profiling) {
-                const int x = SecondScreen::kProfBtnX, w = SecondScreen::kProfBtnW, y = SecondScreen::kMapBtnY;
+                const int x = SecondScreen::kInfoBtnX0, w = SecondScreen::kInfoBtnW, y = SecondScreen::kMapBtnY;
                 cv.fill(x + 1, y + 1, w - 2, SecondScreen::kMapBtnH - 2, kGold);
                 cv.centred(x, y + 4, w, "stop the run", kBg);
             } else if (v.checklist) {
-                draw_map_button(cv, SecondScreen::kProfBtnX, SecondScreen::kProfBtnW,
+                draw_map_button(cv, SecondScreen::kInfoBtnX0, SecondScreen::kInfoBtnW,
                                 v.profile ? "start the run" : "nothing ticked");
             }
         } else {

@@ -330,12 +330,19 @@ void ItemPicker::step(Controls &controls, const GameState &state, uint64_t now_m
         g_only.store(0, std::memory_order_relaxed);
         return;
     }
-    // The choice follows its item through the list's changes of order.
+    // The choice follows its item through the list's changes of order. Its item gone from the
+    // ground (picked up): the one in its place in the list is chosen, so that the pick's button
+    // pressed again takes the next, and the next (issue #208).
     if (chosen_ >= 0) {
+        const int was = chosen_;
         chosen_ = -1;
         for (size_t i = 0; i < rows_.size(); i++)
             if (rows_[i].id == chosen_id_)
                 chosen_ = (int)i;
+        if (chosen_ < 0 && !rows_.empty()) {
+            chosen_ = was < (int)rows_.size() ? was : (int)rows_.size() - 1;
+            chosen_id_ = rows_[chosen_].id;
+        }
     }
     const int n = (int)rows_.size();
     const bool held = buttons_ && controls.item_alt_held();

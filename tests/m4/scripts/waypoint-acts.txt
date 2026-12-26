@@ -1,0 +1,22 @@
+# The waypoints' act tabs by the shoulders (issue #208): in the Pandemonium Fortress the panel is
+# opened at its waypoint, ZL goes to the act before and ZR to the next, past an act not reached.
+# game.log's "menu: the waypoints' act ..." lines say each step. For the DuringCh4Mid save:
+#   M4_AIM_SETTINGS="menunav=1" M4_SAVE=dist/save/DuringCh4Mid/save \
+#       M4_SCRIPT="$(cat tests/m4/scripts/waypoint-acts.txt)" scripts/docker.sh test m4 dist/game 75000
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+41000 expect act4
+42500 seek Waypoint
+42600 tapobject last ui20
+44500 shot
+45000 press ZL
+45200 release ZL
+46500 shot
+47000 press ZR
+47200 release ZR
+48000 press ZR
+48200 release ZR
+49500 shot
+50000 expect ui20

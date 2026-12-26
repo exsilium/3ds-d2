@@ -1,0 +1,18 @@
+# The game's own walk (issue #208): the pad pushed walks and runs the hero with the cursor left
+# where it is (here on his portrait), no NPC's menu is opened on the way, and he stands at the end.
+# game.log's "walk: the game asked to ..." lines say what was asked. For a save with a character:
+#   M4_AIM_SETTINGS="walknative=1,runtilt=1" M4_SAVE=dist/save/BeforeCh1End/save \
+#       M4_SCRIPT="$(cat tests/m4/scripts/game-walk.txt)" scripts/docker.sh test m4 dist/game 52000
+0 skipvideos
+30200 tap 400 307
+36200 tapuntil ingame 690 555
+36300 wait ingame
+38000 hover 60 60
+38500 shot
+39000 circle -150 -40
+40200 circle 0 0
+41500 shot
+42000 circle 156 0
+44000 circle 0 0
+45000 shot
+45500 expect !ui8

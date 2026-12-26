@@ -93,7 +93,7 @@ template <class F> bool each_unit(uint32_t type, F f)
 // (+0x10, next +0x24); a room's place in tiles (+0x34, +0x38) and its
 // presets (+0x5c, next +0xc: +4 class, +8 x, +0x14 type, +0x18 y, in
 // subtiles from the room's corner). f(type, class, x, y), places in subtiles.
-template <class F> bool each_preset(F f)
+template <class F> bool each_preset(F f, bool say = true)
 {
     const uint32_t player = rd32(kPlayerUnitVa);
     const uint32_t path = player ? rd32(player + kPath) : 0;
@@ -104,14 +104,15 @@ template <class F> bool each_preset(F f)
         return false;
     int rooms = 0;
     for (uint32_t r = rd32(level + 0x10); r && rooms < 4096; r = rd32(r + 0x24), rooms++) {
-        if (!rooms)
+        if (!rooms && say)
             rt::logf("units: level %08x (no. %u), first room %08x", level, rd32(level + 0x1d0), r);
         const int32_t rx = (int32_t)rd32(r + 0x34) * 5, ry = (int32_t)rd32(r + 0x38) * 5;
         int n = 0;
         for (uint32_t p = rd32(r + 0x5c); p && n < 512; p = rd32(p + 0xc), n++)
             f(rd32(p + 0x14), rd32(p + 4), rx + (int32_t)rd32(p + 8), ry + (int32_t)rd32(p + 0x18));
     }
-    rt::logf("units: %d rooms in the level", rooms);
+    if (say)
+        rt::logf("units: %d rooms in the level", rooms);
     return true;
 }
 
@@ -176,6 +177,81 @@ bool find_preset(uint32_t cls, uint32_t type, double &dx, double &dy, double &di
             found = true;
         }
     });
+    return found;
+}
+
+// The waypoints' classes (objects.txt's rows whose OperateFn is the waypoint's, 23), act by act.
+static bool waypoint_class(uint32_t cls)
+{
+    static const uint16_t kWaypoints[] = {119, 145, 156, 157, 237, 238, 288, 323, 324, 398, 402, 429, 494, 496, 511, 539};
+    for (uint16_t w : kWaypoints)
+        if (w == cls)
+            return true;
+    return false;
+}
+
+// The way a place lies on the screen, as a compass says it (the top of the screen is north).
+static const char *compass(double dx, double dy)
+{
+    const double sx = (dx - dy) * 2, sy = dx + dy;   // across, and down the screen
+    static const char *const kWays[8] = {"E", "SE", "S", "SW", "W", "NW", "N", "NE"};
+    const double turns = std::atan2(sy, sx) / (2 * 3.14159265358979323846);   // 0 east, a quarter south
+    return kWays[((int)std::lround(turns * 8) % 8 + 8) % 8];
+}
+
+void walk_places(std::vector<WalkPlace> &out, int most)
+{
+    out.clear();
+    const uint32_t player = rd32(kPlayerUnitVa);
+    double px, py;
+    if (!player || !place(player, px, py))
+        return;
+    each_preset([&](uint32_t t, uint32_t c, int32_t x, int32_t y) {
+        if (!(t == 5 || (t == kObject && waypoint_class(c))))
+            return;
+        WalkPlace p;
+        p.type = t;
+        p.cls = c;
+        p.dx = x - px;
+        p.dy = y - py;
+        p.distance = std::sqrt(p.dx * p.dx + p.dy * p.dy);
+        for (WalkPlace &q : out)
+            if (q.type == t && q.cls == c) {   // the same again (a way of two tiles): the nearer
+                if (p.distance < q.distance)
+                    q = p;
+                return;
+            }
+        out.push_back(p);
+    }, false);
+    std::sort(out.begin(), out.end(), [](const WalkPlace &a, const WalkPlace &b) {
+        return (a.type == kObject) != (b.type == kObject) ? a.type == kObject : a.distance < b.distance;   // the waypoint first
+    });
+    if ((int)out.size() > most)
+        out.resize(most);
+    for (WalkPlace &p : out)
+        p.name = p.type == kObject ? "Waypoint" : std::string("Way out ") + compass(p.dx, p.dy);
+}
+
+bool walk_place(uint32_t type, uint32_t cls, WalkPlace &out)
+{
+    const uint32_t player = rd32(kPlayerUnitVa);
+    double px, py;
+    if (!player || !place(player, px, py))
+        return false;
+    bool found = false;
+    each_preset([&](uint32_t t, uint32_t c, int32_t x, int32_t y) {
+        if (t != type || c != cls)
+            return;
+        const double ex = x - px, ey = y - py, d = std::sqrt(ex * ex + ey * ey);
+        if (!found || d < out.distance) {
+            out.type = t;
+            out.cls = c;
+            out.dx = ex;
+            out.dy = ey;
+            out.distance = d;
+            found = true;
+        }
+    }, false);
     return found;
 }
 
@@ -258,8 +334,16 @@ void log_units(bool all)
     });
     each_unit(kObject, [&](const UnitSpot &s) {
         if (all || s.distance <= kNear)
-            rt::logf("units: object class %u id %u mode %u \"%s\", %.1f subtiles away, at %d,%d", s.cls, s.id, s.mode,
-                     object_name(s.unit).c_str(), s.distance, s.x, s.y);
+        {
+            // (With what the auto-target goes by: objects.txt's OperateFn and the unit's two flag words.)
+            const uint32_t data = rd32(s.unit + 0x14), txt = data ? rd32(data) : 0;
+            uint8_t fn = 0;
+            if (txt)
+                rt::guest_read(txt + 0x1B3, &fn, 1);   // (objects.txt's OperateFn, kObjectOperateFn below)
+            rt::logf("units: object class %u id %u mode %u \"%s\", %.1f subtiles away, at %d,%d; operate %u, flags %08x %08x",
+                     s.cls, s.id, s.mode, object_name(s.unit).c_str(), s.distance, s.x, s.y, (unsigned)fn, rd32(s.unit + 0xC4),
+                     rd32(s.unit + 0xC8));
+        }
     });
     if (all) {   // and the level's preset objects (type 2), loaded or not
         double px = 0, py = 0;
@@ -277,6 +361,410 @@ void log_units(bool all)
                  counts[5]);
     }
     rt::logf(ok ? "units: %d near the player" : "units: not in a game", n);
+}
+
+// ---- the auto-target's reads (d2_units.h, auto_target.h) ----
+//
+// GameAimWorld is the only place the auto-target touches the game: it reads
+// guest memory (never writes it, never calls a game function) and turns what
+// it finds into AimUnit and AimView records. Everything else in the
+// auto-target works on those records, which is what lets tests/aim run the
+// same rules on made-up units. The addresses below are Diablo II 1.14d's.
+
+namespace {
+
+constexpr uint32_t kCameraXVa = 0x007A520C, kCameraXShiftVa = 0x007A5214, kCameraYVa = 0x007A5208;
+constexpr uint32_t kFrameWidthVa = 0x0071146C, kFrameHeightVa = 0x00711470;
+constexpr uint32_t kHoverFlagVa = 0x007A6A94, kHoverTypeVa = 0x007A6A8C, kHoverIdVa = 0x007A6A78;
+constexpr uint32_t kPetListVa = 0x007BB5BC;
+// The items' names on the ground (Alt): shown while the UI flag 0x0D
+// (0x007A27F4) is set; the game's table of what it drew last at 0x007C54A0
+// (a count, at most 32), then 0x120-byte entries from 0x007C54A8: left, top,
+// right, bottom (screen pixels), +0x10 the item's unit (Game.exe 0x4C0860
+// fills it, 0x4C06B0 reads the rectangles).
+constexpr uint32_t kItemsShownVa = 0x007A27F4, kLabelCountVa = 0x007C54A0, kLabelsVa = 0x007C54A8;
+constexpr uint32_t kLabelStride = 0x120;
+constexpr uint32_t kDataTablesVa = 0x00744304;   // the loaded .txt tables
+constexpr float kAimReadSubtiles = 40.0f;          // units further away are never targets
+constexpr uint32_t kItem = 4;
+constexpr uint32_t kWarp = 5;   // a level's warp ("tile" units): cave entrances, stairs, passages
+// Items.txt (weapons, armour and misc in one table): the rows and their
+// count, 0x1A8 bytes a row, the four-character code at +0x80.
+constexpr uint32_t kItemRowsVa = 0x0096CA5C, kItemCountVa = 0x0096CA58;
+// LvlWarp.txt as the game loaded it: the rows (0x30 bytes each: Id, then
+// SelectX, SelectY, SelectDX, SelectDY, ...) and their count (88 in 1.14d),
+// found on the lane next to the other tables' pointers.
+constexpr uint32_t kLvlWarpRowsVa = 0x0096CA00, kLvlWarpCountVa = 0x0096CA04, kLvlWarpRowSize = 0x30;
+constexpr uint32_t kItemRowSize = 0x1A8, kItemCode = 0x80;
+// objects.txt's record (the object's data +0x14 points at a pointer to
+// it): OperateFn at +0x1B3.
+constexpr uint32_t kObjectOperateFn = 0x1B3;
+// The player's skills (unit +0xA8): the right button's at +0x0C, a node
+// whose +0x00 points at its skills.txt row; the row starts with the id, and
+// its flags at +0x04 have TargetCorpse in bit 24.
+constexpr uint32_t kSkillInfo = 0xA8, kRightSkill = 0x0C, kSkillFlags = 0x04;
+constexpr uint32_t kSkillTargetCorpse = 1u << 24;
+// One subtile on the screen: half a floor tile's diamond (32 by 16 pixels).
+constexpr int kSubtileHalfWidthPx = 16, kSubtileHalfHeightPx = 8;
+
+uint64_t (*g_aim_clock)() = rt::now_us;
+AimReadCost g_aim_cost;
+
+// The camera's top-left corner in world pixels: a unit's feet on the screen
+// are its world pixel minus these.
+int camera_x() { return (int)(rd32(kCameraXVa) - rd32(kCameraXShiftVa)); }
+int camera_y() { return (int)rd32(kCameraYVa) - 8; }
+
+// The five towns' level ids (Rogue Encampment, Lut Gholein, Kurast Docks,
+// the Pandemonium Fortress, Harrogath): in town only NPCs, objects and
+// items are targets.
+bool is_town(int level) { return level == 1 || level == 40 || level == 75 || level == 103 || level == 109; }
+
+// A monster's flags from MonStats.txt and MonStats2.txt, by its class,
+// read once per class (the tables don't change during a game).
+class MonsterFlags {
+public:
+    void get(uint32_t cls, uint32_t &monstats, uint32_t &monstats2)
+    {
+        const uint32_t tables = rd32(kDataTablesVa);
+        if (tables != tables_) {
+            tables_ = tables;
+            known_.clear();
+        }
+        monstats = monstats2 = 0;
+        if (!tables || cls >= 4096)
+            return;
+        if (known_.size() <= cls)
+            known_.resize(cls + 1, Flags{});
+        Flags &f = known_[cls];
+        if (!f.read) {
+            f.read = true;
+            if (cls < rd32(tables + 0xA80)) {
+                const uint32_t row = rd32(tables + 0xA78) + cls * 0x1A8;
+                f.monstats = rd32(row + 0x0C);
+                uint16_t row2 = 0;
+                rt::guest_read(row + 0x18, &row2, 2);
+                if ((int16_t)row2 >= 0 && row2 < rd32(tables + 0xA98))
+                    f.monstats2 = rd32(rd32(tables + 0xA90) + row2 * 0x134u + 4);
+            }
+        }
+        monstats = f.monstats;
+        monstats2 = f.monstats2;
+    }
+
+private:
+    struct Flags {
+        bool read = false;
+        uint32_t monstats = 0, monstats2 = 0;
+    };
+    uint32_t tables_ = 0;
+    std::vector<Flags> known_;
+};
+
+// The AimWorld the console and the Linux lane use (tests/aim has its own,
+// made-up one). Each list read walks the game's unit hash tables (128
+// buckets per unit type), keeps only units within kAimReadSubtiles of the
+// hero, and times itself so game.log's "aim: stats:" line can show what the
+// reads cost.
+class GameAimWorld : public AimWorld {
+public:
+    AimReadCost read_cost() const override { return g_aim_cost; }
+    // The hero, the frame's size, the town flag, the hover (what the game
+    // shows under the cursor now) and the right button's skill.
+    bool view(AimView &out) override
+    {
+        const uint32_t player = rd32(kPlayerUnitVa);
+        int feet_x, feet_y;
+        if (!player || !feet(player, feet_x, feet_y) || !place(player, player_x_, player_y_))
+            return false;
+        out.hero_x = feet_x;
+        out.hero_y = feet_y;
+        const int width = (int)rd32(kFrameWidthVa), height = (int)rd32(kFrameHeightVa);
+        out.width = width >= 320 && width <= 2048 ? width : 640;
+        out.height = height >= 240 && height <= 2048 ? height : 480;
+        out.in_town = is_town(player_level());
+        out.hero_mode = rd32(player + 0x10);
+        out.hover_on = rd32(kHoverFlagVa) != 0;
+        out.hover_type = rd32(kHoverTypeVa);
+        out.hover_id = rd32(kHoverIdVa);
+        out.label_count = 0;
+        const uint32_t labels = rd32(kItemsShownVa) ? rd32(kLabelCountVa) : 0;
+        for (uint32_t i = 0; i < labels && i < (uint32_t)kAimMaxLabels; i++) {
+            uint32_t e[5] = {};
+            if (!rt::guest_read(kLabelsVa + i * kLabelStride, e, sizeof e) || !e[4] || rd32(e[4]) != kItem)
+                continue;
+            AimLabel &l = out.labels[out.label_count++];
+            l.left = (int)e[0];
+            l.top = (int)e[1];
+            l.right = (int)e[2];
+            l.bottom = (int)e[3];
+            l.item_id = rd32(e[4] + 0xC);
+        }
+        const uint32_t skills = rd32(player + kSkillInfo), right = skills ? rd32(skills + kRightSkill) : 0;
+        const uint32_t row = right ? rd32(right) : 0;
+        out.right_skill = row ? rd32(row) : 0;
+        out.right_skill_on_corpses = row && (rd32(row + kSkillFlags) & kSkillTargetCorpse);
+        return true;
+    }
+
+    // Every object, item and warp near the hero (read only when plain A or
+    // a loot command may use them).
+    void ground_units(std::vector<AimUnit> &out) override
+    {
+        const uint64_t start = g_aim_clock();
+        const uint32_t player = rd32(kPlayerUnitVa);
+        if (!player || !place(player, player_x_, player_y_) || !feet(player, hero_x_, hero_y_))
+            return;
+        uint32_t read = 0;
+        for (uint32_t type : {kObject, kItem, kWarp}) {
+            uint32_t heads[kBuckets] = {};
+            rt::guest_read(kUnitTablesVa + type * kBuckets * 4, heads, sizeof heads);
+            for (uint32_t b = 0; b < kBuckets; b++) {
+                uint32_t u = heads[b];
+                for (int n = 0; u && n < 64; n++) {
+                    AimUnit unit;
+                    uint32_t next = 0;
+                    read++;
+                    if (read_ground_unit(u, type, unit, next) && unit.distance <= kAimReadSubtiles)
+                        out.push_back(unit);
+                    u = next;
+                }
+            }
+        }
+        const uint64_t took = g_aim_clock() - start;
+        g_aim_cost.units += read;
+        g_aim_cost.total_us += took;
+        g_aim_cost.longest_us = took > g_aim_cost.longest_us ? took : g_aim_cost.longest_us;
+    }
+
+    // A warp class's click rectangle from LvlWarp.txt, read once per class.
+    bool warp_area(uint32_t cls, int &left, int &top, int &width, int &height) override
+    {
+        if (cls >= 256)
+            return false;
+        if (!warp_known_[cls]) {
+            const uint32_t rows = rd32(kLvlWarpRowsVa), count = rd32(kLvlWarpCountVa);
+            for (uint32_t i = 0; rows && count <= 1024 && i < count; i++) {
+                int32_t row[5] = {};
+                if (rt::guest_read(rows + i * kLvlWarpRowSize, row, sizeof row) && (uint32_t)row[0] == cls) {
+                    for (int k = 0; k < 4; k++)
+                        warp_select_[cls][k] = row[1 + k];
+                    warp_found_[cls] = true;
+                    break;
+                }
+            }
+            warp_known_[cls] = rows != 0;   // tables not loaded yet: asked again later
+        }
+        if (!warp_found_[cls])
+            return false;
+        left = warp_select_[cls][0];
+        top = warp_select_[cls][1];
+        width = warp_select_[cls][2];
+        height = warp_select_[cls][3];
+        return true;
+    }
+
+    // One object, item or warp again, by id (its bucket only).
+    bool ground_unit(uint32_t type, uint32_t id, AimUnit &out) override
+    {
+        const uint32_t player = rd32(kPlayerUnitVa);
+        if ((type != kObject && type != kItem && type != kWarp) || !player || !place(player, player_x_, player_y_) ||
+            !feet(player, hero_x_, hero_y_))
+            return false;
+        uint32_t u = rd32(kUnitTablesVa + (type * kBuckets + (id & (kBuckets - 1))) * 4);
+        for (int n = 0; u && n < 64; n++) {
+            uint32_t next = 0;
+            if (rd32(u + 0x0C) == id)
+                return read_ground_unit(u, type, out, next);
+            u = rd32(u + kListNext);
+        }
+        return false;
+    }
+
+    // Every monster and NPC near the hero, with the pet list read first so
+    // the mercenary and summons are marked as owned.
+    void units(std::vector<AimUnit> &out) override
+    {
+        const uint64_t start = g_aim_clock();
+        const uint32_t player = rd32(kPlayerUnitVa);
+        if (!player || !place(player, player_x_, player_y_))
+            return;
+        read_pets();
+        uint32_t heads[kBuckets] = {};
+        rt::guest_read(kUnitTablesVa + kMonster * kBuckets * 4, heads, sizeof heads);
+        uint32_t read = 0;
+        for (uint32_t b = 0; b < kBuckets; b++) {
+            uint32_t u = heads[b];
+            for (int n = 0; u && n < 64; n++) {
+                AimUnit unit;
+                uint32_t next = 0;
+                read++;
+                if (read_unit(u, unit, next) && unit.distance <= kAimReadSubtiles)
+                    out.push_back(unit);
+                u = next;
+            }
+        }
+        const uint64_t took = g_aim_clock() - start;
+        g_aim_cost.scans++;
+        g_aim_cost.units += read;
+        g_aim_cost.total_us += took;
+        g_aim_cost.longest_us = took > g_aim_cost.longest_us ? took : g_aim_cost.longest_us;
+    }
+
+    // One monster or NPC again, by id: the current target, every poll
+    // while a button is held.
+    bool unit(uint32_t id, AimUnit &out) override
+    {
+        const uint32_t player = rd32(kPlayerUnitVa);
+        if (!player || !place(player, player_x_, player_y_))
+            return false;
+        uint32_t u = rd32(kUnitTablesVa + (kMonster * kBuckets + (id & (kBuckets - 1))) * 4);
+        for (int n = 0; u && n < 64; n++) {
+            uint32_t next = 0;
+            if (rd32(u + 0x0C) == id) {
+                read_pets();
+                return read_unit(u, out, next);
+            }
+            u = rd32(u + kListNext);
+        }
+        return false;
+    }
+
+private:
+    // A unit's feet on the screen: its world pixel (path +0x08, +0x0C) minus the camera.
+    bool feet(uint32_t unit, int &x, int &y)
+    {
+        const uint32_t path = rd32(unit + kPath);
+        int32_t pixel[2] = {};
+        if (!path || !rt::guest_read(path + 0x08, pixel, sizeof pixel))
+            return false;
+        x = pixel[0] - camera_x();
+        y = pixel[1] - camera_y();
+        return true;
+    }
+
+    // One unit's fields in one read (its first 0xE8 bytes), and the next in its bucket.
+    bool read_unit(uint32_t u, AimUnit &out, uint32_t &next)
+    {
+        uint32_t fields[0xE8 / 4] = {};
+        if (!rt::guest_read(u, fields, sizeof fields))
+            return false;
+        next = fields[kListNext / 4];
+        if (fields[0] != kMonster)
+            return false;
+        out.cls = fields[0x04 / 4];
+        out.id = fields[0x0C / 4];
+        out.mode = fields[0x10 / 4];
+        out.flags_a = fields[0xC4 / 4];
+        out.flags_b = fields[0xC8 / 4];
+        const uint32_t path = fields[kPath / 4];
+        uint16_t place16[4] = {};
+        int32_t pixel[2] = {};
+        if (!path || !rt::guest_read(path, place16, sizeof place16) || !rt::guest_read(path + 0x08, pixel, sizeof pixel))
+            return false;
+        const double dx = place16[1] + place16[0] / 65536.0 - player_x_;
+        const double dy = place16[3] + place16[2] / 65536.0 - player_y_;
+        out.distance = (float)std::sqrt(dx * dx + dy * dy);
+        out.feet_x = pixel[0] - camera_x_;
+        out.feet_y = pixel[1] - camera_y_;
+        flags_.get(out.cls, out.monstats_flags, out.monstats2_flags);
+        out.owned = std::find(pets_.begin(), pets_.end(), out.id) != pets_.end();
+        return true;
+    }
+
+    // An object's, an item's or a warp's fields, and the next in its bucket.
+    // Its place is a whole subtile (the static path); its feet on the screen
+    // are the hero's plus the isometric offset. A warp has no data record
+    // (+0x14 is 0): only its place and flags are used.
+    bool read_ground_unit(uint32_t u, uint32_t type, AimUnit &out, uint32_t &next)
+    {
+        uint32_t fields[0xE8 / 4] = {};
+        if (!rt::guest_read(u, fields, sizeof fields))
+            return false;
+        next = fields[kListNext / 4];
+        const uint32_t path = fields[kPath / 4];
+        if (fields[0] != type || !path)
+            return false;
+        out.type = type;
+        out.cls = fields[0x04 / 4];
+        out.id = fields[0x0C / 4];
+        out.mode = fields[0x10 / 4];
+        out.flags_a = fields[0xC4 / 4];
+        out.flags_b = fields[0xC8 / 4];
+        int32_t spot[2] = {};
+        if (!rt::guest_read(path + 0x0C, spot, sizeof spot))
+            return false;
+        const double dx = spot[0] - player_x_, dy = spot[1] - player_y_;
+        out.distance = (float)std::sqrt(dx * dx + dy * dy);
+        out.feet_x = hero_x_ + (int)std::lround((dx - dy) * kSubtileHalfWidthPx);
+        out.feet_y = hero_y_ + (int)std::lround((dx + dy) * kSubtileHalfHeightPx);
+        const uint32_t data = fields[0x14 / 4];
+        if (type == kObject) {
+            const uint32_t txt = data ? rd32(data) : 0;
+            uint8_t operate_fn = 0;
+            if (txt)
+                rt::guest_read(txt + kObjectOperateFn, &operate_fn, 1);
+            out.operate_fn = operate_fn;
+        } else if (type == kItem) {
+            out.quality = data ? rd32(data) : 0;
+            const uint32_t rows = rd32(kItemRowsVa);
+            out.code = rows && out.cls < rd32(kItemCountVa) ? rd32(rows + out.cls * kItemRowSize + kItemCode) : 0;
+        }
+        return true;
+    }
+
+    // The client's pet list (the mercenary, summons): their unit ids. Read
+    // once per poll at most.
+    void read_pets()
+    {
+        camera_x_ = camera_x();
+        camera_y_ = camera_y();
+        pets_.clear();
+        for (uint32_t node = rd32(kPetListVa), n = 0; node && n < 256; node = rd32(node + 0x30), n++)
+            pets_.push_back(rd32(node + 0x08));
+    }
+
+    double player_x_ = 0, player_y_ = 0;
+    int hero_x_ = 0, hero_y_ = 0;   // the hero's feet on the screen (ground units)
+    int camera_x_ = 0, camera_y_ = 0;
+    std::vector<uint32_t> pets_;
+    MonsterFlags flags_;
+    // warp_area's cache: looked up, found, and SelectX, SelectY, SelectDX, SelectDY.
+    bool warp_known_[256] = {}, warp_found_[256] = {};
+    int warp_select_[256][4] = {};
+};
+
+}  // namespace
+
+// The one GameAimWorld (Controls keeps a pointer to it).
+AimWorld &game_aim_world()
+{
+    static GameAimWorld world;
+    return world;
+}
+
+void set_aim_clock(uint64_t (*clock_us)()) { g_aim_clock = clock_us ? clock_us : rt::now_us; }
+
+int player_class()
+{
+    const uint32_t player = rd32(kPlayerUnitVa);
+    return player ? (int)rd32(player + 0x04) : -1;
+}
+
+int player_stat(int stat)
+{
+    const uint32_t player = rd32(kPlayerUnitVa);
+    const uint32_t list = player ? rd32(player + 0x5C) : 0;
+    if (!list)
+        return 0;
+    const uint32_t entries = rd32(list + 0x24);
+    const uint32_t count = rd32(list + 0x28) & 0xFFFF;
+    if (!entries || count > 512)
+        return 0;
+    for (uint32_t i = 0; i < count; i++)
+        if (rd32(entries + i * 8) == (uint32_t)stat << 16)
+            return (int)rd32(entries + i * 8 + 4);
+    return 0;
 }
 
 }  // namespace game

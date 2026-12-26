@@ -25,55 +25,70 @@
 23700 wait bottom:!profiling
 24200 touchbtn checklist:frames
 24300 wait bottom:!ticked:checklist:frames
-24800 touchbtn checklist:back
-24900 wait bottom:info
+# Its second page (issue #208): the controls' trace, ticked and taken back.
+24800 touchbtn checklist:next
+25300 touchbtn checklist:controls
+25400 wait bottom:ticked:checklist:controls
+25900 touchbtn checklist:controls
+26000 wait bottom:!ticked:checklist:controls
+26500 touchbtn checklist:back
+26600 wait bottom:info
 # OPTIONS, its GAMEPLAY page and that one's second page, and back.
-25400 touchbtn info:options
-25500 wait bottom:options
-26000 touchbtn options:gameplay
-26100 wait bottom:gameplay:1
-26600 touchbtn gameplay:next
-26700 wait bottom:gameplay:2
-27200 touchbtn gameplay:back
-27300 wait bottom:options
-27800 touchbtn options:back
-27900 wait bottom:info
+27100 touchbtn info:options
+27200 wait bottom:options
+27700 touchbtn options:gameplay
+27800 wait bottom:gameplay:1
+28300 touchbtn gameplay:next
+28400 wait bottom:gameplay:2
+28900 touchbtn gameplay:back
+29000 wait bottom:options
+# OPTIONS' CONTROLS page (issue #208): its FAQ, and back.
+29050 touchbtn options:controls
+29100 wait bottom:controls
+29150 touchbtn controls:faq
+29200 wait bottom:controls:faq
+29250 touchbtn controls:settings
+29300 wait bottom:controls
+29350 touchbtn controls:back
+29400 wait bottom:options
+29500 touchbtn options:back
+29600 wait bottom:info
 # HELP and back.
-28400 touchbtn tab:map
-28500 wait bottom:map
-29000 touchbtn map:help
-29100 wait bottom:help
-29600 touchbtn help:map
-29700 wait bottom:map
+30100 touchbtn tab:map
+30200 wait bottom:map
+30700 touchbtn map:help
+30800 wait bottom:help
+31300 touchbtn help:map
+31400 wait bottom:map
 # Into the game with the save's character.
-30200 tap 400 307
-36200 tapuntil ingame 690 555
-36300 wait ingame
+31900 tap 400 307
+37900 tapuntil ingame 690 555
+38000 wait ingame
 # A KEYS button opens the inventory, and the screen goes to its panel; another closes it.
-40300 touchbtn tab:keys
-40400 wait bottom:keys
-40900 touchbtn keys:inventory
-41000 wait ui1
-41100 wait bottom:panel
-41600 expect bottom:paneltab
-42100 touchbtn tab:keys
-42200 wait bottom:keys
-42700 touchbtn keys:closeall
-42800 wait bottom:!paneltab
+42000 touchbtn tab:keys
+42100 wait bottom:keys
+42600 touchbtn keys:inventory
+42700 wait ui1
+42800 wait bottom:panel
+43300 expect bottom:paneltab
+43800 touchbtn tab:keys
+43900 wait bottom:keys
+44400 touchbtn keys:closeall
+44500 wait bottom:!paneltab
 # The keyboard (R+Select: in the game, on the chat line): a line touched in, OK sends it.
-43300 press R
-43400 press SELECT
-43600 release SELECT
-43700 release R
-43800 wait bottom:keyboard
-44300 type Hello there
-44400 expect bottom:typed:12
-44900 touchbtn key:ok
-45000 wait bottom:!keyboard
+45000 press R
+45100 press SELECT
+45300 release SELECT
+45400 release R
+45500 wait bottom:keyboard
+46000 type Hello there
+46100 expect bottom:typed:12
+46600 touchbtn key:ok
+46700 wait bottom:!keyboard
 # A touchpad tap and a drag go to the game, not to the screen's own things.
-45500 touchbtn tab:map
-45600 wait bottom:map
-46100 padtap
-46600 drag 100 120 200 160 400
-47600 expect bottom:map
-47700 shot
+47200 touchbtn tab:map
+47300 wait bottom:map
+47800 padtap
+48300 drag 100 120 200 160 400
+49300 expect bottom:map
+49400 shot

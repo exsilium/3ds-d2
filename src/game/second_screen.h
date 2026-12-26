@@ -15,6 +15,10 @@
 //          game ends (issue #26: nothing is collected or sent meanwhile), and
 //          the one beside it opens the profiler run's checklist (profiler.h):
 //          what to measure, and a button that starts and stops the run
+//   AIM    the auto-target (auto_target.h): two pages picked by the
+//          buttons under them, SETTINGS (a row per setting: its value,
+//          "-" and "+" to change it at once) and FAQ (how it works, in
+//          aim_faq.h; dragged to scroll)
 //   PANEL  offered while a panel is open (inventory, stash, shop, character,
 //          skills...), and shown by itself when one opens: the panel's half
 //          of the frame at 1:1 (D2's panels are 320 pixels wide at 640x480),
@@ -30,7 +34,8 @@
 // cursor goes to the touched spot and follows the finger, a short tap is a
 // left click there, a long press (half a second, still) a right click;
 // dragging near the area's edge scrolls. On KEYS it presses the buttons. On
-// MAP and INFO the area stays the touchpad it always was (controls.h).
+// AIM it changes the settings or scrolls the FAQ. On MAP and INFO the area
+// stays the touchpad it always was (controls.h).
 //
 // Platform-neutral. The game thread runs update() each poll and stage() at
 // each present it will draw; draw_bottom() needs only the staged view and
@@ -38,6 +43,8 @@
 #ifndef D2_GAME_SECOND_SCREEN_H
 #define D2_GAME_SECOND_SCREEN_H
 
+#include "game/aim_settings.h"
+#include "game/auto_target.h"
 #include "game/controls.h"
 #include "game/d2_state.h"
 #include "game/osk.h"
@@ -59,7 +66,7 @@ bool bottom_tab_from_name(const char *s, BottomTab &t);
 
 // Everything the bottom screen draws, taken on the game thread.
 struct BottomView {
-    enum Kind : uint8_t { kNone, kMap, kHelp, kKeys, kViewport, kInfo, kKeyboard, kVideo };
+    enum Kind : uint8_t { kNone, kMap, kHelp, kKeys, kViewport, kInfo, kKeyboard, kVideo, kAim };
     struct Line {
         std::string text;
         uint16_t color;   // RGB565
@@ -82,6 +89,8 @@ struct BottomView {
         int row = 0;           // the helper's own row, for a tap (the list may leave some out)
     };
     std::vector<ItemRow> items;
+    std::vector<std::string> places;   // kMap: the places to walk to, and the one walked to now
+    int place_walking = -1;
     // A notice over the view (SecondScreen::set_notice).
     std::vector<std::string> notice;
     // A choice over the view (SecondScreen::set_choice): its title, then a row each.
@@ -96,6 +105,7 @@ struct BottomView {
     bool report = false;              // kInfo: a report is asked for (its button lit)
     bool profiling = false;           // kInfo: a profiler run is on (its button lit)
     bool checklist = false;           // kInfo: the profiler run's checklist instead of the lines
+    int prof_page = 0;                // ...and its page shown
     uint32_t profile = 0;             // the checklist's ticks (profiler.h)
     TraceWrites trace_writes = TraceWrites::Buffered;   // the checklist's last row
     bool options = false;             // kInfo: the OPTIONS page instead of the lines (port_options.h)
@@ -108,6 +118,12 @@ struct BottomView {
     int stereo_mode = 0, stereo_max = 8;   // the 3D experiment's two rows, after the options' (stereo.h)
     uint32_t port_note_bit = 0;       // an OPTIONS row whose note is the app's to say for now (the bot port's address) ...
     char port_note[40] = {};          // ... and what it says
+    // kAim: the settings shown, and the page: SETTINGS, or FAQ from its
+    // line aim_faq_top on.
+    AimSettings aim;
+    bool aim_faq = false;
+    int aim_faq_top = 0;
+    int aim_page = 0;                 // which of the settings' pages
     // kKeyboard.
     std::string osk_title;
     std::vector<Osk::KeyView> osk_keys;
@@ -140,6 +156,10 @@ public:
     static constexpr uint32_t kMapMs[] = {250, 500, 1000, 2000, 5000};
     // Whether the MAP tab shows the controls (HELP) instead of the map.
     bool map_help() const { return help_; }
+    // The lists over the map (the places to walk to, the items on the ground): shown, or put away
+    // so that the map itself is seen (Select + D-pad down; maplists= in settings.txt).
+    bool map_lists() const { return map_lists_; }
+    void set_map_lists(bool on);
     void set_map_help(bool on);
     // MAP's buttons, in the strip under the map: refresh, size, and in the
     // corner HELP (? / MAP).
@@ -159,7 +179,11 @@ public:
     // traces are written (profiler.h's TraceWrites): a tap steps it on, a
     // run on or not, and the platform applies it at once.
     static constexpr int kProfBtnX = 4, kProfBtnW = 156;
-    static constexpr int kProfRows = kProfileOptionCount + 1;
+    // Six options a page and under them, on every page, the log writes' row; "more n/N" between
+    // the run's button and the way back goes to the next page (issue #208: a seventh option).
+    static constexpr int kProfPageRows = 6;
+    static constexpr int kProfPages = (kProfileOptionCount + kProfPageRows - 1) / kProfPageRows;
+    static constexpr int kProfRows = kProfPageRows + 1;
     // A row: its box and label, the note under it (y+3 to y+23). 26 pixels
     // each, so that seven rows end above the buttons (issue #117).
     static constexpr int kProfRowY = kBarH + 20, kProfRowH = 26;
@@ -212,6 +236,27 @@ public:
                          kPlayPages = (kPlayRowCount + kPlayPageRows - 1) / kPlayPageRows;
     static_assert(kOptRowY + kPlayPageRows * kOptRowH <= kMapBtnY,
                   "the GAMEPLAY page's rows run into the buttons under them");
+    // AIM: its two pages' buttons in the strip at the bottom, and the
+    // SETTINGS rows (aim_settings.h's aim_setting_*): the label, then "-",
+    // the value and "+" to tap.
+    // (CONTROLS is a page of OPTIONS', as GAMEPLAY is, issue #208: its three buttons are where INFO's
+    // are, and OPTIONS' own four are kOptBtnW wide from kOptBtnX0: gameplay, controls, more, back.)
+    static constexpr int kAimBtnW = 104, kAimSettingsBtnX = 2, kAimFaqBtnX = 108, kAimBackBtnX = 214;
+    static constexpr int kOptBtnW = 78, kOptBtnX0 = 2, kOptBtnStep = 80;
+    static constexpr int kAimRowY = kBarH + 5, kAimRowH = 16;   // a page's rows (aim_settings.h's kAimPageRows)
+    static constexpr int kAimMinusX = 150, kAimValueX = 198, kAimPlusX = 270, kAimButtonW = 48;
+    static_assert(kAimRowY + kAimPageRows * kAimRowH <= kMapBtnY, "the AIM settings run into the buttons under them");
+    // The FAQ's lines: 10 pixels each, as many as fit above the buttons.
+    static constexpr int kAimFaqY = kBarH + 3, kAimFaqRowH = 10;
+    static constexpr int kAimFaqRows = (kMapBtnY - kAimFaqY) / kAimFaqRowH;
+    // The auto-target's settings, as the platform runs them; a change on
+    // the SETTINGS page is taken by take_aim_changed (and counts as a
+    // settings change to save).
+    void set_aim_settings(const AimSettings &s) { aim_ = s; dirty_ = true; }
+    const AimSettings &aim_settings() const { return aim_; }
+    bool take_aim_changed() { bool r = aim_changed_; aim_changed_ = false; return r; }
+    bool aim_faq() const { return aim_faq_; }
+    int aim_faq_top() const { return aim_faq_top_; }
     bool profiling() const { return profiling_; }
     uint32_t profile_choice() const { return profile_; }
     void set_profile_choice(uint32_t bits);
@@ -231,6 +276,12 @@ public:
     // nearest" (row 0), once (-1: none).
     void set_item_rows(const std::vector<BottomView::ItemRow> &rows);
     int take_item_tap() { const int r = item_tap_; item_tap_ = -1; return r; }
+    // The MAP page's places to walk to (issue #208, journey.h): a row each at the left, what each
+    // says, and which one the hero is walking to now (-1: none; a tap on it stops him). The row
+    // tapped, once (-1: none).
+    void set_place_rows(const std::vector<std::string> &rows, int walking);
+    int take_place_tap() { const int r = place_tap_; place_tap_ = -1; return r; }
+    static constexpr int kPlaceRows = 4, kPlaceRowX = 2, kPlaceRowW = 126, kPlaceRowY = kBarH + 2, kPlaceRowH = 20;
     static constexpr int kItemRows = 5, kItemRowX = 134, kItemRowW = 184, kItemRowY = kBarH + 2, kItemRowH = 24;
     static constexpr int kNearBtnX = 2, kNearBtnW = 104;
     // A notice over whatever the screen shows (a character PlugY's natives
@@ -327,18 +378,30 @@ private:
     bool options_ = false;            // INFO shows the OPTIONS page
     uint32_t port_ = kPortDefault;    // port_options.h's bits
     int play_page_ = 0;
+    int prof_page_ = 0;               // the checklist's page shown
     int opt_page_ = 0;
     int stereo_mode_ = kStereoCutouts, stereo_max_ = 8;
     uint32_t port_note_bit_ = 0;
     char port_note_[40] = {};
     bool gameplay_ = false;           // the OPTIONS page shows its GAMEPLAY page
+    bool controls_ = false;           // ... or its CONTROLS page (the auto-target's and the menus' options)
     std::vector<BottomView::ItemRow> item_rows_;
     std::vector<std::string> notice_;
     std::vector<std::string> choice_;
     int choice_tap_ = -1;
     int item_tap_ = -1;
+    std::vector<std::string> place_rows_;
+    int place_walking_ = -1, place_tap_ = -1;
+    bool map_lists_ = true;
     PlayNumbers play_numbers_;
     uint32_t play_ = kPlayDefault;    // play_options.h's bits
+    // AIM.
+    AimSettings aim_;
+    bool aim_changed_ = false;
+    bool aim_faq_ = false;            // the FAQ page, not SETTINGS
+    int aim_page_ = 0;                // which of the settings' pages (aim_settings.h's kAimPages)
+    int aim_faq_top_ = 0;             // the FAQ's first line shown
+    int aim_faq_grab_top_ = 0;        // ...when the finger went down
     const Osk *osk_ = nullptr;
 
     // The cinematic playing.
@@ -359,12 +422,19 @@ private:
     int vx_ = 0, vy_ = 0, scroll_h_ = 0;
 
     // Touch.
-    enum class Grip : uint8_t { None, Bar, Pad, Key, Point, MapButton };
+    enum class Grip : uint8_t { None, Bar, Pad, Key, Point, MapButton, Scroll };
     Grip grip_ = Grip::None;
     int key_ = -1;                    // KEYS: the button held
     static constexpr int kKeyOptions = 99;   // INFO's OPTIONS button: under the OPTIONS rows' 100, over the checklist's
+    static constexpr int kKeyProfMore = 96;  // the checklist's middle button: its next page
     static constexpr int kKeyOptMore = 98;   // the OPTIONS page's middle button: its next page
-    static_assert(5 + kProfileOptionCount < kKeyOptMore, "a checklist row's key would be an OPTIONS button's");
+    static_assert(5 + kProfileOptionCount < kKeyProfMore, "a checklist row's key would be an OPTIONS button's");
+    // AIM's keys, over every other page's (the item rows' are 300 on): the
+    // SETTINGS rows from kKeyAimRows, two a row ("-", then "+"), under them
+    // a tap on a row's label or value, and the two pages' buttons.
+    static constexpr int kKeyAimNothing = 999, kKeyAimRows = 1000, kKeyAimPage = 900;   // (kKeyAimPage + 2: back to OPTIONS)
+    static constexpr int kKeyPlaceRows = 800;    // the MAP page's places, a row each (under AIM's, over the items')
+    static constexpr int kKeyOptControls = 97;   // OPTIONS' second button: the CONTROLS page
     int tx0_ = 0, ty0_ = 0, moved_ = 0;
     uint64_t t0_ = 0, moved_at_ = 0;
     bool long_fired_ = false, scrolled_ = false;
@@ -386,6 +456,7 @@ private:
     BottomTab last_tab_ = BottomTab::Map;
     bool last_panel_tab_ = false;
     uint32_t last_keys_ = 0, last_log_head_ = 0;
+    int last_aim_faq_top_ = -1;
     uint64_t last_map_state_ = 0;
     int last_vx_ = -1, last_vy_ = -1, last_scale_ = 0;
     uint32_t presents_ = 0;

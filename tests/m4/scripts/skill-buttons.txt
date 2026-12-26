@@ -1,0 +1,31 @@
+# Skills on the buttons and run by the pad's tilt in the game itself (issue #208): a skill's button
+# is taken (game.log's "skill:" lines say so), a short ZL swaps, the pad pushed out walks and runs,
+# ZR + X opens the inventory and X alone closes it. For a save with a character:
+#   M4_AIM=1 M4_AIM_SETTINGS="skillpad=1,runtilt=1" M4_SAVE=dist/save/BeforeCh1End/save \
+#       M4_SCRIPT="$(cat tests/m4/scripts/skill-buttons.txt)" scripts/docker.sh test m4 dist/game 60000
+# (A script's times go on from a wait's: they are not counted anew after it.)
+0 skipvideos
+30200 tap 400 307
+36200 tapuntil ingame 690 555
+36300 wait ingame
+39000 circle 0 0
+39500 press B
+40300 release B
+40800 press Y
+41600 release Y
+42000 press ZL
+42100 release ZL
+42800 shot
+43000 circle 150 0
+44500 shot
+44600 circle 60 0
+45600 circle 0 0
+46000 press ZR
+46100 press X
+46300 release X
+46400 release ZR
+47000 expect ui1
+47200 shot
+47400 press X
+47700 release X
+48400 expect !ui1

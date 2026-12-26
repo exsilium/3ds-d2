@@ -1,0 +1,13 @@
+# Places on the map (issue #208): the MAP page lists the Rogue Encampment's waypoint, and a tap on
+# it walks the hero there by the game's own walk, round the cart in the way. game.log's
+# "walk: to Waypoint ... over (arrived)" says he got there. For a save with a character:
+#   M4_AIM_SETTINGS="mapplaces=1,walknative=1,runtilt=1" M4_SAVE=dist/save/BeforeCh1End/save \
+#       M4_SCRIPT="$(cat tests/m4/scripts/map-places.txt)" scripts/docker.sh test m4 dist/game 60000
+0 skipvideos
+30200 tap 400 307
+36200 tapuntil ingame 690 555
+36300 wait ingame
+38000 expect bottom:map
+38500 shot
+39000 touchbtn place:1
+55000 shot

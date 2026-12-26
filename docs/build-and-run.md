@@ -95,16 +95,45 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 
 **The pre-release.** Each push to `development` replaces the public pre-release `dev`: `3ds-d2-dev.cia` (the AOT build; the game's files are read from the SD card, none are inside), its `.txt`, `3ds-d2-dev.elf` for reading a crash, and `qr.png`. The tag and the names never change, so the address does not either: in FBI, Remote Install, Scan QR Code installs the latest, and the title screen's build ID says which. The x86 build is not published. From another branch, Actions' "Run workflow" with `cia` on makes the same as a draft, `ci-<branch>`, to try the job.
 
-### A release's files
+### A release
 
-`.github/workflows/release.yml` adds the files to a release once it is published.
+`.github/workflows/release.yml` adds the files to a release once it is published. The steps are in this order, and the order matters: v0.6.0 took three runs and a fix because the last step was made first (#201, #203, #204).
 
-1. Merge `development` into `master` (the release's pull request). `version=` in `scripts/package-cia.sh` is the release's version by then.
-2. On GitHub, create a release on `master` with a new tag `v<version>` (`v0.6.0`), write its notes and publish it.
-3. The workflow checks the tag, runs `ci.yml`'s tests on it and builds the AOT CIA from it, side by side: about 20 minutes. If both pass it adds `3ds-d2-v<version>.cia`, its `.txt`, `3ds-d2-v<version>.elf` (the program with its symbols) and `qr.png`, a QR code of the CIA's address, to the release, and puts an "Install" block with the QR code and the SHA-256 under the notes. The notes written by hand stay as they are.
+1. **Before it,** on `development`: `version=` in `scripts/package-cia.sh` is the release's version, and every lane passes on its tip.
+2. **The pull request** from `development` to `master`, merged with a **merge commit**. Never squashed or rebased: `master` would get copies of the commits, and the two branches would part.
+3. **The check, by hand,** before publishing. `scripts/release-check.sh v<version>` is the workflow's first job, and it wants the tag at the commit built: so with the tag made here for the moment, and not pushed (GitHub makes the real one in the next step):
+
+   ```
+   git fetch origin && git checkout --detach origin/master
+   git tag v<version> && scripts/release-check.sh v<version>; git tag -d v<version>
+   ```
+
+   It prints `tag=`, `version=` and `rehearsal=false`, or says what is wrong. (With no tag it is the rehearsal's check and prints the version a build here reports, `<version>-dev` until the tag is there.)
+4. **The release published** on GitHub: on `master`, a new tag `v<version>` (`v0.7.0`), its notes written. Publishing starts the workflow.
+5. **Its run watched to the end** (Actions, "Release"): it checks the tag, runs `ci.yml`'s tests on it and builds the AOT CIA from it, side by side, about 20 minutes. If both pass it adds `3ds-d2-v<version>.cia`, its `.txt`, `3ds-d2-v<version>.elf` (the program with its symbols) and `qr.png`, a QR code of the CIA's address, to the release, and puts an "Install" block with the QR code and the SHA-256 under the notes. The notes written by hand stay as they are.
+6. **Only then `development` moved up to `master`,** so that the two are level: `git checkout development && git merge --ff-only origin/master && git push origin development`. No force. (Not before step 5 is done: see below.)
+7. **After it,** on `development`: `version=` in `scripts/package-cia.sh` to the next version, and the two documents that name it (`README.md`'s example of the CIA's details, `CONTRIBUTING.md`'s example of a build's name).
+
+**What each push sets off.**
+
+- A push to `development` (step 6's among them) runs `ci.yml`: its last job builds the AOT CIA and makes the `dev` pre-release again, **with its tag `dev` at the commit pushed**.
+- A release published runs `release.yml` at the tag's commit, with that commit's own scripts and workflow.
+- A push to `master` by itself runs nothing.
+
+So `development` moved up before the release is published puts the tag `dev` on the commit the release is then made from. `scripts/version.sh` reads the tags on the commit; since #201 it looks for `v<version>` among them, and a second tag there no longer makes the check fail, but the order above keeps the release's commit with one tag.
+
+**When the run fails.**
+
+- Its first job is the check (`scripts/release-check.sh`), and its last line says why: the tag is not `v` + `version=`, is not at the commit built, is not on `master`, or a build there would report another version.
+- **A fix to a script does not reach a tag already made.** The workflow runs the tagged commit's own files. The fix has to be on `master` (through `development` and a pull request, as any change), and the release made again at the new commit.
+- "Re-run failed jobs" on the Actions page builds the same commit again: right for a job that failed by chance (a download, a runner), no use for a fault in the commit. The block under the notes is replaced, not added twice.
+- Deleting a release leaves its tag. To make it again at another commit the tag is deleted too (`git push origin :refs/tags/v<version>`, or the release's page), and a new release made with the same tag at the new commit.
+- A release made with a person's own token starts the workflow; one made from inside a workflow, with that workflow's token, does not.
+
+**The rest.**
 
 - **The tag must match.** The workflow stops unless the tag is `v` + `version=`, is on `master`, and `scripts/version.sh` gives the version without `-dev` there. The tag is what makes a build a release's: the app's problem reports go by that version.
-- **Until the workflow is done the release has no files.** If it fails, fix the cause and run it again from the Actions page (Re-run jobs); the block under the notes is replaced, not added twice.
+- **Until the workflow is done the release has no files.**
 - **Not for pre-releases.**
 - **A rehearsal:** a push to a `feature/release-...` branch does the same from that branch into a draft release, `ci-release-rehearsal`, which nobody else sees.
 

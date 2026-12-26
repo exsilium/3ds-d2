@@ -2657,6 +2657,28 @@ uint32_t depth_cel(Cpu &c)
     return c.reg(R_EAX);
 }
 
+// The mercenary's and the pets' portraits at the frame's top, with their names and life bars, are
+// the game's interface: on the glass in the full mode too, where what is drawn over the world has
+// its own row's depth and the frame's top row is the furthest back. They are drawn by 494020 (a
+// portrait each by 493ce0, from it), which is on the stack then; looked for only for a draw in the
+// rows they are in.
+constexpr uint32_t kPetsDraw = 0x00494020, kPetsDrawEnd = kPetsDraw + 679;
+constexpr int kPetsRows = 140, kPetsStackWords = 160;
+
+bool pets_draw(Cpu &c, int y)
+{
+    const depth::State &g = depth::g;
+    if (g.world || !g.seen || g.level < 2 || y >= kPetsRows)
+        return false;
+    const uint32_t esp = c.reg(R_ESP);
+    for (int i = 0; i < kPetsStackWords; i++) {
+        const uint32_t v = U32(esp + (uint32_t)i * 4);
+        if (v >= kPetsDraw && v < kPetsDrawEnd)
+            return true;
+    }
+    return false;
+}
+
 uint32_t depth_slot(Cpu &c, uint32_t k)
 {
     depth::State &g = depth::g;
@@ -2680,6 +2702,8 @@ uint32_t depth_slot(Cpu &c, uint32_t k)
         return c.reg(R_EAX);
     case kSlotCel:
         g.cur = depth::tag_at((int32_t)c.arg(0));
+        if (pets_draw(c, (int32_t)c.arg(0)))
+            g.cur = kTagGlass;
         // The weather's particles (rain's splashes, drawn from 473bd0 through the thunk 4f6480) lie on the ground.
         if (g.world && s.off == 0x84 && U32(c.reg(R_ESP)) == 0x004f64a6 && U32(c.reg(R_ESP) + 0x18) == 0x00473bd5)
             g.cur = -1;
@@ -2702,7 +2726,7 @@ uint32_t depth_slot(Cpu &c, uint32_t k)
         const int32_t y1 = (int32_t)c.arg(1);
         g.cur = depth::tag_over();
         if (g.cur >= 0) {
-            g.cur = depth::tag_at(y1 - 1);
+            g.cur = pets_draw(c, y1 - 1) ? (int)kTagGlass : depth::tag_at(y1 - 1);
             depth::rect((int32_t)c.reg(R_ECX), (int32_t)c.reg(R_EDX), (int32_t)c.arg(0), y1, (uint8_t)g.cur);
         }
         break;

@@ -39,9 +39,10 @@ endif()
 set(D2_PAST ON CACHE BOOL "Get past the four units the first 32-bit ARM build stopped at")
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_PAST)
 if(D2_PAST)
-    # (Files stay 64-bit: with 32-bit ones stat() fails on a file system whose numbers do not fit,
-    # and the game then finds no MPQ in a folder that has them all.)
-    string(APPEND _cpu " -U_TIME_BITS -fpermissive")
+    # (Files stay 64-bit, said again because this compiler takes the two together: with 32-bit
+    # ones readdir() gives no entry of a file system whose numbers do not fit in 32 bits, and the
+    # game then finds no MPQ in a folder that has them all.)
+    string(APPEND _cpu " -U_TIME_BITS -D_FILE_OFFSET_BITS=64 -fpermissive")
 endif()
 # Redivivus builds with no optimisation. D2_OPT gives one (-O2, -Os) for the sizes and the speed
 # of an optimised build. With it the link lacked nine functions the source defines "inline" in

@@ -12,7 +12,9 @@ flicks of the circle pad, one cell or option at a time, the way console games
 usually work, instead of dragging a free cursor across them. A slow tilt still
 moves the cursor freely, as in the original port.
 
-![Menu navigation: one-cell flicks, free movement on a slow tilt, and a flick across to a neighbouring window](images/menu-nav.png)
+![Menu navigation: a flick across to a neighbouring window, one-cell flicks, the step made again while the pad is held, and free movement on a slow tilt](images/menu-nav.png)
+
+(The picture is drawn from `images/menu-nav.svg`; it follows Poganyi-Priklad's first one.)
 
 The full rules are in [controls.md](controls.md#menu-navigation); this page is
 the short version and a map of the code.

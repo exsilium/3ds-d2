@@ -72,6 +72,9 @@ struct AimProfile {
     AimMode mode = AimMode::kEnemies;
     int cone_degrees = 45;     // each side of the stick's direction
     int range_subtiles = 20;   // how far from the hero a new target may be
+    // Not a setting: an enemy is taken all round the hero within the range, the cone only a
+    // preference (the pad at rest, or the target just killed under a held button; issue #208).
+    bool enemies_all_round = false;
 };
 
 // Every number the player can change in settings.txt (aim_settings.h names
@@ -348,6 +351,7 @@ struct AimPoll {
     bool stick_engaged = false;  // the circle pad is tilted (walking)
     float dir_x = 0, dir_y = 1;  // the aim direction on the screen (y down), unit length
     float stick_x = 0, stick_y = 0;   // the circle pad's tilt, -1 to 1 (screen y down): flicks
+    bool all_round = false;           // the pad at rest, no way given: the nearest enemy all round, not the cone's
     AimLootCommand loot = AimLootCommand::kNone;   // a ZR + D-pad command held
     bool loot_pressed = false;   // ...pressed this poll
     // With a panel open on one side, the free half of the screen, across
@@ -462,6 +466,7 @@ private:
     bool pressed_now_ = false;     // A or B went down this poll
     uint64_t last_scan_ms_ = 0;
     bool scan_now_ = false;        // the target was just dropped: look for the next one now
+    bool after_kill_ = false;      // ...an enemy, dead or gone under a held button: the next one all round
     // Units not to choose for a while: tried a moment ago and never shown
     // under the cursor, out of reach, or an item that didn't fit.
     struct Skip { uint64_t key; uint64_t until_ms; };

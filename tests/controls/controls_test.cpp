@@ -870,6 +870,44 @@ static void the_cursor_leads_the_walk()
     CHECK(q.c.cursor_x() == qx && q.c.cursor_y() == qy);
 }
 
+// The pad at rest: the nearest enemy all round, behind the hero too; pushed: the cone's. And the
+// enemy fought dying under the held button: the next one, wherever it stands.
+static void all_round_at_rest()
+{
+    // (Held, the cursor tries a few heights on its target until the game shows it there: near its feet.)
+    auto on = [](const Rig &g, int x, int y) { return g.c.cursor_x() == x && g.c.cursor_y() <= y && g.c.cursor_y() > y - 100; };
+    TwoMonsters w;
+    w.m[0] = {true, 400, 200, 8};   // up the screen: behind him (he faces down it at first)
+    w.m[1] = {false, 520, 300, 9};  // to his right
+    AimSettings s;
+    s.enabled = true;
+    s.preview = false;
+    Rig r(false);
+    r.c.set_auto_target(s, &w);
+    r.run(50);
+    r.hold(kA, 300);   // no way given: the one behind is taken
+    CHECK(on(r, 400, 200));
+    r.hold(0, 100);
+    // The pad pushed down the screen, away from it: nothing in the cone, the cursor not put on it.
+    Rig q(false);
+    q.c.set_auto_target(s, &w);
+    q.pad.circle_y = -150;
+    q.run(300);
+    q.hold(kA, 300);
+    CHECK(!on(q, 400, 200));
+    // Pushed towards the first and A held on it; it dies: the other, out of the cone, is the next.
+    Rig k(false);
+    k.c.set_auto_target(s, &w);
+    w.m[1].there = true;
+    k.pad.circle_y = 150;   // up the screen
+    k.run(300);
+    k.hold(kA, 300);
+    CHECK(on(k, 400, 200));
+    w.m[0].there = false;
+    k.run(400);
+    CHECK(on(k, 520, 300));
+}
+
 // A panel of one row of six cells, for the menus' flicks.
 struct RowOfCells : MenuWorld {
     void windows(uint64_t, int, int, std::vector<NavWindow> &out) override
@@ -972,6 +1010,7 @@ int main()
     a_held_flick_repeats();
     the_preview_keeps_its_target();
     the_cursor_leads_the_walk();
+    all_round_at_rest();
     a_tap_is_a_click();
     the_one_switch();
     gold_is_the_gold_pickups();
@@ -991,6 +1030,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (18 tests)\n");
+    std::printf("RESULT controls PASS (19 tests)\n");
     return 0;
 }

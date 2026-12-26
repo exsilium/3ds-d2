@@ -320,7 +320,7 @@ bool aim_still_fits(const AimUnit &unit, AimKind kind, const AimView &view, cons
         return false;
     if (unit.distance > (float)profile.range_subtiles * range_scale)
         return false;
-    if (kind == AimKind::kEnemy && unit.distance <= (float)settings.near_subtiles)
+    if (kind == AimKind::kEnemy && (profile.enemies_all_round || unit.distance <= (float)settings.near_subtiles))
         return true;
     const float cone = (float)profile.cone_degrees * cone_scale;
     return cone >= 180.0f ||
@@ -359,7 +359,7 @@ int choose_target(const std::vector<AimUnit> &units, const std::vector<AimKind> 
                 nearest_near_enemy = (int)i;
             // Zone I, the cone: the nearest in it, a little in favour of
             // the one the stick points at most exactly.
-            if (in_cone) {
+            if (in_cone || (profile.enemies_all_round && u.distance <= (float)profile.range_subtiles)) {
                 const float score = u.distance * (1.0f + 0.5f * (1.0f - std::cos(angle * 3.14159265f / 180.0f)));
                 if (best_enemy < 0 || score < best_enemy_score) {
                     best_enemy = (int)i;
@@ -608,6 +608,8 @@ void AutoTarget::drop(const char *why, uint32_t &counter, uint64_t now_ms)
 {
     say(now_ms, "target %u dropped: %s", target_id_, why);
     counter++;
+    after_kill_ = holding_ && target_kind_ == AimKind::kEnemy &&
+                  (&counter == &stats_.dropped_dead || &counter == &stats_.dropped_gone);
     target_id_ = 0;
     target_kind_ = AimKind::kNone;
     phase_ = Phase::kIdle;
@@ -673,6 +675,7 @@ void AutoTarget::take(const AimUnit &u, AimKind kind, const AimPoll &poll, const
     target_type_ = u.type;
     target_kind_ = kind;
     from_hover_ = false;
+    after_kill_ = false;
     height_index_ = 0;
     npc_clicked_ = false;
     reached_ms_ = 0;
@@ -755,11 +758,16 @@ bool AutoTarget::pick(const AimPoll &poll, const AimView &view, AimWorld &world,
                 skip_keys_.push_back(aim_key(u.type, u.id));
     int i;
     bool near_rule = false;
-    if (active_profile_ == 2)
+    if (active_profile_ == 2) {
         i = choose_loot(units_, kinds_, view, loot_, settings_, settings_.a.range_subtiles, skip_keys_);
-    else
-        i = choose_target(units_, kinds_, view, profile, settings_, poll.dir_x, poll.dir_y, skip_keys_, &near_rule,
+    } else {
+        // No way given (the pad at rest), or the enemy fought has just died under the held button:
+        // the nearest enemy all round, not only the cone's.
+        AimProfile wide = profile;
+        wide.enemies_all_round = poll.all_round || after_kill_;
+        i = choose_target(units_, kinds_, view, wide, settings_, poll.dir_x, poll.dir_y, skip_keys_, &near_rule,
                           active_profile_ == 0);
+    }
     if (i < 0)
         return false;
     const AimUnit &u = units_[(size_t)i];
@@ -847,6 +855,7 @@ AimResult AutoTarget::update(const AimPoll &poll, AimWorld &world)
     if (pressed) {
         stats_.presses++;
         paused_ = false;
+        after_kill_ = false;   // a new press: the way given, if one is
     }
 
     if (!any_held) {
@@ -854,6 +863,7 @@ AimResult AutoTarget::update(const AimPoll &poll, AimWorld &world)
         // it), until forget_ms after the last attack.
         holding_ = false;
         paused_ = false;
+        after_kill_ = false;
         phase_ = Phase::kIdle;
         if (target_id_ && now - last_attack_ms_ > (uint64_t)settings_.forget_ms) {
             say(now, "target %u forgotten", target_id_);

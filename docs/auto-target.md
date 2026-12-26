@@ -12,7 +12,9 @@ console there is no mouse to point at a monster, so in the game world **A** and
 press the left or right mouse button. A stick walk never talks, opens, picks
 up, attacks or takes a level warp; let go, and the hero stops where he stands.
 
-![Auto-target: the cone in the circle pad's direction first, then the melee circle round the hero, flick switching, and the order with no enemy in either](images/auto-target.png)
+![Auto-target: the cone with the pad pushed, the nearest enemy all round with the pad at rest and after a kill, the target kept and followed, the pointer ahead of the hero as he walks, and the order with no enemy to take](images/auto-target.png)
+
+(The picture is drawn from `images/auto-target.svg`; it follows Poganyi-Priklad's first one.)
 
 The full rules and every setting are in [controls.md](controls.md#auto-target-a-and-b);
 this page is the short version and a map of the code.
@@ -22,8 +24,11 @@ this page is the short version and a map of the code.
 1. Tilt the circle pad toward an enemy and press **A** (left button: attack,
    walk, pick up) or **B** (right button: the right-hand skill).
 2. The cursor jumps onto the nearest enemy in that direction (within a cone
-   around the pad's direction, or along your last walking direction when the
-   pad is centred). The button goes down once the game itself shows that enemy
+   around the pad's direction). With the pad at rest no way is given: the
+   nearest enemy all round the hero within the button's range is taken, a
+   little in favour of the way he faces; an NPC, an object or an item is
+   still looked for in the cone only. When the enemy fought dies under the
+   held button, the next is the nearest all round as well, the pad pushed or not. The button goes down once the game itself shows that enemy
    under the cursor (its health bar appears), usually one frame later.
 3. Keep the button held: the cursor stays on the target, even if it moves out
    of the cone, and the pad only aims (the hero does not walk off).

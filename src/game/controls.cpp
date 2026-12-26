@@ -285,6 +285,8 @@ void Controls::menu_flick(const Pad &pad)
 void Controls::preview_step(const AimPoll &poll, uint64_t now_ms)
 {
     const AimSettings &s = aim_.settings();
+    AimProfile a = s.a;
+    a.enemies_all_round = true;   // (it rests with the pad let go: an enemy all round, as the press will take it)
     auto read = [this](uint32_t type, uint32_t id, AimUnit &out) {
         return type == 1 ? aim_world_->unit(id, out) : aim_world_->ground_unit(type, id, out);
     };
@@ -312,7 +314,7 @@ void Controls::preview_step(const AimPoll &poll, uint64_t now_ms)
         // After a fight the unit the auto-target still has (an enemy A was held on) is where it starts.
         if (!preview_id_ && viewed && aim_.target_id() && read(aim_.target_type(), aim_.target_id(), kept) &&
             classify_unit(kept, view.in_town) == AimKind::kEnemy && s.a.mode == AimMode::kEnemies &&
-            aim_still_fits(kept, AimKind::kEnemy, view, s.a, s, poll.dir_x, poll.dir_y, 1.0f, kPreviewKeepCone))
+            aim_still_fits(kept, AimKind::kEnemy, view, a, s, poll.dir_x, poll.dir_y, 1.0f, kPreviewKeepCone))
             take(aim_.target_type(), aim_.target_id(), AimKind::kEnemy, kept, kept.feet_x, kept.feet_y - s.height_px);
         AutoTarget ask;
         ask.set_settings(s);
@@ -328,7 +330,7 @@ void Controls::preview_step(const AimPoll &poll, uint64_t now_ms)
         const bool have_rival = id && viewed && read(type, id, rival);
         const AimKind rival_kind = have_rival ? classify_unit(rival, view.in_town) : AimKind::kNone;
         const bool keeps = preview_id_ && viewed &&
-                           aim_still_fits(kept, preview_kind_, view, s.a, s, poll.dir_x, poll.dir_y, kPreviewKeepRange,
+                           aim_still_fits(kept, preview_kind_, view, a, s, poll.dir_x, poll.dir_y, kPreviewKeepRange,
                                           kPreviewKeepCone);
         if (!keeps) {
             if (have_rival)
@@ -1257,6 +1259,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         poll.a_pressed = real[0] && (pressed & kA);
         poll.b_pressed = (real[1] && (pressed & kB) && bound_[1] == kMouseRight) || (skill_right_ && !skill_right_was);
         poll.stick_engaged = stick_engaged;
+        poll.all_round = !stick_engaged;
         poll.dir_x = walk_dir_x_;
         poll.dir_y = walk_dir_y_;
         poll.stick_x = vx;

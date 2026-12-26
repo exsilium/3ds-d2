@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820" viewBox="0 0 1200 820" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
+    </marker>
+    <marker id="arrowg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/>
+    </marker>
+    <g id="enemy"><circle r="8" fill="#cf222e" stroke="#a40e26" stroke-width="1"/></g>
+    <g id="faint"><circle r="8" fill="#e99aa1" stroke="#c9737c" stroke-width="1"/></g>
+    <g id="dead"><circle r="8" fill="#d0d7de" stroke="#8c959f" stroke-width="1"/><path d="M-4,-4 L4,4 M4,-4 L-4,4" stroke="#57606a" stroke-width="1.6"/></g>
+    <g id="hero"><circle r="16" fill="#2da44e" stroke="#1a7f37" stroke-width="3"/><circle r="5.5" fill="#fff"/></g>
+    <g id="lock"><circle r="14" fill="none" stroke="#0969da" stroke-width="3"/></g>
+    <g id="hand"><path d="M0,0 L0,17 L4.5,13 L8,20.5 L11,19 L7.6,11.8 L13,11.5 z" fill="#fff" stroke="#24292f" stroke-width="1.4" stroke-linejoin="round"/></g>
+    <g id="padrest"><circle r="26" fill="#eaeef2" stroke="#afb8c1" stroke-width="2"/><circle r="9" fill="#0969da" stroke="#0550ae" stroke-width="1"/></g>
+  </defs>
+  <style>
+    .panel { fill: #fff; stroke: #d0d7de; stroke-width: 1.5; }
+    .h { font-size: 17px; font-weight: 600; fill: #1f2328; }
+    .t { font-size: 13px; fill: #57606a; }
+    .tb { font-size: 13px; fill: #1f2328; }
+    .lab { font-size: 12.5px; font-weight: 600; }
+    .pill { fill: #fff; stroke: #d0d7de; stroke-width: 1; }
+    .num { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
+    .numt { font-size: 12.5px; font-weight: 600; fill: #0969da; text-anchor: middle; }
+    .row { font-size: 14.5px; font-weight: 600; fill: #1f2328; }
+  </style>
+  <rect width="1200" height="820" fill="#f6f8fa"/>
+  <text x="40" y="54" font-size="29" font-weight="700" fill="#1f2328">Auto-target</text>
+  <text x="40" y="82" font-size="15.5" fill="#57606a">A and B: the pad pushed, the cone that way; the pad at rest, the nearest enemy all round. What is taken is kept.</text>
+
+  <!-- 1: the pad pushed -->
+  <rect class="panel" x="40" y="104" width="364" height="410" rx="14"/>
+  <text class="h" x="62" y="136">Pad pushed: the cone</text>
+  <path d="M190,430 L150,214 A220,220 0 0 1 356,286 z" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+  <circle cx="190" cy="430" r="46" fill="#fff1e5" stroke="#bc4c00" stroke-width="2"/>
+  <line x1="197" y1="408" x2="216" y2="352" stroke="#0969da" stroke-width="3.5" marker-end="url(#arrow)"/>
+  <use href="#hero" x="190" y="430"/>
+  <use href="#enemy" x="246" y="300"/><use href="#lock" x="246" y="300"/>
+  <use href="#enemy" x="232" y="236"/>
+  <use href="#enemy" x="226" y="446"/>
+  <use href="#enemy" x="100" y="318"/>
+  <use href="#faint" x="352" y="440"/>
+  <path d="M230,292 C190,262 140,270 108,306" fill="none" stroke="#0969da" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect class="pill" x="270" y="268" width="104" height="21" rx="10"/><text class="lab" x="322" y="283" text-anchor="middle" fill="#0969da">1. Cone: first</text>
+  <rect class="pill" x="232" y="468" width="150" height="21" rx="10"/><text class="lab" x="307" y="483" text-anchor="middle" fill="#bc4c00">2. Circle: melee reach</text>
+  <rect class="pill" x="58" y="262" width="92" height="21" rx="10"/><text class="lab" x="104" y="277" text-anchor="middle" fill="#0969da">Flick: switch</text>
+  <rect class="pill" x="316" y="404" width="68" height="21" rx="10"/><text class="lab" x="350" y="419" text-anchor="middle" fill="#57606a">Outside</text>
+  <g transform="translate(86,462)"><circle r="26" fill="#eaeef2" stroke="#afb8c1" stroke-width="2"/><circle cx="6" cy="-12" r="9" fill="#0969da" stroke="#0550ae"/></g>
+  <text class="t" x="86" y="505" text-anchor="middle">pushed</text>
+
+  <!-- 2: the pad at rest -->
+  <rect class="panel" x="418" y="104" width="364" height="410" rx="14"/>
+  <text class="h" x="440" y="136">Pad at rest: all round</text>
+  <circle cx="600" cy="290" r="132" fill="#ddf4ff" fill-opacity="0.55" stroke="#54aeff" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <use href="#hero" x="600" y="290"/>
+  <use href="#dead" x="642" y="248"/>
+  <use href="#enemy" x="548" y="340"/><use href="#lock" x="548" y="340"/>
+  <use href="#enemy" x="688" y="324"/>
+  <use href="#enemy" x="560" y="200"/>
+  <use href="#faint" x="754" y="408"/>
+  <path d="M632,258 C600,272 574,302 560,324" fill="none" stroke="#0969da" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <rect class="pill" x="640" y="212" width="96" height="21" rx="10"/><text class="lab" x="688" y="227" text-anchor="middle" fill="#57606a">Target killed</text>
+  <rect class="pill" x="452" y="364" width="150" height="21" rx="10"/><text class="lab" x="527" y="379" text-anchor="middle" fill="#0969da">Next: the nearest one</text>
+  <rect class="pill" x="690" y="168" width="72" height="21" rx="10"/><text class="lab" x="726" y="183" text-anchor="middle" fill="#0969da">A's range</text>
+  <use href="#padrest" x="464" y="462"/>
+  <text class="t" x="464" y="505" text-anchor="middle">at rest</text>
+  <text class="t" x="506" y="460">A tapped or held: the nearest enemy,</text>
+  <text class="t" x="506" y="478">a little in favour of the way he faces.</text>
+  <text class="t" x="506" y="496">Held, and the target dies: the next one.</text>
+
+  <!-- 3: kept -->
+  <rect class="panel" x="796" y="104" width="364" height="410" rx="14"/>
+  <text class="h" x="818" y="136">What it rests on is kept</text>
+  <use href="#hero" x="880" y="330"/>
+  <path d="M1010,214 C1040,236 1052,262 1040,292" fill="none" stroke="#8c959f" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrowg)"/>
+  <use href="#faint" x="1010" y="214"/>
+  <use href="#enemy" x="1036" y="300"/><use href="#lock" x="1036" y="300"/>
+  <use href="#hand" x="1040" y="304"/>
+  <use href="#enemy" x="990" y="372"/>
+  <line x1="896" y1="326" x2="1020" y2="302" stroke="#0969da" stroke-width="1.2" stroke-dasharray="3 4"/>
+  <line x1="896" y1="336" x2="976" y2="368" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="3 4"/>
+  <rect class="pill" x="1044" y="246" width="96" height="21" rx="10"/><text class="lab" x="1092" y="261" text-anchor="middle" fill="#0969da">Followed</text>
+  <rect class="pill" x="966" y="392" width="150" height="21" rx="10"/><text class="lab" x="1041" y="407" text-anchor="middle" fill="#57606a">A little nearer: no</text>
+  <text class="t" x="818" y="444">The pointer follows its target as it moves.</text>
+  <text class="t" x="818" y="464">Another takes its place only when it is a third</text>
+  <text class="t" x="818" y="482">nearer for 0.4 s, or when the first is gone.</text>
+  <text class="t" x="818" y="500">A flick, or the pad pushed, chooses again at once.</text>
+
+  <!-- 4: the pointer leads -->
+  <rect class="panel" x="40" y="530" width="552" height="250" rx="14"/>
+  <text class="h" x="62" y="562">Walking: the pointer leads</text>
+  <path d="M150,712 L196,596 A126,126 0 0 1 268,668 z" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.2" fill-opacity="0.7"/>
+  <use href="#hero" x="150" y="712"/>
+  <line x1="163" y1="696" x2="196" y2="660" stroke="#0969da" stroke-width="3.5" marker-end="url(#arrow)"/>
+  <use href="#hand" x="222" y="626"/>
+  <g transform="translate(82,746)" opacity="0"><circle r="22" fill="#eaeef2" stroke="#afb8c1" stroke-width="2"/><circle cx="8" cy="-9" r="8" fill="#0969da" stroke="#0550ae"/></g>
+  <text class="tb" x="306" y="612">With the game's own walk the pointer</text>
+  <text class="tb" x="306" y="631">goes ahead of the hero, the way the</text>
+  <text class="tb" x="306" y="650">pad points: where the cone looks.</text>
+  <text class="t" x="306" y="684">He stops, with nothing to rest on:</text>
+  <text class="t" x="306" y="702">it stays ahead of him.</text>
+  <text class="t" x="306" y="730">The C-stick and the touch screen</text>
+  <text class="t" x="306" y="748">keep it while they move it.</text>
+
+  <!-- 5: no enemy -->
+  <rect class="panel" x="608" y="530" width="552" height="250" rx="14"/>
+  <text class="h" x="630" y="562">No enemy to take: A, in the cone</text>
+  <text class="t" x="630" y="592" font-weight="600">In the world</text>
+  <circle class="num" cx="644" cy="622" r="12"/><text class="numt" x="644" y="626.5">1</text>
+  <rect x="668" y="612" width="20" height="20" rx="3" fill="#6e7781" stroke="#424a53"/><text class="row" x="700" y="627">Objects</text>
+  <circle class="num" cx="644" cy="668" r="12"/><text class="numt" x="644" y="672.5">2</text>
+  <g transform="translate(678,668)"><circle cy="-5" r="5.5" fill="#bf8700"/><path d="M-10,9 a10,8 0 0 1 20,0 z" fill="#bf8700"/></g><text class="row" x="700" y="673">NPCs</text>
+  <circle class="num" cx="644" cy="714" r="12"/><text class="numt" x="644" y="718.5">3</text>
+  <path d="M678,704 l9,10 l-9,10 l-9,-10 z" fill="#8250df"/><text class="row" x="700" y="719">Items</text>
+  <text class="t" x="760" y="719">if Loot is on</text>
+  <line x1="884" y1="580" x2="884" y2="760" stroke="#d0d7de" stroke-width="1"/>
+  <text class="t" x="906" y="592" font-weight="600">In town</text>
+  <circle class="num" cx="920" cy="622" r="12"/><text class="numt" x="920" y="626.5">1</text>
+  <g transform="translate(954,622)"><circle cy="-5" r="5.5" fill="#bf8700"/><path d="M-10,9 a10,8 0 0 1 20,0 z" fill="#bf8700"/></g><text class="row" x="976" y="627" fill="#9a6700">NPCs first</text>
+  <circle class="num" cx="920" cy="668" r="12"/><text class="numt" x="920" y="672.5">2</text>
+  <rect x="944" y="658" width="20" height="20" rx="3" fill="#6e7781" stroke="#424a53"/><text class="row" x="976" y="673">Objects</text>
+  <text class="t" x="1044" y="673">the stash last</text>
+  <circle class="num" cx="920" cy="714" r="12"/><text class="numt" x="920" y="718.5">3</text>
+  <path d="M954,704 l9,10 l-9,10 l-9,-10 z" fill="#8250df"/><text class="row" x="976" y="719">Items</text>
+  <text class="t" x="1036" y="719">if Loot is on</text>
+  <text class="t" x="630" y="762">Items by choice: ZR + D-pad, or Y + D-pad.</text>
+</svg>

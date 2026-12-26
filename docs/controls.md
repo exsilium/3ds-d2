@@ -14,6 +14,8 @@ The mapping lives in `src/game/controls.cpp`. It follows the ideas D2Vita proved
 
 ## Buttons
 
+These tables are the controls with [Pad controls](#pad-controls) off. A new install has it on: the sections from there down say what each of its options changes, and the bottom screen's HELP page shows the buttons as they are with the options set.
+
 | Input | Action |
 | --- | --- |
 | Circle pad | In menus and with a panel open: move the cursor; with [menu navigation](#menu-navigation) on, a flick moves it one cell, option or button, also on the screens before the game. In the game world: walk. The cursor orbits the character in the stick's direction, the left button is held while the pad is pushed, and a fuller push reaches further. With the [auto-target](#auto-target-a-and-b) on, the walk never acts on anything: its point keeps off NPCs, monsters, objects, items and level warps (cave entrances, stairs, passages: the walk never takes the hero to another level; standing by one, he can walk away from it but not onto it). Let go, and the hero stops where he stands (a one-frame click on the next subtile ahead of him, so he stops facing the way he walked, mostly one or two subtiles on; none beside a warp; "Walk stop" off in CONTROLS > SETTINGS, or `aim_walk_stop=0`, leaves the click out). |
@@ -65,7 +67,7 @@ L and ZL do as they always do with ZR held.
 
 ## Pad controls
 
-The options of the sections below are one scheme, a pad's, beside the mouse and keyboard reached through layers that the tables above describe. One switch has them all: **Pad controls**, the first row of the bottom screen's CONTROLS page (INFO > OPTIONS > controls; `padcontrols=1` in `settings.txt`). It is off in a new install, and off, none of them does anything: the controls are the tables above.
+The options of the sections below are one scheme, a pad's, beside the mouse and keyboard reached through layers that the tables above describe. One switch has them all: **Pad controls**, the first row of the bottom screen's CONTROLS page (INFO > OPTIONS > controls; `padcontrols=1` in `settings.txt`). It is on in a new install, with every option under it on but Loot. Off, none of them does anything: the controls are the tables above alone.
 
 Under it each option has a row of its own, set in a little and dim while the switch is off: Auto-target, A preview, Skill buttons, Run by tilt, Game's walk, Map places. ([Menu navigation](#menu-navigation), "Menu flicks", is not one of them: it is a switch of its own, the page's first row, and on in a new install.) In a new install every one of them is on, so the switch alone gives the whole scheme, and each can be turned off by itself for a mix. Turned on with nothing under it on, it turns them all on. A `settings.txt` from before the switch has it on if one of its options was.
 
@@ -100,7 +102,7 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `padcontrols` | `0` | 1: [Pad controls](#pad-controls), the switch the options below hang on; 0: none of them does anything |
+| `padcontrols` | `1` | 1: [Pad controls](#pad-controls), the switch the options below hang on; 0: none of them does anything |
 | `aim` | `1` | the auto-target, under Pad controls; 0: A and B click where the cursor is, and the walk is the plain one |
 | `aim_a_mode`, `aim_b_mode` | `enemies` | `enemies`, `corpses` or `off` |
 | `aim_a_cone`, `aim_b_cone` | `45` | degrees each side of the circle pad's direction |

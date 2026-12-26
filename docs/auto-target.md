@@ -1,8 +1,9 @@
 # Auto-target (A and B)
 
-An option, off in a new install (`aim=1` in `settings.txt`, or the first row of
-the bottom screen's CONTROLS page: INFO > OPTIONS > controls): with it off the
-controls are the ones in [controls.md](controls.md) and nothing here applies.
+An option under "Pad controls", both on in a new install (`padcontrols=1` and
+`aim=1` in `settings.txt`; the first rows of the bottom screen's CONTROLS page:
+INFO > OPTIONS > controls): with either off the controls are the ones in
+[controls.md](controls.md) and nothing here applies.
 It is Poganyi-Priklad's work (discussion #150), taken in with issue #208.
 
 It adds an auto-target to the two attack buttons, and makes the circle pad's

@@ -1976,12 +1976,12 @@ bool g_aim_trace_setting = false;   // aimtrace=1: the controls' lines from the 
 // The auto-target on A and B (game/auto_target.h): off unless aim=1 (the AIM tab's first row), every
 // number in settings.txt as aim=, aim_a_mode=... (game/aim_settings.h lists
 // them), read at the start and written back so they can be edited.
-// Off in a new install: the controls are then as they were (issue #208).
-// "Pad controls" is off, and under it every option is on: the one switch gives the whole of them.
+// On in a new install (issue #208; off at first, until it had been played with): "Pad controls"
+// and under it every option but Loot. Off, the controls are as they were before it.
 // The menus' flicks are on by themselves (menunav=1), whatever that switch is.
 game::AimSettings g_aim_settings = [] {
     game::AimSettings s;
-    s.pad = false;
+    s.pad = true;
     s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
     // A takes no item off the ground (CONTROLS' "Loot"): in a fight what falls would be taken between
     // two enemies. Items are ZR's with the skill buttons, Y's without.

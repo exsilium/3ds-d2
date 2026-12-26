@@ -28,6 +28,7 @@
 #   scripts/docker.sh sdcard-folder <game-dir>   dist/sdcard/3ds/3ds-d2/game/ for that (copy once)
 #   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
+#   scripts/docker.sh redivivus-arm32         Redivivus' headless server built for 32-bit ARM: build/redivivus/arm32/ (issue #206)
 #   scripts/docker.sh redivivus-bridge        what the port changes in Game.exe, by Redivivus' function and file: build/redivivus/ (issue #197)
 #   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
 #   scripts/docker.sh plugy-strings            PlugY's own strings in English: src/plugy/strings.inc (issue #175)
@@ -40,6 +41,7 @@ TOOLCHAIN_IMAGE=3ds-d2/toolchain:local
 HOSTTEST_IMAGE=3ds-d2/hosttest:local
 CTRTOOLS_IMAGE=3ds-d2/ctrtools:local
 BANNER_IMAGE=3ds-d2/banner:local
+REDIVIVUS_IMAGE=3ds-d2/redivivus:local
 
 die() { echo "docker.sh: $*" >&2; exit 1; }
 
@@ -665,6 +667,14 @@ sdcard-folder)   # [--full] <game-dir>: dist/sdcard/3ds/3ds-d2/game/ to copy onc
     echo "copy dist/sdcard/3ds onto the SD card root (it merges into the existing 3ds folder),"
     echo "then install the CIA from: scripts/docker.sh package-cia"
     ;;
+redivivus-arm32)   # (issue #206): Redivivus' headless server built from its source for 32-bit ARM (ARMv6K,
+               # hard float, on Linux): what compiles, what does not, how large. build/redivivus/arm32/summary.txt.
+               # TARGET, BUILD_TYPE and JOBS as tools/redivivus/arm32-build.sh has them. No game files.
+    [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-arm32: no third_party/redivivus (git submodule update --init third_party/redivivus)"
+    ensure_image hosttest "$HOSTTEST_IMAGE"
+    ensure_image redivivus "$REDIVIVUS_IMAGE"
+    RUN_EXTRA=(-e "TARGET=${TARGET:-}" -e "BUILD_TYPE=${BUILD_TYPE:-}" -e "JOBS=${JOBS:-}")
+    run_in "$REDIVIVUS_IMAGE" sh -c 'TARGET=${TARGET:-d2host} BUILD_TYPE=${BUILD_TYPE:-} JOBS=${JOBS:-6} tools/redivivus/arm32-build.sh' ;;
 redivivus-bridge)   # (issue #197): what this port changes in Game.exe (the natives' sites, the functions replaced
                # whole), by the function and the source file of Redivivus each is in: build/redivivus/bridge.tsv and
                # bridge.md. From the port's own tables and third_party/redivivus' address maps: no game files.

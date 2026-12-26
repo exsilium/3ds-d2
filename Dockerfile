@@ -97,6 +97,15 @@ RUN mkdir -p /opt/cargo /opt/cargo-vendor \
  && chmod -R a+rwX /opt/cargo
 WORKDIR /work
 
+# --- Redivivus built from source (issue #206) ------------------------------------
+# third_party/redivivus' own CMake build, for the measurements of what a build of the game from
+# its source needs: hosttest's cross compilers, and CMake and Ninja to drive them.
+FROM hosttest AS redivivus
+ARG DEBIAN_SNAPSHOT=20261001T000000Z
+RUN apt-get -o Acquire::Check-Valid-Until=false update \
+ && apt-get install -y --no-install-recommends cmake ninja-build \
+ && rm -rf /var/lib/apt/lists/*
+
 # --- HOME-menu banner lane ------------------------------------------------------
 # packaging/cia/game_art.py: the icon, banner model and tune from the user's
 # game files (bind-mounted at run time, never in this image). The banner model

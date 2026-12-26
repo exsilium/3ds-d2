@@ -1,0 +1,49 @@
+# Redivivus' game code for 32-bit ARM, on Linux (issue #206): its headless server (d2host) built
+# with the cross GCC of the hosttest image, for the 3DS's processor (ARM11 MPCore: ARMv6K, VFPv2,
+# hard float). A measurement, not a release: does the source compile and link at 32 bits on ARM,
+# what does not, and how large it is.
+#
+#   scripts/docker.sh redivivus-arm32
+#
+# Redivivus' own Linux build (third_party/redivivus/cmake/linux-modern.cmake) knows x86_64 and
+# arm64 and stops at any other processor's name. Nothing in it then reads the name it accepted,
+# so the name given here is "aarch64" and the compiler is what says the target. (The submodule
+# is not changed for this.)
+set(D2_LINUX_MODERN ON CACHE BOOL "The native Linux build (cmake/linux-modern.cmake)" FORCE)
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+
+set(_triple arm-linux-gnueabihf)
+set(CMAKE_C_COMPILER   ${_triple}-gcc)
+set(CMAKE_CXX_COMPILER ${_triple}-g++)
+set(CMAKE_ASM_COMPILER ${_triple}-gcc)
+set(_cpu "-march=armv6k -mtune=mpcore -mfpu=vfp -mfloat-abi=hard -marm")
+# Its architecture header (Source/D2Headers/D2Arch.h) knows x86, x86-64, ARM64 and PowerPC, and
+# takes one given from outside in place of the compiler's. D2_ARCH names what the source is told
+# it is built for: "X86", the nearest of the four (32 bits, the low byte first, the original's
+# own layout), is the first thing to try; what then does not compile is where the source means
+# the processor and not the layout.
+set(D2_ARCH "X86" CACHE STRING "What Redivivus' source is told its target is: X86, or empty for none")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_ARCH)
+if(D2_ARCH)
+    string(APPEND _cpu " -DD2_ARCH_${D2_ARCH}=1")
+endif()
+# What the first build stopped at, all four of them in the layer under the game and none in the
+# game's own code, and what is given here to get past each for the measurement's sake:
+#   - time_t is 64 bits in this system's C library (as it is in the 3DS's), and three units pass
+#     the 32-bit time's address where time() is called (_time32): the C library's 32-bit time.
+#   - Win32Posix's KernelMemory.cpp has a 48-bit address as a constant: let through as a warning.
+# A build to run would have these two put right in the source.
+set(D2_PAST ON CACHE BOOL "Get past the four units the first 32-bit ARM build stopped at")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_PAST)
+if(D2_PAST)
+    string(APPEND _cpu " -U_TIME_BITS -U_FILE_OFFSET_BITS -fpermissive")
+endif()
+set(CMAKE_C_FLAGS_INIT   "${_cpu}")
+set(CMAKE_CXX_FLAGS_INIT "${_cpu}")
+set(CMAKE_ASM_FLAGS_INIT "${_cpu}")
+
+set(CMAKE_FIND_ROOT_PATH /usr/${_triple})
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

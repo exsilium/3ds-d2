@@ -284,6 +284,10 @@ private:
     uint32_t rival_type_ = 0, rival_id_ = 0;
     uint64_t rival_since_ms_ = 0;
     void preview_step(const AimPoll &poll, uint64_t now_ms);
+    // The game's own walk moves no cursor: it is put ahead of the hero the way the pad points (where
+    // A's cone looks), so that it is not left behind him. Set by walk(), used once in update().
+    bool lead_ = false;
+    int lead_x_ = 0, lead_y_ = 0;
     uint32_t previews_ = 0;
     ItemRequest item_request_ = ItemRequest::kNone;
     // The auto-target.

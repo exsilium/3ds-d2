@@ -129,6 +129,7 @@ constexpr uint64_t kTapWaitMs = 700, kTapClickMs = 100;
 // step, so he does not stop between two askings), and at his feet when the pad is let go.
 constexpr uint64_t kWalkAskMs = 150;
 constexpr float kWalkAskReach = 150.0f;
+constexpr float kLeadPx = 110.0f, kLeadLiftPx = 30.0f;   // the cursor this far ahead of the hero's middle (at 800x600)
 constexpr int kMenuRepeatFirstMs = 350;   // a held flick's first repeat comes no sooner (then at menu_repeat_ms)
 // When a step held (a flick, the D-pad) is first made again, `every` being menu_repeat_ms.
 inline uint64_t menu_repeat_first(uint64_t now_ms, int every)
@@ -672,6 +673,13 @@ void Controls::walk(float vx, float vy, float m, bool aiming, uint64_t now_ms)
             const float len = std::sqrt(vx * vx + vy * vy);
             const float nx = len > 0 ? vx / len : 0.0f, ny = len > 0 ? vy / len : 1.0f;
             walk_nx_ = nx, walk_ny_ = ny;
+            // The cursor ahead of him, that way (from his middle; inside the frame, over the panel).
+            lead_ = aim_world_ && aim_.settings().enabled;   // (the auto-target's: without it the cursor is the player's)
+            lead_x_ = ox + (int)std::lround(nx * kLeadPx * scale);
+            lead_y_ = oy - (int)std::lround(kLeadLiftPx * scale) - (int)std::lround(ny * kLeadPx * scale);
+            const int left = (walk_x_min_ > 0 ? walk_x_min_ : 0) + 16, right = (walk_x_max_ < w_ - 1 ? walk_x_max_ : w_) - 16;
+            lead_x_ = lead_x_ < left ? left : lead_x_ > right ? right : lead_x_;
+            lead_y_ = lead_y_ < 16 ? 16 : lead_y_ > (int)(h_ * 0.78f) ? (int)(h_ * 0.78f) : lead_y_;
             if (!walk_asked_ || now_ms >= walk_ask_ms_) {
                 const bool run = aim_.settings().run_tilt && walk_tilt_ >= kRunTilt - (run_key_ ? 0.1f : 0.0f);
                 run_key_ = run;
@@ -1383,6 +1391,9 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     // ---- the mouse buttons, from all their sources ----
     b_right |= skill_right_;   // a skill's button, once the game has its key
     const bool item_left = item_move_step(now_ms);
+    if (lead_ && !aim.aiming && pad.cstick_x == 0 && pad.cstick_y == 0 && !pad.touching && !pad.touchpad)
+        move_cursor(lead_x_, lead_y_);   // (the C-stick and the touch screen keep the cursor while they have it)
+    lead_ = false;
     if (aim.aiming) {
         move_cursor(aim.cursor_x, aim.cursor_y);
         a_left = aim.left;

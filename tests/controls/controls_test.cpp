@@ -828,6 +828,47 @@ static void the_preview_keeps_its_target()
     CHECK(!g_left && !g_right);
 }
 
+// The game's own walk with the auto-target on: the cursor goes ahead of the hero, the way the pad points.
+static void the_cursor_leads_the_walk()
+{
+    static int asks;
+    asks = 0;
+    OneMonster w;
+    w.there = false;   // nothing to aim at
+    AimSettings s;
+    s.enabled = true;
+    s.preview = true;
+    s.walk_native = true;
+    Rig r(false);
+    r.c.set_auto_target(s, &w);
+    r.c.set_walk_to([](int, int, bool) { asks++; return true; });
+    r.pad.circle_x = 150;   // to the right
+    r.run(100);
+    CHECK(asks >= 1 && r.c.cursor_x() == 400 + 110 && r.c.cursor_y() == 300 - 30 && !g_left);
+    r.pad.circle_x = 0;
+    r.pad.circle_y = 150;   // up the screen
+    r.run(100);
+    CHECK(r.c.cursor_x() == 400 && r.c.cursor_y() == 300 - 30 - 110);
+    r.pad.circle_y = 0;     // let go, nothing to aim at: it stays ahead of him
+    r.run(600);
+    CHECK(r.c.cursor_x() == 400 && r.c.cursor_y() == 300 - 30 - 110 && !g_left);
+    // The C-stick has the cursor while it is moved.
+    r.pad.circle_x = 150;
+    r.pad.cstick_x = 100;
+    r.run(100);
+    CHECK(r.c.cursor_x() != 400 + 110 || r.c.cursor_y() != 300 - 30);
+    // The auto-target off: the cursor is left alone, as it was.
+    AimSettings off = s;
+    off.enabled = false;
+    Rig q(false);
+    q.c.set_auto_target(off, &w);
+    q.c.set_walk_to([](int, int, bool) { return true; });
+    const int qx = q.c.cursor_x(), qy = q.c.cursor_y();
+    q.pad.circle_x = 150;
+    q.run(100);
+    CHECK(q.c.cursor_x() == qx && q.c.cursor_y() == qy);
+}
+
 // A panel of one row of six cells, for the menus' flicks.
 struct RowOfCells : MenuWorld {
     void windows(uint64_t, int, int, std::vector<NavWindow> &out) override
@@ -929,6 +970,7 @@ int main()
 {
     a_held_flick_repeats();
     the_preview_keeps_its_target();
+    the_cursor_leads_the_walk();
     a_tap_is_a_click();
     the_one_switch();
     gold_is_the_gold_pickups();
@@ -948,6 +990,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (17 tests)\n");
+    std::printf("RESULT controls PASS (18 tests)\n");
     return 0;
 }

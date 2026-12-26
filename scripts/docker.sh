@@ -29,6 +29,7 @@
 #   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
 #   scripts/docker.sh redivivus-arm32         Redivivus' headless server built for 32-bit ARM: build/redivivus/arm32/ (issue #206)
+#   scripts/docker.sh redivivus-arm32-run <game-dir>   that server started under qemu with the game's files (issue #206)
 #   scripts/docker.sh redivivus-bridge        what the port changes in Game.exe, by Redivivus' function and file: build/redivivus/ (issue #197)
 #   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
 #   scripts/docker.sh plugy-strings            PlugY's own strings in English: src/plugy/strings.inc (issue #175)
@@ -669,12 +670,19 @@ sdcard-folder)   # [--full] <game-dir>: dist/sdcard/3ds/3ds-d2/game/ to copy onc
     ;;
 redivivus-arm32)   # (issue #206): Redivivus' headless server built from its source for 32-bit ARM (ARMv6K,
                # hard float, on Linux): what compiles, what does not, how large. build/redivivus/arm32/summary.txt.
-               # TARGET, BUILD_TYPE and JOBS as tools/redivivus/arm32-build.sh has them. No game files.
+               # OPT=-O2 or -Os: an optimised build (build/redivivus/arm32-O2/). TARGET, BUILD_TYPE and JOBS as tools/redivivus/arm32-build.sh has them. No game files.
     [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-arm32: no third_party/redivivus (git submodule update --init third_party/redivivus)"
     ensure_image hosttest "$HOSTTEST_IMAGE"
     ensure_image redivivus "$REDIVIVUS_IMAGE"
-    RUN_EXTRA=(-e "TARGET=${TARGET:-}" -e "BUILD_TYPE=${BUILD_TYPE:-}" -e "JOBS=${JOBS:-}")
-    run_in "$REDIVIVUS_IMAGE" sh -c 'TARGET=${TARGET:-d2host} BUILD_TYPE=${BUILD_TYPE:-} JOBS=${JOBS:-6} tools/redivivus/arm32-build.sh' ;;
+    RUN_EXTRA=(-e "TARGET=${TARGET:-}" -e "BUILD_TYPE=${BUILD_TYPE:-}" -e "JOBS=${JOBS:-}" -e "OPT=${OPT:-}")
+    run_in "$REDIVIVUS_IMAGE" sh -c 'TARGET=${TARGET:-d2host} BUILD_TYPE=${BUILD_TYPE:-} JOBS=${JOBS:-6} OPT=${OPT:-} tools/redivivus/arm32-build.sh' ;;
+redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu's user emulation with the game's
+               # files, for SECONDS_RUN (60): build/redivivus/arm32<OPT>/run.txt. The game's files are mounted
+               # read-only and copied nowhere.
+    [ -n "${1:-}" ] && [ -f "$1/d2data.mpq" ] || die "redivivus-arm32-run <game-dir with the MPQs>"
+    ensure_image redivivus "$REDIVIVUS_IMAGE"
+    RUN_EXTRA=(-v "$(host_path "$(cd "$1" && pwd)"):/game:ro" -e "OPT=${OPT:-}" -e "SECONDS_RUN=${SECONDS_RUN:-60}" -e "ARGS=${ARGS:-}")
+    run_in "$REDIVIVUS_IMAGE" tools/redivivus/arm32-run.sh ;;
 redivivus-bridge)   # (issue #197): what this port changes in Game.exe (the natives' sites, the functions replaced
                # whole), by the function and the source file of Redivivus each is in: build/redivivus/bridge.tsv and
                # bridge.md. From the port's own tables and third_party/redivivus' address maps: no game files.

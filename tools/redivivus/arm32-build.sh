@@ -1,20 +1,21 @@
 #!/bin/sh
 # In the redivivus image (scripts/docker.sh redivivus-arm32, issue #206): Redivivus' headless
 # server configured and built for 32-bit ARM out of its tree, every unit tried whatever the ones
-# before it did. Leaves in build/redivivus/arm32: configure.txt, build.txt, and summary.txt (the
+# before it did. OPT (-O2, -Os): an optimised build, in a folder of its own (arm32-O2).
+# Leaves in build/redivivus/arm32<OPT>: configure.txt, build.txt, and summary.txt (the
 # units that compiled and that did not, the first error of each that did not, the sizes).
 set -u
-src=third_party/redivivus out=build/redivivus/arm32
+src=third_party/redivivus out="build/redivivus/arm32${OPT:-}"
 mkdir -p "$out"
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/arm32-linux.cmake" \
-    -DREDIVIVUS_SERVER=ON ${BUILD_TYPE:+-DCMAKE_BUILD_TYPE="$BUILD_TYPE"} > "$out/configure.txt" 2>&1
+    -DREDIVIVUS_SERVER=ON -DD2_OPT="${OPT:-}" ${BUILD_TYPE:+-DCMAKE_BUILD_TYPE="$BUILD_TYPE"} > "$out/configure.txt" 2>&1
 code=$?
 tail -3 "$out/configure.txt"
-[ $code = 0 ] || { echo "redivivus-arm32: the configure step failed (build/redivivus/arm32/configure.txt)"; exit 1; }
+[ $code = 0 ] || { echo "redivivus-arm32: the configure step failed ($out/configure.txt)"; exit 1; }
 ninja -C "$out/b" -k 0 -j "${JOBS:-6}" "${TARGET:-d2host}" > "$out/build.txt" 2>&1
 code=$?
 {
-    echo "target ${TARGET:-d2host}, ${BUILD_TYPE:-as Redivivus has it}: ninja's status $code"
+    echo "target ${TARGET:-d2host}, ${OPT:-no optimisation, as Redivivus has it}${BUILD_TYPE:+, $BUILD_TYPE}: ninja's status $code"
     echo "units compiled: $(find "$out/b" -name '*.o' | wc -l)"
     echo "units that failed: $(grep -c '^FAILED: .*\.o' "$out/build.txt")"
     echo

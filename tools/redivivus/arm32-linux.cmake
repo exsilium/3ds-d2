@@ -39,6 +39,19 @@ list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_PAST)
 if(D2_PAST)
     string(APPEND _cpu " -U_TIME_BITS -U_FILE_OFFSET_BITS -fpermissive")
 endif()
+# Redivivus builds with no optimisation. D2_OPT gives one (-O2, -Os) for the sizes and the speed
+# of an optimised build. With it the link lacked nine functions the source defines "inline" in
+# one unit and calls from others, which an optimising compiler does not emit by themselves:
+# -fkeep-inline-functions has them emitted.
+set(D2_OPT "" CACHE STRING "An optimisation level for the whole build (-O2, -Os); empty: as Redivivus has it")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_OPT)
+# (Kept, some of them name data only the client has: each function in a section of its own, and
+# the link drops the ones nothing reaches, as a build for a small machine would anyway.)
+if(D2_OPT)
+    string(APPEND _cpu " ${D2_OPT} -fkeep-inline-functions -ffunction-sections -fdata-sections")
+    set(CMAKE_EXE_LINKER_FLAGS_INIT    "-Wl,--gc-sections")
+    set(CMAKE_SHARED_LINKER_FLAGS_INIT "-Wl,--gc-sections")
+endif()
 set(CMAKE_C_FLAGS_INIT   "${_cpu}")
 set(CMAKE_CXX_FLAGS_INIT "${_cpu}")
 set(CMAKE_ASM_FLAGS_INIT "${_cpu}")

@@ -19,11 +19,19 @@ if [ "${WHAT:-server}" = game ]; then
     # (Its shots are named beside the script's own folder: a copy of it in the shots' folder.)
     cp "$script" "$shots/script.txt"
     echo "diablo2 under qemu-arm for ${SECONDS_RUN:-240} s, script ${SCRIPT:-title}"
-    ( cd "$shots" && D2_MPQ_DIR=/game D2_INSTALL_DIR="$home" XDG_DATA_HOME="$home" HOME="$home" \
+    ( cd "$shots" && CPU_OUT="$shots/cpu.txt" D2_MPQ_DIR=/game D2_INSTALL_DIR="$home" XDG_DATA_HOME="$home" HOME="$home" \
         SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy D2_POSIX_SCRIPT="$shots/script.txt" \
-        timeout -s INT "${SECONDS_RUN:-240}" qemu-arm -cpu "${QEMU_CPU:-cortex-a7}" -L /usr/arm-linux-gnueabihf \
+        python3 -I -c 'import os, resource, subprocess, sys
+r = subprocess.call(sys.argv[1:])
+u = resource.getrusage(resource.RUSAGE_CHILDREN)
+open(os.environ["CPU_OUT"], "w").write("%.1f user, %.1f system" % (u.ru_utime, u.ru_stime))
+sys.exit(r)' timeout -s INT "${SECONDS_RUN:-240}" qemu-arm -cpu "${QEMU_CPU:-cortex-a7}" -L /usr/arm-linux-gnueabihf \
         -E LD_LIBRARY_PATH=/opt/armhf/usr/lib/arm-linux-gnueabihf "$PWD/../b/${BIN:-diablo2}" -w -nogl ${ARGS:-} ) > "$out/run.txt" 2>&1
     echo "status $? (124: it ran until it was stopped)"
+    # What the run cost the host: the processor's seconds qemu used for it (a script runs at the
+    # game's own clock, so two builds run the same script for the same time, and the seconds
+    # are their work set side by side).
+    echo "processor time, seconds: $(cat "$shots/cpu.txt" 2>/dev/null)"
     tail -25 "$out/run.txt"
     ls -la "$shots"
     exit 0

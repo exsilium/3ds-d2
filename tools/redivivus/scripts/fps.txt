@@ -1,0 +1,14 @@
+# Into a new game as world.txt, then the game's own frame counter ("/fps" in chat) with the
+# hero standing in the camp: the frames a second qemu gets out of this build (issue #206). The
+# counter is on the picture; qemu runs one guest thread on one of the host's cores, so the
+# figure is this build's against another's on the same machine, not a console's.
+20000 click 400 307
+30000 click 400 330
+33000 type Tester
+37000 click 690 555
+66000 key Return
+67000 type /fps
+68000 key Return
+80000 shot fps-1.bmp
+95000 shot fps-2.bmp
+97000 quit

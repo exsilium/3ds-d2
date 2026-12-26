@@ -681,7 +681,7 @@ redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu
                # read-only and copied nowhere.
     [ -n "${1:-}" ] && [ -f "$1/d2data.mpq" ] || die "redivivus-arm32-run <game-dir with the MPQs>"
     ensure_image redivivus "$REDIVIVUS_IMAGE"
-    RUN_EXTRA=(-v "$(host_path "$(cd "$1" && pwd)"):/game:ro" -e "OPT=${OPT:-}" -e "SECONDS_RUN=${SECONDS_RUN:-60}" -e "ARGS=${ARGS:-}")
+    RUN_EXTRA=(-v "$(host_path "$(cd "$1" && pwd)"):/game:ro" -e "OPT=${OPT:-}" -e "SECONDS_RUN=${SECONDS_RUN:-60}" -e "ARGS=${ARGS:-}" -e "BIN=${BIN:-}")
     run_in "$REDIVIVUS_IMAGE" tools/redivivus/arm32-run.sh ;;
 redivivus-bridge)   # (issue #197): what this port changes in Game.exe (the natives' sites, the functions replaced
                # whole), by the function and the source file of Redivivus each is in: build/redivivus/bridge.tsv and

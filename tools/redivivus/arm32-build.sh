@@ -14,6 +14,16 @@ tail -3 "$out/configure.txt"
 [ $code = 0 ] || { echo "redivivus-arm32: the configure step failed ($out/configure.txt)"; exit 1; }
 ninja -C "$out/b" -k 0 -j "${JOBS:-6}" "${TARGET:-d2host}" > "$out/build.txt" 2>&1
 code=$?
+# An optimised build: the link made again by hand, as ninja has it but without the table of
+# exported names (with it every function is one the link must keep, reached or not), and with a
+# value for the one name that only an unreached inline function of a header asks for (a table the
+# client has and the server has not). What nothing reaches is dropped: the size is the program's.
+if [ -n "${OPT:-}" ]; then
+    ( cd "$out/b" && ninja -t commands "${TARGET:-d2host}" | tail -1 |
+        sed 's/-Wl,--export-dynamic//; s/-rdynamic//; s/-o d2host /-o d2host-gc -Wl,--defsym=gnNpcMenuQuestIdTable=0 -Wl,--gc-sections /' > relink.sh &&
+      sh relink.sh ) > "$out/relink.txt" 2>&1
+    echo "the link again, unreached code dropped: status $? ($(grep -c 'undefined reference' "$out/relink.txt") undefined)"
+fi
 {
     echo "target ${TARGET:-d2host}, ${OPT:-no optimisation, as Redivivus has it}${BUILD_TYPE:+, $BUILD_TYPE}: ninja's status $code"
     echo "units compiled: $(find "$out/b" -name '*.o' | wc -l)"
@@ -28,7 +38,7 @@ code=$?
     echo "undefined at the link: $(grep -c 'undefined reference' "$out/build.txt") places, $(grep 'undefined reference' "$out/build.txt" | sed 's/.*undefined reference to //' | sort -u | wc -l) names"
     echo
     echo "sizes (text, data, bss, in all; bytes):"
-    for f in "$out/b/d2host" "$out/b"/*.so "$out/b"/*.a; do
+    for f in "$out/b/d2host" "$out/b/d2host-gc" "$out/b"/*.so "$out/b"/*.a; do
         [ -f "$f" ] && echo "  $(basename "$f"): $(arm-linux-gnueabihf-size -t "$f" | tail -1 | awk '{print $1, $2, $3, $4}')"
     done
     [ -f "$out/b/d2host" ] && { echo; arm-linux-gnueabihf-readelf -h "$out/b/d2host" | grep -E 'Class|Machine|Flags'; }

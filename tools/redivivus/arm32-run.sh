@@ -7,7 +7,7 @@
 # library and loader are ARMv7's, and an ARM11 stops at their first instruction.)
 set -u
 out="build/redivivus/arm32${OPT:-}"
-bin="$out/b/d2host"
+bin="$out/b/${BIN:-d2host}"
 [ -x "$bin" ] || { echo "no $bin: scripts/docker.sh redivivus-arm32 first"; exit 1; }
 home="$out/home"
 rm -rf "$home"; mkdir -p "$home"

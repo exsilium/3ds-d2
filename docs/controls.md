@@ -132,7 +132,7 @@ game.log's `aim:` lines say what it chose and why it let go, and every 30 s of u
 
 Two rows on the CONTROLS page's third page say what the circle pad held out does with a panel open:
 
-- **Menu repeat** (`menu_repeat_ms`, 150 ms in a new install): after a flick has stepped the cursor, the pad still held out steps it again the way it points, this often, as a held key does; the first repeat comes after 350 ms at least. 0: one step a flick.
+- **Menu repeat** (`menu_repeat_ms`, 150 ms in a new install): after a flick has stepped the cursor, the pad still held out steps it again the way it points, this often, as a held key does; the first repeat comes after 350 ms at least. 0: one step a flick. The D-pad held in the screens before the game and in the game's menu repeats its step the same way, and so does the pad held out in the game's menu (a slider goes on moving).
 - **Panel walk** (`panel_walk_ms`, off in a new install): with a panel open on one side only, the pad held out this long walks the hero on the free half of the screen, as the fork had it (at 280 ms). While it walks nothing repeats. 0: never.
 
 A slow tilt, which is no flick, moves the cursor freely either way.

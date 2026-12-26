@@ -305,6 +305,8 @@ private:
     void game_menu_step(NavDirection dir);
     bool dpad_menu() const;
     int dpad_step_ = -1;   // a D-pad press stepping a menu this poll (a NavDirection), -1: none
+    uint32_t dpad_again_ = 0;        // ...the button of it, while it is held: the step again (menu_repeat_ms)
+    uint64_t dpad_again_ms_ = 0;
     void scroll_button_check(uint32_t held);   // the cursor off a scroll button that no longer scrolls
     void game_menu_click(int row, uint64_t now_ms);
     bool game_menu_buttons(uint64_t now_ms);   // the left button for a row clicked for B

@@ -130,6 +130,11 @@ constexpr uint64_t kTapWaitMs = 700, kTapClickMs = 100;
 constexpr uint64_t kWalkAskMs = 150;
 constexpr float kWalkAskReach = 150.0f;
 constexpr int kMenuRepeatFirstMs = 350;   // a held flick's first repeat comes no sooner (then at menu_repeat_ms)
+// When a step held (a flick, the D-pad) is first made again, `every` being menu_repeat_ms.
+inline uint64_t menu_repeat_first(uint64_t now_ms, int every)
+{
+    return now_ms + (uint64_t)(every > kMenuRepeatFirstMs / 2 ? every * 2 : kMenuRepeatFirstMs);
+}
 constexpr float kPreviewKeepRange = 1.25f, kPreviewKeepCone = 1.5f;   // the unit it rests on is kept this far out of A's
 constexpr float kRivalNearer = 0.67f;   // another unit takes its place when this much nearer...
 constexpr uint64_t kRivalMs = 400;      // ...for this long
@@ -266,7 +271,7 @@ void Controls::menu_flick(const Pad &pad)
         return;
     }
     flick_held_ = std::sqrt(x * x + y * y) >= AimFlicks::kCentre;
-    flick_repeat_ms_ = menu_now_ms_ + (uint64_t)(every > kMenuRepeatFirstMs / 2 ? every * 2 : kMenuRepeatFirstMs);
+    flick_repeat_ms_ = menu_repeat_first(menu_now_ms_, every);
     menu_step(nav_direction(flick.dir_x, flick.dir_y), "flick");
 }
 
@@ -438,10 +443,20 @@ void Controls::game_menu_flick(const Pad &pad)
         flick_held_ = false;
         return;
     }
-    if (!game_menu_armed_ || tilt < kMenuStepTilt)
+    const int every = aim_.settings().menu_repeat_ms;
+    if (!game_menu_armed_) {
+        // Held out after a step: again, this often (menu_repeat_ms; 0: once a push).
+        if (flick_held_ && every > 0 && tilt >= kMenuStepTilt && menu_now_ms_ >= flick_repeat_ms_) {
+            flick_repeat_ms_ = menu_now_ms_ + (uint64_t)every;
+            game_menu_step(nav_direction(x, y));
+        }
+        return;
+    }
+    if (tilt < kMenuStepTilt)
         return;
     game_menu_armed_ = false;
     flick_held_ = true;
+    flick_repeat_ms_ = menu_repeat_first(menu_now_ms_, every);
     game_menu_step(nav_direction(x, y));
 }
 
@@ -1027,6 +1042,8 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         } else if ((pressed & b.button) && !r_layer && !zr_layer && (b.button & (kUp | kDown | kLeft | kRight)) &&
                    dpad_menu()) {
             bound_[i] = 0;   // a menu: the D-pad steps it (below), no belt key
+            dpad_again_ = b.button;
+            dpad_again_ms_ = menu_repeat_first(now_ms, aim_.settings().menu_repeat_ms);
             dpad_step_ = (int)(b.button == kUp     ? NavDirection::kUp
                                : b.button == kDown ? NavDirection::kDown
                                : b.button == kLeft ? NavDirection::kLeft
@@ -1082,6 +1099,19 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         key(VK_MENU, !item_alt_hidden_);
     if (gold_on_)
         gold_step(held, r_layer || zr_layer || select_layer, now_ms);
+    // The D-pad held in a menu: its step again, as a held key's (menu_repeat_ms; 0: once a press).
+    if (dpad_again_) {
+        const int every = aim_.settings().menu_repeat_ms;
+        if (!(held & dpad_again_) || r_layer || zr_layer || select_layer || gold_on_ || !dpad_menu()) {
+            dpad_again_ = 0;
+        } else if (dpad_step_ < 0 && every > 0 && now_ms >= dpad_again_ms_) {
+            dpad_again_ms_ = now_ms + (uint64_t)every;
+            dpad_step_ = (int)(dpad_again_ == kUp     ? NavDirection::kUp
+                               : dpad_again_ == kDown ? NavDirection::kDown
+                               : dpad_again_ == kLeft ? NavDirection::kLeft
+                                                      : NavDirection::kRight);
+        }
+    }
     if (dpad_step_ >= 0) {
         const NavDirection dir = (NavDirection)dpad_step_;
         dpad_step_ = -1;

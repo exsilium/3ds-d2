@@ -888,6 +888,32 @@ static void a_held_flick_repeats()
     o.run(50);
     flick_right(o, 900);
     CHECK(cell(o) == 1 && !g_left);
+    // The D-pad in a screen before the game: a press is a step, and held it is made again the same way.
+    Rig d(false);
+    d.c.set_auto_target(s, nullptr);
+    d.c.set_menu_nav(&menus);
+    d.c.set_context(false, false, 0, false);
+    d.c.warp_cursor(415, 115);
+    d.run(50);
+    d.hold(kRight, 100);
+    CHECK(cell(d) == 1);
+    d.run(200);
+    CHECK(cell(d) == 1);
+    d.run(200);
+    const int dpad_then = cell(d);
+    CHECK(dpad_then >= 2);
+    d.run(110);
+    CHECK(cell(d) == dpad_then + 1);
+    d.hold(0, 400);
+    CHECK(cell(d) == dpad_then + 1);
+    Rig e(false);   // Menu repeat off: one step a press
+    e.c.set_auto_target(once, nullptr);
+    e.c.set_menu_nav(&menus);
+    e.c.set_context(false, false, 0, false);
+    e.c.warp_cursor(415, 115);
+    e.run(50);
+    e.hold(kRight, 900);
+    CHECK(cell(e) == 1);
     // The rows: their words, and the two ends.
     AimSettings v;
     v.menu_repeat_ms = 0;

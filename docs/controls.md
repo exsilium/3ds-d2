@@ -110,7 +110,7 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 | `aim_flick_light` | `40` | percent of the full tilt a flick reaches |
 | `aim_flick_strong` | `80` | ...and a strong flick (the hero turns) |
 | `aim_objects` | `1` | plain A uses objects with no enemy in the cone |
-| `aim_loot` | `1` | plain A picks up the nearest item with nothing else in the cone |
+| `aim_loot` | `0` | "Loot": plain A picks up the nearest item with nothing else in the cone. Off in a new install, where an item is chosen and picked by ZR + D-pad (the skill buttons) or Y + D-pad |
 | `aim_gold_first` | `0` | gold before other items (plain A and ZR + down). While GAMEPLAY's gold pickup is on, the auto-target leaves gold alone altogether (plain A, ZR + D-pad, this row): the gold pickup takes it |
 | `aim_lost_ms` | `1500` | the hero hasn't attacked or got closer for this long: the target is given up |
 | `aim_forget_ms` | `2500` | this long after the last attack the target is forgotten |

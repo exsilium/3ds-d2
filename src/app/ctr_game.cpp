@@ -1982,6 +1982,9 @@ game::AimSettings g_aim_settings = [] {
     game::AimSettings s;
     s.pad = false;
     s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
+    // A takes no item off the ground (CONTROLS' "Loot"): in a fight what falls would be taken between
+    // two enemies. Items are ZR's with the skill buttons, Y's without.
+    s.loot = false;
     return s;
 }();
 // What the controls run with: nothing of it with "Pad controls" off, and gold left to GAMEPLAY's

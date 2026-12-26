@@ -1,16 +1,20 @@
 # Sourced by package-at.sh and tests-at.sh: a named commit checked out beside this checkout (#195, #210).
-#   checkout_at <commit>     sets full (the whole hash) and wt (the clone's folder, from $ROOT)
+#   checkout_at <commit> [<slot>]   sets full (the whole hash) and wt (the clone's folder, from $ROOT)
 #   used_at                  marks the clone used now, and lets go of all but the two used last
+# With a slot the clone is build/lab/agent/checkouts/<slot>, one folder whatever the commit: what
+# was built there for the commit before is still there, and a build makes again only what the
+# commit changed (the tests' lanes, #210: a clone made anew for each commit built everything again,
+# 42 minutes of it). Without one it is the commit's own folder, kept as that commit's (a package).
 # The commit is checked out in a clone of this repository made beside it (build/lab/agent/checkouts/
 # <commit>: a local clone, its objects shared with this one's), with the submodules a build needs.
 # This checkout is not touched: its branch, its changes and the lab's own scripts stay as they are.
 # (A clone and not a worktree: a build runs in a container that sees the folder alone, and a
 # worktree's submodules keep their repositories outside it, in this checkout's .git.)
 checkout_at() {
-  local commit="$1" key sub name
+  local commit="$1" slot="${2:-}" key sub name
   git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch --quiet origin
   full="$(git rev-parse --verify "$commit^{commit}")" || { echo "no commit $commit here or at origin"; return 3; }
-  wt="build/lab/agent/checkouts/${full:0:12}"
+  wt="build/lab/agent/checkouts/${slot:-${full:0:12}}"
   echo "commit $full in $wt"
   if [ ! -d "$wt/.git" ]; then
     rm -rf "$wt"
@@ -37,8 +41,9 @@ checkout_at() {
 used_at() {
   local used old
   touch "$wt/.lab-used"
-  # The two used last are kept; one is a few GB once built.
-  ls -dt build/lab/agent/checkouts/*/.lab-used 2>/dev/null | tail -n +3 | while read -r used; do
+  # The two used last are kept; one is a few GB once built. (A commit's own folders only: twelve
+  # letters of its hash. A slot's folder is not let go of here.)
+  ls -dt build/lab/agent/checkouts/*/.lab-used 2>/dev/null | grep -E '/checkouts/[0-9a-f]{12}/\.lab-used$' | tail -n +3 | while read -r used; do
     old="$(dirname "$used")"
     echo "letting go of $old"
     rm -rf "$old"

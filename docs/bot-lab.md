@@ -231,13 +231,18 @@ node tools/lab/src/agent/main.ts --server http://<the lab>:4780
 
 The lanes the cloud's CI runs take about 45 minutes on one machine, and its sources can't be
 edited meanwhile. The **Tests** page asks another machine for them: a pushed commit's hash and the
-lanes by name (`tools/lab/src/lanes.ts`: `host`, `x86`, `cpu`, `m3`, `release`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `menu`, `controls`, `tls`,
+lanes by name (`tools/lab/src/lanes.ts`: `fresh`, `host`, `x86`, `cpu`, `m3`, `release`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `menu`, `controls`, `tls`,
 `m4-touch`, `m4-act4`, `m4-act4-queue`, `net`, `aot`, `cia`).
 
-- The agent checks the commit out in a clone beside its checkout
-  (`build/lab/agent/checkouts/<commit>`, the two used last are kept) and runs
+- The agent checks the commit out in a clone beside its checkout and runs
   `tools/lab/scripts/tests-at.sh` there: each name is one command of that script, with the
   machine's own game files and saves. A name it does not know is refused.
+- The clone is one folder for every commit (`build/lab/agent/checkouts/tests`): the commit is
+  checked out over the one before, what was built stays, and only what the commit changed is
+  built again. `fresh` among the lanes makes the folder anew first, for a run that owes nothing
+  to an earlier one, as the cloud's CI always is; it is not among the usual ones.
+- The package the `cia` lane builds is the commit's: a session asked for that commit on the same
+  machine takes it and does not build one (`tools/lab/scripts/package-at.sh`).
 - Every lane asked for is run, whatever the ones before it did. Each shows as waiting, running,
   passed, failed or not run, with its result line; its output is a click away.
 - The commit has to be one the agent can fetch. Work that is not pushed can't be tested this way.

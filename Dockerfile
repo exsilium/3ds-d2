@@ -105,6 +105,49 @@ ARG DEBIAN_SNAPSHOT=20261001T000000Z
 RUN apt-get -o Acquire::Check-Valid-Until=false update \
  && apt-get install -y --no-install-recommends cmake ninja-build \
  && rm -rf /var/lib/apt/lists/*
+# The whole game (its client too) needs SDL3 and, to be configured at all, OpenGL and GLU: the
+# 32-bit ARM ones, from the same snapshot. Not installed (their packages ask for a second set of
+# the system's own, which this image's first set does not allow): fetched and unpacked beside it,
+# in /opt/armhf, for the compiler to read and for qemu to load.
+RUN dpkg --add-architecture armhf \
+ && apt-get -o Acquire::Check-Valid-Until=false update \
+ && mkdir -p /opt/armhf /tmp/debs && cd /tmp/debs \
+ && apt-get download \
+      libgl-dev:armhf libglx-dev:armhf libgl1:armhf libglx0:armhf libglvnd0:armhf libopengl0:armhf \
+      libglu1-mesa-dev:armhf libglu1-mesa:armhf \
+      libx11-dev:armhf libx11-6:armhf libxcb1:armhf libxau6:armhf libxdmcp6:armhf libbsd0:armhf libmd0:armhf \
+      x11proto-dev xorg-sgml-doctools \
+ && for d in *.deb; do dpkg-deb -x "$d" /opt/armhf; done \
+ && cd / && rm -rf /tmp/debs /var/lib/apt/lists/* \
+ && dpkg --remove-architecture armhf
+RUN apt-get -o Acquire::Check-Valid-Until=false update \
+ && apt-get install -y --no-install-recommends pkgconf \
+ && rm -rf /var/lib/apt/lists/*
+# SDL3 for 32-bit ARM, built here as a static library with its dummy video and audio alone: the
+# system's own is linked to a desktop's nineteen libraries (X11, Wayland, ALSA, PipeWire...), and a
+# build that draws to memory and plays to nothing is what runs under qemu, and is nearer what a
+# console's build would have. The source at its release's tag and commit. (Its joysticks stay in:
+# without them 3.2.10's static library still names the virtual joystick's driver and does not
+# hold it.)
+ARG SDL3_TAG=release-3.2.10
+ARG SDL3_COMMIT=877399b2b2cf21e67554ed9046410f268ce1d1b2
+RUN git clone -q --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SDL.git /tmp/sdl \
+ && [ "$(git -C /tmp/sdl rev-parse HEAD)" = "$SDL3_COMMIT" ] \
+ && cmake -S /tmp/sdl -B /tmp/sdl/b -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm \
+      -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++ \
+      -DCMAKE_C_FLAGS="-march=armv6k -mfpu=vfp -mfloat-abi=hard -marm" \
+      -DCMAKE_FIND_ROOT_PATH=/usr/arm-linux-gnueabihf -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+      -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+      -DCMAKE_INSTALL_PREFIX=/opt/armhf/usr -DCMAKE_INSTALL_LIBDIR=lib/arm-linux-gnueabihf \
+      -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_UNIX_CONSOLE_BUILD=ON \
+      -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF \
+      -DSDL_ALSA=OFF -DSDL_PULSEAUDIO=OFF -DSDL_PIPEWIRE=OFF -DSDL_SNDIO=OFF -DSDL_JACK=OFF -DSDL_OSS=OFF \
+      -DSDL_LIBUDEV=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_CAMERA=OFF -DSDL_LIBURING=OFF \
+      -DSDL_HIDAPI=ON -DSDL_HIDAPI_LIBUSB=OFF -DSDL_VIRTUAL_JOYSTICK=ON \
+      -DSDL_DUMMYVIDEO=ON -DSDL_OFFSCREEN=OFF -DSDL_DUMMYAUDIO=ON >/dev/null \
+ && ninja -C /tmp/sdl/b install >/dev/null \
+ && rm -rf /tmp/sdl
 
 # --- HOME-menu banner lane ------------------------------------------------------
 # packaging/cia/game_art.py: the icon, banner model and tune from the user's

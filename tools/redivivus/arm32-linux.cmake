@@ -17,6 +17,8 @@ set(_triple arm-linux-gnueabihf)
 set(CMAKE_C_COMPILER   ${_triple}-gcc)
 set(CMAKE_CXX_COMPILER ${_triple}-g++)
 set(CMAKE_ASM_COMPILER ${_triple}-gcc)
+# (Units listed in skip-units.txt are compiled as empty ones: cc-skip.sh says which and why.)
+set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_CURRENT_LIST_DIR}/cc-skip.sh")
 set(_cpu "-march=armv6k -mtune=mpcore -mfpu=vfp -mfloat-abi=hard -marm")
 # Its architecture header (Source/D2Headers/D2Arch.h) knows x86, x86-64, ARM64 and PowerPC, and
 # takes one given from outside in place of the compiler's. D2_ARCH names what the source is told
@@ -37,7 +39,9 @@ endif()
 set(D2_PAST ON CACHE BOOL "Get past the four units the first 32-bit ARM build stopped at")
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_PAST)
 if(D2_PAST)
-    string(APPEND _cpu " -U_TIME_BITS -U_FILE_OFFSET_BITS -fpermissive")
+    # (Files stay 64-bit: with 32-bit ones stat() fails on a file system whose numbers do not fit,
+    # and the game then finds no MPQ in a folder that has them all.)
+    string(APPEND _cpu " -U_TIME_BITS -fpermissive")
 endif()
 # Redivivus builds with no optimisation. D2_OPT gives one (-O2, -Os) for the sizes and the speed
 # of an optimised build. With it the link lacked nine functions the source defines "inline" in
@@ -56,7 +60,21 @@ set(CMAKE_C_FLAGS_INIT   "${_cpu}")
 set(CMAKE_CXX_FLAGS_INIT "${_cpu}")
 set(CMAKE_ASM_FLAGS_INIT "${_cpu}")
 
-set(CMAKE_FIND_ROOT_PATH /usr/${_triple})
+# SDL3, OpenGL and GLU for 32-bit ARM, unpacked in /opt/armhf by the image (the whole game's
+# build asks for them; the server's does not).
+if(EXISTS /opt/armhf/usr/include)
+    string(APPEND CMAKE_C_FLAGS_INIT   " -isystem /opt/armhf/usr/include")
+    string(APPEND CMAKE_CXX_FLAGS_INIT " -isystem /opt/armhf/usr/include")
+    set(_armhf_lib /opt/armhf/usr/lib/${_triple})
+    # (--warn-unresolved-symbols: crashy's Module.cpp calls two functions of its own that it
+    # defines for Windows alone, in the reading of a crashed module's debug record. GNU ld stops
+    # at them; here they are a warning, and nothing of a run reaches them.)
+    string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -L${_armhf_lib} -Wl,-rpath-link,${_armhf_lib} -Wl,--warn-unresolved-symbols")
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS_INIT " -L${_armhf_lib} -Wl,-rpath-link,${_armhf_lib}")
+    list(APPEND CMAKE_PREFIX_PATH /opt/armhf/usr ${_armhf_lib}/cmake)
+    set(CMAKE_LIBRARY_ARCHITECTURE ${_triple})
+endif()
+set(CMAKE_FIND_ROOT_PATH /usr/${_triple} /opt/armhf)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

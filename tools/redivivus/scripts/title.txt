@@ -1,0 +1,11 @@
+# The whole game from Redivivus' source under qemu (issue #206; Win32Posix's scripted run,
+# D2_POSIX_SCRIPT): a frame of whatever it shows after a while, and of what follows a click
+# where the title screen's "Single Player" is. Times are the game's own milliseconds; qemu is
+# several times slower than a machine.
+20000 shot shot-1.bmp
+40000 shot shot-2.bmp
+41000 click 400 307
+60000 shot shot-3.bmp
+61000 click 400 307
+80000 shot shot-4.bmp
+82000 quit

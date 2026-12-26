@@ -5,10 +5,17 @@
 # Leaves in build/redivivus/arm32<OPT>: configure.txt, build.txt, and summary.txt (the
 # units that compiled and that did not, the first error of each that did not, the sizes).
 set -u
-src=third_party/redivivus out="build/redivivus/arm32${OPT:-}"
+# WHAT=game: the whole game (d2_modern: the client too, on SDL3) in place of the server, in
+# build/redivivus/arm32-game<OPT>.
+src=third_party/redivivus
+if [ "${WHAT:-server}" = game ]; then
+    out="build/redivivus/arm32-game${OPT:-}" which="-DREDIVIVUS_OPENGL=OFF" TARGET="${TARGET:-d2_modern}"
+else
+    out="build/redivivus/arm32${OPT:-}" which="-DREDIVIVUS_SERVER=ON" TARGET="${TARGET:-d2host}"
+fi
 mkdir -p "$out"
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/arm32-linux.cmake" \
-    -DREDIVIVUS_SERVER=ON -DD2_OPT="${OPT:-}" ${BUILD_TYPE:+-DCMAKE_BUILD_TYPE="$BUILD_TYPE"} > "$out/configure.txt" 2>&1
+    $which -DD2_OPT="${OPT:-}" ${BUILD_TYPE:+-DCMAKE_BUILD_TYPE="$BUILD_TYPE"} > "$out/configure.txt" 2>&1
 code=$?
 tail -3 "$out/configure.txt"
 [ $code = 0 ] || { echo "redivivus-arm32: the configure step failed ($out/configure.txt)"; exit 1; }
@@ -38,7 +45,7 @@ fi
     echo "undefined at the link: $(grep -c 'undefined reference' "$out/build.txt") places, $(grep 'undefined reference' "$out/build.txt" | sed 's/.*undefined reference to //' | sort -u | wc -l) names"
     echo
     echo "sizes (text, data, bss, in all; bytes):"
-    for f in "$out/b/d2host" "$out/b/d2host-gc" "$out/b"/*.so "$out/b"/*.a; do
+    for f in "$out/b/d2host" "$out/b/d2host-gc" "$out/b/diablo2" "$out/b/d2_modern" "$out/b"/*.so "$out/b"/*.a; do
         [ -f "$f" ] && echo "  $(basename "$f"): $(arm-linux-gnueabihf-size -t "$f" | tail -1 | awk '{print $1, $2, $3, $4}')"
     done
     [ -f "$out/b/d2host" ] && { echo; arm-linux-gnueabihf-readelf -h "$out/b/d2host" | grep -E 'Class|Machine|Flags'; }

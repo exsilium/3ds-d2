@@ -2671,8 +2671,34 @@ void poll()
         rt::logf("input: a press shorter than a pump replayed (%u changes since the last)%s", (unsigned)replayed,
                  g_input_replays == 10 ? "; the next ones not logged" : "");
     g_controls.begin_pump();
+    const uint64_t pad_t0 = host_us();
     for (size_t i = 0; i < samples.size(); i++)
         apply_pad(samples[i].pad, samples[i].ms, i + 1 == samples.size());
+    // What the pad's part costs the game's thread (the bottom screen's taps, the controls, the
+    // auto-target's reading of the game), with the controls' trace on: a line every ten seconds.
+    if (game::controls_trace()) {
+        static uint64_t since = 0, total = 0, longest = 0, pumps = 0, readings = 0;
+        static game::AimReadCost before;
+        const uint64_t t = host_us(), took = t - pad_t0;
+        total += took;
+        longest = took > longest ? took : longest;
+        pumps++;
+        readings += samples.size();
+        if (!since)
+            since = t;
+        if (t - since >= 10000000) {
+            const game::AimReadCost c = game::game_aim_world().read_cost();
+            rt::logf("controls: cost: %u pumps (%u pad readings) in %u ms: %u us in all, %u us a pump, %u us the longest, "
+                     "%.2f%% of the time; of it the game read for targets: %u scans of %u units, %u us",
+                     (unsigned)pumps, (unsigned)readings, (unsigned)((t - since) / 1000), (unsigned)total,
+                     (unsigned)(total / (pumps ? pumps : 1)), (unsigned)longest, 100.0 * (double)total / (double)(t - since),
+                     (unsigned)(c.scans - before.scans), (unsigned)(c.units - before.units),
+                     (unsigned)(c.total_us - before.total_us));
+            before = c;
+            since = t;
+            total = longest = pumps = readings = 0;
+        }
+    }
     if (__atomic_load_n(&g_shot_done, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&g_shot_done, false, __ATOMIC_RELAXED);
         status("%s", g_shot_msg.c_str());

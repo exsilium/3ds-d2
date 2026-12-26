@@ -25,8 +25,9 @@ function sinceChip(e: Experiment): (HTMLElement | string)[] {
   if (!s || s.was == null || s.now == null) return [];
   const v = s.verdict.verdict;
   return [" ", h("a", { class: `chip st ${v === "worse" ? "st-failed" : v === "better" ? "st-done" : ""}`, href: `#/experiments/${s.experiment}`,
-    title: `Frames per 10 s, median: ${num(s.was, 0)} at ${(s.commit ?? "").slice(0, 12)} (#${s.experiment}), ${num(s.now, 0)} here. On the same machine.` },
-    `${num(s.was, 0)} → ${num(s.now, 0)}${s.verdict.pct != null && v !== "same" ? ` (${s.verdict.pct > 0 ? "+" : ""}${s.verdict.pct.toFixed(1)}%)` : ""}`)];
+    title: `Frames per 10 s, median: ${num(s.was, 0)} at ${(s.commit ?? "").slice(0, 12)} (#${s.experiment}), ${num(s.now, 0)} here. On the same machine.`
+      + (v === "same" ? " Within what two runs of one commit differ by (10%): not a change that one run shows." : " More than two runs of one commit differ by (10%).") },
+    `${num(s.was, 0)} → ${num(s.now, 0)}${s.verdict.pct != null && Math.abs(s.verdict.pct) >= 1 ? ` (${s.verdict.pct > 0 ? "+" : ""}${s.verdict.pct.toFixed(1)}%)` : ""}`)];
 }
 
 export function statusChip(status: string): HTMLElement {

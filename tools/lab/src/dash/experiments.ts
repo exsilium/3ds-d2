@@ -12,7 +12,7 @@ import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import { REPO_ROOT, editSession, getSession, getWindows } from "./db.ts";
-import { METRICS, judge, played, stats } from "./metrics.ts";
+import { METRICS, PLAY_NOISE_PCT, judge, played, stats } from "./metrics.ts";
 import type { Verdict } from "./metrics.ts";
 import { ingestFile } from "./ingest.ts";
 import { mediaFile, readShots, shotOf } from "./shots.ts";
@@ -466,7 +466,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
     const b = db.prepare("SELECT * FROM experiments WHERE purpose = ? AND agent IS ? AND status = 'done' AND id < ? ORDER BY id DESC LIMIT 1").get(e.purpose, e.agent, e.id) as unknown as Experiment | undefined;
     if (!b) return null;
     const was = framesOf(b.session_id)?.median ?? null, nowF = framesOf(e.session_id)?.median ?? null;
-    return { experiment: b.id, commit: b.commit_asked, was, now: nowF, verdict: judge(FRAMES, was, nowF) };
+    return { experiment: b.id, commit: b.commit_asked, was, now: nowF, verdict: judge(FRAMES, was, nowF, PLAY_NOISE_PCT) };
   };
   // A baseline's run is over: its figures are the machine's, with what the machine was.
   const keepBaseline = (e: Experiment, sessionId: number): void => {

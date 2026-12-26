@@ -152,13 +152,26 @@ export function summarize(windows: Window[]): Summary {
 
 export interface Verdict { diff: number | null; pct: number | null; verdict: "better" | "worse" | "same" | null }
 
-/** A figure against the first session's: the difference, and whether it is the good way. */
-export function judge(m: Metric, base: number | null, value: number | null): Verdict {
+/**
+ * How far apart two runs of one commit on one machine come out, in parts of a hundred of the
+ * frames per 10 s (#210): a commit's run is better or worse than the commit before's only past
+ * this. Measured, not chosen: the same package played five times in a row on one agent
+ * (ForwardUntoDawn, 2026-12-26, five minutes each, development at f8e340c) had medians of 219.5,
+ * 223.5, 226, 228 and 238.5, the furthest two 8.7% apart. A change under that is not to be told
+ * from no change by one run of this length.
+ */
+export const PLAY_NOISE_PCT = 10;
+
+/**
+ * A figure against the first session's: the difference, and whether it is the good way.
+ * `within`: parts of a hundred under which the two are the same figure.
+ */
+export function judge(m: Metric, base: number | null, value: number | null, within = 1): Verdict {
   if (base == null || value == null) return { diff: null, pct: null, verdict: null };
   const diff = value - base;
   const pct = base !== 0 ? (100 * diff) / Math.abs(base) : null;
   // Under one part in a hundred is the same figure for any of these: no colour for noise.
-  const small = pct != null ? Math.abs(pct) < 1 : diff === 0;
+  const small = pct != null ? Math.abs(pct) < within : diff === 0;
   let verdict: Verdict["verdict"] = null;
   if (small) verdict = "same";
   else if (m.better) verdict = (diff > 0) === (m.better === "higher") ? "better" : "worse";

@@ -82,7 +82,6 @@ struct AimSettings {
     AimProfile a{AimMode::kEnemies, 45, 20};             // A, the left mouse button
     AimProfile b{AimMode::kEnemies, 45, 20};             // B, the right one
     int near_subtiles = 4;      // zone II: an enemy this close, all round the hero (a melee hit's reach), when none is in the cone
-    int near_cone_degrees = 90; // no longer used (the circle is all round); read and kept for older files
     // Flicks of the circle pad (choose_flick, AimFlicks): a flick is a quick
     // move out of the centre; a slow tilt is not one.
     int flick_cone_degrees = 30;    // each side of a flick's direction

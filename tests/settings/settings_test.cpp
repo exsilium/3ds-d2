@@ -90,14 +90,6 @@ static void test_duplicates_dropped()
                "bottom=map\nstallms=9\nmapscale=2\nport=core2,limiter\ncallret=1\n");
 }
 
-static void test_retired_key_dropped()
-{
-    // floorqueue= (port='s first form) can't stay after port=: it would
-    // override it at the next start.
-    CHECK_TEXT(merge_settings_text("port=core2\nfloorqueue=0\nstormdirect=0\n", port_lines(), {"floorqueue"}),
-               "port=core2,limiter\nstormdirect=0\nbottom=map\nmapscale=2\ncallret=1\n");
-}
-
 static void test_prefix_keys_not_confused()
 {
     // "mapscale" isn't "map", nor is "callretx" "callret".
@@ -195,7 +187,6 @@ int main()
     test_missing_port_keys_appended();
     test_comments_blank_lines_and_no_final_newline();
     test_duplicates_dropped();
-    test_retired_key_dropped();
     test_prefix_keys_not_confused();
     test_crlf_lines_kept();
     test_saving_twice_changes_nothing();

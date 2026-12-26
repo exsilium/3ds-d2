@@ -2003,9 +2003,6 @@ void apply_controls()
     game::set_item_scan((g_ss.play_options() & (game::kPlayItemButtons | game::kPlayItemList)) != 0 || s.skill_buttons);
 }
 
-// settings.txt already has aim= and the newest aim key (else it's written
-// once at start, so that the new keys show up to edit).
-bool g_aim_in_settings = false, g_aim_newest_in_settings = false;
 
 void load_settings()
 {
@@ -2069,9 +2066,6 @@ void load_settings()
         else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)
             g_ss.set_play_options(std::atoi(line + 9) ? g_ss.play_options() | game::kPlayWireless
                                                       : g_ss.play_options() & ~game::kPlayWireless);
-        else if (std::strncmp(line, "floorqueue=", 11) == 0)   // its first form (issue #80)
-            g_ss.set_port_options(std::atoi(line + 11) ? g_ss.port_options() | game::kPortCore2Draw
-                                                       : g_ss.port_options() & ~game::kPortCore2Draw);
         else if (std::strncmp(line, "copycheck=", 10) == 0)   // a measurement's (Azahar), issue #80
             g_copy_check = std::atoi(line + 10) != 0;
         else if (std::strncmp(line, "bigroomtest=", 12) == 0)   // issue #153: the room made for a large sprite, at every one
@@ -2114,15 +2108,10 @@ void load_settings()
                   std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0 ||
                   std::strncmp(line, "mapplaces=", 10) == 0 || std::strncmp(line, "padcontrols=", 12) == 0 ||
                   std::strncmp(line, "menu_repeat_ms=", 15) == 0 || std::strncmp(line, "panel_walk_ms=", 14) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
-            g_aim_in_settings |= std::strncmp(line, "aim=", 4) == 0;
-            g_aim_newest_in_settings |= std::strncmp(line, "aim_gold_first=", 15) == 0;
         }
 
     }
     std::fclose(f);
-    // A file from before the flicks: its A range of 10 (the default then) becomes 20.
-    if (g_aim_in_settings && !g_aim_newest_in_settings)
-        game::migrate_older_aim_settings(g_aim_settings);
     g_ss.take_settings_changed();
 }
 
@@ -2151,10 +2140,6 @@ std::vector<game::SettingLine> port_settings_lines()
 // Writes settings.txt. The file is read first and only the port's own lines
 // change: the keys the port reads but never writes (bgquantum=, stormrate=,
 // stallms=, aotfns=, classahead=, ...), comments and anything else stay where they were.
-// floorqueue= (the first form of port='s core 2 tick, issue #80) is dropped,
-// as before, so that it can't override port= at the next start; so is
-// aim_turn= (the auto-target's first form: the stick turned away dropped
-// the target; flicks switch now).
 void save_settings()
 {
     std::string old_text;
@@ -2165,7 +2150,7 @@ void save_settings()
             old_text.append(chunk, got);
         std::fclose(f);
     }
-    const std::string new_text = game::merge_settings_text(old_text, port_settings_lines(), {"floorqueue", "aim_turn", "aim_panel_walk_ms"});
+    const std::string new_text = game::merge_settings_text(old_text, port_settings_lines());
     if (FILE *f = std::fopen(kSettings, "w")) {
         std::fwrite(new_text.data(), 1, new_text.size(), f);
         std::fclose(f);
@@ -3314,8 +3299,6 @@ int main()
     // and one without do not agree about a character's stash, so no network game with it until that is
     // settled between them (issue #178).
     rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
-    if (!g_aim_in_settings || !g_aim_newest_in_settings)
-        save_settings();   // once: so settings.txt shows aim= and its numbers to edit
     apply_controls();
     // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
     g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
@@ -3337,14 +3320,14 @@ int main()
     {
         char line[400];
         std::snprintf(line, sizeof line,
-                      "pad controls: %s; aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles %d "
-                      "degrees; flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
+                      "pad controls: %s; aim: %s; A %s %d degrees %d subtiles, B %s %d degrees %d subtiles; near %d subtiles; "
+                      "flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
                       "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames; a panel on one side: the stick "
                       "held %d ms walks (panel_walk_ms, 0: never)",
                       g_aim_settings.pad ? "on" : "off", g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
                       g_aim_settings.a.cone_degrees, g_aim_settings.a.range_subtiles,
                       game::aim_mode_name(g_aim_settings.b.mode), g_aim_settings.b.cone_degrees,
-                      g_aim_settings.b.range_subtiles, g_aim_settings.near_subtiles, g_aim_settings.near_cone_degrees,
+                      g_aim_settings.b.range_subtiles, g_aim_settings.near_subtiles,
                       g_aim_settings.flick_cone_degrees, g_aim_settings.flick_ms, g_aim_settings.flick_light_percent,
                       g_aim_settings.flick_strong_percent, g_aim_settings.objects ? "on" : "off",
                       g_aim_settings.loot ? "on" : "off", g_aim_settings.gold_first ? "on" : "off",

@@ -105,7 +105,6 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 | `aim_a_cone`, `aim_b_cone` | `45` | degrees each side of the circle pad's direction |
 | `aim_a_range`, `aim_b_range` | `20` | subtiles from the hero (a subtile is a third of a floor tile) |
 | `aim_near` | `4` | the circle (zone II): with no enemy in the cone, the nearest enemy this close (subtiles), all round the hero |
-| `aim_near_cone` | `90` | no longer used (the circle is all round); kept for older files |
 | `aim_flick_cone` | `30` | degrees each side of a flick's direction |
 | `aim_flick_ms` | `150` | a flick gets from the centre to `aim_flick_light` within this time |
 | `aim_flick_light` | `40` | percent of the full tilt a flick reaches |
@@ -126,8 +125,6 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 | `walknative` | `1` | 1: [the game's own walk](#the-games-own-walk) |
 | `mapplaces` | `1` | 1: [places on the map](#places-on-the-map) |
 | `aim_walk_stop` | `1` | the circle pad let go after a walk: a one-frame click on the next subtile ahead of the hero stops him there (CONTROLS > SETTINGS "Walk stop"); 0: no click, he walks on to the walk's last point (up to a few subtiles further) |
-
-An older file's `aim_turn` line is ignored and dropped when the file is written again; its other values stay, except an `aim_a_range=10` (the default then), which becomes the new default 20.
 
 game.log's `aim:` lines say what it chose and why it let go, and every 30 s of use a `aim: stats:` line counts it all.
 

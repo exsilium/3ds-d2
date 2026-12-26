@@ -10,7 +10,6 @@
 //   aim_b_cone=45
 //   aim_b_range=20
 //   aim_near=4            the circle: with no enemy in the cone, the nearest this close, all round (subtiles)
-//   aim_near_cone=90      no longer used (the circle is all round); kept for older files
 //   aim_flick_cone=30     degrees each side of a circle pad flick's direction
 //   aim_flick_ms=150      a flick gets from the centre to aim_flick_light within this time
 //   aim_flick_light=40    percent of the full tilt a flick reaches
@@ -23,14 +22,13 @@
 //   aim_forget_ms=2500    no attack for this long: the target is forgotten
 //   aim_height=30         pixels above the target's feet for the cursor
 //   aim_confirm=4         frames to wait for the game to show the target under the cursor
-//   panel_walk_ms=280 a panel open on one side: the circle pad held out this long walks
+//   panel_walk_ms=0       a panel open on one side: the circle pad held out this long walks
 //                         the hero (a quick flick still moves the cursor a cell); 0: never
+//   menu_repeat_ms=150    a flick's step made again this often while the pad is held out; 0: once
 //   aim_walk_stop=1       the circle pad let go after a walk: a click just ahead of the
 //                         hero stops him there (0: no click, he finishes the walk's last step)
 //
-// Out-of-range numbers are clamped to sensible limits. aim_turn (an older
-// file's: the stick turned away from the target dropped it) is read and
-// ignored; an older file's aim_a_range=10 (its default then) becomes 20. Header only, no
+// Out-of-range numbers are clamped to sensible limits. Header only, no
 // platform: the app and the host test use it alike.
 #ifndef D2_GAME_AIM_SETTINGS_H
 #define D2_GAME_AIM_SETTINGS_H
@@ -82,7 +80,6 @@ inline const NumberKey *number_keys(int &count)
         {"aim_b_cone", nullptr, &AimProfile::cone_degrees, 1, 5, 180},
         {"aim_b_range", nullptr, &AimProfile::range_subtiles, 1, 1, 60},
         {"aim_near", &AimSettings::near_subtiles, nullptr, 0, 0, 20},
-        {"aim_near_cone", &AimSettings::near_cone_degrees, nullptr, 0, 0, 180},
         {"aim_flick_cone", &AimSettings::flick_cone_degrees, nullptr, 0, 5, 90},
         {"aim_flick_ms", &AimSettings::flick_ms, nullptr, 0, 50, 500},
         {"aim_flick_light", &AimSettings::flick_light_percent, nullptr, 0, 25, 95},
@@ -149,8 +146,6 @@ inline bool parse_aim_setting(const char *line, AimSettings &s)
         s.enabled = std::atoi(value.c_str()) != 0;
         return true;
     }
-    if (key == "aim_turn")
-        return true;   // an older file's: no longer used
     if (key == "aim_a_mode" || key == "aim_b_mode") {
         AimMode mode;
         if (aim_mode_from_name(value, mode))
@@ -182,18 +177,6 @@ inline bool parse_aim_setting(const char *line, AimSettings &s)
 }
 
 // The settings' lines, in the order the file lists them.
-// An older file's A range: before the flicks (a file without aim_gold_first),
-// A's default range was 10 and B's 20. Such a file's aim_a_range=10 becomes
-// the new default, 20, once: the file is written again with the new keys,
-// so a 10 chosen later is kept.
-constexpr int kOldDefaultARange = 10;
-
-inline void migrate_older_aim_settings(AimSettings &s)
-{
-    if (s.a.range_subtiles == kOldDefaultARange)
-        s.a.range_subtiles = AimSettings().a.range_subtiles;
-}
-
 inline void aim_settings_lines(const AimSettings &s, std::vector<SettingLine> &out)
 {
     using namespace aim_settings_detail;

@@ -43,15 +43,12 @@ inline std::string settings_line_key(const std::string &line)
 //     port's value; a second line of the same key is dropped (the game
 //     reads the file top to bottom, so a stale copy further down would win
 //     at the next start);
-//   - a line of a retired key (one that a port-owned key replaced, such as
-//     floorqueue= by port=) is dropped, so it can't override the new one;
 //   - every other line (unknown keys, comments, blank lines) is kept as it
 //     was, in its place;
 //   - the port's keys that weren't in the file are added at its end, in
 //     the order given.
 // Lines end in "\n" (a "\r\n" file keeps its "\r" on the kept lines).
-inline std::string merge_settings_text(const std::string &old_text, const std::vector<SettingLine> &port_lines,
-                                       const std::vector<std::string> &retired_keys = {})
+inline std::string merge_settings_text(const std::string &old_text, const std::vector<SettingLine> &port_lines)
 {
     std::vector<bool> already_written(port_lines.size(), false);
     std::string merged;
@@ -64,13 +61,6 @@ inline std::string merge_settings_text(const std::string &old_text, const std::v
         line_start = line_end + 1;
 
         std::string key = settings_line_key(line);
-        bool is_retired = false;
-        for (const std::string &retired : retired_keys)
-            if (!key.empty() && key == retired)
-                is_retired = true;
-        if (is_retired)
-            continue;
-
         bool owned_by_port = false;
         for (size_t i = 0; i < port_lines.size(); i++) {
             if (key.empty() || key != port_lines[i].key)

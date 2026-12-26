@@ -367,10 +367,11 @@ static void the_games_own_walk()
     const size_t before = asked.size();
     r.run(200);
     CHECK(asked.size() > before && asked.back().y < 200 && asked.back().run && !g_keys[kCtrl]);
-    r.pad.circle_y = 0;    // let go: one more, for where he stands
+    r.pad.circle_y = 0;    // let go: one more, for a place just ahead of where he stands (he walked up the screen)
     const size_t n = asked.size();
     r.run(400);
-    CHECK(asked.size() == n + 1 && asked.back().x == 400 && asked.back().y > 270 && asked.back().y < 300 && !asked.back().run);
+    CHECK(asked.size() == n + 1 && asked.back().x == 400 && !asked.back().run);
+    CHECK(asked.back().y < asked[0].y && asked.back().y >= asked[0].y - 30);   // ahead of his feet, and near them
     CHECK(!g_left);
     // A pressed with the pad still out, the auto-target taking a monster: no stop is asked for beside its click.
     {

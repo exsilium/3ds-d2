@@ -129,6 +129,7 @@ constexpr uint64_t kTapWaitMs = 700, kTapClickMs = 100;
 // step, so he does not stop between two askings), and at his feet when the pad is let go.
 constexpr uint64_t kWalkAskMs = 150;
 constexpr float kWalkAskReach = 150.0f;
+constexpr int kMenuRepeatFirstMs = 350;   // a held flick's first repeat comes no sooner (then at menu_repeat_ms)
 constexpr uint64_t kPreviewMs = 200;   // what A will take is asked this often while the hero stands
 constexpr float kRunTilt = 0.85f;   // of the pad's reach: beyond it, the Run key
 constexpr uint8_t kVkRun = 0x11;    // VK_CONTROL: the game's Run key as it comes (Configure Controls)
@@ -248,9 +249,21 @@ void Controls::menu_flick(const Pad &pad)
         flick_held_ = false;
     }
     const AimFlicks::Flick flick = menu_flicks_.update(x, y, menu_now_ms_, aim_.settings());
-    if (!flick.happened)
+    const int every = aim_.settings().menu_repeat_ms;
+    if (!flick.happened) {
+        // Held out after a flick: its step again, the way the pad points now, this often
+        // (menu_repeat_ms; 0: once a flick), from where the cursor has got to.
+        const float len = std::sqrt(x * x + y * y);
+        if (flick_held_ && every > 0 && len >= AimFlicks::kCentre && menu_now_ms_ >= flick_repeat_ms_) {
+            flick_from_x_ = cx_;
+            flick_from_y_ = cy_;
+            menu_step(nav_direction(x / len, y / len), "held");
+            flick_repeat_ms_ = menu_now_ms_ + (uint64_t)every;
+        }
         return;
+    }
     flick_held_ = std::sqrt(x * x + y * y) >= AimFlicks::kCentre;
+    flick_repeat_ms_ = menu_now_ms_ + (uint64_t)(every > kMenuRepeatFirstMs / 2 ? every * 2 : kMenuRepeatFirstMs);
     menu_step(nav_direction(flick.dir_x, flick.dir_y), "flick");
 }
 

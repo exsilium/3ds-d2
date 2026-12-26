@@ -100,6 +100,9 @@ struct AimSettings {
     // the skill tree, the quest log...): the circle pad held out this long
     // walks the hero (a flick still steps the cursor); 0: never.
     int panel_walk_ms = 280;
+    // A flick's step in a menu or a panel made again while the pad is held out (menu_repeat_ms=,
+    // issue #208): this often, after a first wait of at least 350 ms. 0: once a flick, as before.
+    int menu_repeat_ms = 0;
     // The circle pad let go after a walk: a click just ahead of the hero so
     // he stops where he stands rather than walking on to the walk's last point.
     // Off: no click; the hero finishes that last step (up to a few subtiles).

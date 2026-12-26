@@ -92,6 +92,7 @@ inline const NumberKey *number_keys(int &count)
         {"aim_height", &AimSettings::height_px, nullptr, 0, 0, 120},
         {"aim_confirm", &AimSettings::confirm_polls, nullptr, 0, 1, 12},
         {"aim_panel_walk_ms", &AimSettings::panel_walk_ms, nullptr, 0, 0, 3000},
+        {"menu_repeat_ms", &AimSettings::menu_repeat_ms, nullptr, 0, 0, 1000},
     };
     count = (int)(sizeof keys / sizeof keys[0]);
     return keys;
@@ -211,7 +212,7 @@ inline void aim_settings_lines(const AimSettings &s, std::vector<SettingLine> &o
 
 // The rows of the bottom screen's AIM > SETTINGS page: a label, the value
 // as text, and "-" and "+" to change it (aim_setting_step).
-constexpr int kAimSettingRows = 22;
+constexpr int kAimSettingRows = 24;
 // "Pad controls" is the row the first page's others hang on.
 constexpr int kAimPadRow = 21;
 // (Menu flicks, row 15, is a switch of its own: the menus' navigation is no part of the pad's
@@ -237,7 +238,7 @@ inline int aim_setting_row_at(int page, int at)
     static const signed char rows[kAimPages][kAimPageRows] = {
         {15, 21, 0, 18, 16, 17, 19, 20, -1, -1},
         {11, 12, 13, 14, 1, 2, 3, 4, 5, 6},
-        {7, 8, 9, 10, -1, -1, -1, -1, -1, -1},
+        {7, 8, 9, 10, 22, 23, -1, -1, -1, -1},
     };
     return page >= 0 && page < kAimPages && at >= 0 && at < kAimPageRows ? rows[page][at] : -1;
 }
@@ -247,7 +248,7 @@ inline const char *aim_setting_label(int row)
     static const char *const labels[kAimSettingRows] = {
         "Auto-target", "A aims at", "A cone", "A range", "B aims at", "B cone", "B range",
         "Flick cone", "Flick time", "Light flick", "Strong flick", "Objects", "Loot", "Gold first",
-        "Walk stop", "Menu flicks", "Skill buttons", "Run by tilt", "A preview", "Game's walk", "Map places", "Pad controls",
+        "Walk stop", "Menu flicks", "Skill buttons", "Run by tilt", "A preview", "Game's walk", "Map places", "Pad controls", "Menu repeat", "Panel walk",
     };
     return row >= 0 && row < kAimSettingRows ? labels[row] : "";
 }
@@ -278,6 +279,8 @@ inline std::string aim_setting_value(const AimSettings &s, int row)
     case 19: return on_off(s.walk_native);
     case 20: return on_off(s.map_places);
     case 21: return on_off(s.pad);
+    case 22: return s.menu_repeat_ms > 0 ? std::to_string(s.menu_repeat_ms) + " ms" : std::string("off");
+    case 23: return s.panel_walk_ms > 0 ? std::to_string(s.panel_walk_ms) + " ms" : std::string("off");
     default: return "";
     }
 }
@@ -326,6 +329,8 @@ inline bool aim_setting_step(AimSettings &s, int row, int direction)
         if (s.pad && !pad_any_option(s))   // on with nothing under it on: the whole of it
             s.enabled = s.preview = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
         return true;
+    case 22: return step(s.menu_repeat_ms, 25, 0, 1000);   // 0: a held flick steps once
+    case 23: return step(s.panel_walk_ms, 40, 0, 2000);    // 0: the pad held out never walks with a panel open
     default: return false;
     }
 }

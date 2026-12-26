@@ -117,7 +117,8 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 | `aim_forget_ms` | `2500` | this long after the last attack the target is forgotten |
 | `aim_height` | `30` | pixels above the target's feet for the cursor |
 | `aim_confirm` | `4` | frames to wait for the game to show the target under the cursor |
-| `aim_panel_walk_ms` | `280` | with one side panel open, the circle pad held out this long walks the hero (0: never) |
+| `aim_panel_walk_ms` | `0` | "Panel walk" on the CONTROLS page's third page: with one side panel open, the circle pad held out this long walks the hero on the free half (the fork had 280); 0: never, and the pad is the menus' alone |
+| `menu_repeat_ms` | `150` | "Menu repeat" on the same page: a flick's step in a menu or a panel is made again this often while the pad is held out, after a first wait of 350 ms at least; 0: one step a flick |
 | `menunav` | `1` | [menu navigation](#menu-navigation), the menus' flicks: a switch of its own, whatever `padcontrols` is; 0: off |
 | `aim_preview` | `1` | 1: [what A will take](#what-a-will-take-before-the-press) is shown before the press |
 | `skillpad` | `1` | 1: [skills on the buttons](#skills-on-the-buttons) |
@@ -129,6 +130,15 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 An older file's `aim_turn` line is ignored and dropped when the file is written again; its other values stay, except an `aim_a_range=10` (the default then), which becomes the new default 20.
 
 game.log's `aim:` lines say what it chose and why it let go, and every 30 s of use a `aim: stats:` line counts it all.
+
+### Held out: again, or a walk
+
+Two rows on the CONTROLS page's third page say what the circle pad held out does with a panel open:
+
+- **Menu repeat** (`menu_repeat_ms`, 150 ms in a new install): after a flick has stepped the cursor, the pad still held out steps it again the way it points, this often, as a held key does; the first repeat comes after 350 ms at least. 0: one step a flick.
+- **Panel walk** (`aim_panel_walk_ms`, off in a new install): with a panel open on one side only, the pad held out this long walks the hero on the free half of the screen, as the fork had it (at 280 ms). While it walks nothing repeats. 0: never.
+
+A slow tilt, which is no flick, moves the cursor freely either way.
 
 ### A store's tabs, the stash's pages and the waypoints' acts
 

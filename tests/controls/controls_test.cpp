@@ -737,8 +737,80 @@ static void a_tap_is_a_click()
     CHECK(g_downs[F1] == 1 && g_right_downs == 1 && !g_right);
 }
 
+// A panel of one row of six cells, for the menus' flicks.
+struct RowOfCells : MenuWorld {
+    void windows(uint64_t, int, int, std::vector<NavWindow> &out) override
+    {
+        NavWindow w;
+        w.name = "row";
+        w.area = {400, 100, 400 + 6 * 30, 130};
+        for (int i = 0; i < 6; i++)
+            w.cells.push_back({400 + i * 30, 100, 430 + i * 30, 130});
+        out.clear();
+        out.push_back(w);
+    }
+};
+
+// A flick held out is made again (Menu repeat), and with a panel open the pad held out walks only
+// where Panel walk says so.
+static void a_held_flick_repeats()
+{
+    constexpr uint64_t kBoth = kInventory | (1ull << 2);   // panels on both sides: no free half
+    auto cell = [](const Rig &r) { return (r.c.cursor_x() - 400) / 30; };
+    auto flick_right = [](Rig &r, uint64_t hold_ms) {   // out of the centre fast, then held
+        r.pad.circle_x = 150;
+        r.run(hold_ms);
+    };
+    RowOfCells menus;
+    AimSettings s;
+    s.enabled = false;
+    s.menu_nav = true;
+    s.panel_walk_ms = 0;
+    s.menu_repeat_ms = 100;
+    Rig r(false);
+    r.c.set_auto_target(s, nullptr);
+    r.c.set_menu_nav(&menus);
+    r.panel(kBoth);
+    r.c.warp_cursor(415, 115);   // the first cell
+    r.run(50);
+    flick_right(r, 100);
+    CHECK(cell(r) == 1 && !g_left);          // the flick: one cell
+    r.run(200);
+    CHECK(cell(r) == 1);                     // held: nothing more before the first wait is over
+    r.run(200);
+    CHECK(cell(r) >= 2);                     // then again
+    const int then = cell(r);
+    r.run(110);
+    CHECK(cell(r) == then + 1 && !g_left);   // and again, a tenth of a second apart; the hero does not walk
+    r.pad.circle_x = 0;
+    const int at = cell(r);
+    r.run(400);
+    CHECK(cell(r) == at);                    // let go: it stops
+    // Menu repeat off (0): a held flick is one step, as before.
+    AimSettings once = s;
+    once.menu_repeat_ms = 0;
+    Rig o(false);
+    o.c.set_auto_target(once, nullptr);
+    o.c.set_menu_nav(&menus);
+    o.panel(kBoth);
+    o.c.warp_cursor(415, 115);
+    o.run(50);
+    flick_right(o, 900);
+    CHECK(cell(o) == 1 && !g_left);
+    // The rows: their words, and the two ends.
+    AimSettings v;
+    v.menu_repeat_ms = 0;
+    v.panel_walk_ms = 0;
+    CHECK(std::string(aim_setting_label(22)) == "Menu repeat" && aim_setting_value(v, 22) == "off");
+    CHECK(std::string(aim_setting_label(23)) == "Panel walk" && aim_setting_value(v, 23) == "off");
+    CHECK(aim_setting_step(v, 22, 1) && v.menu_repeat_ms == 25 && aim_setting_value(v, 22) == "25 ms");
+    CHECK(!aim_setting_step(v, 23, -1) && aim_setting_step(v, 23, 1) && v.panel_walk_ms == 40);
+    CHECK(aim_setting_row_at(2, 4) == 22 && aim_setting_row_at(2, 5) == 23);
+}
+
 int main()
 {
+    a_held_flick_repeats();
     a_tap_is_a_click();
     the_one_switch();
     gold_is_the_gold_pickups();
@@ -758,6 +830,6 @@ int main()
         std::printf("RESULT controls FAIL (%d)\n", g_fail);
         return 1;
     }
-    std::printf("RESULT controls PASS (15 tests)\n");
+    std::printf("RESULT controls PASS (16 tests)\n");
     return 0;
 }

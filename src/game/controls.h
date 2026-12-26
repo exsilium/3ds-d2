@@ -319,6 +319,7 @@ private:
     int flick_from_x_ = 0, flick_from_y_ = 0;   // the cursor when the stick last left the centre
     bool menu_was_open_ = false;
     bool flick_held_ = false;     // a flick moved the cursor a cell; the stick isn't back in the centre yet
+    uint64_t flick_repeat_ms_ = 0;   // ...and held out still: the step is made again then (menu_repeat_ms)
     uint64_t menu_now_ms_ = 0;
     // The gold dialog (menu_nav.h's GoldDialog): the D-pad types its amount.
     void gold_step(uint32_t held, bool layer, uint64_t now_ms);

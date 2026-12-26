@@ -4,6 +4,10 @@
 # The lanes are the cloud's CI's, by name (src/lanes.ts has the list): each name is one command of
 # this script's own, run in a clone of the commit (at-common.sh) with this checkout's game files
 # and saves. A name that is not in the list is refused; nothing else of what is asked is run.
+# The clone is one folder for every commit (build/lab/agent/checkouts/tests): the commit is checked
+# out over the one before and what was built stays, so only what the commit changed is built again.
+# The name "fresh" among the lanes makes the folder anew first, for a run that owes nothing to an
+# earlier one (the cloud's CI is always that).
 # In <out-dir>: tests.txt (what this script said), lane-<name>.txt (what each lane said) and
 # results.jsonl (a line as a lane begins and one as it ends: pass or fail, its exit status, its
 # seconds and its result line). Every lane asked for is run, whatever the ones before it did.
@@ -14,7 +18,7 @@ ROOT="$PWD"
 commit="${1:-}" out="${2:-}"
 [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && [ -n "$out" ] && [ $# -ge 3 ] || { echo "tests-at.sh <commit's hash> <out-dir> <lane> [<lane> ...]" >&2; exit 2; }
 shift 2
-KNOWN=" host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu controls tls m4-touch m4-act4 m4-act4-queue net aot cia "
+KNOWN=" fresh host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu controls tls m4-touch m4-act4 m4-act4-queue net aot cia "
 for lane in "$@"; do
   case "$KNOWN" in *" $lane "*) ;; *) echo "tests-at.sh: no lane $lane (one of:$KNOWN)" >&2; exit 2 ;; esac
 done
@@ -23,7 +27,8 @@ out="$(cd "$out" && pwd)"
 exec > "$out/tests.txt" 2>&1
 
 . "$ROOT/tools/lab/scripts/at-common.sh"
-checkout_at "$commit" || { echo "tests-at.sh: the commit was not checked out"; exit 3; }
+case " $* " in *" fresh "*) echo "fresh: the clone made anew"; rm -rf "$ROOT/build/lab/agent/checkouts/tests" ;; esac
+checkout_at "$commit" tests || { echo "tests-at.sh: the commit was not checked out"; exit 3; }
 game="$ROOT/dist/game" saves="$ROOT/dist/save"
 
 # A result's line, for JSON: the printable characters of it, without the two that would end the string.
@@ -54,6 +59,9 @@ for lane in $KNOWN; do
   echo "lane $lane"
   line="" code=0 want=""
   case "$lane" in
+  fresh)
+    echo "the clone was made anew before the commit was checked out: nothing built before is used" > "$log"
+    line="the clone made anew" ;;
   host|x86|cpu|m3|report|governor|gameexe|frames|pad|pool|link|settings|aim|menu|controls|tls)
     ( cd "$wt" && scripts/docker.sh test "$lane" ) > "$log" 2>&1; code=$?
     line="$(result_of 'RESULT' "$log")"
@@ -86,7 +94,13 @@ for lane in $KNOWN; do
     grep -aq 'RESULT aot.* PASS' "$log" || code=$(( code ? code : 1 )) ;;
   cia)
     if needs > "$log" 2>&1; then ( cd "$wt" && D2_CIA_CPU=aot D2_AOT_BUILD=1 AOT_JOBS="${AOT_JOBS:-3}" scripts/docker.sh package-cia "$game" ) >> "$log" 2>&1; code=$?; else code=2; fi
-    line="$(result_of '^sha256:\|^size:' "$log")" ;;
+    line="$(result_of '^sha256:\|^size:' "$log")"
+    # The commit's package, for package-at.sh: it need not be built a second time for a session.
+    if [ "$code" = 0 ]; then
+      built="$(ls -t "$wt"/dist/cia/*aot*.cia 2>/dev/null | head -1 || true)"
+      rm -f "$wt"/dist/cia/.commit-*
+      [ -z "$built" ] || basename "$built" > "$wt/dist/cia/.commit-$full"
+    fi ;;
   esac
   [ -n "$line" ] || line="$(tail -1 "$log" 2>/dev/null)"
   state=pass
@@ -96,5 +110,4 @@ for lane in $KNOWN; do
   note "$lane" "$state" "$code" "$(( $(date +%s) - began ))" "$line"
   echo "lane $lane: $state (status $code)"
 done
-used_at
 exit $failed

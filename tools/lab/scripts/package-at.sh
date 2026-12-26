@@ -6,6 +6,8 @@
 # ones that then run the session.
 # In <out-dir>: package.txt (what the build said) and package-cia.txt (the package's path, one line).
 # A commit built before is not built again: its package is there. The two used last are kept.
+# Nor one the tests' "cia" lane has just built for this commit (tests-at.sh's folder): that
+# package is taken.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 ROOT="$PWD"
@@ -21,6 +23,13 @@ checkout_at "$commit" || { echo "package-at.sh: the commit was not checked out";
 
 # One built already for this commit is the commit's package.
 cia="$(ls -t "$wt"/dist/cia/*aot*.cia 2>/dev/null | head -1 || true)"
+tests="$ROOT/build/lab/agent/checkouts/tests/dist/cia"
+if [ -z "$cia" ] && [ -f "$tests/.commit-$full" ] && [ -f "$tests/$(cat "$tests/.commit-$full")" ]; then
+  echo "package-at.sh: the package the tests' lanes built for this commit: $(cat "$tests/.commit-$full")"
+  mkdir -p "$wt/dist/cia"
+  cp "$tests/$(cat "$tests/.commit-$full")" "$wt/dist/cia/"
+  cia="$(ls -t "$wt"/dist/cia/*aot*.cia 2>/dev/null | head -1 || true)"
+fi
 if [ -z "$cia" ]; then
   echo "package-at.sh: building (an hour and more where nothing of it is built yet)"
   ( cd "$wt" && D2_CIA_CPU=aot D2_AOT_BUILD=1 scripts/docker.sh package-cia "$ROOT/dist/game" )

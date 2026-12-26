@@ -11,6 +11,9 @@ export interface Lane {
 }
 /** In the order they are run, whatever order they are asked in: the later ones build on the earlier. */
 export const LANES: Lane[] = [
+  // Not a test: the machine's clone for the lanes is made anew first. Without it the commit is
+  // checked out over the one before, and only what it changed is built again.
+  { name: "fresh", about: "first, the clone made anew: nothing built for an earlier commit is used", game: false, usual: false },
   { name: "host", about: "the host's unit tests", game: false, usual: true },
   { name: "x86", about: "the x86 fixtures against their golden file", game: false, usual: true },
   { name: "cpu", about: "the fixtures through the ARMv6 Box86 backend", game: false, usual: true },

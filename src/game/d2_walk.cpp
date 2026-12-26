@@ -2,6 +2,7 @@
 
 #include "game/d2_state.h"
 #include "runtime/cpu.h"
+#include "game/controls_trace.h"
 #include "runtime/rt_host.h"
 
 namespace game {
@@ -25,7 +26,7 @@ bool game_walk_to(d2rt::Cpu &c, int x, int y, bool run)
     const uint32_t took = rt::guest_call(c, kClickMap, {(uint32_t)y, run ? kRunFlag : 0u});
     static uint32_t asked = 0;
     if (asked++ < 3 || asked % 400 == 0)   // the first few, then one in four hundred
-        rt::logf("walk: the game asked to %s towards %d,%d: it answered %u (%u askings)", run ? "run" : "walk", x, y,
+        CONTROLS_TRACE("walk: the game asked to %s towards %d,%d: it answered %u (%u askings)", run ? "run" : "walk", x, y,
                  (unsigned)took, (unsigned)asked);
     rt::guest_call(c, kClearRecursionClick, {});
     c.set_reg(d2rt::R_ECX, ecx);
@@ -54,7 +55,7 @@ bool shop_tab_step(d2rt::Cpu &c, int dir)
             __builtin_memcpy(base + kShopPageHeld, &zero, 4);
         }
         rt::guest_call(c, kSetShopPage, {to});
-        rt::logf("menu: the store's tab %u (from %u, %s)", (unsigned)to + 1, (unsigned)page + 1, dir > 0 ? "next" : "previous");
+        CONTROLS_TRACE("menu: the store's tab %u (from %u, %s)", (unsigned)to + 1, (unsigned)page + 1, dir > 0 ? "next" : "previous");
         return true;
     }
     return false;
@@ -80,7 +81,7 @@ bool waypoint_act_step(d2rt::Cpu &c, int dir)
     }
     rt::guest_call(c, kPopulate, {});
     c.set_reg(d2rt::R_EAX, eax);
-    rt::logf("menu: the waypoints' act %u (from %u, %s)", (unsigned)now + 1, (unsigned)shown + 1, dir > 0 ? "next" : "previous");
+    CONTROLS_TRACE("menu: the waypoints' act %u (from %u, %s)", (unsigned)now + 1, (unsigned)shown + 1, dir > 0 ? "next" : "previous");
     return now != shown;
 }
 

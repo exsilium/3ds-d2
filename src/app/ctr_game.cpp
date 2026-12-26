@@ -2064,6 +2064,8 @@ void load_settings()
             g_ss.set_play_options(game::play_bits(line + 5));
             g_ss.set_play_numbers(game::play_numbers(line + 5));
         }
+        else if (std::strncmp(line, "aimtrace=", 9) == 0)   // the controls' "aim:", "walk:" and "menu:" lines (issue #208)
+            game::controls_trace() = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
             g_net_trace = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)

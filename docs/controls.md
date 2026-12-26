@@ -127,7 +127,7 @@ Each button has its own mode: `enemies`, `corpses` (for corpse skills such as Ra
 | `mapplaces` | `1` | 1: [places on the map](#places-on-the-map) |
 | `aim_walk_stop` | `1` | the circle pad let go after a walk: a one-frame click on the next subtile ahead of the hero stops him there (CONTROLS > SETTINGS "Walk stop"); 0: no click, he walks on to the walk's last point (up to a few subtiles further) |
 
-game.log's `aim:` lines say what it chose and why it let go, and every 30 s of use a `aim: stats:` line counts it all.
+With `aimtrace=1` in settings.txt (read at the start, never written; off without it), game.log's `aim:` lines say what it chose and why it let go, and every 30 s of use an `aim: stats:` line counts it all; the `walk:` and `menu:` lines of the pad's walk and of the menus' steps are written with them. It is a run to find a fault with, not for play: the lines are many. The Linux lane always writes them.
 
 ### Held out: again, or a walk
 

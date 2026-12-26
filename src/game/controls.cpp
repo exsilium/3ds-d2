@@ -1,6 +1,7 @@
 // See controls.h.
 #include "game/controls.h"
 
+#include "game/controls_trace.h"
 #include "runtime/rt_host.h"
 
 #include <cmath>
@@ -84,7 +85,7 @@ void Controls::click_now(uint64_t now_ms) { tap_hold_until_ms_ = now_ms + kTapHo
 
 namespace {
 // The auto-target's "aim:" lines go to game.log like the port's others.
-void aim_log(const char *line) { rt::logf("%s", line); }
+void aim_log(const char *line) { CONTROLS_TRACE("%s", line); }
 }  // namespace
 
 void Controls::set_auto_target(const AimSettings &settings, AimWorld *world)
@@ -155,7 +156,7 @@ void Controls::item_move_start(bool sell, uint64_t now_ms)
     item_y_ = cy_;
     item_step_ = 1;
     item_at_ms_ = now_ms;
-    rt::logf("controls: %s the item at %d,%d", sell ? "selling" : "dropping", cx_, cy_);
+    CONTROLS_TRACE("controls: %s the item at %d,%d", sell ? "selling" : "dropping", cx_, cy_);
 }
 
 // Steps: 1 press (picks the item up) - 2 release - 3 the item on the cursor?
@@ -178,7 +179,7 @@ bool Controls::item_move_step(uint64_t now_ms)
         break;
     case 3:
         if (!holding_) {
-            rt::logf("controls: no item under the cursor");
+            CONTROLS_TRACE("controls: no item under the cursor");
             item_step_ = 0;
         }
         break;
@@ -192,11 +193,11 @@ bool Controls::item_move_step(uint64_t now_ms)
         move_cursor(item_x_, item_y_);
         if (!holding_) {
             item_step_ = 0;
-            rt::logf("controls: item %s", item_sell_ ? "sold" : "dropped");
+            CONTROLS_TRACE("controls: item %s", item_sell_ ? "sold" : "dropped");
         }
         break;
     case 8:
-        rt::logf("controls: the item came back; put where it was");
+        CONTROLS_TRACE("controls: the item came back; put where it was");
         item_left_ = true;
         break;
     case 9:
@@ -375,12 +376,12 @@ void Controls::menu_step(NavDirection dir, const char *how)
     const MenuNav::Step step =
         menu_nav_.step(menu_windows_, flick_from_x_, flick_from_y_, dir, holding_, w_, h_);
     if (step.moved) {
-        rt::logf("menu: %s %s from %d,%d: %s, to %d,%d", how, nav_direction_name(dir), flick_from_x_, flick_from_y_,
+        CONTROLS_TRACE("menu: %s %s from %d,%d: %s, to %d,%d", how, nav_direction_name(dir), flick_from_x_, flick_from_y_,
                  step.why, step.x, step.y);
         move_cursor(step.x, step.y);
         circle_acc_x_ = circle_acc_y_ = 0;
     } else {
-        rt::logf("menu: %s %s from %d,%d: nowhere to go (%u windows)", how, nav_direction_name(dir), flick_from_x_,
+        CONTROLS_TRACE("menu: %s %s from %d,%d: nowhere to go (%u windows)", how, nav_direction_name(dir), flick_from_x_,
                  flick_from_y_, (unsigned)menu_windows_.size());
         move_cursor(flick_from_x_, flick_from_y_);
     }
@@ -414,7 +415,7 @@ void Controls::scroll_button_check(uint32_t held)
     back.up_on = back.down_on = true;   // scroll_step's left rule, whatever is active
     if (!scroll_step(back, cx_, cy_, NavDirection::kLeft, x, y, why))
         return;
-    rt::logf("menu: the scroll button at %d,%d scrolls no further: to the slot at %d,%d", cx_, cy_, x, y);
+    CONTROLS_TRACE("menu: the scroll button at %d,%d scrolls no further: to the slot at %d,%d", cx_, cy_, x, y);
     move_cursor(x, y);
     flick_from_x_ = cx_;
     flick_from_y_ = cy_;
@@ -480,7 +481,7 @@ void Controls::game_menu_step(NavDirection dir)
         vk = dir == NavDirection::kLeft ? VK_LEFT : VK_RIGHT;
     }
     if (!vk) {
-        rt::logf("menu: game menu, %s on row %d: nothing to change", nav_direction_name(dir), lit);
+        CONTROLS_TRACE("menu: game menu, %s on row %d: nothing to change", nav_direction_name(dir), lit);
         return;
     }
     if (menu_key_)
@@ -488,7 +489,7 @@ void Controls::game_menu_step(NavDirection dir)
     key(vk, true);
     menu_key_ = vk;
     menu_key_up_ms_ = menu_now_ms_ + kMenuKeyMs;
-    rt::logf("menu: game menu, %s from row %d of %d", nav_direction_name(dir), lit, n);
+    CONTROLS_TRACE("menu: game menu, %s from row %d of %d", nav_direction_name(dir), lit, n);
 }
 
 // ---- the D-pad in a menu ----
@@ -516,7 +517,7 @@ void Controls::game_menu_click(int row, uint64_t now_ms)
     menu_click_ms_ = now_ms + kMenuClickWaitMs;
     menu_click_pump_ = pump_;
     menu_snap_ = false;
-    rt::logf("menu: game menu, B: row %d (Previous) at %d,%d", row, cx_, cy_);
+    CONTROLS_TRACE("menu: game menu, B: row %d (Previous) at %d,%d", row, cx_, cy_);
 }
 
 bool Controls::game_menu_buttons(uint64_t now_ms)
@@ -737,7 +738,7 @@ void Controls::walk(float vx, float vy, float m, bool aiming, uint64_t now_ms)
             walk_stop_pump_ = pump_;
         }
         if (walk_dodges_ || walk_hover_releases_ || walk_blocked_polls_)
-            rt::logf("walk: kept off units: %u polls on another point, %u button releases for the game's hover, %u "
+            CONTROLS_TRACE("walk: kept off units: %u polls on another point, %u button releases for the game's hover, %u "
                      "polls with every point taken",
                      walk_dodges_, walk_hover_releases_, walk_blocked_polls_);
         walk_dodges_ = walk_hover_releases_ = walk_blocked_polls_ = 0;
@@ -911,7 +912,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
     if (gold_on_ && !gold_was) {
         gold_typed_ = -1;
         gold_repeat_ = GoldRepeat();
-        rt::logf("menu: gold dialog (form %d): %d of at most %d", gold_.mode, gold_.amount, gold_.max);
+        CONTROLS_TRACE("menu: gold dialog (form %d): %d of at most %d", gold_.mode, gold_.amount, gold_.max);
     }
 
     // ---- Select / Start: zoom, keyboard, Escape, Enter ----
@@ -975,7 +976,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
                 skill_from_ms_ = now_ms + kSkillClickAfterMs;
                 skill_until_ms_ = skill_from_ms_ + kTapClickMs;
             }
-            rt::logf("skill: button %s%s: skill key %d%s", (held & kZL) ? "ZL+" : "",
+            CONTROLS_TRACE("skill: button %s%s: skill key %d%s", (held & kZL) ? "ZL+" : "",
                      button == kB ? "B" : button == kY ? "Y" : button == kX ? "X" : "R", slot + 1,
                      skill_list ? " given the skill under the cursor" : "");
         }
@@ -1213,7 +1214,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
                                 (menu_world_ ? menu_world_->on_interface(ui_, cx_, cy_, w_, h_)
                                              : control_panel_at(cx_, cy_, w_, h_));
             if (aim_on_interface_)
-                rt::logf("aim: %s on the game's interface at %d,%d: a plain click", (pressed & kA) ? "A" : "B", cx_,
+                CONTROLS_TRACE("aim: %s on the game's interface at %d,%d: a plain click", (pressed & kA) ? "A" : "B", cx_,
                          cy_);
         }
         if (!(held & (kA | kB)))
@@ -1312,7 +1313,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         const AimStats &st = aim_.stats();
         if (st.presses != aim_stats_presses_ && now_ms - aim_stats_ms_ >= 30000) {
             const AimReadCost cost = aim_world_->read_cost();
-            rt::logf("aim: stats: %u presses, %u targets (%u next to the hero), %u confirmed, %u taken from the "
+            CONTROLS_TRACE("aim: stats: %u presses, %u targets (%u next to the hero), %u confirmed, %u taken from the "
                      "hover, %u plain clicks at a target, %u with nothing in the cone; held %u frames, %u on the "
                      "target; dropped %u dead, %u gone, %u unreachable, %u off the screen, %u forgotten; %u flicks "
                      "(%u switched); %u objects, %u items (%u with no room); "
@@ -1349,7 +1350,7 @@ void Controls::update(const Pad &pad, uint64_t now_ms)
         }
         if (!panel_walking_ && panel_hold_ && now_ms - panel_hold_ms_ >= (uint64_t)aim_.settings().panel_walk_ms) {
             panel_walking_ = true;
-            rt::logf("walk: the stick held %d ms with a panel open on the %s: walking", aim_.settings().panel_walk_ms,
+            CONTROLS_TRACE("walk: the stick held %d ms with a panel open on the %s: walking", aim_.settings().panel_walk_ms,
                      side < 0 ? "left" : "right");
         }
         panel_walk = panel_walking_ || walk_stop_;
@@ -1444,7 +1445,7 @@ void Controls::gold_step(uint32_t held, bool layer, uint64_t now_ms)
     gold_type((int)to);
     gold_typed_ = (int)to;
     gold_typed_over_ = gold_.amount;
-    rt::logf("menu: gold dialog (form %d): %d -> %lld of at most %d", gold_.mode, from, to, gold_.max);
+    CONTROLS_TRACE("menu: gold dialog (form %d): %d -> %lld of at most %d", gold_.mode, from, to, gold_.max);
 }
 
 void Controls::gold_type(int amount)

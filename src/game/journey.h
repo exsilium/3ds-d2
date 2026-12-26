@@ -8,6 +8,7 @@
 #include "game/controls.h"
 #include "game/d2_units.h"
 #include "game/second_screen.h"
+#include "game/controls_trace.h"
 #include "runtime/rt_host.h"
 
 #include <cmath>
@@ -130,7 +131,7 @@ public:
                 journey_.stop("tapped again");
             } else {
                 journey_.start(p, now_ms);
-                rt::logf("walk: to %s, %.0f subtiles away (a tap on the map's list)", p.name.c_str(), p.distance);
+                CONTROLS_TRACE("walk: to %s, %.0f subtiles away (a tap on the map's list)", p.name.c_str(), p.distance);
             }
         }
         const bool was = journey_.on();
@@ -139,7 +140,7 @@ public:
         else
             journey_.step(pad, in_game, panel_open, now_ms);
         if (was && !journey_.on())
-            rt::logf("walk: to %s: over (%s)", journey_.to().name.c_str(), journey_.ended());
+            CONTROLS_TRACE("walk: to %s: over (%s)", journey_.to().name.c_str(), journey_.ended());
         std::vector<std::string> rows;
         int walking = -1;
         for (size_t i = 0; i < places_.size(); i++) {

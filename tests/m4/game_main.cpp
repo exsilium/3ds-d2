@@ -744,6 +744,7 @@ int main(int argc, char **argv)
     // changes settings.txt's keys. The reads are timed by the host's clock
     // (the virtual one doesn't move inside a poll).
     {
+        game::controls_trace() = true;   // the lane's scripts read the controls' lines (aimtrace=1 on the console)
         game::AimSettings aim;
         aim.enabled = false;
         aim.pad = true;   // (the lane's options are asked for one by one; M4_AIM_SETTINGS="padcontrols=0" for the switch itself)

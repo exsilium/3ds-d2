@@ -45,6 +45,7 @@
 #ifndef D2_GAME_CONTROLS_H
 #define D2_GAME_CONTROLS_H
 
+#include "game/controls_trace.h"
 #include "game/auto_target.h"
 #include "game/menu_nav.h"
 

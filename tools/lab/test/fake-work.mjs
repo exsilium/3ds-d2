@@ -27,4 +27,5 @@ if (/\bask\b/.test(task) && !/take the second way/.test(task)) {
   fs.writeFileSync(path.join(dir, "QUESTION.md"), "Which of the two ways is wanted?\n");
   process.exit(0);
 }
-fs.writeFileSync(path.join(dir, "REPORT.md"), `Done on ${branch}.\n\n- changed: one file\n- ran: nothing\n- the package began: ${pkg.split("\n")[0]}\n`);
+// (A long report, as a review or an inventory is: its last line is to reach the thread.)
+fs.writeFileSync(path.join(dir, "REPORT.md"), `Done on ${branch}.\n\n- changed: one file\n- ran: nothing\n- the package began: ${pkg.split("\n")[0]}\n\n${"A line of a long report.\n".repeat(1500)}\nThe report's last line.\n`);

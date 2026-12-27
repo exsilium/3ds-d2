@@ -320,6 +320,7 @@ try {
     eq("its thread: the chief gives it, the agent takes it, the agent reports", o1.messages.map((m: any) => m.author), ["chief", "far", "far"]);
     check("the report is the thread's last message, and the worker was started with the package", o1.messages[2].text.includes("Done on task/one-thing") && o1.messages[2].text.includes("the package began: # The package") && o1.report?.includes("ran: nothing"), o1.messages[2]);
     check("and its text is read with the task", o1.issue_text === "The whole of what is being built." && (await one(t1.json.id)).task.issue_text === undefined);
+    check("a long report reaches the thread whole", o1.messages.at(-1).text.length > 30000 && o1.messages.at(-1).text.endsWith("The report's last line."), o1.messages.at(-1).text.length);
     check("what the worker said is kept", o1.log.some((l: string) => l.includes("fake worker: task") && l.includes("60 turns")), o1.log);
 
     // A worker that needs a decision: it asks and stops, the answer is given in the thread, and it goes on.

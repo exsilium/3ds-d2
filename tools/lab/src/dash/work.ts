@@ -25,6 +25,8 @@ export const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[
 export const TASK_BRANCH = /^(feature|fix|docs|task)\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 const BASE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$/;
 export const MESSAGE_MOST = 16000, FIELD_MOST = 8000;
+/** A worker's report or question, which it wrote in a file and may be long (a review, a plan, an inventory): kept whole up to this. */
+export const REPORT_MOST = 400000;
 export const TURNS = { least: 1, most: 300, usual: 60 };
 const SILENT = "the agent went silent";
 
@@ -174,7 +176,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   const messages = (thread: string) => db.prepare("SELECT * FROM messages WHERE thread = ? ORDER BY id").all(thread) as unknown as Message[];
   const read = (dir: string | null, name: string): string | null => {
     if (!dir) return null;
-    try { const t = scrub(fs.readFileSync(path.join(dir, name), "utf8")).trim(); return t ? t.slice(0, MESSAGE_MOST) : null; } catch { return null; }
+    try { const t = scrub(fs.readFileSync(path.join(dir, name), "utf8")).trim(); return t ? t.slice(0, REPORT_MOST) : null; } catch { return null; }
   };
   const mine = (agent: string, id: number): TaskRow => {
     const r = row(id);

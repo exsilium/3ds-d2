@@ -457,6 +457,16 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const made = agents.mint(m[1]);
       return { name: m[1], file: path.relative(experiments.core.root, made.file), fingerprint: crypto.createHash("sha256").update(made.token).digest("hex").slice(0, 12) };
     }
+    // An agent renamed, its history with it (#224): every row that holds its name moves to the new
+    // one, its token's file with it, its live sessions ended; one transaction. The new name is
+    // nobody's (a plain rename) or an agent's already (the two are one machine). From the lab's
+    // own machine alone; refused while the old name has work running.
+    if ((m = /^\/api\/agents\/([^/]+)\/rename$/.exec(p)) && post) {
+      ownMachine(req);
+      let from = m[1];
+      try { from = decodeURIComponent(from); } catch { /* not a name: refused below */ }
+      return agents.rename(from, (await body(req)).to);
+    }
     // The package (#224): what an agent that registers is given. Read by anyone who reads the lab;
     // changed from the lab's own machine alone (ownMachine: --allow-remote-control does not open it).
     if (p === "/api/package" && get) return packages.shown();

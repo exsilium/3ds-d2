@@ -6,7 +6,9 @@
 // agent's process shows it once, at its start, and is given a session's token for it: every call
 // after that carries the session's, and the lab knows from it which machine calls and which of
 // its sessions. An agent's name is the credential's: one in a request that is another's is
-// refused. A machine is put out by removing its file, its sessions with it.
+// refused. A machine is put out by removing its file, its sessions with it. A machine renamed
+// keeps its history: every row that holds its name moves to the new one, its token's file with
+// it (rename, below), and its live sessions end.
 //
 // The dashboard has no notion of a user, and an agent takes work and writes files here. Nothing
 // an agent is told is a command line: a job is a profile's name, a target, a time and the like,
@@ -59,6 +61,14 @@ export interface Agents {
   tokens(): { name: string; fingerprint: string; made: number; sessions: number }[];
   /** A machine put out: its token's file removed, its sessions with it. */
   revoke(name: string): { removed: boolean };
+  /**
+   * An agent renamed, its history with it (#224): every row that holds its name moves to the new
+   * one, its token's file with it, its live sessions ended. One transaction, all of it or none.
+   * Refused while the old name has work running, for the lab's own machine, and for a name that
+   * is not an agent's. The new name is nobody's (a plain rename) or an agent's already (the two
+   * are one machine: the old one's history goes to it and its record is removed).
+   */
+  rename(from: string, to: unknown): { from: string; to: string; merged: boolean; moved: Record<string, number>; token: string };
   /** Whether an agent updates by itself when it is not at the lab's commit (#224): set from the lab's own machine. */
   setAuto(name: string, on: boolean): { name: string; auto_update: boolean };
   /** The agents' sessions the lab has seen, the latest first. */
@@ -268,6 +278,97 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       held.stamp = -1;
       sweep();
       return { removed };
+    },
+    rename(from, to) {
+      const word = (v: unknown, what: string): string => {
+        if (typeof v !== "string" || !AGENT_NAME.test(v)) throw new Refused(400, `${what}: the agent's, of letters, digits, ., - and _`);
+        return v;
+      };
+      const a = word(from, "name"), b = word(to, "to");
+      if (a === b) throw new Refused(400, "to: another name than the agent's own");
+      if (b === core.localName) throw new Refused(409, `${b} is the lab's own machine, which the server runs itself`);
+      const old = db.prepare("SELECT * FROM agents WHERE name = ?").get(a) as Record<string, unknown> | undefined;
+      if (!old) throw new Refused(404, `no agent ${a} has registered`);
+      if (old.local === 1) throw new Refused(409, `${a} is the lab's own machine, which the server runs itself`);
+      // Work in flight is not moved under it: an experiment running, a tests job running, a task
+      // being worked on. (Queued and offered work goes with the name, and is taken when the agent
+      // is started again under the new one.)
+      const busy = [
+        ...(db.prepare("SELECT id FROM experiments WHERE agent = ? AND status = 'running'").all(a) as { id: number }[]).map((r) => `experiment ${r.id}`),
+        ...(db.prepare("SELECT id FROM test_jobs WHERE agent = ? AND status = 'running'").all(a) as { id: number }[]).map((r) => `tests job ${r.id}`),
+        ...(db.prepare("SELECT id FROM tasks WHERE agent = ? AND status = 'working'").all(a) as { id: number }[]).map((r) => `task ${r.id}`),
+      ];
+      if (busy.length) throw new Refused(409, `${a} has work running (${busy.slice(0, 3).join(", ")}${busy.length > 3 ? ", …" : ""}): it ends before the name is changed`);
+      const target = db.prepare("SELECT * FROM agents WHERE name = ?").get(b) as Record<string, unknown> | undefined;
+      if (target?.local === 1) throw new Refused(409, `${b} is the lab's own machine, which the server runs itself`);
+      const merged = !!target;
+      const fileOf = (n: string) => path.join(tokensDir, n);
+      // A token file with no agent behind it speaks for the name too: the new name is nobody's
+      // only where neither an agent nor a file of it is.
+      if (!merged && fs.existsSync(fileOf(b))) throw new Refused(409, `${b} has a token but no agent under it: the name is spoken for`);
+      // The token's file goes with the name, so that the agent started again with the new --name
+      // is let in: the token's text is unchanged, and the lab knows it by the file's name. In a
+      // merge the new name has its own file already: the old one's is removed, and the agent
+      // working under the new name keeps its token. A name with no file has nothing to move.
+      const fromFile = fileOf(a), toFile = fileOf(b);
+      let token = "none", undo: () => void = () => {};
+      if (fs.existsSync(fromFile)) {
+        if (merged && fs.existsSync(toFile)) {
+          const bytes = fs.readFileSync(fromFile);
+          fs.rmSync(fromFile);
+          token = "removed";
+          undo = () => fs.writeFileSync(fromFile, bytes, { mode: 0o600 });
+        } else {
+          fs.renameSync(fromFile, toFile);
+          token = "renamed";
+          undo = () => fs.renameSync(toFile, fromFile);
+        }
+      }
+      const moved: Record<string, number> = {};
+      db.exec("BEGIN");
+      try {
+        // Its live sessions end: the kept rows say so (the in-memory ones are dropped below).
+        db.prepare("UPDATE agent_sessions SET ended = last WHERE agent = ? AND ended IS NULL").run(a);
+        const move = (table: string, column: string) => { moved[table] = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(b, a).changes; };
+        move("experiments", "agent");
+        move("sessions", "agent");
+        move("test_jobs", "agent");
+        move("tasks", "agent");
+        move("messages", "author");
+        move("proposals", "author");
+        move("agent_sessions", "agent");
+        // A label made from the name goes with it ("baseline of <name> at <commit>"); free text
+        // that mentions a name is left as it is. (GLOB: a name holds no * ? [ ].)
+        moved.labels = db.prepare(`UPDATE experiments SET label = 'baseline of ' || ? || substr(label, length('baseline of ' || ?) + 1)
+          WHERE agent = ? AND label GLOB 'baseline of ' || ? || ' at *'`).run(b, a, b, a).changes;
+        // The package's own texts are scoped by the name. In a merge, a version the new name has
+        // already is the new name's text; the old one's row of that version is dropped.
+        db.prepare("DELETE FROM packages WHERE scope = ? AND version IN (SELECT version FROM packages WHERE scope = ?)").run(a, b);
+        moved.packages = db.prepare("UPDATE packages SET scope = ? WHERE scope = ?").run(b, a).changes;
+        if (merged) {
+          // The two are one machine: the new name's record stands, with the old one's history
+          // moved to it. Its own baseline if it has one, else the old one's; the earlier of the
+          // two first seen, the later last heard from.
+          const t = target!;
+          db.prepare("UPDATE agents SET baseline = ?, registered = ?, last_seen = ? WHERE name = ?").run(
+            (t.baseline as string | null) ?? (old.baseline as string | null),
+            Math.min(t.registered as number, old.registered as number),
+            Math.max(t.last_seen as number, old.last_seen as number),
+            b);
+          db.prepare("DELETE FROM agents WHERE name = ?").run(a);
+        } else {
+          // A plain rename: the same record under the new name, its live session ended.
+          db.prepare("UPDATE agents SET name = ?, session = NULL WHERE name = ?").run(b, a);
+        }
+        db.exec("COMMIT");
+      } catch (e) {
+        db.exec("ROLLBACK");
+        undo();
+        throw e;
+      }
+      for (const [k, x] of sessions) if (x.agent === a) sessions.delete(k);
+      held.stamp = -1;
+      return { from: a, to: b, merged, moved, token };
     },
     openSession(given) {
       if (!given) return null;

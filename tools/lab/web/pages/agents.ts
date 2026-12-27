@@ -9,6 +9,7 @@ interface TokenMark { name: string; fingerprint: string; made: number; sessions:
 interface Tokens { tokens: TokenMark[]; dir: string; host: string; own: boolean }
 interface TaskMark { id: number; title: string; agent: string; status: string }
 interface Made { name: string; file: string; fingerprint: string }
+interface TestsMark { id: number; agent: string | null; status: string; commit_asked?: string | null }
 interface SessionKept { id: string; agent: string; opened: number; last: number; ended: number | null; commit_at: string | null }
 interface Lab { started_on: string | null; head: string | null; stale: boolean; can_restart: boolean; updated: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean } | null }
 const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
@@ -29,13 +30,15 @@ const ago = (t: number) => { const d = nowS() - t; return d < 90 ? `${Math.max(0
 
 export async function agentsPage(): Promise<HTMLElement> {
   const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
-  const [agents, tk, tasks, kept, meta] = await Promise.all([
+  const [agents, tk, tasks, testJobs, kept, meta] = await Promise.all([
     api<Agent[]>("/api/agents"), api<Tokens>("/api/agents/tokens"),
     api<TaskMark[]>("/api/tasks").catch(() => [] as TaskMark[]),
+    api<TestsMark[]>("/api/tests").catch(() => [] as TestsMark[]),
     api<{ sessions: SessionKept[] }>("/api/agents/sessions").then((r) => r.sessions).catch(() => [] as SessionKept[]),
     api<{ lab?: Lab }>("/api/meta"),
   ]);
   const lab = meta.lab ?? null;
+  const localName = agents.find((a) => a.local)?.name ?? "";
   const own = tk.own;
   const act = async (f: () => Promise<unknown>) => { try { await f(); } catch (e) { said = (e as Error).message; } again(); };
   const tokenOf = (name: string) => tk.tokens.find((t) => t.name === name);
@@ -61,6 +64,9 @@ export async function agentsPage(): Promise<HTMLElement> {
     const state = a.local ? "own" : a.online ? "online" : !token ? "out" : "silent";
     const word = { own: "the lab's own machine", online: "connected", silent: `not heard from since ${ago(a.last_seen)}`, out: "put out: it has no token" }[state];
     const working = tasks.filter((t) => t.agent === a.name && t.status === "working");
+    // (A commit's test lanes it runs, and what waits for it: a machine does one thing at a time.)
+    const lanes = testJobs.filter((t) => (t.agent ?? localName) === a.name && t.status === "running");
+    const waits = tasks.filter((t) => t.agent === a.name && t.status === "offered").length + testJobs.filter((t) => (t.agent ?? localName) === a.name && t.status === "queued").length;
     const able = (on: boolean, label: string, why?: string) => h("span", { class: `able${on ? " yes" : ""}`, title: on ? "" : why ?? "" }, h("i", null, on ? "✓" : "–"), label);
     const targets = can.targets ?? [];
     const fact = (k: string, v: HTMLElement | string | null) => (v ? h("div", { class: "fact" }, h("small", null, k), h("div", null, v)) : null);
@@ -100,7 +106,9 @@ export async function agentsPage(): Promise<HTMLElement> {
       h("div", { class: "agent-now" },
         a.running ? h("a", { class: "task-badge is-working", href: `#/experiments/${a.running}` }, h("i", null, "●"), `runs experiment ${a.running}`) : null,
         working.map((t) => h("a", { class: "task-badge is-working", href: `#/tasks/${t.id}` }, h("i", null, "●"), `works on task ${t.id}: ${t.title.slice(0, 50)}`)),
-        !a.running && !working.length ? h("span", { class: "dim" }, a.online ? "idle: asks for work" : "–") : null),
+        lanes.map((t) => h("a", { class: "task-badge is-working", href: `#/tests/${t.id}` }, h("i", null, "●"), `runs the test lanes of ${(t.commit_asked ?? "").slice(0, 10) || `job ${t.id}`}`)),
+        !a.running && !working.length && !lanes.length ? h("span", { class: "dim" }, a.online ? "idle: asks for work" : "–") : null,
+        waits ? h("span", { class: "task-badge is-offered", title: "Given to it and not begun: a machine does one thing at a time, experiments first, then test lanes, then tasks" }, `${waits} waiting for it`) : null),
       // The coding agent, where it has one: what a task is worked on with.
       s.worker ? h("div", { class: "agent-ai" }, h("span", { class: "agent-ai-mark" }, "AI"),
         h("div", null, h("b", null, /vibe/i.test(s.worker.command ?? "") ? "Mistral Vibe" : s.worker.command ?? "a coding agent"), h("span", { class: "mono dim" }, ` ${s.worker.version ?? ""}`),

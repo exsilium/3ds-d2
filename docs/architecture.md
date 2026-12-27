@@ -8,12 +8,12 @@ The game is the user's own Diablo II 1.14d `Game.exe`. It runs unmodified, insid
 | --- | --- | --- |
 | `3ds-d2-aot-…` | **3ds-d2** (`000400000D2D3D00`, the ID of every release) | Compiled ahead of time on the user's machine. No Box86, no JIT. |
 
-Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00`), in which the Box86 port translated the game's code at run time on the console. It had fallen behind the AOT build (no PlugY, no network play, nothing that calls into the game from a native) and is no longer built (issue #205). Box86 is still what the lanes run the game with on the host, and what every compiled function is checked against (`scripts/docker.sh test aot`).
+Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00`), in which the Box86 port translated the game's code at run time on the console. It had fallen behind the AOT build (no PlugY, no network play, nothing that calls into the game from a native) and is no longer built (issue #205). The game's lanes run the compiled code on the host (`CpuAot`), as a player runs it; Box86 is what every compiled function is checked against (`scripts/docker.sh test aot`), and the `cpu` and `m3` lanes still test the port itself, run by name.
 
 | Layer | What it is | Where |
 | --- | --- | --- |
 | AOT (the `aot` CIA) | `tools/aot/recompile` (Rust) runs inside `package-cia`. It writes each function of the user's Game.exe out as C, about 14,500 of them, and devkitARM's gcc compiles them into the CIA. `CpuAot`, the backend behind WinVita's `Cpu` interface, runs that code: each guest thread on a fiber of its own, imports and calls through a pointer as callouts to the shims. Code that ran in profiles is built `-O2`, the rest `-Os`. Code that isn't compiled stops the run in order, with a report. Game.exe must be the one the build was compiled from. Box86 checks the compiled code (`scripts/docker.sh test aot`). | `tools/aot/`, `src/runtime/` (`CpuAot`), [aot.md](aot.md) |
-| Translation (the `x86` CIA) | Box86's dynarec, ported to the ARM11 (ARMv6K), translates the game's x86 code at run time. It sits inside WinVita's runtime (the `third_party/winx86` submodule, MIT) with this project's patch series. | `tests/cpu/patches/armv6/`; the work tree [build-and-run.md](build-and-run.md#the-backends-work-tree) |
+| Translation (Box86, on the host) | Box86's dynarec, ported to the ARM11 (ARMv6K), translates the game's x86 code at run time. It sits inside WinVita's runtime (the `third_party/winx86` submodule, MIT) with this project's patch series. On the host it runs the game only where the check needs it (the `aot` lane) and in the `cpu` and `m3` lanes, run by name. | `tests/cpu/patches/armv6/`; the work tree [build-and-run.md](build-and-run.md#the-backends-work-tree) |
 | Win32 runtime | The PE loader, the import bridge, and shims for kernel32 and the files, user32, advapi32, gdi32, winmm, the network, Bink and Smacker (`src/runtime/rt_shims_*.cpp`), with WinVita's DirectSound (`ds_emul`). The game draws in its software (GDI) mode and hands each 8-bit frame over through `StretchBlt`/`BitBlt`. The game's threads run one at a time under WinVita's cooperative scheduler, on either backend. | `src/runtime/`, and WinVita's |
 | Natives | About 50 sites where C++ replaces the game's hottest routines and loops (drawing, lighting, decoding, the sprite cache, stats, collision, movement, path search). Each is checked against the game's own code and listed in one table (`native_sites_table.h`) that both backends read. Box86 hooks them into the image; the AOT build binds them to their functions' addresses. | `src/game/`, [natives.md](natives.md) |
 | Intrinsics | Uncontended locks and the clock, served in line without the runtime's lock: from translated code (backend patches) or from compiled code's callouts (`CpuAot`) | backend patches, `src/runtime/` |
@@ -30,7 +30,6 @@ Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00
   - a stall watcher.
 
 **Memory:** about 124 MiB in all, in New 3DS extended mode. The guest arena holds the game's heap and VirtualAlloc space, with the sprite cache in it.
-- **x86 build:** a 75 MiB arena. The translation layer takes about 31 MiB (code pool, jump tables, block records).
 - **AOT build:** an 83 MiB arena. The compiled code is about 19 MiB of the executable. The linear memory that Box86's jump tables used holds the read cache's blocks (2 MiB), the tile store (1.5 MiB) and the threads' host stacks.
 
 [memory-budget.md](memory-budget.md) and [aot.md](aot.md) have the details and their history.
@@ -40,7 +39,7 @@ Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00
 - a profiler run adds frame timing, the guest code profile, the sprite and file-read traces, an SD card benchmark, and the controls' trace (the checklist has two pages);
 - reports go to Sentry ([build-and-run.md](build-and-run.md#reading-console-reports-in-sentry)).
 
-The m4 lane runs the real Game.exe under qemu with scripted play, for exact block counts and per-call checks ([hardware-test.md](hardware-test.md)). The AOT lanes run the same scripts on the compiled code. With Box86 beside it, each compiled function is checked against Box86's run of the same call, and must show 0 differ. Without Box86, on `CpuAot` alone, the run must reach the scripts' frames and state lines.
+The game's lanes (m4, net) run the real Game.exe under qemu with scripted play on the compiled code (`CpuAot`), as a player runs it, for exact block counts and per-call checks ([hardware-test.md](hardware-test.md)). The `aot` lane checks each compiled function against Box86's run of the same call, and must show 0 differ.
 
 **d2decomped** (`third_party/d2d`, GPL-3.0) is used by tests and tools only; no d2d code is linked into either CIA. Its function list is the AOT recompiler's target, read from the submodule at build time; the compiled code's table keeps d2d's names. Its reference implementations and emulator-made cases test the natives ([aot.md](aot.md#distribution) has the licensing decisions).
 
@@ -202,7 +201,7 @@ The ARM11 model faults on any ARMv7/NEON instruction, so an unported encoding ca
 
 **Status (2026-10-16): PASS.** All 8,187 cases are byte-identical to upstream on ARMv7, both in Box86's single-arena memory model (`guest + membase`, the model the 3DS uses).
 
-**In Azahar (the 3DS build, as measured then; this app and its script went with the console's Box86 build in v0.7.0, issue #205, and the backend is now the host lanes' alone):**
+**In Azahar (the 3DS build, as measured then; this app and its script went with the console's Box86 build in v0.7.0, issue #205, and the backend now runs the game on the host only where the check needs it — the `aot` lane — with the `cpu` and `m3` lanes run by name):**
 - `tests/cpu/ctr` builds the same backend with devkitARM (hard-float, ARMv6K, VFPv2) plus patches 13–15. The runner becomes a `.3dsx`; `scripts/run-cpu-lane-azahar.sh` runs it in Azahar and compares.
 - Result on Azahar 2126.2 in New 3DS mode: 8,181 cases ran; only the 6 `ENTER` cases fault, as on every backend. **8,178 are byte-identical to the ARMv7 baseline.**
 - The 3 others are `x87_trans` cases that differ by 1 ulp in `sin`/`cos`/`atan2`. Box86 computes those with the host math library: newlib on the 3DS, glibc on Linux. In one of them, newlib matches the x86 reference where glibc did not.

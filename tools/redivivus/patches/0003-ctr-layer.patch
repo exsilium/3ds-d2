@@ -145,3 +145,21 @@ index 6e5b0f6c1..4bc1a2234 100644
  }
  
  int Shutdown(int nFd, int nHow) {
+diff --git a/Source/StormMac/Win32Posix/UserTouch.cpp b/Source/StormMac/Win32Posix/UserTouch.cpp
+index 401089c61..4f3da12a6 100644
+--- a/Source/StormMac/Win32Posix/UserTouch.cpp
++++ b/Source/StormMac/Win32Posix/UserTouch.cpp
+@@ -346,6 +346,13 @@ void SetTouchHints() {
+ }
+ 
+ void StartTextInput(SDL_Window* pWindow) {
++#if defined(__3DS__)
++    // A 3DS's text input is the system's keyboard, which takes the whole console until it is
++    // answered: starting it when the window is shown stops the game before its first frame.
++    // Text is asked for where the game wants a name typed, not kept on.
++    (void)pWindow;
++    return;
++#endif
+     if (!TouchOn()) {
+         SDL_StartTextInput(pWindow);
+     }

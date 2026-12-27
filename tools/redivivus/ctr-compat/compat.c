@@ -30,6 +30,11 @@ void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset)
     if (!(flags & MAP_ANON) || fd != -1 || !length || (addr && (flags & MAP_FIXED))) { errno = EINVAL; return MAP_FAILED; }
     size_t n = (length + PAGE - 1) & ~(size_t)(PAGE - 1);
     void* p = memalign(PAGE, n);
+    {   /* (What the game asks for, while the red build's memory is being worked out: the first of them, and every one refused.) */
+        static int said, total_kib;
+        if (p) total_kib += (int)(n >> 10);
+        if (!p || said++ < 40) printf("red: mmap %lu KiB at %p prot %d -> %p (given so far %d KiB; heap free %lu KiB)\n", (unsigned long)(n >> 10), addr, prot, p, total_kib, (unsigned long)(mallinfo().fordblks >> 10));
+    }
     if (!p) { errno = ENOMEM; return MAP_FAILED; }
     memset(p, 0, n);
     return p;

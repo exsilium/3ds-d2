@@ -27,5 +27,10 @@ if (/\bask\b/.test(task) && !/take the second way/.test(task)) {
   fs.writeFileSync(path.join(dir, "QUESTION.md"), "Which of the two ways is wanted?\n");
   process.exit(0);
 }
+// (What the coding agent says of its own cost, as Vibe leaves it: its export, and its stream with a command's start and end.)
+fs.mkdirSync(path.join(dir, "vibe"), { recursive: true });
+fs.writeFileSync(path.join(dir, "vibe/export.json"), JSON.stringify({ usage: { input_tokens: 120000, cached_input_tokens: 100000, output_tokens: 3000, total_tokens: 123000 }, steps: 7,
+  started_at: "2026-12-27T10:00:00.000Z", ended_at: "2026-12-27T10:05:00.000Z", config: { active_model: "a-model" } }));
+fs.writeFileSync(path.join(dir, "stream.jsonl"), `${JSON.stringify({ type: "effect", createdAt: 1000, updatedAt: 91000 })}\n${JSON.stringify({ type: "reasoning", createdAt: 91000, updatedAt: 95000 })}\n`);
 // (A long report, as a review or an inventory is: its last line is to reach the thread.)
 fs.writeFileSync(path.join(dir, "REPORT.md"), `Done on ${branch}.\n\n- changed: one file\n- ran: nothing\n- the package began: ${pkg.split("\n")[0]}\n\n${"A line of a long report.\n".repeat(1500)}\nThe report's last line.\n`);

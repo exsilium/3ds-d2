@@ -657,3 +657,4 @@ button.chip.issue.on { background: color-mix(in srgb, var(--accent) 18%, transpa
 .say-acts { display: flex; gap: 6px; margin-top: 6px; opacity: 0; transition: opacity 0.12s ease; }
 .say:hover .say-acts, .say:focus-within .say-acts { opacity: 1; }
 .task-clone { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 8px 12px; border-radius: 8px; border: 1px dashed var(--border); font-size: 0.9rem; }
+.task-cost { margin-top: 8px; background: none; border: 1px dashed var(--border); }

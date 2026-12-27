@@ -323,6 +323,7 @@ try {
     eq("its thread: the chief gives it, the agent takes it, the agent reports", o1.messages.map((m: any) => m.author), ["chief", "far", "far"]);
     check("the report is the thread's last message, and the worker was started with the package", o1.messages[2].text.includes("Done on task/one-thing") && o1.messages[2].text.includes("the package began: # The package") && o1.report?.includes("ran: nothing"), o1.messages[2]);
     check("and its text is read with the task", o1.issue_text === "The whole of what is being built." && (await one(t1.json.id)).task.issue_text === undefined);
+    eq("what the round cost its coding agent is kept with the task: tokens, steps, its whole time and its commands'", o1.task.usage, [{ round: 1, input: 120000, cached: 100000, output: 3000, steps: 7, wall_s: 300, tools_s: 90, model: "a-model" }]);
     check("a long report reaches the thread whole", o1.messages.at(-1).text.length > 30000 && o1.messages.at(-1).text.endsWith("The report's last line."), o1.messages.at(-1).text.length);
     check("what the worker said is kept", o1.log.some((l: string) => l.includes("fake worker: task") && l.includes("60 turns")), o1.log);
 
@@ -461,6 +462,16 @@ try {
       const mine = await j("POST", "/api/proposals", { about: "lab", title: "The lab pulls itself", text: "As its agents do.", issue: 224, as: "chief" });
       eq("the chief and the owner propose too, from the lab's own machine", [mine.status, mine.json.author, (await j("POST", "/api/proposals", { about: "garden", title: "x", text: "y" })).status, (await j("POST", "/api/proposals", { about: "lab", title: `the token ${token}`, text: "y" })).status], [200, "chief", 400, 400]);
       eq("an agent proposes for itself alone, with its session's token", [(await j("POST", "/api/agent/far/proposals", { about: "lab", title: "One more", text: "Words." }, token)).json.author, (await j("POST", "/api/agent/near/proposals", { about: "lab", title: "As another", text: "Words." }, token)).status, (await fetch(`${base}/api/agent/far/proposals`, { method: "POST", body: "{}" })).status], ["far", 403, 401]);
+      // What became of an accepted one: a task given for it, and built.
+      const follow = (id: number, b: unknown) => j("POST", `/api/proposals/${id}/follow`, b);
+      eq("an accepted proposal has nothing given for it yet", [yes.json.tasks, yes.json.built], [[], null]);
+      const given = await task({ agent: "near", branch: "feature/from-a-proposal", proposals: [lab.id] });
+      const after = (await list()).find((p) => p.id === lab.id);
+      check("a task given for it is tied to it, and said in its thread", given.status === 200 && after.tasks.length === 1 && after.tasks[0].id === given.json.id && after.tasks[0].agent === "near" && ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text.includes(`Task ${given.json.id} is given for this`), after);
+      eq("a task is not given for one that was declined, nor tied to a task that is not", [(await task({ agent: "near", branch: "feature/from-a-declined", proposals: [port.id] })).status, (await follow(lab.id, { task: 99999 })).status], [409, 404]);
+      const built = await follow(lab.id, { built: true, note: "In commit abc1234.", as: "chief" });
+      eq("said built, with a word on it", [built.json.built > 0, built.json.built_note, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text], [true, "In commit abc1234.", "Built. In commit abc1234."]);
+      await j("POST", `/api/tasks/${given.json.id}/cancel`, {});
       const marks = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${lab.id}`);
       eq("its thread on the board has its title and its state", [marks.title, marks.status], [lab.title, "accepted"]);
       eq("and a proposal for an issue has that issue as its thread's", ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${mine.json.id}`).issue, 224);

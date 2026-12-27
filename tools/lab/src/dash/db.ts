@@ -294,6 +294,20 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       );
     `);
   },
+  // What a task cost its coding agent (#224, proposal 20): tokens and time, a round at a time. And
+  // what became of an accepted proposal: the tasks given for it, or that it was built without one.
+  (db) => {
+    db.exec(`
+      ALTER TABLE tasks ADD COLUMN usage TEXT;
+      ALTER TABLE proposals ADD COLUMN built INTEGER;
+      ALTER TABLE proposals ADD COLUMN built_note TEXT;
+      CREATE TABLE proposal_tasks (
+        proposal INTEGER NOT NULL,
+        task INTEGER NOT NULL,
+        PRIMARY KEY (proposal, task)
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

@@ -40,9 +40,11 @@ export interface TaskRow {
   issue: number | null; issue_title: string | null; issue_url: string | null; issue_text: string | null;
   agent: string; turns: number; status: string; round: number; /** The agent's session that took it last. */ session: string | null;
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
-  drop_clone: number | null;
+  drop_clone: number | null; usage: string | null;
 }
-export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text"> & {
+export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usage"> & {
+  /** What each of its rounds cost its coding agent, where the round's folder said. */
+  usage: RoundUsage[];
   thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
   /** Its thread: how many messages, and the last of them (its first lines). */
   messages: number; last: { author: string; text: string; created: number } | null;
@@ -62,11 +64,38 @@ export interface Proposal {
   id: number; created: number; author: string; session: string | null; about: string; title: string; text: string;
   task: number | null; issue: number | null; status: string; decided_by: string | null; decided: number | null; reason: string | null;
   thread: string; messages: number;
+  /** What became of it once accepted: the tasks given for it, and whether it is built (when, and a word on it). */
+  tasks: { id: number; status: string; title: string; agent: string }[]; built: number | null; built_note: string | null;
+}
+/** What a round of a task cost its coding agent: tokens as its own count has them, and its time apart from the time its commands ran. */
+export interface RoundUsage { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null }
+/** Read from what the round left in its folder (the coding agent's export and its stream); nothing where it left none. */
+export function roundUsage(dir: string, round: number): RoundUsage | null {
+  let e: Record<string, unknown>;
+  try { e = JSON.parse(fs.readFileSync(path.join(dir, "vibe/export.json"), "utf8")); } catch { return null; }
+  const u = (e.usage ?? {}) as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+  const at = (v: unknown) => (typeof v === "string" ? Date.parse(v) : NaN);
+  const wall = at(e.ended_at) - at(e.started_at);
+  // (The time its commands took: each one's from its start to its end, as the stream stamps them.)
+  let tools = 0;
+  try {
+    for (const line of fs.readFileSync(path.join(dir, "stream.jsonl"), "utf8").split("\n")) {
+      if (!line.includes('"type":"effect"')) continue;
+      try { const m = JSON.parse(line) as { createdAt?: number; updatedAt?: number }; if (m.createdAt && m.updatedAt && m.updatedAt > m.createdAt) tools += m.updatedAt - m.createdAt; } catch { /* a line cut short */ }
+    }
+  } catch { /* no stream kept */ }
+  const model = ((e.config ?? {}) as Record<string, unknown>).active_model;
+  const w = Number.isFinite(wall) && wall > 0 ? Math.round(wall / 1000) : 0;
+  return { round, input: n(u.input_tokens), cached: n(u.cached_input_tokens), output: n(u.output_tokens), steps: typeof e.steps === "number" ? e.steps : null,
+    wall_s: w, tools_s: Math.min(w || Infinity, Math.round(tools / 1000)), model: typeof model === "string" && model ? model.slice(0, 60) : null };
 }
 export interface Work {
   proposals(): Proposal[];
   /** A proposal made: by an agent (its name), or from the lab's own machine by the owner or the chief. One of the same author and title that waits is not made twice. */
   propose(author: string, b: Record<string, unknown>): Proposal;
+  /** A task given for a proposal, or a proposal said to be built (by the chief or the owner, from the lab's own machine). */
+  follow(id: number, b: Record<string, unknown>): Proposal;
   /** Decided, from the lab's own machine: the chief accepts or declines one that waits, or passes it to the owner; the owner accepts or declines any that is not decided. */
   decide(id: number, b: Record<string, unknown>): Proposal;
   threads(): ThreadMark[];
@@ -126,7 +155,9 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   const folder = (id: number) => path.join(core.root, "build/lab/tasks", String(id));
   const shown = (r: TaskRow): TaskShown => {
-    const { out_dir: _o, issue_text: _t, result, ...rest } = r;
+    const { out_dir: _o, issue_text: _t, result, usage: kept, ...rest } = r;
+    let usage: RoundUsage[] = [];
+    try { usage = JSON.parse(kept ?? "[]") as RoundUsage[]; } catch { /* none */ }
     let res: TaskShown["result"] = null;
     try { res = result ? JSON.parse(result) : null; } catch { /* none */ }
     const n = (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`task-${r.id}`) as { n: number }).n;
@@ -137,7 +168,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const c = held?.list?.find((x) => x.task === r.id);
       if (c) clone = { bytes: c.bytes, pushed: c.pushed };
     } catch { /* none said */ }
-    return { ...rest, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone };
+    return { ...rest, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone, usage };
   };
   // What a message, a task or a package must never carry: checked for what the lab itself holds.
   const clean = (text: string, what: string) => {
@@ -158,8 +189,29 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   // What the chief is to be told of: written as it happens, read by the chief's wait.
   const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
-  const shownProposal = (p: Omit<Proposal, "thread" | "messages">): Proposal => ({ ...p, thread: `proposal-${p.id}`,
-    messages: (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`proposal-${p.id}`) as { n: number }).n });
+  type ProposalRow = Omit<Proposal, "thread" | "messages" | "tasks">;
+  const shownProposal = (p: ProposalRow): Proposal => ({ ...p, thread: `proposal-${p.id}`,
+    messages: (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`proposal-${p.id}`) as { n: number }).n,
+    tasks: db.prepare("SELECT t.id, t.status, t.title, t.agent FROM proposal_tasks l JOIN tasks t ON t.id = l.task WHERE l.proposal = ? ORDER BY t.id").all(p.id) as unknown as Proposal["tasks"] });
+  const proposalRow = (id: number) => db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as ProposalRow | undefined;
+  // (A task is given for proposals: tied to each, and said in each one's thread.)
+  const tie = (proposal: number, task: number, by: string) => {
+    const p = proposalRow(proposal), t = row(task);
+    if (!p) throw new Refused(404, `no proposal ${proposal}`);
+    if (!t) throw new Refused(404, `no task ${task}`);
+    if (p.status !== "accepted") throw new Refused(409, `proposal ${proposal} is ${p.status}: a task is given for one that is accepted`);
+    if (db.prepare("INSERT OR IGNORE INTO proposal_tasks (proposal, task) VALUES (?, ?)").run(proposal, task).changes)
+      add(`proposal-${proposal}`, by, `Task ${task} is given for this, to ${t.agent}: ${t.title}`);
+  };
+  // What a task's rounds cost, read from their folders when the lab starts (for those that ended before this was kept).
+  for (const r of db.prepare("SELECT id, round FROM tasks WHERE usage IS NULL AND round > 0 AND status IN ('done', 'failed', 'waiting', 'cancelled')").all() as { id: number; round: number }[]) {
+    const all: RoundUsage[] = [];
+    for (let k = 1; k <= r.round; k++) {
+      const u = roundUsage(path.join(core.root, "build/lab/tasks", String(r.id), `round-${k}`), k) ?? (k === 1 ? roundUsage(path.join(core.root, "build/lab/tasks", String(r.id)), k) : null);
+      if (u) all.push(u);
+    }
+    db.prepare("UPDATE tasks SET usage = ? WHERE id = ?").run(JSON.stringify(all), r.id);
+  }
   const lookIssue = (n: number) => (o.issue ?? ((x: number) => ghIssue(core.root, x)))(n);
   // The issue a thread adds to: a task's thread has its task's, an issue's thread is about that
   // issue, and any other has the one it was tied to here.
@@ -288,6 +340,8 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, issue_title, issue_url, issue_text, agent, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, seen?.title ?? null, seen?.url ?? null, seen ? scrub(seen.text) : null, agent, turns).lastInsertRowid);
       add(`task-${id}`, b.as === "owner" ? "owner" : "chief", `Task ${id} for ${agent}, on ${b.branch} (from ${base})${issue ? `, for #${issue}` : ""}: ${title}`);
+      // (Given for proposals, where it says so: each is tied to it.)
+      for (const p of Array.isArray(b.proposals) ? (b.proposals as unknown[]).slice(0, 20) : []) tie(Number(p), id, b.as === "owner" ? "owner" : "chief");
       return shown(row(id)!);
     },
     cancel(id) {
@@ -368,6 +422,15 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         });
       } catch { /* the script did not get that far */ }
       const report = read(r.out_dir, "REPORT.md"), question = read(r.out_dir, "QUESTION.md");
+      // What the round cost its coding agent, beside the rounds before it.
+      try {
+        const u = roundUsage(r.out_dir!, r.round);
+        if (u) {
+          let all: RoundUsage[] = [];
+          try { all = (JSON.parse(r.usage ?? "[]") as RoundUsage[]).filter((x) => x.round !== r.round); } catch { /* none kept */ }
+          db.prepare("UPDATE tasks SET usage = ? WHERE id = ?").run(JSON.stringify([...all, u]), id);
+        }
+      } catch { /* its folder says nothing of it */ }
       if (r.status === "cancelled") {
         // Cancelled while it worked: it stays cancelled, and what it had done by then is kept all
         // the same (a report written, a branch pushed, as the cancel crossed them).
@@ -394,7 +457,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       return { status: now.status };
     },
     proposals() {
-      return (db.prepare("SELECT * FROM proposals ORDER BY id DESC LIMIT 500").all() as unknown as Omit<Proposal, "thread" | "messages">[]).map(shownProposal);
+      return (db.prepare("SELECT * FROM proposals ORDER BY id DESC LIMIT 500").all() as unknown as ProposalRow[]).map(shownProposal);
     },
     propose(author, b) {
       const about = b.about === "lab" || b.about === "3ds-d2" ? b.about : null;
@@ -402,16 +465,30 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const title = clean(words(b.title, "title", 160), "title"), text = clean(words(b.text, "text", FIELD_MOST), "text");
       const num = (v: unknown, what: string) => { if (v == null || v === "") return null; const n = Number(String(v).replace(/^#/, "")); if (!Number.isInteger(n) || n < 1) throw new Refused(400, `${what}: its number`); return n; };
       const task = num(b.task, "task"), issue = num(b.issue, "issue") ?? (task ? row(task)?.issue ?? null : null);
-      const same = db.prepare("SELECT * FROM proposals WHERE author = ? AND title = ? AND status IN ('proposed', 'escalated')").get(author, title) as unknown as Omit<Proposal, "thread" | "messages"> | undefined;
+      const same = db.prepare("SELECT * FROM proposals WHERE author = ? AND title = ? AND status IN ('proposed', 'escalated')").get(author, title) as unknown as ProposalRow | undefined;
       if (same) return shownProposal(same);
       const id = Number(db.prepare("INSERT INTO proposals (created, author, session, about, title, text, task, issue) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .run(core.now(), author, calling.get(author) ?? null, about, title, text, task, issue).lastInsertRowid);
       if (author !== "chief") tell("proposal", `proposal-${id}`, `${author} proposes, for ${about === "lab" ? "the lab" : "3ds-d2"}: ${title}`);
       add(`proposal-${id}`, author, `**${title}** (for ${about === "lab" ? "the lab" : "3ds-d2"}${task ? `, from task ${task}` : ""})\n\n${text}`);
-      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
+      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as ProposalRow);
+    },
+    follow(id, b) {
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
+      const by = b.as === "chief" ? "chief" : "owner";
+      const p = proposalRow(id);
+      if (!p) throw new Refused(404, `no proposal ${id}`);
+      if (b.task != null) tie(id, Number(b.task), by);
+      if (b.built === true) {
+        if (p.status !== "accepted") throw new Refused(409, `proposal ${id} is ${p.status}`);
+        const note = clean(words(b.note, "note", 600, false), "note");
+        db.prepare("UPDATE proposals SET built = ?, built_note = ? WHERE id = ?").run(core.now(), note || null, id);
+        add(`proposal-${id}`, by, `Built.${note ? ` ${note}` : ""}`);
+      } else if (b.built === false) db.prepare("UPDATE proposals SET built = NULL, built_note = NULL WHERE id = ?").run(id);
+      return shownProposal(proposalRow(id)!);
     },
     decide(id, b) {
-      const p = db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages"> | undefined;
+      const p = db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as ProposalRow | undefined;
       if (!p) throw new Refused(404, `no proposal ${id}`);
       if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
       const by = b.as === "chief" ? "chief" : "owner";
@@ -426,7 +503,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       db.prepare("UPDATE proposals SET status = ?, decided_by = ?, decided = ?, reason = ? WHERE id = ?").run(status, by, core.now(), reason || null, id);
       if (by === "owner") tell(`proposal-${status}`, `proposal-${id}`, `The owner ${status} proposal ${id} (${p.title.slice(0, 80)})${reason ? `: ${reason.slice(0, 160)}` : "."}`);
       add(`proposal-${id}`, by, `${decision === "accept" ? "Accepted." : decision === "decline" ? "Declined." : "This is the owner's to decide: passed on."}${reason ? ` ${reason}` : ""}`);
-      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
+      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as ProposalRow);
     },
     say(agent, b) {
       const thread = typeof b.thread === "string" ? b.thread : "";

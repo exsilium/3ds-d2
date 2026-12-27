@@ -542,9 +542,9 @@ try {
         eq(`beyond this machine${allow ? ", control allowed" : ""}: no task, no message, no package, no update from elsewhere`,
           [m.own, (await send("/api/tasks", { agent: "x", title: "t", goal: "g", done_when: "d", branch: "task/x" })).status, (await send("/api/board", { text: "hello" })).status,
             (await send("/api/package", { text: "a package" })).status, (await send("/api/agents/x/update", {})).status, (await send("/api/tasks/1/cancel", {})).status,
-            (await send("/api/agents/x/token", {})).status, (await fetch(`${there}/api/agents/x/token`, { method: "DELETE" })).status, (await send("/api/board/link", { thread: "general", issue: 1 })).status, (await send("/api/proposals", { about: "lab", title: "t", text: "x" })).status, (await send("/api/proposals/1/decide", { decision: "accept" })).status,
+            (await send("/api/agents/x/token", {})).status, (await fetch(`${there}/api/agents/x/token`, { method: "DELETE" })).status, (await send("/api/board/link", { thread: "general", issue: 1 })).status, (await send("/api/proposals", { about: "lab", title: "t", text: "x" })).status, (await send("/api/proposals/1/decide", { decision: "accept" })).status, (await send("/api/proposals/1/follow", { built: true })).status,
             (await send("/api/lab/update", {})).status, (await send("/api/agents/x/auto", { on: true })).status, (await send("/api/tasks/1/drop-clone", {})).status, (await send("/api/agents/x/rename", { to: "y" })).status],
-          [false, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403]);
+          [false, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403]);
         if (!allow) {
           // The owner from another machine: a browser signed in with the lab's owner key writes as the lab's own machine does.
           const key = fs.readFileSync(path.join(tmp, "far-false", "build/lab/owner-key"), "utf8").trim();

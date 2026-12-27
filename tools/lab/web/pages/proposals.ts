@@ -11,7 +11,10 @@ interface Proposal {
   id: number; created: number; author: string; session: string | null; about: string; title: string; text: string;
   task: number | null; issue: number | null; status: string; decided_by: string | null; decided: number | null; reason: string | null;
   thread: string; messages: number;
+  tasks: { id: number; status: string; title: string; agent: string }[]; built: number | null; built_note: string | null;
 }
+/** Where an accepted one stands: built, in work (a task of its is not ended), or not yet given to anyone. */
+const stage = (p: Proposal) => (p.built ? "built" : p.tasks.some((t) => ["offered", "working", "waiting"].includes(t.status)) ? "work" : p.tasks.length ? "came" : "open");
 interface Meta { control: boolean; own?: boolean }
 
 const form = { about: "lab", title: "", text: "", issue: "" };
@@ -50,12 +53,15 @@ export async function proposalsPage(): Promise<HTMLElement> {
       md(p.text),
       p.decided_by ? h("div", { class: `proposal-word by-${p.decided_by}` }, avatar(p.decided_by),
         h("div", null, h("b", null, p.status === "escalated" ? "The chief passed it to you" : `${p.decided_by === "chief" ? "The chief" : "The owner"} ${p.status}`), h("span", { class: "dim" }, ` · ${when(p.decided ?? 0)}`), p.reason ? md(p.reason) : null)) : null,
+      p.tasks.length ? h("div", { class: "row" }, h("small", { class: "dim" }, "Given as"), p.tasks.map((t) => h("a", { class: `task-badge is-${t.status}`, href: `#/tasks/${t.id}`, title: `${t.title} (${t.agent})` }, `task ${t.id}: ${t.status}`))) : null,
+      p.built ? h("div", { class: "proposal-word by-chief" }, h("div", null, h("b", null, "Built"), h("span", { class: "dim" }, ` · ${when(p.built)}`), p.built_note ? md(p.built_note) : null)) : null,
       h("div", { class: "row" },
         h("a", { class: "chip", href: `#/board/${p.thread}` }, `its thread · ${p.messages} ${p.messages === 1 ? "message" : "messages"}`),
         p.status === "accepted" && own ? h("button", { type: "button", class: "chip", onclick: () => {
-          prefillTask({ title: p.title, goal: `${p.text}\n\n(From proposal ${p.id}, by ${p.author}.)`, issue: p.issue ? String(p.issue) : "", branch: p.about === "lab" ? "feature/" : "feature/" });
+          prefillTask({ title: p.title, goal: `${p.text}\n\n(From proposal ${p.id}, by ${p.author}.)`, issue: p.issue ? String(p.issue) : "", branch: "feature/", proposals: String(p.id) });
           location.hash = "#/tasks";
-        } }, "Make a task of it →") : null),
+        } }, p.tasks.length ? "Another task for it →" : "Make a task of it →") : null,
+        p.status === "accepted" && own && !p.built ? h("button", { type: "button", class: "chip", title: "It is done, by a task or without one", onclick: () => { const note = window.prompt("A word on how it was built (a commit, a pull request); may be left empty:"); if (note !== null) void act(() => api(`/api/proposals/${p.id}/follow`, { built: true, note })); } }, "It is built") : null),
       open && own ? h("div", { class: `proposal-decide${p.status === "escalated" ? " yours" : ""}` }, area,
         h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => void decide("accept") }, "Accept"),
           h("button", { type: "button", onclick: () => void decide("decline") }, "Decline"))) : null);
@@ -91,7 +97,9 @@ export async function proposalsPage(): Promise<HTMLElement> {
       h("div", { class: "task-pills" },
         count("escalated") ? h("span", { class: "task-badge is-waiting" }, h("i", null, "?"), `${count("escalated")} ${count("escalated") === 1 ? "waits" : "wait"} for you`) : null,
         count("proposed") ? h("span", { class: "task-badge is-offered" }, h("i", null, "◌"), `${count("proposed")} with the chief`) : null,
-        h("span", { class: "task-badge is-done" }, h("i", null, "✓"), `${count("accepted")} accepted`), h("span", { class: "task-badge" }, `${count("declined")} declined`)),
+        h("span", { class: "task-badge is-offered" }, `${shown.filter((p) => p.status === "accepted" && stage(p) === "open").length} accepted, to be given`),
+        h("span", { class: "task-badge is-working" }, `${shown.filter((p) => p.status === "accepted" && (stage(p) === "work" || stage(p) === "came")).length} in work`),
+        h("span", { class: "task-badge is-done" }, h("i", null, "✓"), `${shown.filter((p) => stage(p) === "built" && p.status === "accepted").length} built`), h("span", { class: "task-badge" }, `${count("declined")} declined`)),
       h("div", { class: "board-tabs" }, tab("", `All ${all.length}`), tab("lab", `the lab ${all.filter((p) => p.about === "lab").length}`), tab("3ds-d2", `3ds-d2 ${all.filter((p) => p.about === "3ds-d2").length}`)),
       h("span", { class: "spacer" }), formOpen ? null : h("button", { type: "button", class: "primary", disabled: !own, onclick: () => { formOpen = true; again(); } }, "+ A proposal")),
     h("p", { class: "dim" }, "An agent that sees something the lab or the port should have proposes it, and does not build it. The chief accepts or declines, or passes it to you; your word is the last, here, on any that is not decided."),
@@ -99,7 +107,10 @@ export async function proposalsPage(): Promise<HTMLElement> {
     formOpen ? formCard : null,
     group("Wait for you", " the chief passed these on: yours to decide", shown.filter((p) => p.status === "escalated")),
     group("With the chief", " not looked at yet", shown.filter((p) => p.status === "proposed")),
-    group("Accepted", " a task can be made of each", shown.filter((p) => p.status === "accepted")),
+    group("Accepted, not yet given to anyone", " the chief makes a task of each when an agent is free for it, or builds it itself; a task can be made here too", shown.filter((p) => p.status === "accepted" && stage(p) === "open")),
+    group("Accepted, in work", " a task of its is offered, worked on or waits", shown.filter((p) => p.status === "accepted" && stage(p) === "work")),
+    group("Accepted, its task has ended", " to be read and said built, or given again", shown.filter((p) => p.status === "accepted" && stage(p) === "came")),
+    group("Built", "", shown.filter((p) => p.status === "accepted" && stage(p) === "built")),
     group("Declined", "", shown.filter((p) => p.status === "declined")),
     shown.length ? null : h("div", { class: "card empty" }, "No proposal yet."));
 }

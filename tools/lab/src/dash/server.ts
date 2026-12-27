@@ -599,6 +599,10 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new HttpError(400, "as: chief, or nothing for the owner");
       return work.propose(b.as === "chief" ? "chief" : "owner", b);
     }
+    if ((m = /^\/api\/proposals\/(\d+)\/follow$/.exec(p)) && post) {
+      ownMachine(req);
+      return work.follow(Number(m[1]), await body(req));
+    }
     if ((m = /^\/api\/proposals\/(\d+)\/decide$/.exec(p)) && post) {
       ownMachine(req);
       return work.decide(Number(m[1]), await body(req));

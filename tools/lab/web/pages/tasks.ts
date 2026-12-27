@@ -20,12 +20,22 @@ interface Task {
   exit_status: number | null; error: string | null; thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
   messages: number; last: { author: string; text: string; created: number } | null;
   clone: { bytes: number; pushed: boolean } | null; drop_clone: number | null;
+  usage?: { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null }[];
+}
+/** A count of tokens as it is read: 4.3M, 71k. */
+const tok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+/** What a task's rounds cost its coding agent, together. */
+function cost(t: Task): { input: number; cached: number; output: number; wall: number; tools: number; steps: number } | null {
+  const u = t.usage ?? [];
+  if (!u.length) return null;
+  const sum = (f: (x: NonNullable<Task["usage"]>[number]) => number) => u.reduce((n, x) => n + f(x), 0);
+  return { input: sum((x) => x.input), cached: sum((x) => x.cached), output: sum((x) => x.output), wall: sum((x) => x.wall_s), tools: sum((x) => x.tools_s), steps: sum((x) => x.steps ?? 0) };
 }
 const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
 interface Detail { task: Task; issue_text: string | null; messages: Message[]; log: string[]; report: string | null; question: string | null }
 interface Meta { control: boolean; own?: boolean }
 
-const form = { agent: "", title: "", branch: "task/", base: "development", issue: "", turns: "60", goal: "", scope: "", done_when: "" };
+const form = { agent: "", title: "", branch: "task/", base: "development", issue: "", turns: "60", goal: "", scope: "", done_when: "", proposals: "" };
 let formOpen = false;
 /** The form for a new task, opened with some of it written (a proposal that was accepted). */
 export function prefillTask(f: Partial<typeof form>): void { Object.assign(form, f); formOpen = true; }
@@ -94,8 +104,8 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   agentSel.addEventListener("change", () => { form.agent = agentSel.value; });
   const give = h("button", { type: "button", class: "primary", disabled: !own || !workers.length }, "Give the task");
   give.addEventListener("click", () => act(async () => {
-    const made = await api<Task>("/api/tasks", { agent: form.agent, title: form.title, goal: form.goal, scope: form.scope, done_when: form.done_when, branch: form.branch, base: form.base, issue: form.issue || null, turns: form.turns || null, as: "owner" });
-    Object.assign(form, { title: "", branch: "task/", issue: "", goal: "", scope: "", done_when: "" });
+    const made = await api<Task>("/api/tasks", { agent: form.agent, title: form.title, goal: form.goal, scope: form.scope, done_when: form.done_when, branch: form.branch, base: form.base, issue: form.issue || null, turns: form.turns || null, as: "owner", proposals: form.proposals.split(/[\s,#]+/).filter(Boolean).map(Number) });
+    Object.assign(form, { title: "", branch: "task/", issue: "", goal: "", scope: "", done_when: "", proposals: "" });
     formOpen = false;
     location.hash = `#/tasks/${made.id}`;
   }));
@@ -112,6 +122,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
       h("div", null, h("label", null, "Cut from"), field("base", { class: "mono" })),
       h("div", null, h("label", null, "Issue", h("small", null, " its number")), field("issue", { inputmode: "numeric" })),
       h("div", null, h("label", null, "Turns", h("small", null, " the most it takes")), field("turns", { inputmode: "numeric" })),
+      h("div", null, h("label", null, "Proposals", h("small", null, " it is given for, their numbers")), field("proposals", { inputmode: "numeric" })),
       h("div", { class: "full" }, h("label", null, "The goal"), field("goal", { rows: "5", placeholder: "what is to be done, and why" }, true)),
       h("div", { class: "full" }, h("label", null, "The scope", h("small", null, " what it may touch, what it may not")), field("scope", { rows: "2" }, true)),
       h("div", { class: "full" }, h("label", null, "Done when", h("small", null, " what can be checked")), field("done_when", { rows: "2" }, true)),
@@ -128,6 +139,8 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
     h("div", { class: "task-meta" }, h("span", { class: "mono" }, t.agent), h("span", { class: "mono dim" }, t.branch),
       t.round > 1 ? h("span", { class: "chip" }, `round ${t.round}`) : null, issueChip(t)),
     t.last ? h("div", { class: "task-last" }, avatar(t.last.author), h("span", null, first(t.last.text, 150))) : null,
+    cost(t) ? h("div", { class: "task-came", title: "What its coding agent read and wrote, in tokens, and its own time apart from the time its commands ran" },
+      `${tok(cost(t)!.input)} tokens in · ${tok(cost(t)!.output)} out · ${mss(Math.max(0, cost(t)!.wall - cost(t)!.tools))} thinking, ${mss(cost(t)!.tools)} in commands`) : null,
     t.result?.commit ? h("div", { class: "task-came" }, h("span", { class: "mono" }, t.result.commit.slice(0, 9)), ` · ${t.result.commits ?? "?"} commits · ${t.result.pushed ? "at the remote" : "not pushed"}`) : null);
   // The issues the tasks add to, each with how many: one chosen shows its tasks alone.
   const epics = h("div", { class: "board-tabs task-epics" });
@@ -174,6 +187,17 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           fact("Round", String(t.round || "–")), t.session ? fact("Session", h("span", { class: "mono" }, t.session)) : null, fact("Took", clock(t)), fact("Turns, at most", String(t.turns)),
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
         t.error ? h("p", { class: "error" }, t.error) : null,
+        (() => {
+          const c = cost(t);
+          if (!c) return null;
+          const fresh = Math.max(0, c.input - c.cached);
+          return h("div", { class: "task-facts task-cost" },
+            fact("Tokens read", h("span", null, tok(c.input), h("span", { class: "dim" }, ` · ${tok(fresh)} new, ${tok(c.cached)} read again from its cache`))),
+            fact("Tokens written", tok(c.output)), fact("Steps", String(c.steps || "–")),
+            fact("The agent's own time", h("span", null, mss(Math.max(0, c.wall - c.tools)), h("span", { class: "dim" }, ` of ${mss(c.wall)}`))),
+            fact("Its commands' time", h("span", null, mss(c.tools), h("span", { class: "dim" }, " builds, tests, reads"))),
+            (t.usage ?? []).length > 1 ? fact("By round", (t.usage ?? []).map((x) => `${x.round}: ${tok(x.input)} in, ${tok(x.output)} out, ${mss(x.wall_s)}`).join(" · ")) : null);
+        })(),
         t.status === "offered" ? h("p", { class: "dim" }, `Offered to ${t.agent}, which takes it when it has nothing before it: a machine does one thing at a time, experiments first, then a commit's test lanes, then tasks. `,
           h("a", { href: "#/agents" }, "What it is at now →")) : null,
         t.clone ? h("div", { class: "task-clone" }, h("span", null, "Its clone on ", h("span", { class: "mono" }, t.agent), `: ${gb(t.clone.bytes)}, `,

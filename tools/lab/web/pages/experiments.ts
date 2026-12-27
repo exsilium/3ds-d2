@@ -708,7 +708,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
       h("th", null, "Graphics", h("small", null, "system")), h("th", null, "Has"), h("th", { class: "n" }, "One core", h("small", null, "fixed work")), h("th", { class: "n" }, "Baseline", h("small", null, "frames / 10 s")), h("th", null, "Checkout"))),
     agentsBody),
     h("div", { class: "dim", style: "padding:10px 14px 12px" }, "Another machine joins with ", h("span", { class: "mono" }, "node src/agent/main.ts --server <this lab's address>"),
-      " in its own checkout's tools/lab, the lab's token (build/lab/agent-token here) copied to the same place there. Its game files are its own: nothing of the game is sent."));
+      " in its own checkout's tools/lab, with a token of its own made here: ", h("a", { href: "#/agents" }, "the Agents page"), " has the steps, and each machine with what it can do. Its game files are its own: nothing of the game is sent."));
   fillAgents();
   const reloadAgents = async () => {
     const next = await api<Agent[]>("/api/agents").catch(() => null);

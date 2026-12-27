@@ -383,6 +383,19 @@ try {
       fs.rmSync(twice.file);
     }
 
+    // The same from the page: a token made and removed from the lab's own machine, known by its fingerprint.
+    {
+      const mk = await j("POST", "/api/agents/paged/token", {});
+      const file = path.join(labRoot, mk.json.file ?? "x");
+      check("a token made from the page: its file and its fingerprint, and never the token", mk.status === 200 && mk.json.file === "build/lab/agent-tokens/paged" && /^[0-9a-f]{12}$/.test(mk.json.fingerprint) && !JSON.stringify(mk.json).includes(fs.readFileSync(file, "utf8").trim()), mk.json);
+      const listed = (await j("GET", "/api/agents/tokens")).json;
+      check("the machines that have one are listed by fingerprint", listed.own === true && listed.tokens.some((t: any) => t.name === "paged" && t.fingerprint === mk.json.fingerprint) && listed.tokens.some((t: any) => t.name === "far" && t.sessions >= 1) && !JSON.stringify(listed).includes(machineToken), listed);
+      eq("it opens a session", (await open(fs.readFileSync(file, "utf8").trim())).status, 200);
+      eq("the lab's own machine is given none", (await j("POST", "/api/agents/labmac/token", {})).status, 409);
+      eq("removed from the page: gone", [(await j("DELETE", "/api/agents/paged/token")).json.removed, fs.existsSync(file), ((await j("GET", "/api/agents/tokens")).json.tokens as any[]).some((t) => t.name === "paged")], [true, false, false]);
+      check("an agent's session is said with it", ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && /^s[0-9a-f]{8}$/.test(a.session)));
+    }
+
     // The board beside the tasks.
     eq("a message to a thread that is none", (await j("POST", "/api/board", { thread: "../x", text: "hello" })).status, 400);
     eq("a message to a task there is none of", (await j("POST", "/api/board", { thread: "task-99999", text: "hello" })).status, 404);

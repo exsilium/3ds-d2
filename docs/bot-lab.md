@@ -226,6 +226,10 @@ node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name
   and the lab gives it a session with a token of its own; every call carries the session's, and
   another is asked for by itself when one ends (after twelve hours, or when the lab starts
   again). Nothing is done by hand for a session.
+  - *From the page:* the dashboard's **Agents** page shows each machine (whether it is heard
+    from, its session, its checkout, what it can run, the coding agent it has, its token's
+    fingerprint) and has the steps for a new one, with **Make its token**, **New token** and
+    **Put it out**: from the lab's own machine alone, and never showing a token.
   - *Who calls is what the token says.* A name in a call that is not the token's own is refused:
     one machine cannot take another's work, write in its threads or end its tasks.
   - *What a session did says so:* a message in a thread, a task and an experiment each record the

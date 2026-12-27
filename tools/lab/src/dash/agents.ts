@@ -55,6 +55,10 @@ export interface Agents {
   tokensDir: string;
   /** A token for a machine, made and written to its file (an old one of its is replaced): the lab's owner's to copy there. */
   mint(name: string): { file: string; token: string };
+  /** The machines that have a token: by name, with the token's fingerprint (never the token) and when it was made. */
+  tokens(): { name: string; fingerprint: string; made: number; sessions: number }[];
+  /** A machine put out: its token's file removed, its sessions with it. */
+  revoke(name: string): { removed: boolean };
   /** A machine's token, shown at an agent's start: a session of its own, or nothing if the token is no machine's. */
   openSession(given: string | undefined): { agent: string; session: string; token: string; expires: number } | null;
   /** Who calls with these words after "Bearer ": a live session's machine and the session, or nothing. */
@@ -226,6 +230,25 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       const made = mintToken(core.root, name);
       held.stamp = -1;
       return made;
+    },
+    tokens() {
+      sweep();
+      const out: { name: string; fingerprint: string; made: number; sessions: number }[] = [];
+      for (const [hash, name] of machines().byHash) {
+        let made = 0;
+        try { made = Math.floor(fs.statSync(path.join(tokensDir, name)).mtimeMs / 1000); } catch { /* removed meanwhile */ }
+        out.push({ name, fingerprint: hash.slice(0, 12), made, sessions: [...sessions.values()].filter((x) => x.agent === name).length });
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
+    },
+    revoke(name) {
+      if (typeof name !== "string" || !AGENT_NAME.test(name)) throw new Refused(400, "name: the machine's, of letters, digits, ., - and _");
+      const file = path.join(tokensDir, name);
+      const removed = fs.existsSync(file);
+      fs.rmSync(file, { force: true });
+      held.stamp = -1;
+      sweep();
+      return { removed };
     },
     openSession(given) {
       if (!given) return null;

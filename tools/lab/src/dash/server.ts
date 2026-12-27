@@ -5,6 +5,8 @@
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
+import crypto from "node:crypto";
 import path from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
@@ -390,6 +392,15 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       return removeProfile(m[1], experiments.core.root);
     }
     if (p === "/api/agents" && get) return experiments.agents();
+    // The machines' tokens (#224): who has one, by its fingerprint. Made and removed from the
+    // lab's own machine alone; a token itself is in its file and in no answer.
+    if (p === "/api/agents/tokens" && get) return { tokens: agents.tokens(), dir: path.relative(experiments.core.root, agents.tokensDir), host: os.hostname().split(".")[0], own: isOwn(req) };
+    if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/token$/.exec(p)) && (post || del)) {
+      ownMachine(req);
+      if (del) return agents.revoke(m[1]);
+      const made = agents.mint(m[1]);
+      return { name: m[1], file: path.relative(experiments.core.root, made.file), fingerprint: crypto.createHash("sha256").update(made.token).digest("hex").slice(0, 12) };
+    }
     // The package (#224): what an agent that registers is given. Read by anyone who reads the lab;
     // changed from the lab's own machine alone (ownMachine: --allow-remote-control does not open it).
     if (p === "/api/package" && get) return packages.shown();

@@ -108,11 +108,25 @@ export async function agentsPage(): Promise<HTMLElement> {
   const name = made?.name ?? (NAME.test(newName) ? newName : "<name>");
   const beside = name.startsWith(tk.host);
   const step = (n: number, title: string, ...kids: (HTMLElement | string | null)[]) => h("div", { class: `guide-step${n === 2 && made ? " done" : ""}` }, h("i", null, n === 2 && made ? "✓" : String(n)), h("div", null, h("h4", null, title), ...kids));
+  const need = (what: string, ...kids: (HTMLElement | string)[]) => h("tr", null, h("td", null, h("b", null, what)), h("td", null, ...kids));
   const guide = h("section", { class: "card pkg agent-guide" },
     h("header", null, h("h3", null, "Bring in a new agent"), h("span", { class: "dim" }, "a machine with a checkout of this repository that takes the lab's work")),
-    step(1, "The machine",
-      h("p", null, "A checkout of this repository, Node 24 and Docker. For experiments and tests: its own game files in ", h("code", null, "dist/game"), " (they are never sent; the save folders are given by the lab). For tasks: a coding agent, ", h("code", null, "vibe"), " (Mistral Vibe), on its PATH, and ", h("code", null, "tmux"), " if its sessions are to be watched."),
-      command("git clone --recurse-submodules git@github.com:exsilium/3ds-d2.git && cd 3ds-d2")),
+    step(1, "What the machine needs",
+      h("p", null, "A checkout of this repository with its submodules, and Node 24. The rest depends on what it is to take: it says for itself what it can do, and why not, once it connects."),
+      command("git clone --recurse-submodules git@github.com:exsilium/3ds-d2.git && cd 3ds-d2"),
+      h("div", { class: "scroll" }, h("table", { class: "needs" },
+        h("thead", null, h("tr", null, h("th", null, "To take"), h("th", null, "It needs"))),
+        h("tbody", null,
+          need("Anything", "Node 24; its token (the next steps)."),
+          need("Tests, and experiments in the lane", "Docker, running. The game's own files in ", h("code", null, "dist/game"), ", put there by you (see below). The bot's submodules: ", h("code", null, "git submodule update --init --checkout third_party/kolbot third_party/d2bs"), "."),
+          need("Experiments in Azahar", "The above, and Azahar installed (", h("code", null, "AZAHAR=<its path>"), " if it is not where the scripts look). On a Mac, GNU sed: ", h("code", null, "brew install gnu-sed"), ". A package in ", h("code", null, "dist/cia"), ", or Docker to build one."),
+          need("Tasks", "A coding agent: Mistral Vibe, ", h("code", null, "vibe"), " on the PATH and signed in. Git set up to push to this repository (it works on a branch of its own and pushes it). ", h("code", null, "tmux"), ", if its sessions are to be watched.")))),
+      h("div", { class: "guide-flow" },
+        h("div", null, h("b", null, "Never sent, either way"), h("p", null, "The game's files (", h("code", null, "Game.exe"), ", the MPQs). Each machine has its own copy in ", h("code", null, "dist/game"), ": copy the folder there yourself, or run ", h("code", null, "scripts/fetch-test-data.sh"), " with the storage's settings. Connecting does not bring them, and a machine without them takes tasks only.")),
+        h("div", null, h("b", null, "The lab gives it"), h("p", null, "The test save folders (", h("code", null, "dist/save"), ") and ", h("code", null, "dist/dspfirm.cdc"), " where it has none, fetched at its start. The package. A lab character's save, for an experiment that goes on with one.")),
+        h("div", null, h("b", null, "It sends the lab"), h("p", null, "What its work leaves: an experiment's record, pictures and logs, a tests job's results, a task's report and notes, and a lab character's save back."))),
+      h("p", { class: "dim" }, "What a machine has and can take, before it connects:"),
+      command("node tools/lab/src/agent/spec.ts")),
     step(2, "Its token, made here",
       h("p", null, "A machine has a token of its own, under its name. It is made on the lab's machine and written to a file; it is never shown, here or anywhere."),
       h("div", { class: "row" }, nameIn, makeBtn, own ? null : h("span", { class: "dim" }, "from the lab's own machine alone")),

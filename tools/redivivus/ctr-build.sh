@@ -18,7 +18,14 @@ export CC_SKIP_LIST="$PWD/tools/redivivus/skip-units-ctr.txt"
 # What the layer asks of a POSIX system that newlib with libctru has not: ctr-compat's headers,
 # after the toolchain's own (a header it has is its own).
 compat="$PWD/tools/redivivus/ctr-compat/include"
-export CFLAGS="-DD2_OS_LINUX=1 -idirafter $compat" CXXFLAGS="-DD2_OS_LINUX=1 -fpermissive -idirafter $compat -include ctype.h"
+export CFLAGS="-DD2_OS_LINUX=1 -idirafter $compat" CXXFLAGS="-DD2_OS_LINUX=1 -fpermissive -idirafter $compat -include ctype.h -fkeep-inline-functions -ffunction-sections -fdata-sections"
+# (-fkeep-inline-functions: the source defines some functions "inline" in one unit and calls them
+# from others, which GCC emits nowhere otherwise. Every inline function is then emitted, the
+# unused with the used, each in a section of its own; the link drops the sections nothing
+# reaches, and what only they refer to is not asked for.)
+export LDFLAGS="-Wl,--gc-sections"
+# (No debug records, as the Linux measurements have none: with them the linked game is 477 MB.)
+export CC_NO_DEBUG="${CC_NO_DEBUG:-1}"
 # (ctype.h: glibc's headers bring isspace and the like to units that never ask for them; newlib's do not.)
 # The flags are read when the build is first configured: configured anew when they are others.
 flags="$CFLAGS|$CXXFLAGS"
@@ -53,3 +60,24 @@ code=$?
     grep -h ' error: ' "$out/build.txt" | grep -v 'No such file' | sed 's/^[^ ]*: error: //; s/[0-9][0-9]*/N/g' | cut -c1-120 | sort | uniq -c | sort -rn | head -50
 } > "$out/summary.txt"
 head -70 "$out/summary.txt"
+# The game linked (d2_modern, as an ELF: a .3dsx is made of it once it links). What the link
+# does not find says what a 3DS has not that the game's code or the layer calls.
+[ $code = 0 ] || exit 0
+ninja -C "$out/b" -j "${JOBS:-6}" d2_modern > "$out/link.txt" 2>&1
+lcode=$?
+{
+    echo
+    echo "the game linked with devkitARM: ninja's status $lcode"
+    echo "undefined references: $(grep -c 'undefined reference to' "$out/link.txt") (distinct: $(grep -o "undefined reference to \`[^']*'" "$out/link.txt" | sort -u | wc -l))"
+    grep -o "undefined reference to \`[^']*'" "$out/link.txt" | sed "s/undefined reference to \`//; s/'\$//" | sort | uniq -c | sort -rn | head -80
+    echo
+    echo "the link's other complaints:"
+    grep -v 'undefined reference to\|^\[\|more undefined references' "$out/link.txt" | grep -i 'error\|cannot find\|multiple definition\|region\|overflow' | cut -c1-200 | sort | uniq -c | sort -rn | head -20
+    if [ $lcode = 0 ]; then
+        arm-none-eabi-size "$out/b/diablo2.elf"
+        # A .3dsx is the same program made to load at any address, and its maker takes no
+        # address that is not on a 4-byte boundary: the game's packed records hold such.
+        3dsxtool "$out/b/diablo2.elf" "$out/b/diablo2.3dsx" > "$out/3dsx.txt" 2>&1 && echo "a .3dsx: $(ls -la "$out/b/diablo2.3dsx" | awk '{print $5}') bytes" || echo "no .3dsx: $(head -1 "$out/3dsx.txt")"
+    fi
+} > "$out/link-summary.txt"
+cat "$out/link-summary.txt"

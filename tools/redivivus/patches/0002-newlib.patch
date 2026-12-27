@@ -1,3 +1,17 @@
+diff --git a/Source/Bnclient/BnSend.cpp b/Source/Bnclient/BnSend.cpp
+index 97e04faba..97ecbe6a3 100644
+--- a/Source/Bnclient/BnSend.cpp
++++ b/Source/Bnclient/BnSend.cpp
+@@ -903,6 +903,9 @@ BOOL __fastcall SendChangeEmail(char * szText1, char * szText2, char * szNewEmai
+ // C symbols with an underscore, ELF does not.
+ #if defined(__APPLE__)
+ int ERRORMANAGER_ReturnFalse(void* pOutBuffer, uint32_t* pnBufferSize) __asm__("__ZN3Fog3Src12ErrorManager24ERRORMANAGER_ReturnFalseEPvPj");
++#elif defined(__NEWLIB__)
++// (newlib's uint32_t is unsigned long, which the symbol's name says with an "m" where glibc's says "j".)
++int ERRORMANAGER_ReturnFalse(void* pOutBuffer, uint32_t* pnBufferSize) __asm__("_ZN3Fog3Src12ErrorManager24ERRORMANAGER_ReturnFalseEPvPm");
+ #else
+ int ERRORMANAGER_ReturnFalse(void* pOutBuffer, uint32_t* pnBufferSize) __asm__("_ZN3Fog3Src12ErrorManager24ERRORMANAGER_ReturnFalseEPvPj");
+ #endif
 diff --git a/Source/StormMac/Win32Posix/KernelTimeAndDate.cpp b/Source/StormMac/Win32Posix/KernelTimeAndDate.cpp
 index d93a8c2ec..d0b30b7f3 100644
 --- a/Source/StormMac/Win32Posix/KernelTimeAndDate.cpp

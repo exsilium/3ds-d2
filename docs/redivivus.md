@@ -69,6 +69,12 @@ From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
   - `ctype.h` read first in every unit (glibc brings `isspace` and the like to units that never ask; newlib does not).
   - **`patches/0003-ctr-layer.patch`**, the layer's own code where a 3DS is another kind of system: libctru's sockets have fewer names than a BSD's (those the mapping reads are given numbers no call answers to, so an option of them is refused as unknown) and no `recvmsg` (`recvfrom`, which cannot say a datagram was longer than the buffer); the two file-time constants newlib keeps behind a POSIX level; no signal handler installed, a 3DS program being sent none.
   - More headers of ours in `ctr-compat`: `sys/sysinfo.h` (the application's memory region, by libctru), `execinfo.h` (no backtrace), `sys/utsname.h`, `sys/ucontext.h`.
+- **It links** (2026-12-27): `diablo2.elf`, 5.2 MB of code, 0.3 MB of data, 3.3 MB of zeroed memory, with nothing left undefined. What the link took:
+  - `ctr-compat/compat.c` linked in (`ctr-project.cmake`), and more in it: a 3DS program is one process with no users and no children (`getuid`, `getpwuid`, `waitpid`, `posix_spawn`, `pause`), `pread` and `pwrite` by a seek and back, `getpagesize`, `futimens`.
+  - No `libdl`.
+  - `-fkeep-inline-functions` with a section a function and the link dropping what nothing reaches: the source defines some functions `inline` in one unit and calls them from others, which GCC emits nowhere otherwise.
+  - One function named by its symbol in the source, whose name newlib's `unsigned long` spells otherwise (in `0002-newlib.patch`).
+- **No `.3dsx` of it:** `3dsxtool` refuses ("Unaligned relocation!"). A `.3dsx` loads at any address, so every address stored in the program is listed for the loader, and the format takes only those on a 4-byte boundary; the game's packed records hold addresses that are not. The ELF itself is what Azahar is given, and a console is given a CIA, which is built for one address and lists none (as the AOT build is).
 - The unaligned floats, with a toolchain that is GCC.
 
 

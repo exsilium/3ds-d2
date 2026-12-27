@@ -14,6 +14,10 @@
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
 #include <stdio.h>
+#include <pwd.h>
+#include <spawn.h>
+#include <time.h>
+#include <sys/wait.h>
 #include <3ds.h>
 
 #define PAGE 0x1000u
@@ -94,3 +98,39 @@ int uname(struct utsname* out) {
     strcpy(out->machine, "armv6k");
     return 0;
 }
+
+/* ---- what the layer calls of a POSIX process and its files, and newlib declares but libctru
+ * does not have: a 3DS program is one process, with no users and no children. ---- */
+int pause(void) { for (;;) svcSleepThread(1000000000LL); }
+uid_t getuid(void) { return 0; }
+struct passwd* getpwuid(uid_t uid) { (void)uid; return NULL; }   /* no home folder by a user's name: the layer falls back */
+pid_t waitpid(pid_t pid, int* status, int options) { (void)pid; (void)status; (void)options; errno = ECHILD; return -1; }
+int posix_spawn_file_actions_init(posix_spawn_file_actions_t* a) { (void)a; return 0; }
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* a) { (void)a; return 0; }
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t* a, const char* path) { (void)a; (void)path; return 0; }
+int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* a, const posix_spawnattr_t* attr, char* const argv[], char* const envp[]) {
+    (void)pid; (void)file; (void)a; (void)attr; (void)argv; (void)envp;
+    return ENOSYS;   /* (the game's CreateProcess: no other program is started) */
+}
+int getpagesize(void) { return (int)PAGE; }
+/* A read or a write at a place, the file's own place put back after it. */
+ssize_t pread(int fd, void* buf, size_t n, off_t at) {
+    off_t was = lseek(fd, 0, SEEK_CUR);
+    if (was < 0 || lseek(fd, at, SEEK_SET) < 0) return -1;
+    ssize_t got = read(fd, buf, n);
+    int e = errno;
+    lseek(fd, was, SEEK_SET);
+    errno = e;
+    return got;
+}
+ssize_t pwrite(int fd, const void* buf, size_t n, off_t at) {
+    off_t was = lseek(fd, 0, SEEK_CUR);
+    if (was < 0 || lseek(fd, at, SEEK_SET) < 0) return -1;
+    ssize_t put = write(fd, buf, n);
+    int e = errno;
+    lseek(fd, was, SEEK_SET);
+    errno = e;
+    return put;
+}
+/* A file's times: the SD card's driver keeps its own, and has no call to set them. */
+int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; return 0; }

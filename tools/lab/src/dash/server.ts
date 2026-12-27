@@ -74,6 +74,8 @@ export interface DashOpts {
   sessionCmd?: string;
   /** The builder of a named commit's package for the server's own machine, in place of scripts/package-at.sh. */
   packageCmd?: string;
+  /** An issue as the project's host has it, in place of asking "gh" (a test's). */
+  issue?: (n: number) => { title: string; url: string; text: string } | null;
   /** The first common package's text (#224) where the lab has none: build/lab/package/common.md if the machine has one, unless said; "": none. */
   packageSeed?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
@@ -98,7 +100,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     seedFile: opts.packageSeed === undefined ? path.join(experiments.core.root, "build/lab/package/common.md") : opts.packageSeed || undefined,
     secrets: () => [agentToken],
   });
-  const work = startWork(db, experiments.core, { secrets: () => [agentToken] });
+  const work = startWork(db, experiments.core, { secrets: () => [agentToken], issue: opts.issue });
   const agents = startAgents(db, experiments.core, tests, packages, work);
   try { agentToken = fs.readFileSync(agents.tokenFile, "utf8").trim(); } catch { /* none */ }
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;

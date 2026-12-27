@@ -29,7 +29,7 @@ let branchAt: string | null = null;
 // (The lab's first package, #224: a file of this test's, as a machine's own would be.)
 const seedFile = path.join(tmp, "first-package.md");
 fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -273,6 +273,7 @@ try {
     eq("a task that holds the lab's token", (await task({ goal: `use ${token}` })).status, 400);
 
     const t1 = await task({ issue: 224, scope: "Only the one file." });
+    check("the issue it is for is kept with it as it read: its title and its address", t1.json.issue === 224 && t1.json.issue_title === "The issue's title" && t1.json.issue_url === "https://example.test/issues/224", t1.json);
     eq("a task is offered to its agent, with a thread of its own", [t1.status, t1.json.status === "offered" || t1.json.status === "working", t1.json.thread], [200, true, `task-${t1.json.id}`]);
     eq("one agent to a branch: a second task on it while the first is not over", (await task()).status, 409);
     const d1 = await ends(t1.json.id, "done", "failed");
@@ -280,6 +281,7 @@ try {
     const o1 = await one(t1.json.id);
     eq("its thread: the chief gives it, the agent takes it, the agent reports", o1.messages.map((m: any) => m.author), ["chief", "far", "far"]);
     check("the report is the thread's last message, and the worker was started with the package", o1.messages[2].text.includes("Done on task/one-thing") && o1.messages[2].text.includes("the package began: # The package") && o1.report?.includes("ran: nothing"), o1.messages[2]);
+    check("and its text is read with the task", o1.issue_text === "The whole of what is being built." && (await one(t1.json.id)).task.issue_text === undefined);
     check("what the worker said is kept", o1.log.some((l: string) => l.includes("fake worker: task") && l.includes("60 turns")), o1.log);
 
     // A worker that needs a decision: it asks and stops, the answer is given in the thread, and it goes on.

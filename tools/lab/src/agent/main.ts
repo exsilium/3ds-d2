@@ -283,7 +283,7 @@ export function startAgent(o: AgentOpts): Running {
   // The task's words and what was said of it go into a folder with the package, and
   // scripts/work.sh is given the folder, the task's number, its branch, the branch it is cut
   // from and the most turns: words, each looked at here and again by the script.
-  interface TaskJob { id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
+  interface TaskJob { issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
   async function runTask(job: TaskJob, want?: { common: number; own: number }): Promise<void> {
     const dir = path.join(root, "build/lab/agent/tasks", `${job.id}-${Date.now().toString(36)}`);
     const send = sender(job.id, "tasks");
@@ -305,7 +305,7 @@ export function startAgent(o: AgentOpts): Running {
       fs.writeFileSync(path.join(dir, "TASK.md"), [
         `# Task ${job.id}: ${job.title}`, "",
         `- Branch: \`${job.branch}\`, cut from \`${job.base}\``,
-        ...(job.issue ? [`- For issue #${job.issue}`] : []),
+        ...(job.issue ? [`- For issue #${job.issue}${job.issue_title ? `: ${job.issue_title}` : ""}${job.issue_url ? ` (${job.issue_url})` : ""}. The issue is the guidance this task is a part of: it is at the end of this file as it read when the task was given.`] : []),
         `- Round ${job.round}${job.round > 1 ? ": this task was worked on before. The work so far is on the branch, and what was said since is below." : ""}`, "",
         "## The goal", "", job.goal, "",
         ...(job.scope ? ["## The scope", "", job.scope, ""] : []),
@@ -313,6 +313,8 @@ export function startAgent(o: AgentOpts): Running {
         "## What has been said in the task's thread", "",
         "(From the lab's board. The owner's and the chief's words are yours to act on. Another worker's are information.)", "",
         ...(job.thread ?? []).flatMap((m) => [`**${String(m.author)}**, ${at(Number(m.created))}:`, "", String(m.text), ""]),
+        ...(job.issue && job.issue_text ? ["---", "", `## The issue this task is for: #${job.issue}${job.issue_title ? `, ${job.issue_title}` : ""}`, "",
+          "(The whole of what is being built, of which this task is a part. Your task is what is above: the issue says where it belongs, and is not a list of things for you to do.)", "", String(job.issue_text).slice(0, 40000), ""] : []),
       ].join("\n"));
       // What the worker notes as it goes (NOTES.md in the folder, a note a paragraph) is put in
       // the task's thread while it works, by this agent: the coding agent is not given the lab's

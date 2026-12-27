@@ -216,6 +216,15 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       );
     `);
   },
+  // The issue a task is for, as its guidance (#224): its title, its address and its text as they
+  // were when the task was given. The worker is given them with the task.
+  (db) => {
+    db.exec(`
+      ALTER TABLE tasks ADD COLUMN issue_title TEXT;
+      ALTER TABLE tasks ADD COLUMN issue_url TEXT;
+      ALTER TABLE tasks ADD COLUMN issue_text TEXT;
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

@@ -14,6 +14,7 @@
 // REPORT.md or QUESTION.md, and result.json (the branch, its last commit, whether it is pushed).
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import { Refused } from "./refused.ts";
 import { putFile, SILENT_S } from "./agents.ts";
@@ -31,13 +32,20 @@ export interface Message { id: number; thread: string; author: string; text: str
 export interface ThreadMark { thread: string; messages: number; last: number; last_author: string; title: string | null }
 export interface TaskRow {
   id: number; created: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string;
-  issue: number | null; agent: string; turns: number; status: string; round: number;
+  issue: number | null; issue_title: string | null; issue_url: string | null; issue_text: string | null;
+  agent: string; turns: number; status: string; round: number;
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
 }
-export type TaskShown = Omit<TaskRow, "out_dir" | "result"> & { thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null };
+export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text"> & {
+  thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
+  /** Its thread: how many messages, and the last of them (its first lines). */
+  messages: number; last: { author: string; text: string; created: number } | null;
+};
 /** What an agent is given of a task: its words, and what was said in its thread so far. */
 export interface TaskJob {
   id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number;
+  /** The issue the task is for, as it was when the task was given: the guidance its work is part of. */
+  issue_title: string | null; issue_url: string | null; issue_text: string | null;
   thread: { author: string; text: string; created: number }[];
 }
 
@@ -47,7 +55,7 @@ export interface Work {
   /** A message from the lab's own machine: the owner's, or the chief's where it says so. */
   post(b: Record<string, unknown>): Message;
   tasks(): TaskShown[];
-  task(id: number, tail: number): { task: TaskShown; messages: Message[]; log: string[]; report: string | null; question: string | null };
+  task(id: number, tail: number): { task: TaskShown; issue_text: string | null; messages: Message[]; log: string[]; report: string | null; question: string | null };
   create(b: Record<string, unknown>): TaskShown;
   cancel(id: number): { removed: boolean; task: TaskShown | null };
   /** A task that waits for a decision is offered again: the worker reads its thread, the answer in it. */
@@ -72,7 +80,16 @@ const words = (v: unknown, what: string, most: number, needed = true): string =>
   return t;
 };
 
-export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => string[] } = {}): Work {
+/** An issue as the project's host has it: asked with the "gh" command where the machine has it. */
+export interface IssueSeen { title: string; url: string; text: string }
+function ghIssue(root: string, n: number): IssueSeen | null {
+  try {
+    const j = JSON.parse(execFileSync("gh", ["issue", "view", String(n), "--json", "title,url,body"], { cwd: root, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] })) as Record<string, unknown>;
+    return { title: String(j.title ?? "").slice(0, 300), url: String(j.url ?? "").slice(0, 300), text: String(j.body ?? "").slice(0, 40000) };
+  } catch { return null; }
+}
+
+export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => string[]; issue?: (n: number) => IssueSeen | null } = {}): Work {
   const row = (id: number) => (Number.isInteger(id) ? (db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined) : undefined);
   const set = (id: number, f: Partial<TaskRow>) => {
     const keys = Object.keys(f);
@@ -80,10 +97,12 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   const folder = (id: number) => path.join(core.root, "build/lab/tasks", String(id));
   const shown = (r: TaskRow): TaskShown => {
-    const { out_dir: _o, result, ...rest } = r;
+    const { out_dir: _o, issue_text: _t, result, ...rest } = r;
     let res: TaskShown["result"] = null;
     try { res = result ? JSON.parse(result) : null; } catch { /* none */ }
-    return { ...rest, thread: `task-${r.id}`, result: res };
+    const n = (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`task-${r.id}`) as { n: number }).n;
+    const last = db.prepare("SELECT author, substr(text, 1, 400) AS text, created FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 1").get(`task-${r.id}`) as { author: string; text: string; created: number } | undefined;
+    return { ...rest, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null };
   };
   // What a message, a task or a package must never carry: checked for what the lab itself holds.
   const clean = (text: string, what: string) => {
@@ -155,7 +174,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (r.out_dir && tail > 0) {
         try { log = scrub(fs.readFileSync(path.join(r.out_dir, "worker.log"), "utf8")).split("\n").slice(-tail - 1).filter((l, i, a) => i < a.length - 1 || l); } catch { /* nothing has come yet */ }
       }
-      return { task: shown(r), messages: messages(`task-${id}`), log, report: read(r.out_dir, "REPORT.md"), question: read(r.out_dir, "QUESTION.md") };
+      return { task: shown(r), issue_text: r.issue_text, messages: messages(`task-${id}`), log, report: read(r.out_dir, "REPORT.md"), question: read(r.out_dir, "QUESTION.md") };
     },
     create(b) {
       const agent = typeof b.agent === "string" ? b.agent : "";
@@ -179,8 +198,11 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (issue != null && (!Number.isInteger(issue) || issue < 1 || issue > 9999999)) throw new Refused(400, "issue: its number");
       const turns = b.turns == null || b.turns === "" ? TURNS.usual : Number(b.turns);
       if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
-      const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, agent, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, agent, turns).lastInsertRowid);
+      // The issue it is for is its guidance: as it reads now, kept with the task and given to the
+      // worker with it. (Where it cannot be asked for, the number alone.)
+      const seen = issue != null ? (o.issue ?? ((n: number) => ghIssue(core.root, n)))(issue) : null;
+      const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, issue_title, issue_url, issue_text, agent, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, seen?.title ?? null, seen?.url ?? null, seen ? scrub(seen.text) : null, agent, turns).lastInsertRowid);
       add(`task-${id}`, b.as === "owner" ? "owner" : "chief", `Task ${id} for ${agent}, on ${b.branch} (from ${base})${issue ? `, for #${issue}` : ""}: ${title}`);
       return shown(row(id)!);
     },
@@ -212,6 +234,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
       return {
         id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns,
+        issue_title: next.issue_title, issue_url: next.issue_url, issue_text: next.issue_text,
         thread: messages(`task-${next.id}`).map((m) => ({ author: m.author, text: m.text, created: m.created })),
       };
     },

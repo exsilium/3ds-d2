@@ -215,9 +215,23 @@ Two variants carry the game files inside the CIA itself instead of reading them 
 Every build, your own included, offers [problem reports](#problem-reports) to the project's Sentry, whose DSN is in `packaging/cia/report.dsn` (a public key that can only send events). Each report's release is the version the session was played on (`3ds-d2@<version>`, with `-dev` unless the build was made from the release's tag `v<version>` with nothing uncommitted: `scripts/version.sh`), and its build ID is the release's `dist` and the `build_id` tag, so all builds of a version share one release in Sentry and reports from one build can still be filtered (`dist:<build ID>`). To send your reports to your own project instead, set its DSN when building: `D2_REPORT_DSN=https://<key>@<org>.ingest.sentry.io/<project> scripts/docker.sh package-cia ...` (`SENTRY_AUTH_TOKEN=<token> scripts/sentry-setup.sh [<org> [<project>]]` creates one and writes its DSN to that file). `D2_REPORT_DSN=` (empty) builds an app that never offers or sends anything. The console's own HTTPS cannot complete a handshake with Sentry's servers (they take only TLS 1.2 with SNI), so the app brings its own TLS: mbedTLS and the root certificates of Sentry's current and announced certificate authorities, built into a separate module (`src/tls/`, shipped as `tls.bin` in the RomFS). The module takes no memory during play. To send a report, the app loads it into executable memory (the way the JIT makes its code), sends over the console's sockets, and frees it again. `scripts/docker.sh test tls` loads the same module under qemu-arm and sends a test event to the project. An `http://` DSN (a relay that forwards to Sentry) is sent without the module.
 
 More documentation:
-- [docs/build-and-run.md](docs/build-and-run.md): builds, tests and the Azahar emulator lanes.
-- [docs/hardware-test.md](docs/hardware-test.md): installing, what the bottom screen shows, reading crash dumps.
-- [docs/architecture.md](docs/architecture.md): how the pieces fit together.
+- [docs/aot.md](docs/aot.md): the ahead-of-time compilation design, compiling each game function from the user's own Game.exe into the user's CIA.
+- [docs/architecture.md](docs/architecture.md): how the game runs unmodified inside a Win32 runtime on a New 3DS, and how the layers fit together.
+- [docs/auto-target.md](docs/auto-target.md): the optional auto-target on A and B, and circle-pad walking that keeps off units.
+- [docs/bot-lab.md](docs/bot-lab.md): the kolbot bot and lab for long, life-like and repeatable test sessions in Linux and Azahar, with measurements kept beside the build.
+- [docs/build-and-run.md](docs/build-and-run.md): building, running and testing the port with Docker and Azahar.
+- [docs/cinematics.md](docs/cinematics.md): playing Diablo II's videos on the 3DS through a native Bink 1 decoder.
+- [docs/compatibility.md](docs/compatibility.md): the capability matrix, with probe results named by build ID and test environment.
+- [docs/controls.md](docs/controls.md): the 3DS controls: analog-stick walking, a touchpad cursor, and face and shoulder buttons for mouse buttons and hotkeys.
+- [docs/hardware-test.md](docs/hardware-test.md): testing the game CIA on a New 3DS.
+- [docs/memory-178.md](docs/memory-178.md): the case for the New 3DS's 178 MB memory layout and giving the extra memory to the sprite cache.
+- [docs/memory-budget.md](docs/memory-budget.md): the ledger of measured memory values, with each row's target and build.
+- [docs/menu-nav.md](docs/menu-nav.md): moving through menus, panels and out-of-game screens with quick circle-pad flicks, one cell or option at a time.
+- [docs/natives.md](docs/natives.md): game routines and hot loops replaced with C++ that runs directly on the 3DS's ARM11, and when a native pays.
+- [docs/network.md](docs/network.md): the game's own TCP/IP games between consoles over Wi-Fi or local wireless, in the AOT build.
+- [docs/plan.md](docs/plan.md): the proof-of-concept plan for running the original game through a reduced Windows compatibility runtime on the New 3DS.
+- [docs/plan-validation.md](docs/plan-validation.md): checks of every factual claim in the plan against pinned upstream source, plus findings the plan did not anticipate.
+- [docs/redivivus.md](docs/redivivus.md): the steps that build and run Redivivus' recovered game source for the 3DS's processor on Linux and under qemu.
 
 ## References
 

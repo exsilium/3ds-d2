@@ -465,7 +465,7 @@ The app's CIA flavour (`-DD2_CIA`) uses the extra memory as follows:
 | JIT code | 16 MiB static pool in `.bss`, outside the heap window |
 | Linear heap | 2 MiB, plus the ~2.5 MiB of budget the heap window leaves, for jump tables |
 
-The first design moved libctru's heap above an 80 MiB arena at 0x08000000. The console refuses heap at addresses of the app's choosing, and its heap window ends at 0x0E000000. So libctru's heap now takes the largest size the kernel grants (stepping down from 95 MiB), and the app reserves the arena out of it with a 16 MiB-aligned `memalign` in `main` — since issue #219, after the log's first lines are on the card and the bottom screen shows its starting line, before the game's files are read — which the backend then borrows (issue #15). The hardware findings are in [hardware-test.md](hardware-test.md).
+The first design moved libctru's heap above an 80 MiB arena at 0x08000000. The console refuses heap at addresses of the app's choosing, and its heap window ends at 0x0E000000. So libctru's heap now takes the largest size the kernel grants (stepping down from 95 MiB), and the app reserves the arena out of it with a `memalign` in `main`, on a 64 KiB boundary so that what runs before the reservation cannot move it between launches (issue #219) — after the log's first lines are on the card and the bottom screen shows its starting line, before the game's files are read — which the backend then borrows (issue #15). The hardware findings are in [hardware-test.md](hardware-test.md).
 
 The first CIA run hung on the loading screen. GDB on Azahar's stub found a self-deadlock in Box86's `mutex_prot`:
 1. `protectDB` takes the lock and calls `rb_set`.

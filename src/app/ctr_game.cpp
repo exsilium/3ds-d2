@@ -148,8 +148,9 @@ HeapSetup g_heap_setup;
 // The guest arena, reserved in main (reserve_arena) once the log is open and
 // the bottom screen shows its first line (issue #219), and lent to the
 // backend when it maps it (mman_ctr.c): newlib's memalign needs the
-// arena's size + 16 MiB of contiguous heap, which the 95 MiB heap only has
-// before Game.exe and the rest of the startup take their share.
+// arena's size plus its alignment's slack in contiguous heap, which the
+// 95 MiB heap only has before Game.exe and the rest of the startup take
+// their share.
 // Given back to the heap once the game has ended (give_back_arena), for the
 // report's sockets; munmap still keeps the block's address for the app then,
 // so that a late unmap does not free it a second time.
@@ -3201,7 +3202,15 @@ static const rt::Layout *reserve_arena()
         d2rt::cpu_aot_set_stack_alloc(linear_first, linear_first_free);
     static rt::Layout aot = rt::kCtrGameLayoutN3;
     const u32 span = __ctru_heap_size > kAotHostHeap ? (__ctru_heap_size - kAotHostHeap) & ~0xFFFFFu : 0;
-    if (span >= rt::kCtrGameLayout.span && (g_arena = memalign(0x1000, span))) {
+    // Issue #219: on a 64 KiB boundary, not a page's, so the arena comes out at
+    // the same address on every launch of the same build. What runs before the
+    // reservation (the log's first lines, the screens, and on a card that held
+    // an unclosed session the moving of its logs aside) takes a different
+    // number of pages each time, and a page's alignment let that move the
+    // arena with it. newlib hands the alignment slack back to the heap, so the
+    // boundary costs no heap, but memalign needs span + 64 KiB of contiguous
+    // heap while it runs.
+    if (span >= rt::kCtrGameLayout.span && (g_arena = memalign(0x10000, span))) {
         aot.name = "ctr-game-aot";
         aot.span = span;
         aot.va_size = span - aot.va_base;

@@ -463,6 +463,10 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       ownMachine(req);
       return work.post(await body(req));
     }
+    if (p === "/api/board/link" && post) {
+      ownMachine(req);
+      return work.link(await body(req));
+    }
     if (p === "/api/tasks" && get) return work.tasks();
     if (p === "/api/tasks" && post) {
       ownMachine(req);

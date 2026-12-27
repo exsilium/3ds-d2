@@ -24,6 +24,7 @@ interface Meta { control: boolean; own?: boolean }
 
 const form = { agent: "", title: "", branch: "task/", base: "development", issue: "", turns: "60", goal: "", scope: "", done_when: "" };
 let formOpen = false;
+let epic = 0;   // the issue whose tasks alone are shown (0: every task; -1: the ones with none)
 let said = "";
 const drafts = new Map<number, string>();
 let logOpen: boolean | null = null;   // the session's log: open while it is worked on, unless said
@@ -123,8 +124,18 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
       t.round > 1 ? h("span", { class: "chip" }, `round ${t.round}`) : null, issueChip(t)),
     t.last ? h("div", { class: "task-last" }, avatar(t.last.author), h("span", null, first(t.last.text, 150))) : null,
     t.result?.commit ? h("div", { class: "task-came" }, h("span", { class: "mono" }, t.result.commit.slice(0, 9)), ` · ${t.result.commits ?? "?"} commits · ${t.result.pushed ? "at the remote" : "not pushed"}`) : null);
+  // The issues the tasks add to, each with how many: one chosen shows its tasks alone.
+  const epics = h("div", { class: "board-tabs task-epics" });
   const drawCards = () => {
-    const sorted = [...tasks].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || b.id - a.id);
+    const by = new Map<number, { n: number; title: string | null }>();
+    for (const t of tasks) if (t.issue) by.set(t.issue, { n: (by.get(t.issue)?.n ?? 0) + 1, title: by.get(t.issue)?.title ?? t.issue_title });
+    if (epic > 0 && !by.has(epic)) epic = 0;
+    const loose = tasks.filter((t) => !t.issue).length;
+    const pick = (n: number) => () => { epic = epic === n ? 0 : n; drawCards(); };
+    epics.replaceChildren(...(by.size ? [h("small", { class: "dim" }, "Adds to"),
+      ...[...by.entries()].sort((a, b) => b[1].n - a[1].n).map(([n, v]) => h("button", { type: "button", class: `chip issue${epic === n ? " on" : ""}`, onclick: pick(n) }, `#${n}${v.title ? ` ${v.title.length > 60 ? `${v.title.slice(0, 60)}…` : v.title}` : ""} · ${v.n}`)),
+      loose ? h("button", { type: "button", class: `chip${epic === -1 ? " on" : ""}`, onclick: pick(-1) }, `no issue · ${loose}`) : null] : []).filter((x) => x != null));
+    const sorted = [...tasks].filter((t) => !epic || (epic === -1 ? !t.issue : t.issue === epic)).sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || b.id - a.id);
     cardsBox.replaceChildren(...(sorted.length ? sorted.map(card) : [h("div", { class: "card empty" }, "No task yet.")]));
   };
   drawCards();
@@ -214,6 +225,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
     formOpen ? formCard : null,
     openCard,
     openCard ? h("h4", { class: "talk-head" }, "All tasks") : null,
+    epics,
     cardsBox);
 
   // Looked at again while the page is shown: the clocks every second, the lab every three while

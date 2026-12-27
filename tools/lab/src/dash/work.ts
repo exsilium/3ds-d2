@@ -29,7 +29,10 @@ export const TURNS = { least: 1, most: 300, usual: 60 };
 const SILENT = "the agent went silent";
 
 export interface Message { id: number; thread: string; author: string; text: string; created: number; /** The agent's session that wrote it (#224); none for the owner and the chief. */ session: string | null }
-export interface ThreadMark { thread: string; messages: number; last: number; last_author: string; /** The last message's first words. */ last_text: string; title: string | null; /** A task's state, for a task's thread. */ status: string | null }
+export interface ThreadMark { thread: string; messages: number; last: number; last_author: string; /** The last message's first words. */ last_text: string; title: string | null; /** A task's state, for a task's thread. */ status: string | null;
+  /** The issue the thread adds to: a task's own, an issue's thread's, or the one it was tied to. Fixed: not one that can be changed here. */
+  issue: number | null; issue_title: string | null; issue_url: string | null; issue_fixed: boolean }
+export interface ThreadIssue { issue: number | null; issue_title: string | null; issue_url: string | null; issue_fixed: boolean }
 export interface TaskRow {
   id: number; created: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string;
   issue: number | null; issue_title: string | null; issue_url: string | null; issue_text: string | null;
@@ -51,7 +54,9 @@ export interface TaskJob {
 
 export interface Work {
   threads(): ThreadMark[];
-  thread(name: string): { thread: string; messages: Message[] };
+  thread(name: string): { thread: string; messages: Message[] } & ThreadIssue;
+  /** A thread tied to the issue it is about, from the lab's own machine (issue: null unties it). A task's thread has its task's, and is not tied here. */
+  link(b: Record<string, unknown>): { thread: string } & ThreadIssue;
   /** A message from the lab's own machine: the owner's, or the chief's where it says so. */
   post(b: Record<string, unknown>): Message;
   tasks(): TaskShown[];
@@ -123,6 +128,17 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created, session) VALUES (?, ?, ?, ?, ?)").run(thread, author, text, core.now(), calling.get(author) ?? null).lastInsertRowid);
     return db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as Message;
   };
+  const lookIssue = (n: number) => (o.issue ?? ((x: number) => ghIssue(core.root, x)))(n);
+  // The issue a thread adds to: a task's thread has its task's, an issue's thread is about that
+  // issue, and any other has the one it was tied to here.
+  const issueOf = (thread: string): ThreadIssue => {
+    const task = /^task-(\d+)$/.exec(thread)?.[1];
+    if (task) { const t = row(Number(task)); return { issue: t?.issue ?? null, issue_title: t?.issue_title ?? null, issue_url: t?.issue_url ?? null, issue_fixed: true }; }
+    const tied = db.prepare("SELECT issue, title, url FROM thread_issues WHERE thread = ?").get(thread) as { issue: number; title: string | null; url: string | null } | undefined;
+    const own = Number(/^issue-(\d+)$/.exec(thread)?.[1]);
+    if (own) return { issue: own, issue_title: tied?.title ?? null, issue_url: tied?.url ?? null, issue_fixed: true };
+    return { issue: tied?.issue ?? null, issue_title: tied?.title ?? null, issue_url: tied?.url ?? null, issue_fixed: false };
+  };
   const messages = (thread: string) => db.prepare("SELECT * FROM messages WHERE thread = ? ORDER BY id").all(thread) as unknown as Message[];
   const read = (dir: string | null, name: string): string | null => {
     if (!dir) return null;
@@ -151,16 +167,31 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         SELECT thread, COUNT(*) AS messages, MAX(created) AS last,
                (SELECT author FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_author,
                (SELECT substr(text, 1, 300) FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_text
-        FROM messages m GROUP BY thread ORDER BY MAX(id) DESC LIMIT 500`).all() as unknown as Omit<ThreadMark, "title" | "status">[];
+        FROM messages m GROUP BY thread ORDER BY MAX(id) DESC LIMIT 500`).all() as unknown as Pick<ThreadMark, "thread" | "messages" | "last" | "last_author" | "last_text">[];
       return rows.map((t) => {
         const id = /^task-(\d+)$/.exec(t.thread)?.[1];
         const task = id ? row(Number(id)) : undefined;
-        return { ...t, title: task?.title ?? null, status: task?.status ?? null };
+        return { ...t, title: task?.title ?? null, status: task?.status ?? null, ...issueOf(t.thread) };
       });
     },
     thread(name) {
       if (!THREAD.test(name)) throw new Refused(400, "thread: general, task-<n>, issue-<n>, experiment-<n> or commit-<hash>");
-      return { thread: name, messages: messages(name) };
+      return { thread: name, messages: messages(name), ...issueOf(name) };
+    },
+    link(b) {
+      const thread = typeof b.thread === "string" ? b.thread : "";
+      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      if (/^task-/.test(thread)) throw new Refused(409, "a task's thread adds to its task's issue: it is said when the task is given");
+      if (/^issue-/.test(thread)) throw new Refused(409, "an issue's thread is about that issue");
+      if (b.issue == null || b.issue === "") db.prepare("DELETE FROM thread_issues WHERE thread = ?").run(thread);
+      else {
+        const n = Number(String(b.issue).replace(/^#/, ""));
+        if (!Number.isInteger(n) || n < 1 || n > 9999999) throw new Refused(400, "issue: its number");
+        const seen = lookIssue(n);
+        db.prepare("INSERT INTO thread_issues (thread, issue, title, url) VALUES (?, ?, ?, ?) ON CONFLICT (thread) DO UPDATE SET issue = excluded.issue, title = excluded.title, url = excluded.url")
+          .run(thread, n, seen?.title ?? null, seen?.url ?? null);
+      }
+      return { thread, ...issueOf(thread) };
     },
     post(b) {
       const thread = typeof b.thread === "string" ? b.thread : "general";
@@ -168,7 +199,14 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const id = /^task-(\d+)$/.exec(thread)?.[1];
       if (id && !row(Number(id))) throw new Refused(404, `no task ${id}`);
       if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
-      return add(thread, b.as === "chief" ? "chief" : "owner", clean(words(b.text, "text", MESSAGE_MOST), "text"));
+      const text = clean(words(b.text, "text", MESSAGE_MOST), "text");
+      // (An issue's thread, begun: the issue's title and address are asked for once, to show with it.)
+      const n = Number(/^issue-(\d+)$/.exec(thread)?.[1]);
+      if (n && !db.prepare("SELECT 1 FROM thread_issues WHERE thread = ?").get(thread)) {
+        const seen = lookIssue(n);
+        if (seen) db.prepare("INSERT INTO thread_issues (thread, issue, title, url) VALUES (?, ?, ?, ?)").run(thread, n, seen.title, seen.url);
+      }
+      return add(thread, b.as === "chief" ? "chief" : "owner", text);
     },
     tasks() {
       return (db.prepare("SELECT * FROM tasks ORDER BY id DESC LIMIT 300").all() as unknown as TaskRow[]).map(shown);
@@ -206,7 +244,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
       // The issue it is for is its guidance: as it reads now, kept with the task and given to the
       // worker with it. (Where it cannot be asked for, the number alone.)
-      const seen = issue != null ? (o.issue ?? ((n: number) => ghIssue(core.root, n)))(issue) : null;
+      const seen = issue != null ? lookIssue(issue) : null;
       const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, issue_title, issue_url, issue_text, agent, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, seen?.title ?? null, seen?.url ?? null, seen ? scrub(seen.text) : null, agent, turns).lastInsertRowid);
       add(`task-${id}`, b.as === "owner" ? "owner" : "chief", `Task ${id} for ${agent}, on ${b.branch} (from ${base})${issue ? `, for #${issue}` : ""}: ${title}`);

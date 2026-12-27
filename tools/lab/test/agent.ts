@@ -434,6 +434,21 @@ try {
       check("an agent's session is said with it", ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && /^s[0-9a-f]{8}$/.test(a.session)));
     }
 
+    // A thread and the issue it adds to.
+    {
+      const mark = async (thread: string) => ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === thread);
+      const t1m = await mark(`task-${t1.json.id}`);
+      eq("a task's thread adds to its task's issue, and is not tied to another here", [t1m.issue, t1m.issue_title, t1m.issue_fixed, (await j("POST", "/api/board/link", { thread: `task-${t1.json.id}`, issue: 5 })).status], [224, "The issue's title", true, 409]);
+      await j("POST", "/api/board", { thread: "commit-abcdef1", text: "About this commit." });
+      eq("a thread tied to nothing says so", [(await mark("commit-abcdef1")).issue, (await mark("commit-abcdef1")).issue_fixed], [null, false]);
+      const tied = await j("POST", "/api/board/link", { thread: "commit-abcdef1", issue: "#224" });
+      eq("tied to an issue, by its number: the issue's title and address with it", [tied.status, tied.json.issue, tied.json.issue_title, tied.json.issue_url], [200, 224, "The issue's title", "https://example.test/issues/224"]);
+      eq("and read so, in the list and in the thread", [(await mark("commit-abcdef1")).issue, (await j("GET", "/api/board?thread=commit-abcdef1")).json.issue_title], [224, "The issue's title"]);
+      eq("to another, one the lab cannot ask about: its number alone", [(await j("POST", "/api/board/link", { thread: "commit-abcdef1", issue: 7 })).json.issue, (await mark("commit-abcdef1")).issue_title], [7, null]);
+      eq("untied", [(await j("POST", "/api/board/link", { thread: "commit-abcdef1", issue: null })).json.issue, (await mark("commit-abcdef1")).issue], [null, null]);
+      eq("what is no issue's number, and what is no thread", [(await j("POST", "/api/board/link", { thread: "general", issue: "x" })).status, (await j("POST", "/api/board/link", { thread: "nothing", issue: 1 })).status], [400, 400]);
+    }
+
     // The board beside the tasks.
     eq("a message to a thread that is none", (await j("POST", "/api/board", { thread: "../x", text: "hello" })).status, 400);
     eq("a message to a task there is none of", (await j("POST", "/api/board", { thread: "task-99999", text: "hello" })).status, 404);
@@ -443,6 +458,10 @@ try {
     const threads = (await j("GET", "/api/board")).json.threads as any[];
     check("the threads, the one written in last first, a task's with its title", threads[0].thread === "issue-224" && threads[0].messages === 1 && threads.some((t) => t.thread === `task-${t1.json.id}` && t.title === "One thing"), threads.slice(0, 3));
     eq("a thread's messages in their order", (await j("GET", "/api/board?thread=issue-224")).json.messages.map((m: any) => [m.author, m.text]), [["chief", "The first task is done."]]);
+    {
+      const own = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === "issue-224");
+      eq("an issue's thread is about that issue, its title asked for when it is begun", [own.issue, own.issue_title, own.issue_fixed, (await j("POST", "/api/board/link", { thread: "issue-224", issue: 5 })).status], [224, "The issue's title", true, 409]);
+    }
   }
 
   // ---- a commit's test lanes on the agent (#210) ----

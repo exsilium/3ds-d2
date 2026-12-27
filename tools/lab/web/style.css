@@ -621,3 +621,10 @@ table.needs td:first-child { white-space: nowrap; width: 1%; }
 .guide-flow > div { padding: 9px 12px; border-radius: 8px; background: var(--wash); border: 1px solid var(--border); font-size: 0.88rem; }
 .guide-flow > div:nth-child(2) { border-color: color-mix(in srgb, var(--gold) 55%, transparent); }
 .guide-flow p { margin: 4px 0 0; }
+.board-tabs small { align-self: center; }
+.board-epic { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: -4px 0 12px; padding: 7px 10px; border-radius: 8px; border: 1px dashed var(--border); font-size: 0.88rem; }
+.board-epic.has { border-style: solid; border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.board-epic small { color: var(--ink2); text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72rem; }
+.board-epic input { width: 5.5em; }
+button.chip.issue.on { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); }
+.task-epics { margin-bottom: 10px; }

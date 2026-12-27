@@ -235,6 +235,18 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       ALTER TABLE agents ADD COLUMN session TEXT;
     `);
   },
+  // The issue a thread of the board's is about (#224): the larger piece of work a discussion
+  // adds to, as a task has one. A task's thread has its task's; these are the other threads'.
+  (db) => {
+    db.exec(`
+      CREATE TABLE thread_issues (
+        thread TEXT PRIMARY KEY,
+        issue INTEGER NOT NULL,
+        title TEXT,
+        url TEXT
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

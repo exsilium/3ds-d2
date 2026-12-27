@@ -20,7 +20,7 @@ import { Refused } from "./refused.ts";
 import { putFile, SILENT_S } from "./agents.ts";
 import type { Core } from "./experiments.ts";
 
-export const THREAD = /^(general|task-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
+export const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
 /** A branch a task may name: a feature's, never one of the two the project is released from. */
 export const TASK_BRANCH = /^(feature|fix|docs|task)\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 const BASE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$/;
@@ -52,7 +52,18 @@ export interface TaskJob {
   thread: { author: string; text: string; created: number }[];
 }
 
+/** Something the lab or the port should have, as an agent, the chief or the owner sees it. */
+export interface Proposal {
+  id: number; created: number; author: string; session: string | null; about: string; title: string; text: string;
+  task: number | null; issue: number | null; status: string; decided_by: string | null; decided: number | null; reason: string | null;
+  thread: string; messages: number;
+}
 export interface Work {
+  proposals(): Proposal[];
+  /** A proposal made: by an agent (its name), or from the lab's own machine by the owner or the chief. One of the same author and title that waits is not made twice. */
+  propose(author: string, b: Record<string, unknown>): Proposal;
+  /** Decided, from the lab's own machine: the chief accepts or declines one that waits, or passes it to the owner; the owner accepts or declines any that is not decided. */
+  decide(id: number, b: Record<string, unknown>): Proposal;
   threads(): ThreadMark[];
   thread(name: string): { thread: string; messages: Message[] } & ThreadIssue;
   /** A thread tied to the issue it is about, from the lab's own machine (issue: null unties it). A task's thread has its task's, and is not tied here. */
@@ -128,12 +139,16 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created, session) VALUES (?, ?, ?, ?, ?)").run(thread, author, text, core.now(), calling.get(author) ?? null).lastInsertRowid);
     return db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as Message;
   };
+  const shownProposal = (p: Omit<Proposal, "thread" | "messages">): Proposal => ({ ...p, thread: `proposal-${p.id}`,
+    messages: (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`proposal-${p.id}`) as { n: number }).n });
   const lookIssue = (n: number) => (o.issue ?? ((x: number) => ghIssue(core.root, x)))(n);
   // The issue a thread adds to: a task's thread has its task's, an issue's thread is about that
   // issue, and any other has the one it was tied to here.
   const issueOf = (thread: string): ThreadIssue => {
     const task = /^task-(\d+)$/.exec(thread)?.[1];
     if (task) { const t = row(Number(task)); return { issue: t?.issue ?? null, issue_title: t?.issue_title ?? null, issue_url: t?.issue_url ?? null, issue_fixed: true }; }
+    const prop = /^proposal-(\d+)$/.exec(thread)?.[1];
+    if (prop) { const n = (db.prepare("SELECT issue FROM proposals WHERE id = ?").get(Number(prop)) as { issue: number | null } | undefined)?.issue ?? null; return { issue: n, issue_title: null, issue_url: null, issue_fixed: true }; }
     const tied = db.prepare("SELECT issue, title, url FROM thread_issues WHERE thread = ?").get(thread) as { issue: number; title: string | null; url: string | null } | undefined;
     const own = Number(/^issue-(\d+)$/.exec(thread)?.[1]);
     if (own) return { issue: own, issue_title: tied?.title ?? null, issue_url: tied?.url ?? null, issue_fixed: true };
@@ -171,18 +186,21 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       return rows.map((t) => {
         const id = /^task-(\d+)$/.exec(t.thread)?.[1];
         const task = id ? row(Number(id)) : undefined;
-        return { ...t, title: task?.title ?? null, status: task?.status ?? null, ...issueOf(t.thread) };
+        const prop = /^proposal-(\d+)$/.exec(t.thread)?.[1];
+        const pr = prop ? (db.prepare("SELECT title, status FROM proposals WHERE id = ?").get(Number(prop)) as { title: string; status: string } | undefined) : undefined;
+        return { ...t, title: task?.title ?? pr?.title ?? null, status: task?.status ?? pr?.status ?? null, ...issueOf(t.thread) };
       });
     },
     thread(name) {
-      if (!THREAD.test(name)) throw new Refused(400, "thread: general, task-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      if (!THREAD.test(name)) throw new Refused(400, "thread: general, task-<n>, proposal-<n>, issue-<n>, experiment-<n> or commit-<hash>");
       return { thread: name, messages: messages(name), ...issueOf(name) };
     },
     link(b) {
       const thread = typeof b.thread === "string" ? b.thread : "";
-      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, proposal-<n>, issue-<n>, experiment-<n> or commit-<hash>");
       if (/^task-/.test(thread)) throw new Refused(409, "a task's thread adds to its task's issue: it is said when the task is given");
       if (/^issue-/.test(thread)) throw new Refused(409, "an issue's thread is about that issue");
+      if (/^proposal-/.test(thread)) throw new Refused(409, "a proposal's thread has its proposal's issue");
       if (b.issue == null || b.issue === "") db.prepare("DELETE FROM thread_issues WHERE thread = ?").run(thread);
       else {
         const n = Number(String(b.issue).replace(/^#/, ""));
@@ -195,9 +213,11 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     },
     post(b) {
       const thread = typeof b.thread === "string" ? b.thread : "general";
-      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, proposal-<n>, issue-<n>, experiment-<n> or commit-<hash>");
       const id = /^task-(\d+)$/.exec(thread)?.[1];
       if (id && !row(Number(id))) throw new Refused(404, `no task ${id}`);
+      const pid = /^proposal-(\d+)$/.exec(thread)?.[1];
+      if (pid && !db.prepare("SELECT 1 FROM proposals WHERE id = ?").get(Number(pid))) throw new Refused(404, `no proposal ${pid}`);
       if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
       const text = clean(words(b.text, "text", MESSAGE_MOST), "text");
       // (An issue's thread, begun: the issue's title and address are asked for once, to show with it.)
@@ -333,6 +353,39 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         add(thread, agent, `Failed: the worker ended with no report (status ${code ?? "none"}).`);
       }
       return { status: row(id)!.status };
+    },
+    proposals() {
+      return (db.prepare("SELECT * FROM proposals ORDER BY id DESC LIMIT 500").all() as unknown as Omit<Proposal, "thread" | "messages">[]).map(shownProposal);
+    },
+    propose(author, b) {
+      const about = b.about === "lab" || b.about === "3ds-d2" ? b.about : null;
+      if (!about) throw new Refused(400, "about: lab, or 3ds-d2");
+      const title = clean(words(b.title, "title", 160), "title"), text = clean(words(b.text, "text", FIELD_MOST), "text");
+      const num = (v: unknown, what: string) => { if (v == null || v === "") return null; const n = Number(String(v).replace(/^#/, "")); if (!Number.isInteger(n) || n < 1) throw new Refused(400, `${what}: its number`); return n; };
+      const task = num(b.task, "task"), issue = num(b.issue, "issue") ?? (task ? row(task)?.issue ?? null : null);
+      const same = db.prepare("SELECT * FROM proposals WHERE author = ? AND title = ? AND status IN ('proposed', 'escalated')").get(author, title) as unknown as Omit<Proposal, "thread" | "messages"> | undefined;
+      if (same) return shownProposal(same);
+      const id = Number(db.prepare("INSERT INTO proposals (created, author, session, about, title, text, task, issue) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(core.now(), author, calling.get(author) ?? null, about, title, text, task, issue).lastInsertRowid);
+      add(`proposal-${id}`, author, `**${title}** (for ${about === "lab" ? "the lab" : "3ds-d2"}${task ? `, from task ${task}` : ""})\n\n${text}`);
+      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
+    },
+    decide(id, b) {
+      const p = db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages"> | undefined;
+      if (!p) throw new Refused(404, `no proposal ${id}`);
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
+      const by = b.as === "chief" ? "chief" : "owner";
+      const decision = b.decision === "accept" || b.decision === "decline" || b.decision === "escalate" ? b.decision : null;
+      if (!decision) throw new Refused(400, "decision: accept, decline or escalate");
+      if (p.status === "accepted" || p.status === "declined") throw new Refused(409, `proposal ${id} is ${p.status}`);
+      // (What was passed to the owner is the owner's: the chief does not take it back.)
+      if (by === "chief" && p.status === "escalated") throw new Refused(409, `proposal ${id} is with the owner`);
+      if (by === "owner" && decision === "escalate") throw new Refused(400, "decision: the owner accepts or declines");
+      const reason = clean(words(b.reason, "reason", FIELD_MOST, decision !== "accept"), "reason");
+      const status = decision === "accept" ? "accepted" : decision === "decline" ? "declined" : "escalated";
+      db.prepare("UPDATE proposals SET status = ?, decided_by = ?, decided = ?, reason = ? WHERE id = ?").run(status, by, core.now(), reason || null, id);
+      add(`proposal-${id}`, by, `${decision === "accept" ? "Accepted." : decision === "decline" ? "Declined." : "This is the owner's to decide: passed on."}${reason ? ` ${reason}` : ""}`);
+      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
     },
     say(agent, b) {
       const thread = typeof b.thread === "string" ? b.thread : "";

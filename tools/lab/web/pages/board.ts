@@ -13,7 +13,7 @@ interface Issue { issue: number | null; issue_title: string | null; issue_url: s
 interface ThreadMark extends Issue { thread: string; messages: number; last: number; last_author: string; last_text: string; title: string | null; status: string | null }
 interface Meta { control: boolean; own?: boolean }
 
-const THREAD = /^(general|task-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
+const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
 // What is being written in a thread, kept while the page is drawn again.
 const drafts = new Map<string, string>();
 let filter = "";
@@ -30,7 +30,7 @@ function issueChip(t: Issue, long = false): HTMLElement | null {
 
 const KIND: Record<string, { icon: string; word: string }> = {
   general: { icon: "◆", word: "General" }, task: { icon: "✎", word: "Task" }, issue: { icon: "#", word: "Issue" },
-  experiment: { icon: "⚗", word: "Experiment" }, commit: { icon: "⎇", word: "Commit" },
+  experiment: { icon: "⚗", word: "Experiment" }, proposal: { icon: "✦", word: "Proposal" }, commit: { icon: "⎇", word: "Commit" },
 };
 const kindOf = (thread: string) => thread.split("-")[0];
 /** A thread's name as it reads: what it is tied to, and which. */
@@ -39,6 +39,7 @@ function named(t: { thread: string; title?: string | null }): string {
   const id = rest.join("-");
   if (kind === "general") return "General";
   if (kind === "task") return t.title ? `Task ${id}: ${t.title}` : `Task ${id}`;
+  if (kind === "proposal") return t.title ? `Proposal ${id}: ${t.title}` : `Proposal ${id}`;
   if (kind === "commit") return `Commit ${id.slice(0, 10)}`;
   return `${KIND[kind]?.word ?? kind} ${kind === "issue" ? "#" : ""}${id}`;
 }
@@ -47,6 +48,7 @@ function tiedTo(thread: string): HTMLElement | null {
   const [kind, id] = thread.split("-");
   if (kind === "task") return h("a", { class: "chip", href: `#/tasks/${id}` }, `open task ${id} →`);
   if (kind === "experiment") return h("a", { class: "chip", href: `#/experiments/${id}` }, `open experiment ${id} →`);
+  if (kind === "proposal") return h("a", { class: "chip", href: "#/proposals" }, "the proposals →");
   return null;
 }
 
@@ -62,7 +64,7 @@ export async function boardPage(arg: string): Promise<HTMLElement> {
 
   // ---- the threads ----
   const list = h("div", { class: "board-list" });
-  const kinds = ["", "general", "task", "issue", "experiment", "commit"];
+  const kinds = ["", "general", "task", "proposal", "issue", "experiment", "commit"];
   const tabs = h("div", { class: "board-tabs" }), epics = h("div", { class: "board-tabs" });
   const drawList = () => {
     // The issues the threads add to, each with how many: one chosen shows its threads alone.
@@ -137,7 +139,7 @@ export async function boardPage(arg: string): Promise<HTMLElement> {
     const epicRow = h("div", { class: `board-epic${at.issue ? " has" : ""}` },
       h("small", null, at.issue ? "Adds to" : "Adds to no issue"),
       issueChip(at, true),
-      at.issue_fixed ? (kindOf(open) === "task" && !at.issue ? h("span", { class: "dim" }, "its task names none") : null)
+      at.issue_fixed ? (kindOf(open) !== "issue" && !at.issue ? h("span", { class: "dim" }, `its ${kindOf(open)} names none`) : null)
         : own ? [at.issue ? h("button", { type: "button", class: "chip", onclick: () => void link(null) }, "untie") : null,
           h("span", { class: "spacer" }), h("span", { class: "dim" }, at.issue ? "another:" : "tie it to an issue:"), numIn,
           h("button", { type: "button", class: "chip", onclick: () => { if (numIn.value.trim()) void link(numIn.value.trim()); } }, "Tie"), linkErr] : null);

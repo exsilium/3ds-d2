@@ -24,6 +24,8 @@ interface Meta { control: boolean; own?: boolean }
 
 const form = { agent: "", title: "", branch: "task/", base: "development", issue: "", turns: "60", goal: "", scope: "", done_when: "" };
 let formOpen = false;
+/** The form for a new task, opened with some of it written (a proposal that was accepted). */
+export function prefillTask(f: Partial<typeof form>): void { Object.assign(form, f); formOpen = true; }
 let epic = 0;   // the issue whose tasks alone are shown (0: every task; -1: the ones with none)
 let said = "";
 const drafts = new Map<number, string>();

@@ -10,6 +10,8 @@ const pkg = fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8");
 console.log(`fake worker: task ${id} on ${branch} from ${base}, ${turns} turns; the package is ${pkg.length} characters`);
 if (/For issue #224/.test(task) && !/## The issue this task is for: #224, The issue's title\n[\s\S]*The whole of what is being built\./.test(task)) { console.log("fake worker: the task has not its issue's text"); process.exit(9); }
 if (/\bnotes\b/.test(task)) {
+  // (What it thinks the lab should have: proposed, not built.)
+  fs.writeFileSync(path.join(dir, "PROPOSALS.md"), "## A count of the lab's tests on its pages\nAbout: lab\n\nThe pages say nothing of how the lab itself is tested. A line would do.\n\n## A faster town walk\n\nThe walk is slow.\n");
   // (A note and the blank line after it as two writes, a moment apart, as a coding agent may make them.)
   fs.appendFileSync(path.join(dir, "NOTES.md"), "Read the task: one file to change.");
   await new Promise((r) => setTimeout(r, 900));

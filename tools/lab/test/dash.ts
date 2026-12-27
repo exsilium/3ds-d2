@@ -542,8 +542,8 @@ try {
         eq(`beyond this machine${allow ? ", control allowed" : ""}: no task, no message, no package, no update from elsewhere`,
           [m.own, (await send("/api/tasks", { agent: "x", title: "t", goal: "g", done_when: "d", branch: "task/x" })).status, (await send("/api/board", { text: "hello" })).status,
             (await send("/api/package", { text: "a package" })).status, (await send("/api/agents/x/update", {})).status, (await send("/api/tasks/1/cancel", {})).status,
-            (await send("/api/agents/x/token", {})).status, (await fetch(`${there}/api/agents/x/token`, { method: "DELETE" })).status, (await send("/api/board/link", { thread: "general", issue: 1 })).status],
-          [false, 403, 403, 403, 403, 403, 403, 403, 403]);
+            (await send("/api/agents/x/token", {})).status, (await fetch(`${there}/api/agents/x/token`, { method: "DELETE" })).status, (await send("/api/board/link", { thread: "general", issue: 1 })).status, (await send("/api/proposals", { about: "lab", title: "t", text: "x" })).status, (await send("/api/proposals/1/decide", { decision: "accept" })).status],
+          [false, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403]);
         eq(`beyond this machine${allow ? ", control allowed" : ""}: they can be read`, [(await fetch(`${there}/api/tasks`)).status, (await fetch(`${there}/api/board`)).status, (await fetch(`${there}/api/package`)).status], [200, 200, 200]);
         const q = await send("/api/experiments", { ...ok, runs: 10 });
         if (!allow) {

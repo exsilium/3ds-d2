@@ -247,6 +247,27 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       );
     `);
   },
+  // Proposals (#224): what an agent, the chief or the owner thinks the lab or the port should
+  // have. The chief accepts or declines one, or passes it to the owner, whose word is the last.
+  (db) => {
+    db.exec(`
+      CREATE TABLE proposals (
+        id INTEGER PRIMARY KEY,
+        created INTEGER NOT NULL,
+        author TEXT NOT NULL,                     -- an agent's name, 'chief' or 'owner'
+        session TEXT,
+        about TEXT NOT NULL,                      -- 'lab' or '3ds-d2'
+        title TEXT NOT NULL,
+        text TEXT NOT NULL,
+        task INTEGER,                             -- the task it came up in
+        issue INTEGER,
+        status TEXT NOT NULL DEFAULT 'proposed',  -- proposed, escalated, accepted, declined
+        decided_by TEXT,
+        decided INTEGER,
+        reason TEXT
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

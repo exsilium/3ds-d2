@@ -86,9 +86,14 @@ You are a worker of this project's lab, on the machine $(hostname -s).
 5. When the task is done, write $dir/REPORT.md as the package says a report is written.
    If you need a decision that is not yours to take, write the question in $dir/QUESTION.md
    in place of a report, and stop. Write one of the two, never both.
+6. If, while you work, you see something the lab or the project should have and does not (a
+   feature, a tool, a check, a fix outside your task), do not build it: propose it. Append to
+   $dir/PROPOSALS.md a heading "## <what, in a line>", under it a line "About: lab" or
+   "About: 3ds-d2", then a few sentences: what, why, and what it would cost. The chief decides
+   each, or passes it to the owner. None is fine: propose what you would stand behind.
 EOF
 
-rm -f "$dir/REPORT.md" "$dir/QUESTION.md" "$dir/NOTES.md"
+rm -f "$dir/REPORT.md" "$dir/QUESTION.md" "$dir/NOTES.md" "$dir/PROPOSALS.md"
 if [ -n "${LAB_WORKER_SH:-}" ]; then
   "$LAB_WORKER_SH" "$dir" "$clone" "$prompt" "$turns"; code=$?
 else

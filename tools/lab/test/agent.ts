@@ -434,6 +434,32 @@ try {
       check("an agent's session is said with it", ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && /^s[0-9a-f]{8}$/.test(a.session)));
     }
 
+    // Proposals: an agent's, from its task; the chief's word, or the owner's.
+    {
+      const list = async () => (await j("GET", "/api/proposals")).json as any[];
+      const fromFar = (await list()).filter((p) => p.author === "far");
+      const lab = fromFar.find((p) => p.title === "A count of the lab's tests on its pages"), port = fromFar.find((p) => p.title === "A faster town walk");
+      const from = lab ? (await one(lab.task)).task : null;
+      check("what a worker proposed in its task is with the chief: for the lab or the port, from its task, for its task's issue, by its session", !!lab && !!port && lab.about === "lab" && port.about === "3ds-d2" && lab.status === "proposed" && from?.agent === "far" && lab.issue === from.issue && /^s[0-9a-f]{8}$/.test(lab.session) && !lab.text.includes("About:"), fromFar);
+      eq("the same proposed again by a later round is not made twice", fromFar.filter((p) => p.title === lab.title).length, 1);
+      const th = (await j("GET", `/api/board?thread=proposal-${lab.id}`)).json;
+      check("it has a thread of its own, its words the first message, for its issue", th.messages.length === 1 && th.messages[0].author === "far" && th.messages[0].text.includes("A line would do.") && th.issue === from.issue && th.issue_fixed === true, th);
+      const decide = (id: number, b: unknown) => j("POST", `/api/proposals/${id}/decide`, b);
+      eq("the chief declines with a reason, and not without one", [(await decide(port.id, { decision: "decline", as: "chief" })).status, (await decide(port.id, { decision: "decline", as: "chief", reason: "Not measured: the walk's time is the game's own." })).json.status], [400, "declined"]);
+      eq("what is decided is not decided again", (await decide(port.id, { decision: "accept" })).status, 409);
+      const up = await decide(lab.id, { decision: "escalate", as: "chief", reason: "It changes what the pages show: yours." });
+      eq("the chief passes one to the owner", [up.json.status, up.json.decided_by], ["escalated", "chief"]);
+      eq("and does not take it back; the owner does not pass it on", [(await decide(lab.id, { decision: "accept", as: "chief" })).status, (await decide(lab.id, { decision: "escalate" })).status], [409, 400]);
+      const yes = await decide(lab.id, { decision: "accept" });
+      eq("the owner's word is the last", [yes.json.status, yes.json.decided_by, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).map((m) => m.author)], ["accepted", "owner", ["far", "chief", "owner"]]);
+      const mine = await j("POST", "/api/proposals", { about: "lab", title: "The lab pulls itself", text: "As its agents do.", issue: 224, as: "chief" });
+      eq("the chief and the owner propose too, from the lab's own machine", [mine.status, mine.json.author, (await j("POST", "/api/proposals", { about: "garden", title: "x", text: "y" })).status, (await j("POST", "/api/proposals", { about: "lab", title: `the token ${token}`, text: "y" })).status], [200, "chief", 400, 400]);
+      eq("an agent proposes for itself alone, with its session's token", [(await j("POST", "/api/agent/far/proposals", { about: "lab", title: "One more", text: "Words." }, token)).json.author, (await j("POST", "/api/agent/near/proposals", { about: "lab", title: "As another", text: "Words." }, token)).status, (await fetch(`${base}/api/agent/far/proposals`, { method: "POST", body: "{}" })).status], ["far", 403, 401]);
+      const marks = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${lab.id}`);
+      eq("its thread on the board has its title and its state", [marks.title, marks.status], [lab.title, "accepted"]);
+      eq("and a proposal for an issue has that issue as its thread's", ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${mine.json.id}`).issue, 224);
+    }
+
     // A thread and the issue it adds to.
     {
       const mark = async (thread: string) => ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === thread);

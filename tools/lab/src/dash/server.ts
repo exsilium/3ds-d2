@@ -335,6 +335,12 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
         return work.file(name, id, url.searchParams.get("path") ?? "", Number(url.searchParams.get("offset") ?? 0), await raw(req, 8 << 20));
       if (m[3] === "done" && post) return work.done(name, id, await json());
     }
+    // What an agent thinks the lab or the port should have (#224): the chief's to decide, or the owner's.
+    if ((m = /^\/api\/agent\/([^/]+)\/proposals$/.exec(p)) && post) {
+      const name = agents.known(m[1]);
+      agents.seen(name);
+      return work.propose(name, await json());
+    }
     if ((m = /^\/api\/agent\/([^/]+)\/board$/.exec(p)) && post) {
       const name = agents.known(m[1]);
       agents.seen(name);
@@ -462,6 +468,17 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if (p === "/api/board" && post) {
       ownMachine(req);
       return work.post(await body(req));
+    }
+    if (p === "/api/proposals" && get) return work.proposals();
+    if (p === "/api/proposals" && post) {
+      ownMachine(req);
+      const b = await body(req);
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new HttpError(400, "as: chief, or nothing for the owner");
+      return work.propose(b.as === "chief" ? "chief" : "owner", b);
+    }
+    if ((m = /^\/api\/proposals\/(\d+)\/decide$/.exec(p)) && post) {
+      ownMachine(req);
+      return work.decide(Number(m[1]), await body(req));
     }
     if (p === "/api/board/link" && post) {
       ownMachine(req);

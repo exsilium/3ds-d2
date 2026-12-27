@@ -12,6 +12,7 @@ import { packagePage } from "./pages/package.ts";
 import { tasksPage } from "./pages/tasks.ts";
 import { boardPage } from "./pages/board.ts";
 import { agentsPage } from "./pages/agents.ts";
+import { proposalsPage } from "./pages/proposals.ts";
 
 const page = document.getElementById("page")!;
 let turn = 0;
@@ -37,6 +38,7 @@ async function route(): Promise<void> {
   else if (name === "tasks") made = tasksPage(arg);
   else if (name === "board") made = boardPage(arg);
   else if (name === "agents") made = agentsPage();
+  else if (name === "proposals") made = proposalsPage();
   else made = sessionsPage();
   try {
     const el = await made;

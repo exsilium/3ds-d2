@@ -628,3 +628,22 @@ table.needs td:first-child { white-space: nowrap; width: 1%; }
 .board-epic input { width: 5.5em; }
 button.chip.issue.on { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); }
 .task-epics { margin-bottom: 10px; }
+
+/* ---- proposals (#224) ---- */
+.proposal-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.proposal { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; border-left: 4px solid var(--border); }
+.proposal.is-escalated { border-left-color: var(--gold); }
+.proposal.is-accepted { border-left-color: var(--good); }
+.proposal.is-declined { border-left-color: var(--bad); opacity: 0.85; }
+.proposal > header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.proposal h3 { margin: 0; font-size: 1.05rem; }
+.proposal .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.proposal-sub { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.chip.about-lab { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 55%, transparent); }
+.chip.about-port { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.proposal-word { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; background: var(--wash); font-size: 0.9rem; }
+.proposal-decide { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.proposal-decide.yours { border-top: 1px solid color-mix(in srgb, var(--gold) 60%, transparent); }
+.proposal-decide textarea { width: 100%; box-sizing: border-box; }
+.kind-proposal > .board-icon, .kind-proposal > header > .board-icon { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 55%, transparent); }
+.proposal .task-last > span:last-child { display: block; -webkit-line-clamp: unset; overflow: visible; }

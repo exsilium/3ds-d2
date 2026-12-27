@@ -408,6 +408,21 @@ export function startAgent(o: AgentOpts): Running {
       };
       await driveOne({ program: o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH, args: [dir, String(job.id), job.branch, job.base, String(job.turns)], dir, said: "worker.log", st, send: async () => { await send([dir]); await relay(); }, running: { running_task: job.id }, what });
       try { await relay(true); } catch { /* the report says the rest */ }
+      // What the worker thinks the lab or the port should have (PROPOSALS.md in the folder: a
+      // "## " heading a proposal, "About: lab" or "About: 3ds-d2" under it) goes to the lab as
+      // proposals: the chief's to decide, or the owner's.
+      try {
+        const text = fs.readFileSync(path.join(dir, "PROPOSALS.md"), "utf8");
+        for (const part of text.split(/^## +/m).slice(1, 11)) {
+          const [head, ...rest] = part.split("\n");
+          const body = rest.join("\n");
+          const about = /^\s*About:\s*(lab|3ds-d2)\s*$/im.exec(body)?.[1]?.toLowerCase() ?? "3ds-d2";
+          const words = body.replace(/^\s*About:.*$/im, "").trim();
+          if (!head.trim() || !words) continue;
+          try { await call("POST", `/api/agent/${encodeURIComponent(o.name)}/proposals`, { title: head.trim().slice(0, 160), text: words.slice(0, 8000), about, task: job.id }); log(`${what}: proposed: ${head.trim().slice(0, 80)}`); }
+          catch (e) { log(`${what}: a proposal was not taken: ${(e as Error).message}`); }
+        }
+      } catch { /* none */ }
     } catch (e) {
       st.problem = (e as Error).message;
       log(`${what}: ${st.problem}`);

@@ -174,6 +174,8 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           fact("Round", String(t.round || "–")), t.session ? fact("Session", h("span", { class: "mono" }, t.session)) : null, fact("Took", clock(t)), fact("Turns, at most", String(t.turns)),
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
         t.error ? h("p", { class: "error" }, t.error) : null,
+        t.status === "offered" ? h("p", { class: "dim" }, `Offered to ${t.agent}, which takes it when it has nothing before it: a machine does one thing at a time, experiments first, then a commit's test lanes, then tasks. `,
+          h("a", { href: "#/agents" }, "What it is at now →")) : null,
         t.clone ? h("div", { class: "task-clone" }, h("span", null, "Its clone on ", h("span", { class: "mono" }, t.agent), `: ${gb(t.clone.bytes)}, `,
           t.clone.pushed ? "nothing in it that is not at the remote (nothing is lost with it)." : h("b", { class: "error" }, "it holds work that is nowhere else: commits not pushed, or changed files.")),
           t.drop_clone ? h("span", { class: "chip st-running" }, "to be removed at the agent's next call")

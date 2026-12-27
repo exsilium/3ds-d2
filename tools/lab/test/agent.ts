@@ -28,13 +28,15 @@ const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${
 
 // (The branch the lab follows is where this says: nothing is asked of a remote here.)
 let branchAt: string | null = null;
+// (...and what differs between two of its commits: nothing is asked of git either.)
+let branchChanged: string[] | null = ["src/game/d2_native.cpp"];
 // (The lab's first package, #224: a file of this test's, as a machine's own would be.)
 const seedFile = path.join(tmp, "first-package.md");
 fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
 // (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, and its server started again.)
 let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
 const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
-  follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
+  follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async () => branchChanged, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
   const r = await fetch(base + p, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -668,6 +670,25 @@ try {
   eq("the first has nothing before it", pl[0].since, null);
   check("the next is set against it: the frames per 10 s of each, and which way", pl[1].since?.experiment === pl[0].id && pl[1].since.commit === c1 && typeof pl[1].since.now === "number" && pl[1].since.verdict.verdict === "same", pl[1].since);
   eq("the lab says what it plays", [(await followed()).play_s, (await followed()).played], [30, pl[2].id]);
+  // A commit that changes only the lab or the documents is given no lanes; one that changes more is.
+  {
+    const c4 = "a".repeat(40), c5 = "b".repeat(40), n = (await autos()).length;
+    branchChanged = ["tools/lab/web/pages/agents.ts", "docs/bot-lab.md", "README.md"];
+    branchAt = c4;
+    await dash.follow!.check();
+    eq("a commit of the lab's and the documents' alone: no lanes, and the page is told", [(await autos()).length, (await followed()).skipped, (await followed()).head], [n, { commit: c4, files: 3 }, c4]);
+    await dash.follow!.check();
+    eq("asked again at it: still none", (await autos()).length, n);
+    branchChanged = ["tools/lab/web/pages/agents.ts", "scripts/docker.sh"];
+    branchAt = c5;
+    await dash.follow!.check();
+    eq("a commit that changes more than that has its lanes", [(await autos()).some((t) => t.commit_asked === c5), (await autos()).some((t) => t.commit_asked === c4), (await followed()).skipped], [true, false, null]);
+    branchChanged = null;
+    branchAt = "c".repeat(40);
+    await dash.follow!.check();
+    eq("where what changed cannot be said, the lanes are run", (await autos()).some((t) => t.commit_asked === "c".repeat(40)), true);
+    branchChanged = ["src/game/d2_native.cpp"];
+  }
 
   // ---- a machine's baseline: the same few minutes on each, its figures kept with the machine ----
   const base1 = (name: string, more: Record<string, unknown> = {}) => j("POST", `/api/agents/${name}/baseline`, { commit: "abc1234", ...more });

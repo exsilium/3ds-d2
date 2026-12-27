@@ -12,7 +12,7 @@ interface Job {
   results: LaneResult[]; passed: number; failed: number; all_passed: boolean;
   auto: string | null; since: { id: number; commit: string; changed: { lane: string; was: string; now: string }[] } | null;
 }
-interface Followed { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; play_s: number | null }
+interface Followed { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; play_s: number | null; skipped?: { commit: string; files: number } | null }
 interface Detail { job: Job; lane: string | null; log: string[] }
 
 const form = { agent: "", commit: "", label: "", lanes: null as Set<string> | null };
@@ -167,6 +167,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
           h("span", null, "Following ", h("b", null, followed.branch), followed.agent ? ` on ${followed.agent}` : "", ": each new commit's usual lanes are queued by the lab itself", followed.play_s ? `, and it is played in Azahar for ${mss(followed.play_s)} (Experiments).` : "."),
           followed.head ? h("span", { class: "dim mono" }, `at ${followed.head.slice(0, 12)}`) : null,
           followed.checked ? h("span", { class: "dim" }, `asked ${when(followed.checked)}`) : h("span", { class: "dim" }, "not asked yet"),
+          followed.skipped ? h("span", { class: "chip", title: "Every file that differs from the last commit tested is the lab's own (tools/lab) or a document: the lanes test none of it. The next commit that changes more is tested against the same last one." }, `no lanes for ${followed.skipped.commit.slice(0, 12)}: ${followed.skipped.files} files, the lab's or documents`) : null,
           followed.error ? h("span", { class: "error" }, followed.error) : null))
       : null,
     formCard, h("div", { style: "margin-top:8px" }, listBox), openBox);

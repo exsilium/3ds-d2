@@ -45,6 +45,8 @@ export interface Tests {
    * already. One of the branch's that still waits is for a commit overtaken, and is dropped.
    */
   follow(branch: string, commit: string, agent: string | null): { id: number | null; agent: string | null; why: string | null };
+  /** The commit the branch's last tests job was for, or nothing where it has had none. */
+  lastFollowed(branch: string): string | null;
   /** The agent began again: one it ran has ended there without a word. */
   lost(agent: string): void;
   file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
@@ -177,6 +179,9 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
       const id = Number(db.prepare("INSERT INTO test_jobs (created, label, agent, commit_asked, lanes, auto) VALUES (?, ?, ?, ?, ?, ?)")
         .run(core.now(), `${branch} at ${commit.slice(0, 12)}`, to.name, commit, JSON.stringify(lanes), branch).lastInsertRowid);
       return { id, agent: to.name, why: null };
+    },
+    lastFollowed(branch) {
+      return (db.prepare("SELECT commit_asked FROM test_jobs WHERE auto = ? ORDER BY id DESC LIMIT 1").get(branch) as { commit_asked: string } | undefined)?.commit_asked ?? null;
     },
     lost(agent) {
       for (const r of db.prepare("SELECT id FROM test_jobs WHERE status = 'running' AND agent = ?").all(agent) as { id: number }[])

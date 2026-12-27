@@ -15,11 +15,13 @@ export interface FollowOpts {
   everyMs?: number;
   /** Each commit is also played in Azahar on the agent for this many seconds (its package built there); none: the lanes alone. */
   playSeconds?: number;
+  /** The files that differ between two commits of the branch, in place of asking git (a test's). Null: it cannot be said. */
+  changed?: (from: string, to: string) => Promise<string[] | null>;
   /** The branch's newest commit, in place of asking the remote (a test's). */
   head?: (branch: string) => Promise<string | null>;
   log?: (line: string) => void;
 }
-export interface FollowState { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; queued: number | null; play_s: number | null; played: number | null }
+export interface FollowState { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; queued: number | null; play_s: number | null; played: number | null; /** The newest commit, where it was given no lanes: all that changed since the last tested one is the lab's or the documents'. */ skipped: { commit: string; files: number } | null }
 export interface Follow { state(): FollowState; check(): Promise<void>; stop(): void }
 
 const lsRemote = (remote: string, branch: string) => new Promise<string | null>((done, fail) => {
@@ -41,10 +43,21 @@ export async function remoteHead(branch: string): Promise<string | null> {
   }
 }
 
+/** What the test lanes do not test: the lab itself, the documents, and the repository's own top-level texts. */
+export const UNTESTED = /^(tools\/lab\/|docs\/|[^/]+\.(md|txt)$|LICENSE[^/]*$|\.github\/ISSUE_TEMPLATE\/)/;
+const filesBetween = (branch: string) => (from: string, to: string) => new Promise<string[] | null>((done) => {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=10" };
+  // (The two commits are had first: the lab's own checkout may be behind the branch.)
+  execFile("git", ["-C", REPO_ROOT, "fetch", "--quiet", "origin", branch], { timeout: 60000, env }, () => {
+    execFile("git", ["-C", REPO_ROOT, "diff", "--name-only", from, to], { timeout: 20000, maxBuffer: 8 << 20 }, (e, out) => done(e ? null : String(out).split("\n").map((l) => l.trim()).filter(Boolean)));
+  });
+});
+
 export function startFollow(tests: Tests, now: () => number, o: FollowOpts, experiments?: Experiments): Follow {
   if (!BRANCH.test(o.branch)) throw new Error(`--follow: a branch's name, not ${o.branch.slice(0, 40)}`);
   const head = o.head ?? remoteHead;
-  const st: FollowState = { branch: o.branch, agent: o.agent ?? null, head: null, checked: null, error: null, queued: null, play_s: o.playSeconds ?? null, played: null };
+  const st: FollowState = { branch: o.branch, agent: o.agent ?? null, head: null, checked: null, error: null, queued: null, play_s: o.playSeconds ?? null, played: null, skipped: null };
+  const changed = o.changed ?? filesBetween(o.branch);
   let busy = false;
   async function check(): Promise<void> {
     if (busy) return;
@@ -55,6 +68,20 @@ export function startFollow(tests: Tests, now: () => number, o: FollowOpts, expe
       if (!h || !/^[0-9a-f]{40}$/.test(h)) { st.error = `the remote has no branch ${o.branch}`; return; }
       st.head = h;
       st.error = null;
+      // A commit that changes nothing the lanes test is given none (#224): where every file
+      // that differs from the last commit tested is the lab's own or a document. The next
+      // commit that changes more is set against the same last tested one, so nothing is passed over.
+      if (st.skipped?.commit === h) return;
+      const last = tests.lastFollowed(o.branch);
+      if (last && last !== h) {
+        const files = await changed(last, h).catch(() => null);
+        if (files && files.length && files.every((f) => UNTESTED.test(f))) {
+          st.skipped = { commit: h, files: files.length };
+          o.log?.(`${o.branch} is at ${h.slice(0, 12)}: no lanes for it (${files.length} files since ${last.slice(0, 12)}, all the lab's or the documents')`);
+          return;
+        }
+      }
+      st.skipped = null;
       const made = tests.follow(o.branch, h, o.agent ?? null);
       if (made.id != null) { st.queued = made.id; o.log?.(`${o.branch} is at ${h.slice(0, 12)}: tests job ${made.id} for ${made.agent}`); }
       else if (made.why) st.error = made.why;

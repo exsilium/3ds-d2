@@ -1,0 +1,48 @@
+#!/bin/sh
+# In the redivivus-ctr image (scripts/docker.sh redivivus-ctr, issue #206): Redivivus' whole game
+# configured with the 3DS's own toolchain (ctr.cmake) and every unit compiled, whatever the ones
+# before it did. Nothing is linked: what does not compile says what the layer under the game asks
+# for that a 3DS has not. Leaves build/redivivus/ctr: configure.txt, build.txt, summary.txt.
+set -u
+src=third_party/redivivus out=build/redivivus/ctr
+mkdir -p "$out"
+# The source told what it is on and for (ctr.cmake says why these two).
+# Its build defines the software renderer's and the layer's targets only where it finds OpenGL
+# and GLU as well as SDL3: two empty libraries and an empty header stand for them (the units that
+# would use them are not compiled: skip-units-ctr.txt).
+fake="$PWD/$out/fakegl"
+mkdir -p "$fake/GL"
+: > "$fake/GL/gl.h"; : > "$fake/GL/glu.h"
+[ -f "$fake/libGL.a" ] || { arm-none-eabi-ar rcs "$fake/libGL.a"; arm-none-eabi-ar rcs "$fake/libGLU.a"; }
+export CC_SKIP_LIST="$PWD/tools/redivivus/skip-units-ctr.txt"
+export CFLAGS="-DD2_OS_LINUX=1 -DD2_ARCH_X86=1" CXXFLAGS="-DD2_OS_LINUX=1 -DD2_ARCH_X86=1 -fpermissive"
+cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/ctr.cmake" \
+    -DSDL3_DIR=/opt/ctr-sdl3/lib/cmake/SDL3 -DREDIVIVUS_OPENGL=OFF \
+    -DOPENGL_gl_LIBRARY="$fake/libGL.a" -DOPENGL_glu_LIBRARY="$fake/libGLU.a" -DOPENGL_INCLUDE_DIR="$fake" \
+    -DCMAKE_PROJECT_Redivivus_INCLUDE="$PWD/tools/redivivus/ctr-project.cmake" > "$out/configure.txt" 2>&1
+code=$?
+tail -4 "$out/configure.txt"
+[ $code = 0 ] || { echo "redivivus-ctr: the configure step failed ($out/configure.txt)"; grep -n "CMake Error" -A6 "$out/configure.txt" | head -30; exit 1; }
+# Every object of the game, the software renderer and the layer (the targets that hold them).
+targets=""
+for t in d2_modern_opengl_objs d2_modern_objs d2_uni_objs d2_win32posix_kernel d2_win32posix d2_modern_link_deps d2_modern_media; do
+    ninja -C "$out/b" -t targets all 2>/dev/null | grep -q "^$t:" && targets="$targets $t"
+done
+echo "targets:$targets"
+ninja -C "$out/b" -k 0 -j "${JOBS:-6}" $targets > "$out/build.txt" 2>&1
+code=$?
+{
+    echo "the game's units with devkitARM: ninja's status $code"
+    echo "units compiled: $(find "$out/b" -name '*.o' | wc -l)"
+    echo "units that failed: $(grep -c '^FAILED: .*\.o' "$out/build.txt")"
+    echo
+    echo "the units that failed, by module:"
+    grep '^FAILED: .*\.o' "$out/build.txt" | sed 's|.*/Source/||; s|.*/3rdparty/|3rdparty/|; s|.*/Redivivus/|Redivivus/|' | cut -d/ -f1-2 | sort | uniq -c | sort -rn | head -30
+    echo
+    echo "headers not found (how many units ask for each):"
+    grep -h 'fatal error: .*No such file' "$out/build.txt" | sed 's/.*fatal error: //; s/: No such file.*//' | sort | uniq -c | sort -rn | head -40
+    echo
+    echo "the other errors, by their text:"
+    grep -h ' error: ' "$out/build.txt" | grep -v 'No such file' | sed 's/^[^ ]*: error: //; s/[0-9][0-9]*/N/g' | cut -c1-120 | sort | uniq -c | sort -rn | head -50
+} > "$out/summary.txt"
+head -70 "$out/summary.txt"

@@ -1,0 +1,6 @@
+# Units of Redivivus compiled as empty in the 32-bit ARM measurements (cc-skip.sh), and why.
+# The OpenGL renderer, which is left out of the game here (REDIVIVUS_OPENGL=OFF) but which its
+# build compiles before anything else of the game: two of its units take a va_list for a char*,
+# which it is on x86 and is not on ARM.
+Source/D2OpenGL/Src/D2gfxRenderer.cpp the OpenGL renderer (left out): va_list cast to char*
+Source/D2OpenGL/Src/oglDebugFont.cpp the OpenGL renderer (left out): char* passed as a va_list

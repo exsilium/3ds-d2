@@ -43,10 +43,19 @@ needs() {   # the game's files, and the saves named
   local s
   for s in "$@"; do [ -f "$saves/$s/save/registry.txt" ] || { echo "no save folder dist/save/$s"; return 1; }; done
 }
+# The game lanes run the compiled code (CpuAot, AOT_CPU=aot), as a player runs it, not Box86: the
+# whole game compiled once (D2_AOT_BUILD=1 the first m4 lane of a run, keep after: the C in
+# build/aot/spike is shared), the binary shared in build/m4-aot-bin (M4_BIN_OUT), the console's
+# layout (M4_LAYOUT=ctr: the compiled code has the console's sites in it), the production mode
+# (D2_AOT=1). Each lane keeps its own OUT (its err.txt, its write folder) and its pass criterion.
+m4_built=""
 m4() {   # <out folder's name> <script> <guest ms> <save> [VAR=value ...]: the game on the lane, with a script
   local name="$1" script="$2" ms="$3" save="$4"; shift 4
+  local build=keep
+  [ -n "$m4_built" ] || { build=1; m4_built=1; }
   rm -f "$wt/build/$name/err.txt"
-  ( cd "$wt" && env "$@" M4_SAVE="$saves/$save/save" M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 M4_OUT="build/$name" \
+  ( cd "$wt" && env "$@" AOT_CPU=aot D2_AOT_SET=whole D2_AOT_BUILD="$build" AOT_VARIANTS=d M4_LAYOUT=ctr D2_AOT=1 \
+      M4_BIN_OUT=build/m4-aot-bin M4_SAVE="$saves/$save/save" M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 M4_OUT="build/$name" \
       M4_SCRIPT="$(cat "tests/m4/scripts/$script")" scripts/docker.sh test m4 "$game" "$ms" )
 }
 
@@ -84,7 +93,18 @@ for lane in $KNOWN; do
     if needs DuringCh4Mid > "$log" 2>&1; then m4 m4-act4-queue act4-river.txt 110000 DuringCh4Mid D2_FLOOR_QUEUE=3 >> "$log" 2>&1; code=$?; else code=2; fi
     line="$(result_of 'RESULT script' "$wt/build/m4-act4-queue/err.txt")"; want="RESULT script PASS" ;;
   net)
-    if needs BeforeCh1End > "$log" 2>&1; then ( cd "$wt" && scripts/docker.sh test net "$game" "$saves/BeforeCh1End/save" ) >> "$log" 2>&1; code=$?; else code=2; fi
+    if needs BeforeCh1End > "$log" 2>&1; then
+      # The compiled code (CpuAot): the two run the program the m4 lanes built (NET_BIN); with no m4
+      # lane in this run, build it first (the whole game compiled, nothing run: AOT_RUNS matches no name).
+      if [ ! -f "$wt/build/m4-aot-bin/m4_host_aot" ]; then
+        ( cd "$wt" && AOT_CPU=aot D2_AOT_SET=whole D2_AOT_BUILD=1 AOT_VARIANTS=d AOT_OUT=build/m4-aot-bin AOT_RUNS=none \
+            scripts/docker.sh test aot "$game" ) >> "$log" 2>&1; code=$?
+      else code=0; fi
+      if [ "$code" = 0 ]; then
+        ( cd "$wt" && AOT_CPU=aot D2_AOT_SET=whole NET_BIN=build/m4-aot-bin \
+            scripts/docker.sh test net "$game" "$saves/BeforeCh1End/save" ) >> "$log" 2>&1; code=$?
+      fi
+    else code=2; fi
     line="$(result_of 'RESULT net' "$log")"; want="RESULT net PASS" ;;
   aot)
     if needs BeforeCh1End > "$log" 2>&1; then ( cd "$wt" && D2_AOT_BUILD=1 scripts/docker.sh test aot "$game" "$saves/BeforeCh1End/save" ) >> "$log" 2>&1; code=$?; else code=2; fi

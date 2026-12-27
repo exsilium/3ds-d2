@@ -1,8 +1,9 @@
 # M4 game lane: Diablo II 1.14d's Game.exe through 3ds-d2's own Win32 runtime
-# (src/runtime/rt_*.cpp + WinVita bridge/shims/scheduler) on the ARMv6 Box86
-# backend, under qemu's ARM11 MPCore model, with the 3DS's settings. Run through
-# `scripts/docker.sh test m4 <game-dir> [guest-ms] [command line]`; the game
-# directory is mounted read-only at /game and never copied.
+# (src/runtime/rt_*.cpp + WinVita bridge/shims/scheduler) under qemu's ARM11
+# MPCore model, with the 3DS's settings, on the CPU backend the build chooses
+# (CPU=box86, or CPU=aot: CpuAot, the compiled code — what the game's lanes run,
+# issue #206). Run through `scripts/docker.sh test m4 <game-dir> [guest-ms]
+# [command line]`; the game directory is mounted read-only at /game and never copied.
 ROOT  := ../..
 W     := $(ROOT)/build/cpu/armv6/winx86
 # M4_OUT=<dir> (scripts/docker.sh): another output directory, so that lanes can run side by side.

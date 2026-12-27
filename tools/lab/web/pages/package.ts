@@ -56,7 +56,7 @@ export async function packagePage(arg: string): Promise<HTMLElement> {
       area,
       meta.control
         ? h("div", { class: "row" }, note, save)
-        : h("p", { class: "dim" }, "Read only here: the package is changed from the lab's own machine."),
+        : h("p", { class: "dim" }, "Read only here: the package is changed from the lab's own machine, or from a browser signed in as its owner: \"Sign in\", at the top."),
       versions.length > 1 ? h("p", { class: "dim" }, "Earlier: ",
         versions.slice(1).flatMap((v) => [h("a", { href: `#/package/${key}-${v.version}`, title: `${when(v.created)}${v.note ? ` · ${v.note}` : ""}` }, `version ${v.version}`), " "])) : null);
   };

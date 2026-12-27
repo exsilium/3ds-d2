@@ -150,7 +150,7 @@ export async function boardPage(arg: string): Promise<HTMLElement> {
       epicRow,
       conv.el,
       own ? h("div", { class: "task-reply" }, area, h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => void write() }, "Write it"), err))
-        : h("p", { class: "dim" }, "Read only here: a message is written from the lab's own machine."));
+        : h("p", { class: "dim" }, "Read only here: a message is written from the lab's own machine, or from a browser signed in as its owner: \"Sign in\", at the top."));
   } else {
     pane = h("section", { class: "card pkg board-pane empty" }, h("div", { class: "board-hello" }, h("div", { class: "board-icon big" }, "◆"),
       h("h3", null, "The lab's board"),

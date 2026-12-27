@@ -202,7 +202,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
         } catch (e) { err.textContent = (e as Error).message; }
       };
       const writeBtn = h("button", { type: "button", onclick: () => void write(false) }, "Write it in the thread");
-      if (!own) waitBox.replaceChildren(h("p", { class: "dim" }, "Read only here: a task is answered from the lab's own machine."));
+      if (!own) waitBox.replaceChildren(h("p", { class: "dim" }, "Read only here: a task is answered from the lab's own machine, or from a browser signed in as its owner: \"Sign in\", at the top."));
       else if (t.status === "waiting") waitBox.replaceChildren(h("div", { class: "task-wait" },
         h("h4", null, h("i", null, "?"), " It waits for a decision of yours"),
         h("p", { class: "dim" }, "Its question is the thread's last message. Your answer goes into the thread, and the task is offered again: its worker starts anew and reads the thread, the answer in it."),

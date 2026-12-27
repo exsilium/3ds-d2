@@ -98,6 +98,11 @@ export interface DashOpts {
   follow?: FollowOpts;
 }
 
+/** An answer that sets a cookie with it. */
+class WithCookie {
+  body: unknown; cookie: string;
+  constructor(body: unknown, cookie: string) { this.body = body; this.cookie = cookie; }
+}
 /** An answer that is a file's bytes from a place on, not JSON. */
 class Stream {
   file: string; from: number; size: number;
@@ -147,7 +152,26 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   };
   let closing = false;
   const agents = startAgents(db, experiments.core, tests, packages, work, { giveGame: opts.giveGame !== false, head });
-  secrets = agents.secrets;
+  // The owner, from another of their machines (#224): the lab's owner key, a file on the lab's
+  // machine alone (build/lab/owner-key, never shown by the lab), given once in a browser, which
+  // then holds a cookie of its own. Such a browser is the owner's as the lab's own machine is.
+  // The cookies' sums are kept, so that the lab starting again does not sign anyone out.
+  const ownerKeyFile = path.join(experiments.core.root, "build/lab/owner-key"), ownerSeenFile = path.join(experiments.core.root, "build/lab/owner-browsers.json");
+  let ownerKey = "";
+  try { ownerKey = fs.readFileSync(ownerKeyFile, "utf8").trim(); } catch { /* made below */ }
+  if (ownerKey.length < 32) {
+    ownerKey = crypto.randomBytes(24).toString("base64url");
+    fs.mkdirSync(path.dirname(ownerKeyFile), { recursive: true });
+    fs.writeFileSync(ownerKeyFile, ownerKey + "\n", { mode: 0o600 });
+  }
+  const sum = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
+  let ownerBrowsers: { sum: string; at: number; from: string }[] = [];
+  try { ownerBrowsers = JSON.parse(fs.readFileSync(ownerSeenFile, "utf8")); } catch { /* none yet */ }
+  const keepBrowsers = () => fs.writeFileSync(ownerSeenFile, JSON.stringify(ownerBrowsers), { mode: 0o600 });
+  const cookieOf = (req: http.IncomingMessage) => /(?:^|;\s*)lab_owner=([A-Za-z0-9_-]{20,80})/.exec(req.headers.cookie ?? "")?.[1];
+  const signedIn = (req: http.IncomingMessage) => { const c = cookieOf(req); return !!c && ownerBrowsers.some((b) => b.sum === sum(c)); };
+  const misses = new Map<string, number[]>();   // wrong keys, by where they came from
+  secrets = () => [...agents.secrets(), ownerKey];
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
@@ -162,9 +186,9 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   // What gives work to an agent that writes and runs code (#224: the package, the tasks, the
   // board, an agent's update) is the lab's own machine's alone. --allow-remote-control opens the
   // experiments to whoever reaches the port, and does not open these.
-  const isOwn = (req: http.IncomingMessage) => !open || (opts.localControl !== false && fromHere(req));
+  const isOwn = (req: http.IncomingMessage) => !open || (opts.localControl !== false && fromHere(req)) || signedIn(req);
   const ownMachine = (req: http.IncomingMessage) => {
-    if (!isOwn(req)) throw new HttpError(403, "the package, the tasks and the board are written from the lab's own machine alone, whatever --allow-remote-control says");
+    if (!isOwn(req)) throw new HttpError(403, "the package, the tasks and the board are written from the lab's own machine, or from a browser signed in with the lab's owner key (the page's \"Sign in\"), whatever --allow-remote-control says");
   };
   const controlled = (req: http.IncomingMessage) => {
     if (!mayControl(req)) throw new HttpError(403, "experiments are started and cancelled from the machine itself: this server listens beyond it (--host), and was not started with --allow-remote-control");
@@ -398,7 +422,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     let m: RegExpExecArray | null;
 
     if (p === "/api/meta" && get)
-      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), own: isOwn(req), lab: labState(), local_agent: experiments.core.localName };
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), own: isOwn(req), signed_in: signedIn(req), lab: labState(), local_agent: experiments.core.localName };
     if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
     if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
       const id = Number(m[1]);
@@ -446,6 +470,27 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if ((m = /^\/api\/profiles\/([a-z0-9-]+)$/.exec(p)) && del) {
       controlled(req);
       return removeProfile(m[1], experiments.core.root);
+    }
+    // The owner signs a browser in with the lab's key, and out.
+    if (p === "/api/owner/signin" && post) {
+      const from = req.socket.remoteAddress ?? "";
+      const recent = (misses.get(from) ?? []).filter((t) => t > Date.now() - 300000);
+      if (recent.length >= 5) throw new HttpError(429, "too many wrong keys from here: in five minutes");
+      const given = String((await body(req)).key ?? "").trim();
+      const a = Buffer.from(sum(given)), b = Buffer.from(sum(ownerKey));
+      if (!given || !crypto.timingSafeEqual(a, b)) {
+        misses.set(from, [...recent, Date.now()]);
+        throw new HttpError(401, "not the lab's owner key (the file build/lab/owner-key in the lab's checkout, on its machine)");
+      }
+      const cookie = crypto.randomBytes(32).toString("base64url");
+      ownerBrowsers = [...ownerBrowsers.slice(-19), { sum: sum(cookie), at: experiments.core.now(), from }];
+      keepBrowsers();
+      return new WithCookie({ own: true }, `lab_owner=${cookie}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`);
+    }
+    if (p === "/api/owner/signout" && post) {
+      const c = cookieOf(req);
+      if (c) { ownerBrowsers = ownerBrowsers.filter((b) => b.sum !== sum(c)); keepBrowsers(); }
+      return new WithCookie({ own: isOwn(req) && !c }, "lab_owner=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
     }
     if (p === "/api/agents" && get) return experiments.agents();
     // The machines' tokens (#224): who has one, by its fingerprint. Made and removed from the
@@ -744,6 +789,11 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
             ...(out.from ? { "content-range": `bytes ${out.from}-${out.size - 1}/${out.size}` } : {}) });
           if (out.from >= out.size) { res.end(); return; }
           fs.createReadStream(out.file, { start: out.from }).on("error", () => res.destroy()).pipe(res);
+          return;
+        }
+        if (out instanceof WithCookie) {
+          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "set-cookie": out.cookie });
+          res.end(JSON.stringify(out.body));
           return;
         }
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });

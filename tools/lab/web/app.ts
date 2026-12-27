@@ -103,3 +103,29 @@ themeSelect.addEventListener("change", () => {
 });
 systemDark.addEventListener("change", () => applyLook(true));
 applyLook(false);
+
+// ---- the owner, from a machine that is not the lab's own (#224) ----
+// The package, the tasks, the board and the proposals are written from the lab's own machine,
+// or from a browser the owner has signed in with the lab's owner key: a file on the lab's
+// machine (build/lab/owner-key), given here once.
+const ownerBtn = document.getElementById("owner") as HTMLButtonElement;
+async function showOwner(): Promise<void> {
+  const m = await api<{ own?: boolean; signed_in?: boolean }>("/api/meta").catch(() => null);
+  if (!m) return;
+  ownerBtn.hidden = !!m.own && !m.signed_in;   // (the lab's own machine: nothing to sign in to)
+  ownerBtn.textContent = m.signed_in ? "Owner ✓" : "Sign in";
+  ownerBtn.title = m.signed_in ? "This browser is signed in as the lab's owner: press to sign out" : "Read only here. With the lab's owner key (build/lab/owner-key in the lab's checkout, on its machine) this browser writes as the owner.";
+  ownerBtn.onclick = async () => {
+    try {
+      if (m.signed_in) { if (!window.confirm("Sign this browser out?")) return; await api("/api/owner/signout", {}); }
+      else {
+        const key = window.prompt("The lab's owner key: the text of build/lab/owner-key in the lab's checkout, on the lab's machine.");
+        if (!key) return;
+        await api("/api/owner/signin", { key });
+      }
+      await showOwner();
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    } catch (e) { window.alert((e as Error).message); }
+  };
+}
+void showOwner();

@@ -545,6 +545,23 @@ try {
             (await send("/api/agents/x/token", {})).status, (await fetch(`${there}/api/agents/x/token`, { method: "DELETE" })).status, (await send("/api/board/link", { thread: "general", issue: 1 })).status, (await send("/api/proposals", { about: "lab", title: "t", text: "x" })).status, (await send("/api/proposals/1/decide", { decision: "accept" })).status,
             (await send("/api/lab/update", {})).status, (await send("/api/agents/x/auto", { on: true })).status, (await send("/api/tasks/1/drop-clone", {})).status, (await send("/api/agents/x/rename", { to: "y" })).status],
           [false, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403]);
+        if (!allow) {
+          // The owner from another machine: a browser signed in with the lab's owner key writes as the lab's own machine does.
+          const key = fs.readFileSync(path.join(tmp, "far-false", "build/lab/owner-key"), "utf8").trim();
+          const sign = (k: string) => fetch(`${there}/api/owner/signin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: k }) });
+          eq("the lab made its owner key, for its owner alone", [key.length >= 32, fs.statSync(path.join(tmp, "far-false", "build/lab/owner-key")).mode & 0o077], [true, 0]);
+          eq("a wrong key signs no one in", (await sign("not the key")).status, 401);
+          const ok = await sign(key);
+          const cookie = (ok.headers.get("set-cookie") ?? "").split(";")[0];
+          check("the key signs a browser in: a cookie of its own, not the key, kept from scripts and other sites", ok.status === 200 && /^lab_owner=[A-Za-z0-9_-]{40,}$/.test(cookie) && !cookie.includes(key) && /HttpOnly/.test(ok.headers.get("set-cookie")!) && /SameSite=Strict/.test(ok.headers.get("set-cookie")!), ok.headers.get("set-cookie"));
+          const as = (p: string, body?: unknown) => fetch(there + p, { method: body === undefined ? "GET" : "POST", headers: { cookie, ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+          const meta = await (await as("/api/meta")).json() as any;
+          eq("signed in, it is the owner's: it writes on the board, and says so", [meta.own, meta.signed_in, (await as("/api/board", { text: "From my other machine." })).status, (await send("/api/board", { text: "From nobody." })).status], [true, true, 200, 403]);
+          eq("the owner's key is never written in a thread", (await as("/api/board", { text: `the key is ${key}` })).status, 400);
+          eq("signed out, it is nobody's again", [(await as("/api/owner/signout", {})).status, (await as("/api/board", { text: "After." })).status], [200, 403]);
+          for (let i = 0; i < 5; i++) await sign("wrong");
+          eq("wrong keys over and over are stopped for a while, the right one with them", (await sign(key)).status, 429);
+        }
         eq(`beyond this machine${allow ? ", control allowed" : ""}: they can be read`, [(await fetch(`${there}/api/tasks`)).status, (await fetch(`${there}/api/board`)).status, (await fetch(`${there}/api/package`)).status], [200, 200, 200]);
         const q = await send("/api/experiments", { ...ok, runs: 10 });
         if (!allow) {

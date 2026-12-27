@@ -1429,6 +1429,13 @@ std::string start_line()
            " version " + D2_VERSION;
 }
 
+// Issue #219: a launch's first line, on the card and on the bottom screen
+// before the arena is reserved: the build, and that the app has started.
+std::string starting_line()
+{
+    return "3ds-d2 " + std::string(D2_VERSION) + " " + D2_BUILD_ID + ": starting";
+}
+
 const char *closed_line() { return game::report::kSessionClosed; }
 
 // Before game.log and stderr.txt are opened for the new session: if the

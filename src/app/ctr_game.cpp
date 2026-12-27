@@ -145,8 +145,9 @@ struct HeapSetup {
 };
 HeapSetup g_heap_setup;
 
-// The guest arena, reserved first thing in main (reserve_arena) and lent to
-// the backend when it maps it (mman_ctr.c): newlib's memalign needs the
+// The guest arena, reserved in main (reserve_arena) once the log is open and
+// the bottom screen shows its first line (issue #219), and lent to the
+// backend when it maps it (mman_ctr.c): newlib's memalign needs the
 // arena's size + 16 MiB of contiguous heap, which the 95 MiB heap only has
 // before Game.exe and the rest of the startup take their share.
 // Given back to the heap once the game has ended (give_back_arena), for the
@@ -265,6 +266,7 @@ struct Host {
     const char *game_files;
 };
 std::string start_line();
+std::string starting_line();   // issue #219: the first line, before the arena
 std::string environment(std::string &detail);
 const char *closed_line();
 std::string keep_unclosed_session();
@@ -3241,30 +3243,42 @@ static void give_back_arena()
 
 int main()
 {
-    const rt::Layout *const arena_layout = reserve_arena();   // before anything else takes heap
     osSetSpeedupEnable(true);   // New 3DS: 804 MHz and the L2 cache
-    gfxInit(GSP_RGB565_OES, GSP_RGB565_OES, false);
-    consoleInit(GFX_BOTTOM, &g_log_con);   // all 40 x 30 of it: text from the top, scrolling once full
-    consoleSelect(&g_log_con);
-    g_ss.set_keyboard(&g_osk);
-    g_autoplay.set_bottom(&g_ss);
     mkdir("sdmc:/3ds", 0777);
     mkdir(kRoot, 0777);
     mkdir(kSaveDir, 0777);
     mkdir(kLogDir, 0777);
+    // Issue #219: the log is opened before the arena is reserved, and its
+    // first lines are on the card at once (the writer thread starts later;
+    // until then a line goes straight to the card), so that a launch which
+    // reaches the app's own code always leaves them.
+    g_log_path = std::string(kLogDir) + "/game.log";
     // The last session's logs, if it never closed, move to a report folder
     // before this session's replace them.
     const std::string kept = report::keep_unclosed_session();
     std::remove(kTracePath);   // the last session's, if it closed (its report has its own copy)
     std::remove(kFileTracePath);
     std::remove(kFrameTracePath);
-    g_log_path = std::string(kLogDir) + "/game.log";
     g_log = open_log(false);
     std::freopen((std::string(kLogDir) + "/stderr.txt").c_str(), "w", stderr);
     // The main thread's handler is the default for the others; the guest runs here.
     threadOnException(on_cpu_exception, g_exc_stack + sizeof g_exc_stack, WRITE_DATA_TO_HANDLER_STACK);
+    const std::string starting = report::starting_line();
+    logline(starting.c_str());
+    logline(report::start_line().c_str());   // the session's line, so a launch cut short is kept as one
+    // The screens, and the same line on the bottom screen, before the arena
+    // is reserved (issue #219): a player sees the app is alive. The whole
+    // line, not screen_message's 39 columns, so that ": starting" is seen.
+    gfxInit(GSP_RGB565_OES, GSP_RGB565_OES, false);
+    consoleInit(GFX_BOTTOM, &g_log_con);   // all 40 x 30 of it: text from the top, scrolling once full
+    consoleSelect(&g_log_con);
+    g_ss.set_keyboard(&g_osk);
+    g_autoplay.set_bottom(&g_ss);
+    std::printf("%s\n", starting.c_str());
+    gfxFlushBuffers();
+    gfxScreenSwapBuffers(GFX_BOTTOM, false);   // Azahar shows a screen only once it is presented
+    const rt::Layout *const arena_layout = reserve_arena();   // after the log and the screens (issue #219)
     status("3ds-d2: Diablo II on the 3DS");
-    logline(report::start_line().c_str());
     {
         std::string luma;
         const std::string env = report::environment(luma);

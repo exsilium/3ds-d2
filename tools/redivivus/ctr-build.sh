@@ -15,7 +15,14 @@ mkdir -p "$fake/GL"
 : > "$fake/GL/gl.h"; : > "$fake/GL/glu.h"
 [ -f "$fake/libGL.a" ] || { arm-none-eabi-ar rcs "$fake/libGL.a"; arm-none-eabi-ar rcs "$fake/libGLU.a"; }
 export CC_SKIP_LIST="$PWD/tools/redivivus/skip-units-ctr.txt"
-export CFLAGS="-DD2_OS_LINUX=1" CXXFLAGS="-DD2_OS_LINUX=1 -fpermissive"
+# What the layer asks of a POSIX system that newlib with libctru has not: ctr-compat's headers,
+# after the toolchain's own (a header it has is its own).
+compat="$PWD/tools/redivivus/ctr-compat/include"
+export CFLAGS="-DD2_OS_LINUX=1 -idirafter $compat" CXXFLAGS="-DD2_OS_LINUX=1 -fpermissive -idirafter $compat -include ctype.h"
+# (ctype.h: glibc's headers bring isspace and the like to units that never ask for them; newlib's do not.)
+# The flags are read when the build is first configured: configured anew when they are others.
+flags="$CFLAGS|$CXXFLAGS"
+[ "$(cat "$out/flags.txt" 2>/dev/null)" = "$flags" ] || { rm -rf "$out/b/CMakeCache.txt" "$out/b/CMakeFiles"; echo "$flags" > "$out/flags.txt"; }
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/ctr.cmake" \
     -DSDL3_DIR=/opt/ctr-sdl3/lib/cmake/SDL3 -DREDIVIVUS_OPENGL=OFF \
     -DOPENGL_gl_LIBRARY="$fake/libGL.a" -DOPENGL_glu_LIBRARY="$fake/libGLU.a" -DOPENGL_INCLUDE_DIR="$fake" \

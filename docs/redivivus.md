@@ -63,7 +63,11 @@ The files that build it:
 From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
 
 - **SDL3's own 3DS port builds as it is** with the toolchain image.
-- **Redivivus' layer under the game (Win32Posix) does not compile**, and every unit reads its headers first: its stand-ins for Windows' types meet newlib's (`fd_set`, `u_int`, `InterlockedIncrement`), and it asks for `sys/mman.h`, `dlfcn.h`, `sys/vfs.h`, `sys/uio.h`, `timezone` and `tm_gmtoff`.
+- **Redivivus' layer under the game (Win32Posix), with newlib and libctru.** 534 of the 538 units compile (2026-12-27); what it took:
+  - **`patches/0002-newlib.patch`**: newlib's `uint32_t` is `unsigned long` and its `int32_t` is `long`, so the layer's own `u_int` and its second pair of `InterlockedIncrement` for `long` are newlib's and the first pair already; newlib's `<sys/types.h>` brings its `fd_set` to every unit, so Winsock's takes the name the layer's own prelude gives it (`Win32Posix_fd_set`) everywhere; the byte-order calls are the layer's own; the time zone by newlib's names.
+  - **`tools/redivivus/ctr-compat/`**, ours and not a patch: the headers a 3DS has not (`sys/mman.h`, `dlfcn.h`, `sys/vfs.h`, `sys/uio.h`), read after the toolchain's own, and `compat.c` behind them (the game's `VirtualAlloc` as zeroed, page-aligned heap memory; no library opened at run time; `statfs` by `statvfs`; `writev` a piece at a time).
+  - `ctype.h` read first in every unit (glibc brings `isspace` and the like to units that never ask; newlib does not).
+  - **The four left**, all in the layer: its BSD sockets against libctru's (`recvmsg`, `msghdr`, some `SO_` and `EAI_` names), `UTIME_OMIT` and `statfs`'s `f_fsid` in its files, `sys/sysinfo.h` and `execinfo.h`.
 - The unaligned floats, with a toolchain that is GCC.
 
-That layer for the 3DS is the next piece of work.
+

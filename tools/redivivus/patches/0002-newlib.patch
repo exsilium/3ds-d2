@@ -1,0 +1,108 @@
+diff --git a/Source/StormMac/Win32Posix/KernelTimeAndDate.cpp b/Source/StormMac/Win32Posix/KernelTimeAndDate.cpp
+index d93a8c2ec..d0b30b7f3 100644
+--- a/Source/StormMac/Win32Posix/KernelTimeAndDate.cpp
++++ b/Source/StormMac/Win32Posix/KernelTimeAndDate.cpp
+@@ -224,10 +224,21 @@ BOOL FileTimeToLocalFileTime(const FILETIME* lpFileTime, LPFILETIME lpLocalFileT
+     struct timespec t = FileTime_ToTimespec(*lpFileTime);
+     struct tm tm;
+     localtime_r(&t.tv_sec, &tm);
+-    *lpLocalFileTime = FromU64(ToU64(*lpFileTime) + (int64_t)tm.tm_gmtoff * kTicksPerSecond);
++#if defined(__NEWLIB__)
++    // newlib's tm has no tm_gmtoff: the zone's offset is its _timezone, an hour on in daylight saving.
++    int64_t nOffset = -(int64_t)_timezone + (tm.tm_isdst > 0 ? 3600 : 0);
++#else
++    int64_t nOffset = (int64_t)tm.tm_gmtoff;
++#endif
++    *lpLocalFileTime = FromU64(ToU64(*lpFileTime) + nOffset * kTicksPerSecond);
+     return TRUE;
+ }
+ 
++#if defined(__NEWLIB__)
++// (newlib's names for the two.)
++#define timezone _timezone
++#define daylight _daylight
++#endif
+ DWORD GetTimeZoneInformation(struct _TIME_ZONE_INFORMATION* lpTimeZoneInformation) {
+     tzset();
+     memset(lpTimeZoneInformation, 0, sizeof(*lpTimeZoneInformation));
+diff --git a/Source/StormMac/Win32Posix/Win32Posix.h b/Source/StormMac/Win32Posix/Win32Posix.h
+index 46252c538..de43569b3 100644
+--- a/Source/StormMac/Win32Posix/Win32Posix.h
++++ b/Source/StormMac/Win32Posix/Win32Posix.h
+@@ -77,10 +77,20 @@ typedef LONG HRESULT;
+ typedef LONG LSTATUS;
+ typedef WORD ATOM;
+ typedef DWORD COLORREF;
++#if defined(__NEWLIB__)
++// newlib's <sys/types.h> has these four already, of the same sizes on a 32-bit target (its
++// uint32_t is unsigned long, so a second typedef of u_int would be of another type).
++#include <sys/types.h>
++#ifdef u_long
++// (Win32PosixHost.h has renamed Winsock's u_long for a unit that reads the host's headers too.)
++typedef uint32_t u_long;
++#endif
++#else
+ typedef uint16_t u_short;
+ typedef uint32_t u_int;
+ typedef uint32_t u_long;
+ typedef unsigned char u_char;
++#endif
+ static_assert(sizeof(DWORD) == 4 && sizeof(LONG) == 4 && sizeof(ULONG) == 4 && sizeof(BOOL) == 4,
+               "the Win32 scalars are 32 bits on every target");
+ 
+diff --git a/Source/StormMac/Win32Posix/Win32PosixKernel.h b/Source/StormMac/Win32Posix/Win32PosixKernel.h
+index 38d451b09..339996756 100644
+--- a/Source/StormMac/Win32Posix/Win32PosixKernel.h
++++ b/Source/StormMac/Win32Posix/Win32PosixKernel.h
+@@ -82,8 +82,11 @@ static inline LONG InterlockedCompareExchange(volatile LONG* p, LONG exchange, L
+     return comparand;
+ }
+ // The generated code keeps some counters as `long`, which is LONG on Windows and 64 bits here.
++// (With newlib on a 32-bit target LONG is `long` itself, and the two above are these.)
++#if !defined(__NEWLIB__)
+ static inline long InterlockedIncrement(volatile long* p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
+ static inline long InterlockedDecrement(volatile long* p) { return __atomic_sub_fetch(p, 1, __ATOMIC_SEQ_CST); }
++#endif
+ 
+ // ---- files and directories ----
+ BOOL DeleteFileA(LPCSTR lpFileName);
+diff --git a/Source/StormMac/Win32Posix/Win32PosixSockets.h b/Source/StormMac/Win32Posix/Win32PosixSockets.h
+index 5b0dbcee6..69c2c16d0 100644
+--- a/Source/StormMac/Win32Posix/Win32PosixSockets.h
++++ b/Source/StormMac/Win32Posix/Win32PosixSockets.h
+@@ -93,6 +93,19 @@ WIN32POSIX_SIZE(hostent, 0x10, 0x20);
+ // layer can): 16 bytes on LP64 where Winsock's is 8. The shared code keeps it only as a local
+ // select timeout, by member name, so the layout does not reach it.
+ 
++#if defined(__NEWLIB__)
++// newlib's <sys/types.h> brings its own fd_set and FD_ macros with it, before this layer can
++// say Winsock's. The shared code means Winsock's: under this name here, the C library's kept
++// as it is for the layer's own calls of select() (Win32PosixSockets.cpp names it apart).
++#undef FD_SETSIZE
++#undef FD_ZERO
++#undef FD_ISSET
++#undef FD_SET
++#undef FD_CLR
++#ifndef fd_set
++#define fd_set Win32Posix_fd_set   // (the name Win32PosixHost.h gives it, for a unit that reads both)
++#endif
++#endif
+ #ifndef FD_SETSIZE
+ #define FD_SETSIZE 64
+ #endif
+@@ -157,6 +170,15 @@ uint16_t htons(uint16_t) noexcept;
+ uint32_t ntohl(uint32_t) noexcept;
+ uint16_t ntohs(uint16_t) noexcept;
+ }
++#elif defined(__NEWLIB__)
++// libctru has them as inline functions in its <arpa/inet.h>, which a game unit does not read:
++// the layer's own, by the compiler's byte swaps (a 3DS is little-endian).
++static inline uint32_t Win32Posix_htonl(uint32_t v) { return __builtin_bswap32(v); }
++static inline uint16_t Win32Posix_htons(uint16_t v) { return __builtin_bswap16(v); }
++#define htonl Win32Posix_htonl
++#define htons Win32Posix_htons
++#define ntohl Win32Posix_htonl
++#define ntohs Win32Posix_htons
+ #endif
+ // u_long, Winsock's 32 bits: the address the callers store in an in_addr.
+ u_long inet_addr(const char* cp);

@@ -247,8 +247,13 @@ node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name
 - **A job is words, never a command line:** a profile's name, a target, a time, a character, a
   commit, the names of lanes. What each word runs is the agent's own checkout's to say.
 - **What the lab gives an agent:** the save folders and `dist/dspfirm.cdc` where it has none, a
-  character for a run, a profile made in the dashboard (checked again there). The game's files
-  are never sent: each machine has its own.
+  character for a run, a profile made in the dashboard (checked again there).
+- **The game's files:** a machine that has none in `dist/game` is given the lab's at its agent's
+  start (1.9 GB; each file checked against its sum, a copy broken off goes on). Only a session
+  of a machine that has a token is given them, and they are in no log, thread, cache or folder
+  of the lab's. The calls are plain HTTP: the lab is reached over a private network (Tailscale)
+  or not at all. `--no-give-game` on the server: the lab gives none; `LAB_FETCH_GAME=0` for an
+  agent: it asks for none. An agent sends the game's files nowhere.
 - **Figures belong to the machine they were measured on:** the comparison says better or worse
   only between runs of one machine.
 

@@ -1,5 +1,5 @@
 // The dashboard's server: a JSON API over the database, and the files of web/.
-//   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--session-cmd file]
+//   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--no-give-game] [--session-cmd file]
 //                           [--follow <branch> [--follow-agent <name>] [--follow-every <seconds>] [--follow-play <seconds>]]
 // It listens on 127.0.0.1 unless told otherwise: it reads any log path it is given, starts bot
 // sessions on this machine (experiments.ts) and has no notion of a user.
@@ -70,6 +70,8 @@ export interface DashOpts {
   host?: string;
   /** Experiments may be started and cancelled by whoever reaches the port, though it listens beyond this machine. */
   allowRemoteControl?: boolean;
+  /** Whether a machine of the lab's that has no game files is given the lab's (#224). False: --no-give-game. */
+  giveGame?: boolean;
   /** Whether a request from the machine itself may always start and cancel (true unless said: a test's way of being "elsewhere"). */
   localControl?: boolean;
   /** The experiments' runner in place of tools/lab/scripts/session.sh (LAB_SESSION_CMD says the same). */
@@ -89,6 +91,11 @@ export interface DashOpts {
   follow?: FollowOpts;
 }
 
+/** An answer that is a file's bytes from a place on, not JSON. */
+class Stream {
+  file: string; from: number; size: number;
+  constructor(file: string, from: number, size: number) { this.file = file; this.from = from; this.size = size; }
+}
 export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
   const dbFile = opts.db ?? DEFAULT_DB;
@@ -104,7 +111,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     secrets: () => secrets(),
   });
   const work = startWork(db, experiments.core, { secrets: () => secrets(), issue: opts.issue });
-  const agents = startAgents(db, experiments.core, tests, packages, work);
+  const agents = startAgents(db, experiments.core, tests, packages, work, opts.giveGame !== false);
   secrets = agents.secrets;
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
@@ -276,7 +283,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       if (name !== who.name) throw new HttpError(403, `this token is ${who.name}'s: it does not speak for ${String(name).slice(0, 64)}`);
       return who.name;
     };
-    for (const part of p.split("/").slice(3, 4)) if (!["register", "poll", "saves", "given"].includes(part)) own(decodeURIComponent(part));
+    for (const part of p.split("/").slice(3, 4)) if (!["register", "poll", "saves", "given", "game"].includes(part)) own(decodeURIComponent(part));
     const json = async (most = 1 << 20) => {
       try {
         const o = JSON.parse((await raw(req, most)).toString("utf8") || "{}");
@@ -299,6 +306,14 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       return out;
     }
     if (p === "/api/agent/saves" && req.method === "GET") return agents.saves();
+    if (p === "/api/agent/game" && req.method === "GET") return agents.game();
+    if ((m = /^\/api\/agent\/game\/([^/]+)$/.exec(p)) && req.method === "GET") {
+      // (Its bytes as they are, from where the agent has them to: a copy broken off goes on.)
+      const f = agents.gameFile(decodeURIComponent(m[1]));
+      const from = Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? "")?.[1] ?? 0);
+      if (!Number.isSafeInteger(from) || from > f.size) throw new HttpError(416, "range: past the file's end");
+      return new Stream(f.file, from, f.size);
+    }
     if ((m = /^\/api\/agent\/given\/([A-Za-z0-9._-]{1,64})$/.exec(p)) && req.method === "GET") return agents.given(m[1]);
     if ((m = /^\/api\/agent\/saves\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && req.method === "GET") return agents.save(m[1]);
     if ((m = /^\/api\/agent\/([^/]+)\/baseline$/.exec(p)) && post) return agents.baseline(m[1], await json());
@@ -625,6 +640,13 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       if (pic) media(req, res, url, pic);
       else if (url.pathname.startsWith("/api/")) {
         const out = url.pathname.startsWith("/api/agent/") ? await agentApi(req, url) : await api(req, url);
+        if (out instanceof Stream) {
+          res.writeHead(out.from ? 206 : 200, { "content-type": "application/octet-stream", "content-length": out.size - out.from, "cache-control": "no-store",
+            ...(out.from ? { "content-range": `bytes ${out.from}-${out.size - 1}/${out.size}` } : {}) });
+          if (out.from >= out.size) { res.end(); return; }
+          fs.createReadStream(out.file, { start: out.from }).on("error", () => res.destroy()).pipe(res);
+          return;
+        }
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         res.end(JSON.stringify(out));
       } else if (req.method === "GET" || req.method === "HEAD") file(res, url.pathname);
@@ -656,7 +678,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
 }
 
 if (import.meta.main) {
-  const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control"]);
+  const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control", "no-give-game"]);
   const port = opts.port ? Number(opts.port) : 4780;
   // --host 0.0.0.0: for the networks this machine is on (nobody is asked who they are: sessions can be
   // read, and their labels, notes and tags changed, by whoever reaches the port). Experiments are
@@ -666,7 +688,7 @@ if (import.meta.main) {
   const play = opts["follow-play"] != null ? Number(opts["follow-play"]) : undefined;
   if (play != null && (!Number.isInteger(play) || play < 30 || play > 14400)) { console.error("--follow-play: seconds in Azahar for each commit, 30 to 14400"); process.exit(2); }
   const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000, playSeconds: play } : undefined;
-  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], sessionCmd: opts["session-cmd"], follow }).then(
+  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], giveGame: !opts["no-give-game"], sessionCmd: opts["session-cmd"], follow }).then(
     (d) => {
       console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`);
       // Stopped by hand: the experiment running is not left without anyone waiting for it.

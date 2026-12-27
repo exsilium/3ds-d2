@@ -90,6 +90,17 @@ try {
   fs.mkdirSync(path.join(labRoot, "dist/save/StartHere/save/Diablo II/Save"), { recursive: true });
   fs.writeFileSync(path.join(labRoot, "dist/save/StartHere/save/registry.txt"), "the lab's registry");
   fs.writeFileSync(path.join(labRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "the lab's hero");
+  // (The game's own files, as a lab has them: a machine with none is given them, #224. One of them
+  // came part of the way before, and one is longer than a read.)
+  fs.mkdirSync(path.join(labRoot, "dist/game"), { recursive: true });
+  const big = Buffer.alloc(300000, "the lab's data. ");
+  fs.writeFileSync(path.join(labRoot, "dist/game/Game.exe"), "the lab's game");
+  fs.writeFileSync(path.join(labRoot, "dist/game/d2data.mpq"), big);
+  fs.writeFileSync(path.join(labRoot, "dist/game/d2exp.mpq"), "the lab's expansion");
+  fs.writeFileSync(path.join(labRoot, "dist/game/.hidden"), "not the game's");
+  fs.mkdirSync(path.join(farRoot, "dist/game"), { recursive: true });
+  fs.writeFileSync(path.join(farRoot, "dist/game/d2data.mpq.part"), big.subarray(0, 100000));
+  fs.writeFileSync(path.join(farRoot, "dist/game/d2exp.mpq.part"), "what is not the lab's");
   fs.mkdirSync(path.join(labRoot, "dist/save/NotASave"), { recursive: true });
   fs.mkdirSync(path.join(labRoot, "dist/save/KeptHere/save"), { recursive: true });
   fs.writeFileSync(path.join(labRoot, "dist/save/KeptHere/save/registry.txt"), "the lab's");
@@ -109,6 +120,19 @@ try {
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
   eq("and the file the lab gives", fs.readFileSync(path.join(farRoot, "dist/dspfirm.cdc"), "utf8"), "the lab's firmware");
+  // The game's files, to a machine that had none.
+  eq("the agent has the game's files it lacked: one from its start, one gone on with, one begun again where what had come was not the lab's, and nothing else",
+    [fs.readFileSync(path.join(farRoot, "dist/game/Game.exe"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/game/d2data.mpq")).equals(big), fs.readFileSync(path.join(farRoot, "dist/game/d2exp.mpq"), "utf8"), fs.readdirSync(path.join(farRoot, "dist/game")).sort()],
+    ["the lab's game", true, "the lab's expansion", ["Game.exe", "d2data.mpq", "d2exp.mpq"]]);
+  {
+    const list = await j("GET", "/api/agent/game", undefined, token);
+    check("the lab says what they are: names, sizes and sums, the hidden one left out", list.status === 200 && list.json.files.map((f: any) => f.name).join() === "Game.exe,d2data.mpq,d2exp.mpq" && list.json.files[1].size === 300000 && /^[0-9a-f]{64}$/.test(list.json.files[1].sha256), list.json);
+    const get = (name: string, t?: string, range?: string) => fetch(`${base}/api/agent/game/${name}`, { headers: { ...(t ? { authorization: `Bearer ${t}` } : {}), ...(range ? { range } : {}) } });
+    eq("they are for a session of a machine that has a token, and for no one else", [(await j("GET", "/api/agent/game")).status, (await get("Game.exe")).status, (await get("Game.exe", machineToken)).status, (await get("Game.exe", "s.none")).status], [401, 401, 401, 401]);
+    const tail = await get("d2data.mpq", token, "bytes=299990-");
+    eq("a file from a place on", [tail.status, tail.headers.get("content-range"), (await tail.text()).length], [206, "bytes 299990-299999/300000", 10]);
+    eq("no file that is not the game's folder's own", [(await get(".hidden", token)).status, (await get(encodeURIComponent("../save/StartHere/save/registry.txt"), token)).status, (await get("nothing.mpq", token)).status, (await get("d2data.mpq", token, "bytes=300001-")).status], [400, 400, 404, 416]);
+  }
   eq("and its own of the same name is left as it was", fs.readFileSync(path.join(farRoot, "dist/save/KeptHere/save/registry.txt"), "utf8"), "the agent's own");
   eq("a console for another machine", (await ask({ agent: "far", target: "console", host: "192.168.1.20" })).status, 400);
 
@@ -381,6 +405,20 @@ try {
       const twice = mintToken(labRoot, "gone");
       eq("a token made again for a name: the old one is out, the new one in", [(await open(gone.token)).status, (await open(twice.token)).status], [401, 200]);
       fs.rmSync(twice.file);
+    }
+
+    // A lab told not to give the game's files gives none.
+    {
+      const root = path.join(tmp, "nogive");
+      fs.mkdirSync(path.join(root, "dist/game"), { recursive: true });
+      fs.writeFileSync(path.join(root, "dist/game/Game.exe"), "this lab's game");
+      const close = await startServer({ port: 0, db: path.join(tmp, "nogive.db"), root, packageSeed: "", giveGame: false });
+      try {
+        const at = `http://127.0.0.1:${close.port}`;
+        const t = (await (await fetch(`${at}/api/agent/session`, { method: "POST", headers: { authorization: `Bearer ${mintToken(root, "x").token}` } })).json() as any).token as string;
+        const ask = async (p: string) => (await fetch(at + p, { headers: { authorization: `Bearer ${t}` } })).status;
+        eq("a lab started not to give the game's files: neither their list nor one of them", [await ask("/api/agent/game"), await ask("/api/agent/game/Game.exe"), await ask("/api/agent/saves")], [404, 404, 200]);
+      } finally { await close.close(); }
     }
 
     // The same from the page: a token made and removed from the lab's own machine, known by its fingerprint.

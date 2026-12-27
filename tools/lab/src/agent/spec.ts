@@ -23,7 +23,7 @@ export interface Spec {
   /** The coding agent a task is worked on with (#224): its command, and what it says its version is. */
   worker: { command: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
-  game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
+  game_files: boolean;              // dist/game is there (an agent sends it nowhere: only that it is)
   dspfirm: boolean;                 // dist/dspfirm.cdc is there: the emulated console has sound
   gnu_sed: boolean;                 // scripts/measure-smoothness.sh edits Azahar's settings with it (a Mac's own sed is another)
   soloplay: boolean;                // kolbot-SoloPlay is checked out too (its profiles run here)

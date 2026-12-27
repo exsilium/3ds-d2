@@ -87,6 +87,10 @@ export interface Agents {
   /** One of the single files the lab gives beside the saves (GIVEN), from its dist/. */
   given(name: string): { name: string; b64: string };
   save(name: string): CharacterFiles;
+  /** The game's own files here (dist/game), for a machine of the lab's that has none: their names, sizes and sums. */
+  game(): Promise<{ files: { name: string; size: number; sha256: string }[] }>;
+  /** One of them, by name: where it is and how long. */
+  gameFile(name: string): { file: string; size: number };
   stop(): void;
 }
 
@@ -165,7 +169,10 @@ export function mintToken(root: string, name: string): { file: string; token: st
 export const SESSION_S = 12 * 3600, SESSIONS_MOST = 8;
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 
-export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages, work?: Work): Agents {
+/** A file of the game's folder: a plain name, not hidden. */
+const GAME_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages, work?: Work, giveGame = true): Agents {
+  const sums = new Map<string, string>();
   const tokensDir = path.join(core.root, "build/lab/agent-tokens");
   const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
   // The machines' tokens as their folder has them: read again when the folder has changed (a
@@ -425,6 +432,35 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       } catch {
         return { names: [], files };
       }
+    },
+    // The game's own files, to a machine of the lab's that has none (#224): to a session of a
+    // machine the owner gave a token, and to no one else. They are in no answer but these two, no
+    // log, no thread and no folder of the lab's; a lab started with --no-give-game has neither.
+    async game() {
+      if (!giveGame) throw new Refused(404, "this lab does not give the game's files (--no-give-game): they are put on the machine by hand");
+      const dir = path.join(core.root, "dist/game");
+      if (!fs.existsSync(path.join(dir, "Game.exe"))) throw new Refused(404, "the lab's machine has no game files in dist/game");
+      const files: { name: string; size: number; sha256: string }[] = [];
+      for (const name of fs.readdirSync(dir).filter((f) => GAME_FILE.test(f)).sort()) {
+        const st = fs.statSync(path.join(dir, name));
+        if (!st.isFile()) continue;
+        const key = `${name}:${st.size}:${st.mtimeMs}`;
+        let sum = sums.get(key);
+        if (!sum) {
+          const h = crypto.createHash("sha256");
+          for await (const chunk of fs.createReadStream(path.join(dir, name))) h.update(chunk as Buffer);
+          sums.set(key, (sum = h.digest("hex")));
+        }
+        files.push({ name, size: st.size, sha256: sum });
+      }
+      return { files };
+    },
+    gameFile(name) {
+      if (!giveGame) throw new Refused(404, "this lab does not give the game's files (--no-give-game)");
+      if (!GAME_FILE.test(name)) throw new Refused(400, "name: a file of the game's folder");
+      const file = path.join(core.root, "dist/game", name);
+      if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Refused(404, `no ${name} in the lab's dist/game`);
+      return { file, size: fs.statSync(file).size };
     },
     given(name) {
       if (!GIVEN.includes(name)) throw new Refused(404, `the lab gives no file ${name.slice(0, 60)}`);

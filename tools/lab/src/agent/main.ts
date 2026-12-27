@@ -6,8 +6,9 @@
 // LAB_AGENT_TOKEN. It is shown to the lab once, for a session; the calls carry the session's. The lab is reached over HTTP or, behind a proxy, HTTPS: the address says.
 //
 // What the lab can tell an agent is a job in words (a profile's name, a target, a time, a character,
-// a commit): never a command. The profile is one of this checkout's own; the game's files are this
-// machine's own and are not sent anywhere.
+// a commit): never a command. The profile is one of this checkout's own. The game's files are this
+// machine's own: where it has none it is given the lab's at its start, over the same calls as the
+// save folders (LAB_FETCH_GAME=0: not), and it sends them nowhere.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
@@ -15,6 +16,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { capabilities, hasKolbot, hasSoloPlay, spec } from "./spec.ts";
 import { checkOwnProfile } from "../dash/solo.ts";
 import { LANE_NAMES } from "../lanes.ts";
@@ -46,6 +49,8 @@ export interface AgentOpts {
   described?: { spec: Record<string, unknown>; can: Record<string, unknown> };
   /** Whether the lab's save folders are fetched where this machine has none (yes, unless a test says what the machine is). */
   fetchSaves?: boolean;
+  /** Whether the game's own files are fetched from the lab where this machine has none (false: --no-fetch-game). */
+  fetchGame?: boolean;
   pollMs?: number; syncMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
@@ -102,9 +107,55 @@ export function startAgent(o: AgentOpts): Running {
 
   // The save folders a session starts from are the lab's to give: this machine has the game's files
   // of its own, and what else a run needs it takes from the lab. One that is here is left as it is.
+  // The game's own files, where this machine has none (#224): the lab's, file by file, each
+  // checked against its sum before it is in place; one broken off goes on from where it was.
+  // Game.exe comes last: the folder is the game's only once all of it is here.
+  async function fetchGame(): Promise<number> {
+    const dir = path.join(root, "dist/game");
+    if (fs.existsSync(path.join(dir, "Game.exe")) || o.fetchGame === false) return 0;
+    let list: { files: { name: string; size: number; sha256: string }[] };
+    try { list = await call("GET", "/api/agent/game"); } catch (e) {
+      if ((e as { status?: number }).status === 404) { log(`no game files here, and none from the lab: ${(e as Error).message.replace(/^.*?: 404 /, "")}`); return 0; }
+      throw e;
+    }
+    const files = list.files.filter((f) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(f.name)).sort((a, b) => Number(a.name === "Game.exe") - Number(b.name === "Game.exe"));
+    fs.mkdirSync(dir, { recursive: true });
+    const need = files.filter((f) => !fs.existsSync(path.join(dir, f.name))).reduce((n, f) => n + f.size, 0);
+    const free = (() => { try { const s = fs.statfsSync(dir); return Number(s.bavail) * Number(s.bsize); } catch { return Infinity; } })();
+    if (free < need + (1 << 30)) { log(`the game's files were not fetched: ${(need / 2 ** 30).toFixed(1)} GB of them, and ${(free / 2 ** 30).toFixed(1)} GB free here`); return 0; }
+    log(`no game files here: the lab's, ${files.length} files, ${(need / 2 ** 30).toFixed(1)} GB`);
+    let got = 0;
+    for (const f of files) {
+      const to = path.join(dir, f.name), part = `${to}.part`;
+      if (fs.existsSync(to)) continue;
+      for (let tries = 0; ; tries++) {
+        let have = 0;
+        try { have = fs.statSync(part).size; } catch { /* from its start */ }
+        if (have > f.size) { fs.rmSync(part); have = 0; }
+        if (have < f.size) {
+          if (!session) await openSession();
+          const res = await fetch(`${base}/api/agent/game/${encodeURIComponent(f.name)}`, { headers: { authorization: `Bearer ${session!.token}`, ...(have ? { range: `bytes=${have}-` } : {}) } });
+          if (res.status === 401) { session = null; if (tries < 2) continue; }
+          if (!res.ok || !res.body) throw new Error(`the game's file ${f.name}: ${res.status}`);
+          if (have && res.status !== 206) { fs.rmSync(part, { force: true }); have = 0; }
+          const out = fs.createWriteStream(part, { flags: have ? "a" : "w" });
+          try { await pipeline(Readable.fromWeb(res.body as never), out); } catch (e) { if (tries < 4) { log(`${f.name}: broken off (${(e as Error).message}): going on`); await sleep(2000); continue; } throw e; }
+        }
+        const h = createHash("sha256");
+        for await (const chunk of fs.createReadStream(part)) h.update(chunk as Buffer);
+        if (h.digest("hex") === f.sha256) break;
+        fs.rmSync(part, { force: true });
+        if (tries >= 2) throw new Error(`the game's file ${f.name} did not come whole`);
+      }
+      fs.renameSync(part, to);
+      log(`${f.name} from the lab, into dist/game (${(f.size / 2 ** 20).toFixed(0)} MB)`);
+      got++;
+    }
+    return got;
+  }
   async function bootstrap(): Promise<number> {
     const dir = path.join(root, "dist/save");
-    let got = 0;
+    let got = await fetchGame();
     const { names, files } = (await call("GET", "/api/agent/saves")) as { names: string[]; files?: string[] };
     // (And the single files the lab gives: the sound firmware for the emulated console.)
     for (const name of files ?? []) {
@@ -603,6 +654,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
     next.on("exit", (code) => process.exit(code ?? 0));
   };
-  const a = startAgent({ server: opt.server, name, token, restart });
+  const a = startAgent({ server: opt.server, name, token, restart, fetchGame: process.env.LAB_FETCH_GAME !== "0" });
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void a.stop().then(() => process.exit(0)); });
 }

@@ -11,7 +11,7 @@
 # at the remote where there is one, else cut from the base at the remote.
 #
 # The coding agent: Mistral Vibe ("vibe", 3.x) in its headless mode, one task and out, with the
-# most turns the task gives and an hour at most (LAB_WORKER_SECONDS). Its tool calls are approved
+# most turns the task gives and its minutes at most (an hour unless the task says; LAB_WORKER_SECONDS says otherwise for all). Its tool calls are approved
 # without asking (LAB_WORKER_APPROVAL=auto-approve unless said): nobody is there to ask.
 # LAB_WORKER names another command of the same form, LAB_WORKER_ARGS adds to its arguments
 # (--max-price 2, --model …), and LAB_WORKER_SH names a script run in its place as
@@ -27,7 +27,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
 ROOT="$PWD"
-dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}"
+dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}" minutes="${6:-60}"
+[[ "$minutes" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$minutes" -le 600 ] || minutes=60
 [ -d "$dir" ] && [[ "$id" =~ ^[1-9][0-9]{0,8}$ ]] && [[ "$branch" =~ ^(feature|fix|docs|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ ]] \
   && [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$ ]] && [[ "$turns" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$turns" -le 300 ] \
   || { echo "work.sh <task-dir> <task's number> <branch> <base> <turns>" >&2; exit 2; }
@@ -108,7 +109,7 @@ else
   # readable by watch.mjs: that is what the session shows and what worker.log has.
   cat > "$dir/run.sh" <<EOF
 #!/bin/bash
-"$worker" --prompt-file "$prompt" --workdir "$clone" --max-turns "$turns" --time-limit "${LAB_WORKER_SECONDS:-3600}" \\
+"$worker" --prompt-file "$prompt" --workdir "$clone" --max-turns "$turns" --time-limit "${LAB_WORKER_SECONDS:-$((minutes * 60))}" \\
   --approval-policy "${LAB_WORKER_APPROVAL:-auto-approve}" --output streaming --output-dir "$dir/vibe" ${LAB_WORKER_ARGS:-} 2>&1 \\
   | tee "$dir/stream.jsonl" | node "$ROOT/tools/lab/scripts/watch.mjs" 2>&1 | tee -a "$dir/session.log"
 echo "\${PIPESTATUS[0]}" > "$dir/status"

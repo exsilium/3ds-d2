@@ -28,6 +28,8 @@ export const MESSAGE_MOST = 16000, FIELD_MOST = 8000;
 /** A worker's report or question, which it wrote in a file and may be long (a review, a plan, an inventory): kept whole up to this. */
 export const REPORT_MOST = 400000;
 export const TURNS = { least: 1, most: 300, usual: 60 };
+/** The most time a round's coding agent takes, in minutes: an hour unless said, ten hours at most (a task that runs lanes waits for them). */
+export const MINUTES = { least: 5, most: 600, usual: 60 };
 const SILENT = "the agent went silent";
 
 export interface Message { id: number; thread: string; author: string; text: string; created: number; /** The agent's session that wrote it (#224); none for the owner and the chief. */ session: string | null }
@@ -40,7 +42,7 @@ export interface TaskRow {
   issue: number | null; issue_title: string | null; issue_url: string | null; issue_text: string | null;
   agent: string; turns: number; status: string; round: number; /** The agent's session that took it last. */ session: string | null;
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
-  drop_clone: number | null; usage: string | null;
+  drop_clone: number | null; usage: string | null; minutes: number;
 }
 export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usage"> & {
   /** What each of its rounds cost its coding agent, where the round's folder said. */
@@ -54,6 +56,8 @@ export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usa
 /** What an agent is given of a task: its words, and what was said in its thread so far. */
 export interface TaskJob {
   id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number;
+  /** The most minutes its coding agent takes this round. */
+  minutes: number;
   /** The issue the task is for, as it was when the task was given: the guidance its work is part of. */
   issue_title: string | null; issue_url: string | null; issue_text: string | null;
   thread: { author: string; text: string; created: number }[];
@@ -109,7 +113,8 @@ export interface Work {
   create(b: Record<string, unknown>): TaskShown;
   cancel(id: number): { removed: boolean; task: TaskShown | null };
   /** A task that waits for a decision is offered again: the worker reads its thread, the answer in it. */
-  resume(id: number): TaskShown;
+  /** (minutes: another limit for the round to come, where the last one was too short.) */
+  resume(id: number, b?: Record<string, unknown>): TaskShown;
   // ---- the agent's side (the caller has seen to its token and its name) ----
   /** What the chief is to be told of, after one it has: a task that ended or waits, a proposal, the owner's word. */
   events(since: number): { id: number; at: number; kind: string; ref: string; text: string }[];
@@ -334,11 +339,13 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (issue != null && (!Number.isInteger(issue) || issue < 1 || issue > 9999999)) throw new Refused(400, "issue: its number");
       const turns = b.turns == null || b.turns === "" ? TURNS.usual : Number(b.turns);
       if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
+      const minutes = b.minutes == null || b.minutes === "" ? MINUTES.usual : Number(b.minutes);
+      if (!Number.isInteger(minutes) || minutes < MINUTES.least || minutes > MINUTES.most) throw new Refused(400, `minutes: the most time a round takes, ${MINUTES.least} to ${MINUTES.most}`);
       // The issue it is for is its guidance: as it reads now, kept with the task and given to the
       // worker with it. (Where it cannot be asked for, the number alone.)
       const seen = issue != null ? lookIssue(issue) : null;
-      const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, issue_title, issue_url, issue_text, agent, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, seen?.title ?? null, seen?.url ?? null, seen ? scrub(seen.text) : null, agent, turns).lastInsertRowid);
+      const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, issue_title, issue_url, issue_text, agent, turns, minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, seen?.title ?? null, seen?.url ?? null, seen ? scrub(seen.text) : null, agent, turns, minutes).lastInsertRowid);
       add(`task-${id}`, b.as === "owner" ? "owner" : "chief", `Task ${id} for ${agent}, on ${b.branch} (from ${base})${issue ? `, for #${issue}` : ""}: ${title}`);
       // (Given for proposals, where it says so: each is tied to it.)
       for (const p of Array.isArray(b.proposals) ? (b.proposals as unknown[]).slice(0, 20) : []) tie(Number(p), id, b.as === "owner" ? "owner" : "chief");
@@ -352,9 +359,14 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       else throw new Refused(409, `task ${id} is ${r.status}`);
       return { removed: false, task: shown(row(id)!) };
     },
-    resume(id) {
+    resume(id, b = {}) {
       const r = row(id);
       if (!r) throw new Refused(404, `no task ${id}`);
+      if (b.minutes != null && b.minutes !== "") {
+        const m = Number(b.minutes);
+        if (!Number.isInteger(m) || m < MINUTES.least || m > MINUTES.most) throw new Refused(400, `minutes: the most time a round takes, ${MINUTES.least} to ${MINUTES.most}`);
+        db.prepare("UPDATE tasks SET minutes = ? WHERE id = ?").run(m, id);
+      }
       if (r.status !== "waiting" && r.status !== "failed") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, or that failed, is offered again`);
       set(id, { status: "offered", ended: null, error: null, exit_status: null });
       return shown(row(id)!);
@@ -388,7 +400,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round, session: calling.get(agent) ?? null });
       add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
       return {
-        id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns,
+        id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns, minutes: next.minutes,
         issue_title: next.issue_title, issue_url: next.issue_url, issue_text: next.issue_text,
         thread: messages(`task-${next.id}`).map((m) => ({ author: m.author, text: m.text, created: m.created })),
       };

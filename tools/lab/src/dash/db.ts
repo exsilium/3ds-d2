@@ -299,6 +299,7 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec(`
       ALTER TABLE tasks ADD COLUMN usage TEXT;
+      ALTER TABLE tasks ADD COLUMN minutes INTEGER NOT NULL DEFAULT 60;
       ALTER TABLE proposals ADD COLUMN built INTEGER;
       ALTER TABLE proposals ADD COLUMN built_note TEXT;
       CREATE TABLE proposal_tasks (

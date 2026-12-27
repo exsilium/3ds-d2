@@ -352,7 +352,7 @@ export function startAgent(o: AgentOpts): Running {
   // The task's words and what was said of it go into a folder with the package, and
   // scripts/work.sh is given the folder, the task's number, its branch, the branch it is cut
   // from and the most turns: words, each looked at here and again by the script.
-  interface TaskJob { issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
+  interface TaskJob { minutes?: number; issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
   async function runTask(job: TaskJob, want?: { common: number; own: number }): Promise<void> {
     const dir = path.join(root, "build/lab/agent/tasks", `${job.id}-${Date.now().toString(36)}`);
     const send = sender(job.id, "tasks");
@@ -408,7 +408,7 @@ export function startAgent(o: AgentOpts): Running {
         }
         noted = upto;
       };
-      await driveOne({ program: o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH, args: [dir, String(job.id), job.branch, job.base, String(job.turns)], dir, said: "worker.log", st, send: async () => { await send([dir]); await relay(); }, running: { running_task: job.id }, what });
+      await driveOne({ program: o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH, args: [dir, String(job.id), job.branch, job.base, String(job.turns), String(Number.isInteger(job.minutes) && job.minutes! >= 5 && job.minutes! <= 600 ? job.minutes : 60)], dir, said: "worker.log", st, send: async () => { await send([dir]); await relay(); }, running: { running_task: job.id }, what });
       try { await relay(true); } catch { /* the report says the rest */ }
       // What the worker thinks the lab or the port should have (PROPOSALS.md in the folder: a
       // "## " heading a proposal, "About: lab" or "About: 3ds-d2" under it) goes to the lab as

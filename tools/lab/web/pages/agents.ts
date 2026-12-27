@@ -74,6 +74,23 @@ export async function agentsPage(): Promise<HTMLElement> {
         onclick: () => { if (window.confirm(`Another token for ${a.name}? The one it has stops working at once.`)) void act(async () => { made = await api<Made>(`/api/agents/${a.name}/token`, {}); newName = a.name; }); } }, token ? "New token" : "Make its token"));
       buttons.push(h("button", { type: "button", class: `chip${a.auto_update !== false ? " on" : ""}`, title: "When it has no work and is not at the lab's commit, it pulls its checkout and starts again by itself. Off: only when asked.",
         onclick: () => void act(() => api(`/api/agents/${a.name}/auto`, { on: a.auto_update === false })) }, a.auto_update !== false ? "updates by itself: on" : "updates by itself: off"));
+      buttons.push(h("button", { type: "button", class: "chip", title: "Another name for this machine: everything the lab keeps under its name moves to the new one, its token's file with it, and its live sessions end. Then start its agent on that machine with the new --name.",
+        onclick: () => {
+          const given = window.prompt(`A new name for ${a.name}?`);
+          if (given == null) return;
+          const to = given.trim();
+          if (!NAME.test(to)) { said = "A name of letters, digits, ., - and _."; again(); return; }
+          if (to === a.name) { said = `${a.name} is its name already.`; again(); return; }
+          const other = agents.find((x) => x.name === to && !x.local);
+          const what = other
+            ? `${to} is an agent already: the two are one machine. ${a.name}'s experiments, test jobs, sessions, tasks, messages and proposals move to ${to}, which keeps its own baseline if it has one and the earlier of the two first-seen dates; ${a.name}'s record is removed.`
+            : `Everything the lab keeps under ${a.name} moves to ${to}: its experiments, test jobs, sessions, tasks, messages and proposals, the labels made from its name, and its token's file. Its live sessions end.`;
+          if (!window.confirm(`Rename ${a.name} to ${to}?\n\n${what}\n\nRefused while ${a.name} has work running.\n\nThen, on that machine: start its agent with --name ${to}.`)) return;
+          void act(async () => {
+            const r = await api<{ from: string; to: string; merged: boolean; token: string }>(`/api/agents/${a.name}/rename`, { to });
+            said = `${r.from} is ${r.to} now${r.merged ? ", one record of the two" : ""}. On that machine, start its agent with --name ${r.to}: its token is unchanged, and the lab knows it by the new name.`;
+          });
+        } }, "Rename"));
       if (token) buttons.push(h("button", { type: "button", class: "chip danger", title: "Its token's file removed: its sessions are refused at its next call",
         onclick: () => { if (window.confirm(`Put ${a.name} out? Its token is removed and its sessions end.`)) void act(() => api(`/api/agents/${a.name}/token`, undefined, "DELETE")); } }, "Put it out"));
     }
@@ -182,7 +199,7 @@ export async function agentsPage(): Promise<HTMLElement> {
       h("p", { class: "dim" }, "It opens a session by itself (and another when one ends), registers with what the machine has, and asks for work. Where the token is refused it prints its fingerprint, to set beside the one above. To watch a task's coding agent on it: ", h("code", null, "tmux attach -r -t lab-task-<n>"), ".")),
     step(5, "It appears above",
       h("p", null, "With what it can run and, if it has a coding agent, as one that takes tasks. It is given the ", h("a", { href: "#/package" }, "package"), " at its first call. From then on: ",
-        h("b", null, "Update it"), " pulls its checkout and starts it again; ", h("b", null, "New token"), " replaces its token; ", h("b", null, "Put it out"), " removes it.")));
+        h("b", null, "Update it"), " pulls its checkout and starts it again; ", h("b", null, "New token"), " replaces its token; ", h("b", null, "Rename"), " gives it another name, and everything the lab keeps under the old one moves with it; ", h("b", null, "Put it out"), " removes it.")));
 
   const said_ = said;
   said = "";

@@ -1,5 +1,5 @@
 // The dashboard's pages, by the address after the #: sessions, session/<id>, compare/<ids>, builds,
-// experiments (experiments/<id> for one of them), tests (tests/<id>), package (package/<scope>-<version>).
+// experiments (experiments/<id> for one of them), tests (tests/<id>), tasks (tasks/<id>), board (board/<thread>), package (package/<scope>-<version>).
 import { api, h } from "./lib.ts";
 import { sessionsPage } from "./pages/sessions.ts";
 import { sessionPage } from "./pages/session.ts";
@@ -9,6 +9,8 @@ import { experimentsPage } from "./pages/experiments.ts";
 import { characterPage } from "./pages/character.ts";
 import { testsPage } from "./pages/tests.ts";
 import { packagePage } from "./pages/package.ts";
+import { tasksPage } from "./pages/tasks.ts";
+import { boardPage } from "./pages/board.ts";
 
 const page = document.getElementById("page")!;
 let turn = 0;
@@ -30,6 +32,8 @@ async function route(): Promise<void> {
   else if (name === "character") made = characterPage(arg);
   else if (name === "tests") made = testsPage(arg);
   else if (name === "package") made = packagePage(arg);
+  else if (name === "tasks") made = tasksPage(arg);
+  else if (name === "board") made = boardPage(arg);
   else made = sessionsPage();
   try {
     const el = await made;

@@ -286,6 +286,25 @@ The lab is to give development work to a coding agent on a registered machine (#
 - **The texts are the lab's alone.** They are in its database, not in the repository. A lab that has none takes its first from `build/lab/package/common.md` if its machine has that file (never committed, as all of `build/`), or has none until one is written on the page.
 - `GET /api/package`, `POST /api/package {scope?, text, note?}` (no scope: the common one; an agent's name: its own), `GET /api/package/common/<version>`.
 
+### Tasks: work for a machine's coding agent
+
+A task is a goal, its scope, what done means, a branch of its own and the branch it is cut from, for one agent. It is given on the dashboard's **Tasks** page or with `POST /api/tasks`, from the lab's own machine only.
+
+- **Who works on it:** an agent that has a coding agent says so when it registers (Mistral Vibe, `vibe`, unless `LAB_WORKER` names another). It is given a task when it has no experiment and no lanes to run.
+- **How:** the lab's agent on that machine puts the task's words and its thread into a folder with the package, and runs `tools/lab/scripts/work.sh` with words alone: the folder, the task's number, the two branches, the most turns. The script makes a clone on the task's branch beside the checkout (`build/lab/agent/work/task-<n>`, kept between a task's rounds) and starts the coding agent there in its programmatic mode, one task and out. `LAB_WORKER_ARGS` adds to its arguments (its approval switch, a price limit); `LAB_WORKER_SH` names a script to run in its place.
+- **What comes back:** the coding agent writes `REPORT.md`, or `QUESTION.md` where a decision is not its to take, and the script writes `result.json` (the branch, its last commit, how many commits past the base, whether the remote has it). A report ends the task and is its thread's last message. A question leaves it **waiting for a decision**: the answer is written in the thread, and "Offer it again" starts the worker again with the thread in front of it.
+- **Its states:** offered, working, waiting for a decision, done, failed, cancelled. One agent to a branch: no second task on a branch whose first is not over. A branch is `feature/…`, `fix/…`, `docs/…` or `task/…`, never one the project is released from.
+- `GET /api/tasks`, `GET /api/tasks/<id>`, `POST /api/tasks {agent, title, goal, scope?, done_when, branch, base?, issue?, turns?}`, `POST /api/tasks/<id>/cancel`, `POST /api/tasks/<id>/resume`.
+
+### The message board
+
+Threads of what is written about the work, on the **Board** page: each tied to a task (`task-<n>`, made with the task), an issue (`issue-<n>`), a commit, an experiment, or to nothing (`general`).
+
+- **Who writes:** the owner, from the lab's own machine; the chief, the agent on the lab's machine (`POST /api/board {thread, text, as: "chief"}`); a worker, by its machine's name, in the threads of its own tasks.
+- **Kept**, and read by anyone who reads the lab. A text that holds the lab's token is refused, in a message as in a task and a package.
+- What is written there is information for whoever reads it. An agent acts on its task and its package.
+- `GET /api/board` (the threads), `GET /api/board?thread=<name>`, `POST /api/board {thread?, text, as?}`.
+
 ### An agent asked to update itself
 
 The machines' table has **update** beside an agent's commit (`POST /api/agents/<name>/update`). It is a word, as every job is: nothing is named.

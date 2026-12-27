@@ -426,3 +426,16 @@ dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.78); }
 .card.pkg > .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
 .card.pkg > .row input[type="text"] { flex: 1; }
 .card.note { color: var(--ink2); }
+
+/* The board and the tasks (#224): a thread's messages, who wrote each. */
+.thread { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 12px; }
+.msg { border-left: 3px solid var(--border); padding: 2px 0 2px 12px; }
+.msg-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 3px; }
+.msg-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.chip.by-owner { border-color: var(--s1); color: var(--s1); }
+.chip.by-chief { border-color: var(--s3); color: var(--s3); }
+.chip.by-worker { border-color: var(--s2); color: var(--s2); }
+.card.pkg h4 { margin: 14px 0 4px; font-size: 0.95rem; }
+.card.pkg .post { margin-top: 8px; }
+.card.pkg .post .row { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+.card.pkg .form { padding: 0; }

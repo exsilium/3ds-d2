@@ -10,6 +10,11 @@
 #include <sys/uio.h>
 #include <sys/vfs.h>
 #include <dlfcn.h>
+#include <execinfo.h>
+#include <sys/sysinfo.h>
+#include <sys/utsname.h>
+#include <stdio.h>
+#include <3ds.h>
 
 #define PAGE 0x1000u
 
@@ -65,4 +70,27 @@ ssize_t readv(int fd, const struct iovec* iov, int count) {
         if ((size_t)n < iov[i].iov_len) break;
     }
     return total;
+}
+
+/* The application's memory region, as the system counts it. */
+int sysinfo(struct sysinfo* info) {
+    memset(info, 0, sizeof(*info));
+    info->mem_unit = 1;
+    info->totalram = osGetMemRegionSize(MEMREGION_APPLICATION);
+    info->freeram = osGetMemRegionFree(MEMREGION_APPLICATION);
+    return 0;
+}
+
+int backtrace(void** buffer, int size) { (void)buffer; (void)size; return 0; }
+char** backtrace_symbols(void* const* buffer, int size) { (void)buffer; (void)size; return NULL; }
+void backtrace_symbols_fd(void* const* buffer, int size, int fd) { (void)buffer; (void)size; (void)fd; }
+
+int uname(struct utsname* out) {
+    memset(out, 0, sizeof(*out));
+    strcpy(out->sysname, "Horizon");
+    strcpy(out->nodename, "3ds");
+    snprintf(out->release, sizeof(out->release), "%lu.%lu.%lu", (unsigned long)GET_VERSION_MAJOR(osGetKernelVersion()),
+             (unsigned long)GET_VERSION_MINOR(osGetKernelVersion()), (unsigned long)GET_VERSION_REVISION(osGetKernelVersion()));
+    strcpy(out->machine, "armv6k");
+    return 0;
 }

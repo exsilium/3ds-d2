@@ -1,0 +1,147 @@
+diff --git a/Source/StormMac/Win32Posix/KernelFiles.cpp b/Source/StormMac/Win32Posix/KernelFiles.cpp
+index 02ebff639..0ebc34f14 100644
+--- a/Source/StormMac/Win32Posix/KernelFiles.cpp
++++ b/Source/StormMac/Win32Posix/KernelFiles.cpp
+@@ -381,6 +381,12 @@ BOOL GetFileTime(HANDLE hFile, LPFILETIME lpCreationTime, LPFILETIME lpLastAcces
+ }
+ 
+ // The creation time is the file system's to keep: only the access and write times are set.
++#if defined(__NEWLIB__) && !defined(UTIME_OMIT)
++// (newlib's <sys/stat.h> has the two, and futimens, behind a POSIX level this build does not ask for.)
++#define UTIME_NOW -2L
++#define UTIME_OMIT -1L
++extern "C" int futimens(int, const struct timespec[2]);
++#endif
+ BOOL SetFileTime(HANDLE hFile, const FILETIME* lpCreationTime, const FILETIME* lpLastAccessTime,
+                  const FILETIME* lpLastWriteTime) {
+     (void)lpCreationTime;
+diff --git a/Source/StormMac/Win32Posix/Shell.cpp b/Source/StormMac/Win32Posix/Shell.cpp
+index 12ed10629..e5cfa4627 100644
+--- a/Source/StormMac/Win32Posix/Shell.cpp
++++ b/Source/StormMac/Win32Posix/Shell.cpp
+@@ -259,6 +259,7 @@ void WriteFaultContext(void* pContext) {
+ #endif
+ }
+ 
++#if !defined(__3DS__)
+ void OnFatalSignal(int nSignal, siginfo_t* pInfo, void* pContext) {
+     // One report: a second fault (in the handler, or on another thread) takes the default
+     // action, which SA_RESETHAND has put back.
+@@ -277,6 +278,7 @@ void OnFatalSignal(int nSignal, siginfo_t* pInfo, void* pContext) {
+     signal(nSignal, SIG_DFL);
+     raise(nSignal);
+ }
++#endif
+ 
+ }  // namespace
+ 
+@@ -311,6 +313,11 @@ const char* POSIX_GetSystemRelease(void) {
+ 
+ void POSIX_SetCrashHandler(POSIX_CRASHPROC pfnCrash) {
+     g_pfnCrash = pfnCrash;
++#if defined(__3DS__)
++    // A 3DS program is sent no signals: a fault is the system's (Luma3DS's exception screen and
++    // its dump say where). The handler is kept for whoever calls it by name; nothing is installed.
++    return;
++#else
+     // The handler runs on an alternate stack, so a stack overflow on this thread is reported
+     // too. Other threads fault on their own stacks.
+     stack_t tStack;
+@@ -326,6 +333,7 @@ void POSIX_SetCrashHandler(POSIX_CRASHPROC pfnCrash) {
+     for (int nSignal : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) {
+         sigaction(nSignal, &tAction, nullptr);
+     }
++#endif
+ }
+ 
+ void POSIX_WriteBacktrace(POSIX_LINEPROC pfnLine, void* pContext, int nSkipFrames) {
+diff --git a/Source/StormMac/Win32Posix/SocketsBsd.cpp b/Source/StormMac/Win32Posix/SocketsBsd.cpp
+index 6e5b0f6c1..4bc1a2234 100644
+--- a/Source/StormMac/Win32Posix/SocketsBsd.cpp
++++ b/Source/StormMac/Win32Posix/SocketsBsd.cpp
+@@ -43,6 +43,55 @@
+ #include <unordered_set>
+ #include <vector>
+ 
++#if defined(__3DS__)
++// libctru's sockets (the 3DS's "soc" service) have fewer names than a BSD's. The ones the
++// mapping below reads and the 3DS has not are given numbers no call of its answers to: an
++// option of them is refused by the system as one it does not know, which is what Winsock's
++// caller is told. (FIONREAD and SIOCATMARK: its ioctl has FIONBIO alone.)
++#ifndef ESOCKTNOSUPPORT
++#define ESOCKTNOSUPPORT 0x7f01
++#endif
++#ifndef ESHUTDOWN
++#define ESHUTDOWN 0x7f02
++#endif
++#ifndef SO_DEBUG
++#define SO_DEBUG 0x7f11
++#endif
++#ifndef SO_ACCEPTCONN
++#define SO_ACCEPTCONN 0x7f12
++#endif
++#ifndef SO_KEEPALIVE
++#define SO_KEEPALIVE 0x7f13
++#endif
++#ifndef SO_DONTROUTE
++#define SO_DONTROUTE 0x7f14
++#endif
++#ifndef SO_SNDTIMEO
++#define SO_SNDTIMEO 0x7f15
++#endif
++#ifndef SO_RCVTIMEO
++#define SO_RCVTIMEO 0x7f16
++#endif
++#ifndef SOCK_RAW
++#define SOCK_RAW 3
++#endif
++#ifndef FIONREAD
++#define FIONREAD 0x7f21
++#endif
++#ifndef SIOCATMARK
++#define SIOCATMARK 0x7f22
++#endif
++#ifndef EAI_AGAIN
++#define EAI_AGAIN (-0x7f31)
++#endif
++#ifndef EAI_FAIL
++#define EAI_FAIL (-0x7f32)
++#endif
++#ifndef EAI_ADDRFAMILY
++#define EAI_ADDRFAMILY (-0x7f33)
++#endif
++#endif
++
+ namespace Win32PosixBsd {
+ 
+ namespace {
+@@ -513,6 +562,21 @@ int RecvFrom(int nFd, char* pBuf, int nLen, int nFlags, void* pWinAddr, int* pnA
+     }
+     sockaddr_storage tAddr;
+     memset(&tAddr, 0, sizeof(tAddr));
++#if defined(__3DS__)
++    // libctru has no recvmsg: recvfrom, which cannot say that a datagram was longer than the
++    // buffer (Winsock's WSAEMSGSIZE is not told here; the buffer is filled as far as it goes).
++    ssize_t nRead;
++    socklen_t nAddrLen;
++    do {
++        nAddrLen = sizeof(tAddr);
++        nRead = ::recvfrom(nFd, pBuf, (size_t)nLen, MapMsgFlags(nFlags), (sockaddr*)&tAddr, &nAddrLen);
++    } while (nRead < 0 && errno == EINTR);
++    if (nRead < 0) {
++        return FailErrno();
++    }
++    FromBsdAddr(tAddr, pWinAddr, pnAddrLen);
++    return Succeed((int)nRead);
++#else
+     iovec tIov = {pBuf, (size_t)nLen};
+     msghdr tMsg;
+     ssize_t nRead;
+@@ -533,6 +597,7 @@ int RecvFrom(int nFd, char* pBuf, int nLen, int nFlags, void* pWinAddr, int* pnA
+         return Fail(WSA_EMSGSIZE);
+     }
+     return Succeed((int)nRead);
++#endif
+ }
+ 
+ int Shutdown(int nFd, int nHow) {

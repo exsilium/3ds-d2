@@ -63,11 +63,12 @@ The files that build it:
 From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
 
 - **SDL3's own 3DS port builds as it is** with the toolchain image.
-- **Redivivus' layer under the game (Win32Posix), with newlib and libctru.** 534 of the 538 units compile (2026-12-27); what it took:
+- **Redivivus' layer under the game (Win32Posix), with newlib and libctru.** All 538 units compile with devkitARM (2026-12-27; nothing is linked yet); what it took:
   - **`patches/0002-newlib.patch`**: newlib's `uint32_t` is `unsigned long` and its `int32_t` is `long`, so the layer's own `u_int` and its second pair of `InterlockedIncrement` for `long` are newlib's and the first pair already; newlib's `<sys/types.h>` brings its `fd_set` to every unit, so Winsock's takes the name the layer's own prelude gives it (`Win32Posix_fd_set`) everywhere; the byte-order calls are the layer's own; the time zone by newlib's names.
   - **`tools/redivivus/ctr-compat/`**, ours and not a patch: the headers a 3DS has not (`sys/mman.h`, `dlfcn.h`, `sys/vfs.h`, `sys/uio.h`), read after the toolchain's own, and `compat.c` behind them (the game's `VirtualAlloc` as zeroed, page-aligned heap memory; no library opened at run time; `statfs` by `statvfs`; `writev` a piece at a time).
   - `ctype.h` read first in every unit (glibc brings `isspace` and the like to units that never ask; newlib does not).
-  - **The four left**, all in the layer: its BSD sockets against libctru's (`recvmsg`, `msghdr`, some `SO_` and `EAI_` names), `UTIME_OMIT` and `statfs`'s `f_fsid` in its files, `sys/sysinfo.h` and `execinfo.h`.
+  - **`patches/0003-ctr-layer.patch`**, the layer's own code where a 3DS is another kind of system: libctru's sockets have fewer names than a BSD's (those the mapping reads are given numbers no call answers to, so an option of them is refused as unknown) and no `recvmsg` (`recvfrom`, which cannot say a datagram was longer than the buffer); the two file-time constants newlib keeps behind a POSIX level; no signal handler installed, a 3DS program being sent none.
+  - More headers of ours in `ctr-compat`: `sys/sysinfo.h` (the application's memory region, by libctru), `execinfo.h` (no backtrace), `sys/utsname.h`, `sys/ucontext.h`.
 - The unaligned floats, with a toolchain that is GCC.
 
 

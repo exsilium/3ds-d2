@@ -11,6 +11,7 @@ struct statfs {
     long f_bsize;
     unsigned long long f_blocks, f_bfree, f_bavail, f_files, f_ffree;
     long f_namelen, f_frsize, f_flags;
+    struct { int val[2]; } f_fsid;   /* (the layer makes a volume's serial number of it: nothing here) */
 };
 int statfs(const char* path, struct statfs* out);
 #ifdef __cplusplus

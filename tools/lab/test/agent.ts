@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
+import { openDb } from "../src/dash/db.ts";
 import { startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
@@ -693,6 +694,170 @@ try {
   await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, await session("old"));
   const old = await tests({ agent: "old" });
   check("an agent that does not run tests jobs is not given one", old.status === 409 && /from before them/.test(old.json?.error ?? ""), old.json);
+
+  // ---- an agent renamed, its history with it (#224) ----
+  {
+    const dbFile = path.join(tmp, "lab.db");
+    const rename = (from: string, to: unknown) => j("POST", `/api/agents/${from}/rename`, { to });
+    const reg = async (name: string) => {
+      const made = mintToken(labRoot, name);
+      const s = (await open(made.token)).json;
+      const r = await j("POST", "/api/agent/register", { name, protocol: 1, spec: {}, can: { work: true, targets: ["lane", "azahar"], why_not: {}, tests: true } }, s.token);
+      return { made, session: s, status: r.status };
+    };
+    // What the lab keeps under a name, counted in its tables.
+    const counts = (name: string) => {
+      const db = openDb(dbFile);
+      const c = (table: string, column: string) => (db.prepare(`SELECT count(*) AS c FROM ${table} WHERE ${column} = ?`).get(name) as { c: number }).c;
+      const out = {
+        agents: c("agents", "name"), experiments: c("experiments", "agent"), sessions: c("sessions", "agent"),
+        test_jobs: c("test_jobs", "agent"), tasks: c("tasks", "agent"), messages: c("messages", "author"),
+        proposals: c("proposals", "author"), packages: c("packages", "scope"), agent_sessions: c("agent_sessions", "agent"),
+      };
+      db.close();
+      return out;
+    };
+    const none = { agents: 0, experiments: 0, sessions: 0, test_jobs: 0, tasks: 0, messages: 0, proposals: 0, packages: 0, agent_sessions: 0 };
+    const tokensDir = path.join(labRoot, "build/lab/agent-tokens");
+
+    // A plain rename: the new name is nobody's.
+    {
+      const A = await reg("renold");
+      eq("an agent registered for the rename", A.status, 200);
+      // Its history: two experiments (one a baseline, its label made from the name), a tests job, a
+      // task, a proposal and the message of it, a session measured on it, its own package.
+      await j("POST", "/api/experiments", { agent: "renold", profile: "hammerdin-baal", target: "lane", seconds: 30, runs: 1 });
+      const bl = await j("POST", "/api/agents/renold/baseline", { commit: "abc1234" });
+      eq("the baseline's label is made from the name", bl.json?.label, "baseline of renold at abc1234");
+      await j("POST", "/api/tests", { agent: "renold", commit: "0123abc" });
+      await j("POST", "/api/tasks", { agent: "renold", title: "Renamed task", goal: "g", done_when: "d", branch: "task/renamed" });
+      await j("POST", "/api/agent/renold/proposals", { about: "lab", title: "A proposal of renold's", text: "free text that mentions renold" }, A.session.token);
+      await j("POST", "/api/package", { scope: "renold", text: "renold's own package" });
+      const db = openDb(dbFile);
+      const sid = (db.prepare("SELECT min(id) AS id FROM sessions").get() as { id: number }).id;
+      db.prepare("UPDATE sessions SET agent = 'renold' WHERE id = ?").run(sid);   // (measured on it, set by hand: no run is made here)
+      db.close();
+      const before = counts("renold");
+      eq("the history is under the old name before", before, { agents: 1, experiments: 2, sessions: 1, test_jobs: 1, tasks: 1, messages: 1, proposals: 1, packages: 1, agent_sessions: 1 });
+
+      const r = await rename("renold", "rennew");
+      eq("a plain rename is done, its token's file renamed", [r.status, r.json?.merged, r.json?.token], [200, false, "renamed"]);
+      eq("nothing is left under the old name", counts("renold"), none);
+      eq("all of it is under the new name", counts("rennew"), before);
+      const labels = ((await j("GET", "/api/experiments")).json as any[]).filter((e) => e.agent === "rennew").map((e) => e.label);
+      check("the label made from the name says the new name", labels.includes("baseline of rennew at abc1234") && !labels.some((l: string) => l.includes("renold")), labels);
+      const db2 = openDb(dbFile);
+      check("free text that mentions the old name is left as it is", (db2.prepare("SELECT text FROM messages WHERE author = 'rennew'").get() as { text: string }).text.includes("renold"));
+      check("the kept session says it ended", (db2.prepare("SELECT ended FROM agent_sessions WHERE agent = 'rennew' AND id = ?").get(A.session.session) as { ended: number | null }).ended != null);
+      db2.close();
+      check("the token's file is renamed, its text unchanged", !fs.existsSync(path.join(tokensDir, "renold")) && fs.readFileSync(path.join(tokensDir, "rennew"), "utf8").trim() === A.made.token);
+      eq("its live session ended", (await j("POST", "/api/agent/poll", { name: "renold" }, A.session.token)).status, 401);
+      const reopened = await open(A.made.token);
+      eq("the agent started again with the new --name is let in", [reopened.status, reopened.json?.agent], [200, "rennew"]);
+      eq("and registers under the new name", (await j("POST", "/api/agent/register", { name: "rennew", protocol: 1, spec: {}, can: {} }, reopened.json.token)).status, 200);
+      const listed = ((await j("GET", "/api/agents")).json as any[]).map((a) => a.name);
+      check("the page lists the new name and not the old", listed.includes("rennew") && !listed.includes("renold"), listed);
+    }
+
+    // A merge: the new name is an agent that has already registered. The two are one machine.
+    {
+      const A = await reg("merga"), B = await reg("mergeb");
+      await j("POST", "/api/experiments", { agent: "merga", profile: "hammerdin-baal", target: "lane", seconds: 30, runs: 1 });
+      await j("POST", "/api/tests", { agent: "merga", commit: "0123abc" });
+      await j("POST", "/api/tasks", { agent: "merga", title: "Merged task", goal: "g", done_when: "d", branch: "task/merged" });
+      await j("POST", "/api/agent/merga/proposals", { about: "lab", title: "A proposal of merga's", text: "free text that mentions merga" }, A.session.token);
+      await j("POST", "/api/package", { scope: "merga", text: "merga's own package" });
+      const db = openDb(dbFile);
+      // Both have a baseline and their own first-seen and last-heard dates, set by hand.
+      db.prepare("UPDATE agents SET baseline = '{\"experiment\": 11}', registered = 1000, last_seen = 5000 WHERE name = 'merga'").run();
+      db.prepare("UPDATE agents SET baseline = '{\"experiment\": 22}', registered = 2000, last_seen = 3000 WHERE name = 'mergeb'").run();
+      db.close();
+      const r = await rename("merga", "mergeb");
+      eq("a merge is done, the old token's file removed (the new name has one)", [r.status, r.json?.merged, r.json?.token], [200, true, "removed"]);
+      eq("the old record and its name are gone", counts("merga"), none);
+      const moved = counts("mergeb");
+      check("the old one's history is under the new name", moved.experiments === 1 && moved.test_jobs === 1 && moved.tasks === 1 && moved.messages === 1 && moved.proposals === 1 && moved.packages === 1 && moved.agent_sessions === 2, moved);
+      const db2 = openDb(dbFile);
+      const row = db2.prepare("SELECT baseline, registered, last_seen FROM agents WHERE name = 'mergeb'").get() as { baseline: string; registered: number; last_seen: number };
+      eq("the new name keeps its own baseline", row.baseline, '{"experiment": 22}');
+      eq("and the earlier of the two first-seen dates", row.registered, 1000);
+      eq("and the later last heard from", row.last_seen, 5000);
+      check("free text that mentions the old name is left as it is", (db2.prepare("SELECT text FROM messages WHERE author = 'mergeb'").get() as { text: string }).text.includes("merga"));
+      db2.close();
+      check("the old token's file is removed, the new name's unchanged", !fs.existsSync(path.join(tokensDir, "merga")) && fs.readFileSync(path.join(tokensDir, "mergeb"), "utf8").trim() === B.made.token);
+      eq("the old name's live session ended", (await j("POST", "/api/agent/poll", { name: "merga" }, A.session.token)).status, 401);
+      eq("the new name's own live session still works", (await j("POST", "/api/agent/poll", { name: "mergeb" }, B.session.token)).status, 200);
+    }
+
+    // A merge into a name with no baseline and no token file: the old one's baseline goes to it,
+    // and its token's file is renamed so the agent started with the new --name is let in.
+    {
+      const A = await reg("mergec"), B = await reg("merged");
+      const db = openDb(dbFile);
+      db.prepare("UPDATE agents SET baseline = '{\"experiment\": 33}' WHERE name = 'mergec'").run();
+      db.close();
+      eq("put out from the page: its file removed, its sessions with it", (await j("DELETE", "/api/agents/merged/token")).json?.removed, true);
+      const r = await rename("mergec", "merged");
+      eq("the merge is done, the token's file renamed", [r.status, r.json?.merged, r.json?.token], [200, true, "renamed"]);
+      const db2 = openDb(dbFile);
+      eq("the new name had no baseline: the old one's is its", (db2.prepare("SELECT baseline FROM agents WHERE name = 'merged'").get() as { baseline: string }).baseline, '{"experiment": 33}');
+      db2.close();
+      check("the token's file is under the new name", fs.readFileSync(path.join(tokensDir, "merged"), "utf8").trim() === A.made.token && !fs.existsSync(path.join(tokensDir, "mergec")));
+      eq("the agent started again with the new --name is let in", (await open(A.made.token)).json?.agent, "merged");
+      eq("the put-out name's old session is dead", (await j("POST", "/api/agent/poll", { name: "merged" }, B.session.token)).status, 401);
+    }
+
+    // A merge where both names have their own package: a version the new name has is its text.
+    {
+      await reg("colla"); await reg("collb");
+      await j("POST", "/api/package", { scope: "colla", text: "colla's own package" });
+      await j("POST", "/api/package", { scope: "collb", text: "collb's own package" });
+      eq("the merge is done", (await rename("colla", "collb")).status, 200);
+      const db = openDb(dbFile);
+      const rows = db.prepare("SELECT version, text FROM packages WHERE scope = 'collb' ORDER BY version").all() as { version: number; text: string }[];
+      eq("the new name's own text stands, the old one's colliding version is dropped", rows, [{ version: 1, text: "collb's own package" }]);
+      eq("no package is left under the old name", (db.prepare("SELECT count(*) AS c FROM packages WHERE scope = 'colla'").get() as { c: number }).c, 0);
+      db.close();
+    }
+
+    // Refusals.
+    eq("the lab's own machine is not renamed", (await rename("labmac", "someone")).status, 409);
+    eq("a name no agent has", (await rename("nobody", "someone")).status, 404);
+    eq("a name that is no name at all", (await rename("no such name", "someone")).status, 400);
+    eq("a new name that is no name", (await rename("rennew", "bad name")).status, 400);
+    eq("a new name that is the old one", (await rename("rennew", "rennew")).status, 400);
+    eq("the lab's own machine as the new name", (await rename("rennew", "labmac")).status, 409);
+    {
+      mintToken(labRoot, "taken");
+      eq("a new name that a token speaks for, with no agent under it", (await rename("rennew", "taken")).status, 409);
+      fs.rmSync(path.join(tokensDir, "taken"), { force: true });
+      eq("and nothing was changed by the refusals", counts("rennew").agents, 1);
+    }
+
+    // Work running refuses it: an experiment running, a tests job running, a task being worked on.
+    // (Queued and offered work is not running: it goes with the name.)
+    {
+      await reg("busy");
+      const db = openDb(dbFile);
+      const ex = await j("POST", "/api/experiments", { agent: "busy", profile: "hammerdin-baal", target: "lane", seconds: 30, runs: 1 });
+      db.prepare("UPDATE experiments SET status = 'running' WHERE id = ?").run(ex.json.id);
+      const r1 = await rename("busy", "busier");
+      eq("while an experiment runs", [r1.status, /work running/.test(r1.json?.error ?? "")], [409, true]);
+      db.prepare("UPDATE experiments SET status = 'done' WHERE id = ?").run(ex.json.id);
+      const tj = await j("POST", "/api/tests", { agent: "busy", commit: "0123abc" });
+      db.prepare("UPDATE test_jobs SET status = 'running' WHERE id = ?").run(tj.json.id);
+      eq("while a tests job runs", (await rename("busy", "busier")).status, 409);
+      db.prepare("UPDATE test_jobs SET status = 'done' WHERE id = ?").run(tj.json.id);
+      const tk = await j("POST", "/api/tasks", { agent: "busy", title: "Busy task", goal: "g", done_when: "d", branch: "task/busy" });
+      db.prepare("UPDATE tasks SET status = 'working' WHERE id = ?").run(tk.json.id);
+      eq("while a task is worked on", (await rename("busy", "busier")).status, 409);
+      db.prepare("UPDATE tasks SET status = 'offered' WHERE id = ?").run(tk.json.id);
+      db.close();
+      eq("the refusals changed nothing", counts("busy").agents, 1);
+      eq("queued and offered work does not refuse it", (await rename("busy", "busier")).status, 200);
+      eq("and it all went with the name", [counts("busy").experiments, counts("busier").experiments, counts("busier").test_jobs, counts("busier").tasks], [0, 1, 1, 1]);
+    }
+  }
 } finally {
   if (agent) await agent.stop();
   await dash.close();

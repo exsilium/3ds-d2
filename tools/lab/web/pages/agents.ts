@@ -109,7 +109,7 @@ export async function agentsPage(): Promise<HTMLElement> {
         fact("Token", a.local ? "none needed" : token ? h("span", null, h("span", { class: "mono" }, token.fingerprint), h("span", { class: "dim" }, ` · made ${when(token.made)} · ${token.sessions} live ${token.sessions === 1 ? "session" : "sessions"}`)) : h("span", { class: "error" }, "none: it cannot call"))),
       // The task clones it holds: how much of its disk, and which tasks'.
       a.clones?.list.length ? h("div", { class: "agent-clones" }, h("b", null, `Task clones: ${gb(a.clones.list.reduce((n, c) => n + c.bytes, 0))}`),
-        a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Its branch is at the remote: nothing is lost with the clone" : "Not pushed: its work is in this clone alone. Dropped from the task's page." }, `task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · not pushed"}`))) : null,
+        a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Nothing is in it alone (no commit the remote has not, no changed file): nothing is lost with the clone. Dropped from the task's page." : "It holds work that is nowhere else: commits not pushed, or changed files. Dropped from the task's page." }, `task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · work not pushed"}`))) : null,
       // Its sessions, the latest first: each start of its agent.
       (() => {
         const mine = kept.filter((x) => x.agent === a.name).slice(0, 6);
@@ -196,7 +196,7 @@ export async function agentsPage(): Promise<HTMLElement> {
         h("span", { class: "task-badge" }, `${agents.filter((a) => !a.local).length} known`),
         h("span", { class: "task-badge is-working" }, `${withAi} with a coding agent`),
         clonesAll ? h("span", { class: `task-badge${clonesLoose ? " is-waiting" : ""}`, title: "The clones of tasks on the agents' machines: one whose branch was pushed is removed by itself; one that was not is dropped from its task's page" },
-          `task clones: ${gb(clonesAll)}${clonesLoose ? `, ${gb(clonesLoose)} not pushed` : ""}`) : null,
+          `task clones: ${gb(clonesAll)}${clonesLoose ? `, ${gb(clonesLoose)} with work not pushed` : ""}`) : null,
         lab?.stale ? h("span", { class: "task-badge is-failed" }, "the lab runs older code than it has") : null),
       h("span", { class: "spacer" }),
       own && behind.length ? h("button", { type: "button", title: "Each pulls its checkout's branch and starts its agent again on what came, once it has no work",

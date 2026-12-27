@@ -547,21 +547,34 @@ export function startAgent(o: AgentOpts): Running {
   // removes it once its branch is at the remote): each with its size and whether its branch is there.
   const workDir = path.join(root, "build/lab/agent/work");
   let clonesSaid = 0;
-  function clones(): { task: number; bytes: number; pushed: boolean }[] {
-    const out: { task: number; bytes: number; pushed: boolean }[] = [];
-    let names: string[] = [];
-    try { names = fs.readdirSync(workDir); } catch { return out; }
-    for (const n of names) {
-      const id = Number(/^task-(\d+)$/.exec(n)?.[1]);
-      if (!id) continue;
-      const dir = path.join(workDir, n);
-      const du = spawnSync("du", ["-sk", dir], { encoding: "utf8", timeout: 60000 });
-      const g = (...a: string[]) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 20000 });
-      const branch = g("rev-parse", "--abbrev-ref", "HEAD").stdout.trim();
-      const pushed = !!branch && g("rev-parse", "HEAD").stdout.trim() === g("rev-parse", "-q", "--verify", `origin/${branch}`).stdout.trim() && !g("status", "--porcelain").stdout.trim();
-      out.push({ task: id, bytes: (Number(du.stdout.split(/\s/)[0]) || 0) * 1024, pushed });
-    }
-    return out;
+  // (Measured beside the agent's calls, not in them: a clone is half a gigabyte to walk.)
+  let clonesFound: { task: number; bytes: number; pushed: boolean }[] | null = null, measuring = false;
+  const outOf = (cmd: string, args: string[]) => new Promise<string>((done) => {
+    const c = spawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    c.stdout.on("data", (d) => { out += d; });
+    c.on("error", () => done(""));
+    c.on("close", () => done(out));
+  });
+  async function measureClones(): Promise<void> {
+    if (measuring) return;
+    measuring = true;
+    try {
+      const out: { task: number; bytes: number; pushed: boolean }[] = [];
+      let names: string[] = [];
+      try { names = fs.readdirSync(workDir); } catch { /* none */ }
+      for (const n of names) {
+        const id = Number(/^task-(\d+)$/.exec(n)?.[1]);
+        if (!id) continue;
+        const dir = path.join(workDir, n);
+        const g = async (...a: string[]) => (await outOf("git", ["-C", dir, ...a])).trim();
+        // ("pushed": nothing is in it alone: no commit that no remote branch has, no file changed or new.)
+        const head = await g("rev-parse", "HEAD");
+        const pushed = !!head && !(await g("log", "--oneline", "-1", "HEAD", "--not", "--remotes")) && !(await g("status", "--porcelain"));
+        out.push({ task: id, bytes: (Number((await outOf("du", ["-sk", dir])).split(/\s/)[0]) || 0) * 1024, pushed });
+      }
+      clonesFound = out;
+    } finally { measuring = false; }
   }
   // (The commit this process began on: its code is that commit's, whatever the checkout has since.)
   const startedOn = o.startedOn ?? spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: root, encoding: "utf8", timeout: 20000 }).stdout.trim();
@@ -605,8 +618,11 @@ export function startAgent(o: AgentOpts): Running {
         if (!registered) { await register(); registered = true; began = true; }
         // (The task clones this machine holds, said at its start and every few minutes: how large, and whether pushed.)
         const say: Record<string, unknown> = began ? { name: o.name, began: true } : { name: o.name };
-        if (Date.now() - clonesSaid > 300000) { say.clones = clones(); clonesSaid = Date.now(); }
+        if (Date.now() - clonesSaid > 300000 && !clonesFound) void measureClones();
+        const saying = Date.now() - clonesSaid > 300000 ? clonesFound : null;
+        if (saying) say.clones = saying;
         const a = await call("POST", "/api/agent/poll", say);
+        if (saying) { clonesSaid = Date.now(); clonesFound = null; }
         if (a.job) {
           busy = true;
           try { await run(a.job as Job); } finally { busy = false; }

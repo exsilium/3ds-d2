@@ -175,10 +175,10 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
         t.error ? h("p", { class: "error" }, t.error) : null,
         t.clone ? h("div", { class: "task-clone" }, h("span", null, "Its clone on ", h("span", { class: "mono" }, t.agent), `: ${gb(t.clone.bytes)}, `,
-          t.clone.pushed ? "its branch at the remote (nothing is lost with it)." : h("b", { class: "error" }, "not pushed: its work is in this clone alone.")),
+          t.clone.pushed ? "nothing in it that is not at the remote (nothing is lost with it)." : h("b", { class: "error" }, "it holds work that is nowhere else: commits not pushed, or changed files.")),
           t.drop_clone ? h("span", { class: "chip st-running" }, "to be removed at the agent's next call")
             : own && !["working", "offered"].includes(t.status) ? h("button", { type: "button", class: "chip danger", onclick: () => {
-              if (window.confirm(t.clone!.pushed ? `Remove task ${t.id}'s clone on ${t.agent}?` : `Remove task ${t.id}'s clone on ${t.agent}? Its branch was NOT pushed: the commits and changes in it are lost for good.`)) void act(() => api(`/api/tasks/${t.id}/drop-clone`, {}));
+              if (window.confirm(t.clone!.pushed ? `Remove task ${t.id}'s clone on ${t.agent}?` : `Remove task ${t.id}'s clone on ${t.agent}? It holds work that was NOT pushed: the commits and changes in it are lost for good.`)) void act(() => api(`/api/tasks/${t.id}/drop-clone`, {}));
             } }, "Drop the clone") : null) : null,
         t.issue ? h("details", { class: "task-words task-issue" },
           h("summary", null, "Part of ", issueChip(t, true), h("span", { class: "dim" }, open.issue_text ? " · the issue is its guidance: the worker is given it with the task, as it read then" : " · its text was not to be had when the task was given: the worker has the number alone")),

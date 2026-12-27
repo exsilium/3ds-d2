@@ -7,7 +7,7 @@
 // What the lab can tell an agent is a job in words (a profile's name, a target, a time, a character,
 // a commit): never a command. The profile is one of this checkout's own; the game's files are this
 // machine's own and are not sent anywhere.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -45,6 +45,10 @@ export interface AgentOpts {
   /** Whether the lab's save folders are fetched where this machine has none (yes, unless a test says what the machine is). */
   fetchSaves?: boolean;
   pollMs?: number; syncMs?: number;
+  /** How this agent starts again after it has updated itself (#224); none: it says so and runs on as it is. */
+  restart?: () => void;
+  /** The update itself in place of "git pull --ff-only" in the checkout (a test's). */
+  pull?: () => { ok: boolean; from: string; to: string; said: string };
   log?: (line: string) => void;
 }
 export interface Running { stop(): Promise<void>; idle(): boolean }
@@ -365,6 +369,39 @@ export function startAgent(o: AgentOpts): Running {
     }
   }
 
+  // Its own checkout brought up to its branch at the remote: fast-forward only, and not at all
+  // over changes that are not committed (they are someone's work).
+  let again = false;
+  function pull(): { ok: boolean; from: string; to: string; said: string } {
+    const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8", timeout: 180000 });
+    const head = () => git("rev-parse", "--short=12", "HEAD").stdout.trim();
+    const from = head();
+    if (git("status", "--porcelain", "--untracked-files=no").stdout.trim()) return { ok: false, from, to: from, said: "the checkout has changes that are not committed: nothing pulled" };
+    const r = git("pull", "--ff-only");
+    const lines = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").map((l) => l.trim()).filter(Boolean);
+    return { ok: r.status === 0, from, to: head(), said: (lines[lines.length - 1] ?? (r.status === 0 ? "pulled" : "git pull failed")).slice(0, 300) };
+  }
+
+  // The package the lab gives its agents (#224): kept in build/lab/agent/package as the lab has
+  // it (common.md, own.md where this machine has one of its own, and PACKAGE.md, the two as the
+  // one text a worker is started with), with the versions it is of. Asked for again only when the
+  // lab's versions are others.
+  const packageDir = path.join(root, "build/lab/agent/package");
+  async function takePackage(want: { common: number; own: number }): Promise<void> {
+    let have: { common?: number; own?: number } = {};
+    try { have = JSON.parse(fs.readFileSync(path.join(packageDir, "versions.json"), "utf8")); } catch { /* none yet */ }
+    if (have.common === want.common && have.own === want.own) return;
+    const p = (await call("GET", `/api/agent/${encodeURIComponent(o.name)}/package`)) as { common: { version: number; text: string } | null; own: { version: number; text: string } | null };
+    fs.mkdirSync(packageDir, { recursive: true });
+    const common = p.common?.text ?? "", own = p.own?.text ?? "";
+    fs.writeFileSync(path.join(packageDir, "common.md"), common);
+    if (own) fs.writeFileSync(path.join(packageDir, "own.md"), own); else fs.rmSync(path.join(packageDir, "own.md"), { force: true });
+    fs.writeFileSync(path.join(packageDir, "PACKAGE.md"), own ? `${common.trimEnd()}\n\n---\n\n# For this machine (${o.name})\n\n${own}` : common);
+    const got = { common: p.common?.version ?? 0, own: p.own?.version ?? 0 };
+    fs.writeFileSync(path.join(packageDir, "versions.json"), JSON.stringify(got) + "\n");
+    log(`the lab's package: version ${got.common}${got.own ? `, with this machine's own (version ${got.own})` : ""}, in ${path.relative(root, packageDir)}`);
+  }
+
   const loop = (async () => {
     let registered = false;
     while (!stopped) {
@@ -381,6 +418,18 @@ export function startAgent(o: AgentOpts): Running {
           try { await runTests(a.tests as TestsJob); } finally { busy = false; }
           continue;
         }
+        // Asked to update itself (#224): its checkout pulled, the lab told, and this process
+        // started again where it can be (the new one registers and says what it is of).
+        if (a.update) {
+          const u = (o.pull ?? pull)();
+          const restarts = u.ok && !!o.restart;
+          log(`asked to update: ${u.from} to ${u.to}${u.ok ? "" : " (not updated)"}: ${u.said}${restarts ? "; starting again" : u.ok ? "; not started again (no way given to): the new code is used when this agent is next started" : ""}`);
+          await call("POST", `/api/agent/${encodeURIComponent(o.name)}/updated`, { ...u, restarts });
+          if (restarts) { again = true; stopped = true; break; }
+          continue;
+        }
+        // No work: the package (#224), if the lab's is not the one this machine has.
+        if (a.package) await takePackage(a.package as { common: number; own: number });
       } catch (e) {
         const status = (e as { status?: number }).status;
         if (status === 401) {
@@ -400,6 +449,7 @@ export function startAgent(o: AgentOpts): Running {
       }
       await sleep(o.pollMs ?? 3000);
     }
+    if (again) o.restart?.();
   })();
 
   return {
@@ -425,6 +475,14 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     process.exit(2);
   }
   const name = (opt.name ?? os.hostname().split(".")[0]).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63);
-  const a = startAgent({ server: opt.server, name, token });
+  // Started again after an update: a new process of the same command line, with the new code,
+  // this one staying only to wait for it and to end as it ends (so whoever started the agent,
+  // a terminal or a service, still has it).
+  const restart = () => {
+    const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
+    for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
+    next.on("exit", (code) => process.exit(code ?? 0));
+  };
+  const a = startAgent({ server: opt.server, name, token, restart });
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void a.stop().then(() => process.exit(0)); });
 }

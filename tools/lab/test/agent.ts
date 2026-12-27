@@ -26,7 +26,10 @@ const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${
 
 // (The branch the lab follows is where this says: nothing is asked of a remote here.)
 let branchAt: string | null = null;
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+// (The lab's first package, #224: a file of this test's, as a machine's own would be.)
+const seedFile = path.join(tmp, "first-package.md");
+fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -87,7 +90,10 @@ try {
   eq("a file the lab gives, and nothing else of its dist", [(await j("GET", "/api/agent/given/dspfirm.cdc", undefined, token)).status, (await j("GET", "/api/agent/given/secret.txt", undefined, token)).status, (await j("GET", "/api/agent/given/dspfirm.cdc")).status], [200, 404, 401]);
   eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
 
-  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {} });
+  // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
+  let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
+  const startFar = () => startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; } });
+  agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
   eq("and the file the lab gives", fs.readFileSync(path.join(farRoot, "dist/dspfirm.cdc"), "utf8"), "the lab's firmware");
@@ -203,6 +209,54 @@ try {
   eq("files outside the folder are refused", [await put("../outside.txt"), await put("/etc/x"), await put("a/../../b"), await put("shots/ok.txt")], [400, 400, 400, 200]);
   eq("another agent's experiment is not this one's", (await fetch(`${base}/api/agent/other/jobs/${stay.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 404);
   await ended(stay.json.id);
+
+  // ---- the package an agent is given (#224) ----
+  {
+    const shown = async () => (await j("GET", "/api/package")).json as any;
+    const s0 = await shown();
+    eq("the lab's first package is the file its machine has", [s0.common?.version, s0.common?.text.startsWith("# The package"), s0.versions.length], [1, true, 1]);
+    await until("an agent with no work asks for the package", async () => (await shown()).agents.find((a: any) => a.name === "far")?.current === true, 30000);
+    const far0 = (await shown()).agents.find((a: any) => a.name === "far");
+    check("the lab says which version it was given", far0?.given?.common === 1 && far0.given.own === 0, far0);
+    const dir = path.join(farRoot, "build/lab/agent/package");
+    eq("the agent keeps it on its machine, with the versions it is of", [fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8") === s0.common.text, JSON.parse(fs.readFileSync(path.join(dir, "versions.json"), "utf8"))], [true, { common: 1, own: 0 }]);
+    eq("a package without the lab's token is not given", (await fetch(`${base}/api/agent/far/package`)).status, 401);
+    eq("the same text is no new version", (await j("POST", "/api/package", { text: s0.common.text })).json.version, 1);
+    eq("an empty common package", (await j("POST", "/api/package", { text: "  " })).status, 400);
+    eq("a package for an agent that never registered", (await j("POST", "/api/package", { scope: "nobody", text: "x" })).status, 404);
+    eq("a package that holds the lab's token", (await j("POST", "/api/package", { text: `the token is ${token}` })).status, 400);
+    const v2 = await j("POST", "/api/package", { text: s0.common.text + "\nOne more rule.\n", note: "a rule added" });
+    eq("a changed text is the next version, with its note", [v2.json.version, v2.json.note], [2, "a rule added"]);
+    eq("an agent's own text beside it", (await j("POST", "/api/package", { scope: "far", text: "This machine has no emulator.\n" })).json.version, 1);
+    check("until it asks again the lab says the agent has an earlier one", (await shown()).agents.find((a: any) => a.name === "far").current === false);
+    await until("the agent takes the new versions the next time it has no work", async () => (await shown()).agents.find((a: any) => a.name === "far")?.current === true, 30000);
+    const text = fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8");
+    check("its one text is the common one and then its own, under the machine's name", text.includes("One more rule.") && text.includes("# For this machine (far)") && text.trimEnd().endsWith("This machine has no emulator."), text.slice(-200));
+    eq("an earlier version can still be read", (await j("GET", "/api/package/common/1")).json.text, s0.common.text);
+    eq("a version there is none of", (await j("GET", "/api/package/common/9")).status, 404);
+    eq("its own emptied: it has none again", (await j("POST", "/api/package", { scope: "far", text: "" })).json.version, 2);
+    await until("and the agent's own file goes", async () => !fs.existsSync(path.join(dir, "own.md")), 30000);
+  }
+
+  // ---- an agent asked to update itself (#224) ----
+  {
+    const far = async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "far");
+    eq("an update of a machine that never registered", (await j("POST", "/api/agents/nobody/update", {})).status, 404);
+    eq("an update of the lab's own machine", (await j("POST", "/api/agents/labmac/update", {})).status, 409);
+    pulled = { ok: false, from: "aaaaaaaaaaaa", to: "aaaaaaaaaaaa", said: "the checkout has changes that are not committed: nothing pulled" };
+    check("asked: the lab says so until the agent has done it", typeof (await j("POST", "/api/agents/far/update", {})).json.asked === "number" && (await far()).update_asked != null);
+    await until("the agent says what came of it", async () => (await far()).updated != null && (await far()).update_asked == null, 30000);
+    eq("not pulled over changes: said, and the agent is not started again", [(await far()).updated.ok, (await far()).updated.restarts, restarts], [false, false, 0]);
+    pulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" };
+    await j("POST", "/api/agents/far/update", {});
+    await until("pulled: the agent starts again", async () => restarts === 1, 30000);
+    const u = (await far()).updated;
+    eq("and the lab has from which commit to which", [u.ok, u.from, u.to, u.restarts], [true, "aaaaaaaaaaaa", "bbbbbbbbbbbb", true]);
+    // (The agent the test started has stopped, as one that starts again does: the next one in its place.)
+    await agent.stop();
+    agent = startFar();
+    await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
+  }
 
   // ---- a commit's test lanes on the agent (#210) ----
   const tests = (more: Record<string, unknown>) => j("POST", "/api/tests", { agent: "far", commit: "0123abc", ...more });

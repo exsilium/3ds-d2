@@ -276,6 +276,24 @@ the machine's Azahar, processor, system or graphics is another, the table says t
 what the machine was. The lab's own machine has one too: a commit named for it is built beside
 its checkout as on an agent.
 
+### The package: what an agent is given before any work
+
+The lab is to give development work to a coding agent on a registered machine (#224). The first piece of that is the package: what such an agent has to know and how it is expected to work.
+
+- **Two texts.** The common one, for every agent, and one of an agent's own beside it where a machine needs it. A change is a new version; all are kept.
+- **Where it is read and changed:** the dashboard's **Package** page: the text in force, its versions, which versions each agent was last given, an agent's own. It is changed from the lab's own machine, as an experiment is started. A text that holds the lab's token is refused.
+- **How an agent gets it:** when it asks for work and there is none, the lab tells it the versions in force. If they are not the ones it has, it asks for the texts and keeps them in `build/lab/agent/package/`: `common.md`, `own.md`, and `PACKAGE.md`, the two as the one text a worker is started with.
+- **The texts are the lab's alone.** They are in its database, not in the repository. A lab that has none takes its first from `build/lab/package/common.md` if its machine has that file (never committed, as all of `build/`), or has none until one is written on the page.
+- `GET /api/package`, `POST /api/package {scope?, text, note?}` (no scope: the common one; an agent's name: its own), `GET /api/package/common/<version>`.
+
+### An agent asked to update itself
+
+The machines' table has **update** beside an agent's commit (`POST /api/agents/<name>/update`). It is a word, as every job is: nothing is named.
+
+- The next time the agent has no work it pulls its own checkout: its own branch from its own remote, fast-forward only, and not at all over changes that are not committed.
+- It tells the lab from which commit to which, or why not, and then starts again: a new process of the same command line, with the new code, which registers and says what it is of. However it was started (a terminal, a service) still has it.
+- Until it has done it, it is given no other work.
+
 ## What a bot's session is good for
 
 - **Memory, the sprite cache, sounds, crashes:** yes, in the lane and in Azahar.

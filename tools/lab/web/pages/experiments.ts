@@ -689,7 +689,16 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
             if (!commit) return;
             try { await api(`/api/agents/${encodeURIComponent(a.name)}/baseline`, { commit }); } catch (e) { window.alert((e as Error).message); }
           } }, a.baseline ? "again" : "measure"))),
-        h("td", { class: "mono" }, sp.repo?.commit ? `${sp.repo.commit.slice(0, 9)}${sp.repo.dirty ? "+" : ""}` : "–", sp.repo?.branch ? h("small", null, sp.repo.branch) : null));
+        h("td", { class: "mono" }, sp.repo?.commit ? `${sp.repo.commit.slice(0, 9)}${sp.repo.dirty ? "+" : ""}` : "–", sp.repo?.branch ? h("small", null, sp.repo.branch) : null,
+          // Its own update (#224): its checkout pulled and the agent started again, asked for here.
+          a.local ? null : h("small", null,
+            a.update_asked != null ? h("span", { class: "chip", title: `asked ${when(a.update_asked)}: it does it when it has no work` }, "update asked")
+              : h("button", { type: "button", class: "chip", disabled: !control, title: "Its checkout pulled (its own branch, fast-forward only) and the agent started again, when it next has no work", onclick: async () => {
+                if (!window.confirm(`Ask ${a.name} to pull its checkout and start again?`)) return;
+                try { await api(`/api/agents/${encodeURIComponent(a.name)}/update`, {}); } catch (e) { window.alert((e as Error).message); }
+              } }, "update")),
+          a.updated ? h("small", { class: a.updated.ok ? "dim" : "error", title: a.updated.said },
+            `${when(a.updated.at)}: ${a.updated.ok ? (a.updated.from === a.updated.to ? "nothing new" : `${a.updated.from.slice(0, 9)} to ${a.updated.to.slice(0, 9)}`) : "not updated"}${a.updated.ok && !a.updated.restarts ? ", not started again" : ""}`) : null));
     }));
   }
   const agentsCard = h("div", { class: "card scroll" }, h("table", { class: "agents" },

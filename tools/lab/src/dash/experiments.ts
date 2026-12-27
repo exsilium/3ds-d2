@@ -721,6 +721,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         spec: parse(r.spec, {}), can: parse(r.can, {}), baseline: parse(r.baseline, null),
         baseline_stale: (() => { const b = parse<{ of?: string } | null>(r.baseline, null); return !!b?.of && b.of !== machineMark(parse(r.spec, {})); })(),
         registered: r.registered as number, last_seen: r.last_seen as number,
+        update_asked: (r.update_asked as number | null) ?? null, updated: parse(r.updated, null),
         running: running.get(r.name as string) ?? null,
         online: r.local === 1 || now() - (r.last_seen as number) <= 60,
       }));

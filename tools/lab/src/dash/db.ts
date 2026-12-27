@@ -155,6 +155,31 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec("ALTER TABLE experiments ADD COLUMN purpose TEXT");
   },
+  // The package (#224): what a registered agent is given before any work, a version a change. A
+  // scope is '' for the text every agent has, or an agent's name for one of its own; an agent's
+  // row says which versions it was last given.
+  (db) => {
+    db.exec(`
+      CREATE TABLE packages (
+        id INTEGER PRIMARY KEY,
+        scope TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created INTEGER NOT NULL,
+        UNIQUE (scope, version)
+      );
+      ALTER TABLE agents ADD COLUMN package TEXT;   -- JSON: {common, own, at}: the versions it was given, and when
+    `);
+  },
+  // An agent asked to update itself (#224): to pull its checkout and start again. When it was
+  // asked (null: not, or done), and what it said of the last time.
+  (db) => {
+    db.exec(`
+      ALTER TABLE agents ADD COLUMN update_asked INTEGER;
+      ALTER TABLE agents ADD COLUMN updated TEXT;   -- JSON: {at, ok, from, to, said, restarts}
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

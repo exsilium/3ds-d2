@@ -16,6 +16,7 @@ import { AGENT_NAME } from "./experiments.ts";
 import type { Core, Experiment } from "./experiments.ts";
 import type { Tests, TestsJob } from "./tests.ts";
 import { Refused } from "./refused.ts";
+import type { PackageHeld, PackageText, Packages } from "./package.ts";
 import { CHARACTER, PROFILE_NAME, ownProfilesDir } from "./solo.ts";
 
 export const PROTOCOL = 1;
@@ -48,7 +49,13 @@ export interface Agents {
   tokenFile: string;
   register(b: Record<string, unknown>): { name: string; protocol: number; silent_s: number };
   /** An agent asks: its job if it has none, and whether the one it runs is to stop. */
-  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null };
+  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean };
+  /** An agent is asked to pull its checkout and start again (#224): told the next time it has no work. */
+  askUpdate(name: string): { asked: number };
+  /** What an agent says of an update it was asked for: it starts again after saying it, where it can. */
+  updated(name: string, b: Record<string, unknown>): { ok: true };
+  /** The package's texts for an agent (#224), which is noted as given them. */
+  packageFor(name: string): { common: PackageText | null; own: PackageText | null };
   /** Whether an agent, by name, has registered and is not the lab's own machine: its name, or a refusal. */
   known(name: unknown): string;
   seen(name: string): void;
@@ -126,7 +133,7 @@ export function putFile(outDir: string, relGiven: unknown, offset: number, bytes
 }
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 
-export function startAgents(db: DatabaseSync, core: Core, tests?: Tests): Agents {
+export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages): Agents {
   const tokenFile = path.join(core.root, "build/lab/agent-token");
   let token = "";
   try { token = fs.readFileSync(tokenFile, "utf8").trim(); } catch { /* made below */ }
@@ -174,6 +181,27 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests): Agents
       const got = crypto.createHash("sha256").update(given).digest();
       return crypto.timingSafeEqual(got, want);
     },
+    askUpdate(name) {
+      const n = known(name);
+      const at = core.now();
+      db.prepare("UPDATE agents SET update_asked = ? WHERE name = ?").run(at, n);
+      return { asked: at };
+    },
+    updated(name, b) {
+      const n = known(name);
+      seen(n);
+      const word = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[^\x20-\x7e]/g, " ").slice(0, most) : "");
+      db.prepare("UPDATE agents SET update_asked = NULL, updated = ? WHERE name = ?").run(JSON.stringify({
+        at: core.now(), ok: b.ok === true, from: word(b.from, 40), to: word(b.to, 40), said: word(b.said, 300), restarts: b.restarts === true,
+      }), n);
+      return { ok: true };
+    },
+    packageFor(name) {
+      const n = known(name);
+      seen(n);
+      if (!packages) throw new Refused(404, "this lab has no package");
+      return packages.give(n);
+    },
     register(b) {
       if (typeof b.name !== "string" || !AGENT_NAME.test(b.name)) throw new Refused(400, "name: the agent's, of letters, digits, ., - and _");
       if (b.protocol !== PROTOCOL) throw new Refused(409, `protocol: this lab speaks ${PROTOCOL}, the agent ${String(b.protocol).slice(0, 12)}: the two checkouts are of different times`);
@@ -202,12 +230,16 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests): Agents
       for (const r of db.prepare("SELECT id FROM experiments WHERE status = 'running' AND agent = ?").all(name) as { id: number }[])
         core.set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
       tests?.lost(name);
+      // Asked to update itself: before any more work, so that the work is done by the new one.
+      if ((db.prepare("SELECT update_asked FROM agents WHERE name = ?").get(name) as { update_asked: number | null }).update_asked != null)
+        return { job: null, cancel: false, update: true };
       const can = JSON.parse((db.prepare("SELECT can FROM agents WHERE name = ?").get(name) as { can: string }).can) as { targets?: string[] };
       const next = (db.prepare("SELECT * FROM experiments WHERE status = 'queued' AND agent = ? ORDER BY id").all(name) as unknown as Experiment[])
         .find((e) => (can.targets ?? []).includes(e.target));
       // No experiment waits for it: a commit's test lanes, if it runs those (an agent of a checkout
       // from before them never said so, and is not given one).
-      if (!next) return { job: null, cancel: false, tests: (can as { tests?: boolean }).tests && tests ? tests.take(name) : null };
+      // (The package's versions in force, #224: told while it has no work, which is when it reads them.)
+      if (!next) return { job: null, cancel: false, tests: (can as { tests?: boolean }).tests && tests ? tests.take(name) : null, package: packages?.held(name) };
       const dir = core.folder(next);
       fs.mkdirSync(dir, { recursive: true });
       let profile_def: Record<string, unknown> | null = null;

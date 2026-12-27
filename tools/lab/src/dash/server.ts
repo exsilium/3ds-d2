@@ -19,6 +19,7 @@ import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
 import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
+import { startPackages } from "./package.ts";
 import { startFollow } from "./follow.ts";
 import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
@@ -72,6 +73,8 @@ export interface DashOpts {
   sessionCmd?: string;
   /** The builder of a named commit's package for the server's own machine, in place of scripts/package-at.sh. */
   packageCmd?: string;
+  /** The first common package's text (#224) where the lab has none: build/lab/package/common.md if the machine has one, unless said; "": none. */
+  packageSeed?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
   root?: string;
   /** The server's own machine as an agent: its name, and what it is in place of asking it (a test's). */
@@ -87,7 +90,15 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const db: DatabaseSync = openDb(dbFile);
   const experiments = startExperiments(db, { cmd: opts.sessionCmd, packageCmd: opts.packageCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
   const tests = startTests(db, experiments.core);
-  const agents = startAgents(db, experiments.core, tests);
+  // (What a package never carries is checked against what this lab holds: its agents' token.)
+  let agentToken = "";
+  const packages = startPackages(db, {
+    now: experiments.core.now,
+    seedFile: opts.packageSeed === undefined ? path.join(experiments.core.root, "build/lab/package/common.md") : opts.packageSeed || undefined,
+    secrets: () => [agentToken],
+  });
+  const agents = startAgents(db, experiments.core, tests, packages);
+  try { agentToken = fs.readFileSync(agents.tokenFile, "utf8").trim(); } catch { /* none */ }
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
@@ -255,6 +266,8 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if ((m = /^\/api\/agent\/given\/([A-Za-z0-9._-]{1,64})$/.exec(p)) && req.method === "GET") return agents.given(m[1]);
     if ((m = /^\/api\/agent\/saves\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && req.method === "GET") return agents.save(m[1]);
     if ((m = /^\/api\/agent\/([^/]+)\/baseline$/.exec(p)) && post) return agents.baseline(m[1], await json());
+    if ((m = /^\/api\/agent\/([^/]+)\/package$/.exec(p)) && req.method === "GET") return agents.packageFor(m[1]);
+    if ((m = /^\/api\/agent\/([^/]+)\/updated$/.exec(p)) && post) return agents.updated(m[1], await json());
     if ((m = /^\/api\/agent\/([^/]+)\/jobs\/(\d+)\/(file|character|done)$/.exec(p))) {
       const name = m[1], id = Number(m[2]);
       if (m[3] === "file" && req.method === "PUT")
@@ -330,6 +343,20 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       return removeProfile(m[1], experiments.core.root);
     }
     if (p === "/api/agents" && get) return experiments.agents();
+    // The package (#224): what an agent that registers is given. Read by anyone who reads the lab;
+    // changed as an experiment is started, from the machine itself.
+    if (p === "/api/package" && get) return packages.shown();
+    if (p === "/api/package" && post) {
+      controlled(req);
+      return packages.put(await body(req));
+    }
+    if ((m = /^\/api\/package\/(common|[A-Za-z0-9][A-Za-z0-9._-]{0,62})\/(\d+)$/.exec(p)) && get) return packages.version(m[1] === "common" ? "" : m[1], Number(m[2]));
+    // A machine asked to update itself (#224): to pull its checkout and start again. A word, as
+    // every job is: what is pulled is its own branch from its own remote, and nothing is named.
+    if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/update$/.exec(p)) && post) {
+      controlled(req);
+      return agents.askUpdate(m[1]);
+    }
     // A machine's baseline asked for (#210): its fixed sample run, queued as an experiment is.
     if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/baseline$/.exec(p)) && post) {
       controlled(req);

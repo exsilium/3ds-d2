@@ -415,3 +415,14 @@ dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.78); }
 .seen .side { flex: 1 1 330px; min-width: 0; display: grid; gap: 6px; }
 .seen .few { display: flex; flex-wrap: wrap; gap: 6px; }
 .seen .few .shot { width: 104px; }
+
+/* The package (#224): its text, as it is written and as an earlier version is read. */
+.package-text { min-height: 12rem; line-height: 1.45; tab-size: 2; }
+.package-old { white-space: pre-wrap; font-family: var(--mono); font-size: 0.9rem; line-height: 1.45; max-height: 60vh; overflow: auto; margin: 0; }
+.card.pkg { padding: 14px 16px; margin-bottom: 14px; }
+.card.pkg > header { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.card.pkg > header h3 { margin: 0; }
+.card.pkg > p { margin: 8px 0; }
+.card.pkg > .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.card.pkg > .row input[type="text"] { flex: 1; }
+.card.note { color: var(--ink2); }

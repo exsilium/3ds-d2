@@ -318,13 +318,16 @@ export function startAgent(o: AgentOpts): Running {
       // the task's thread while it works, by this agent: the coding agent is not given the lab's
       // token (it is kept out of what it is started with; the token's file is on this machine all
       // the same, and the package says it is not to be read).
-      let noted = 0;
+      let noted = 0, seen = -1;
       const relay = async (all = false) => {
         let text = "";
         try { text = fs.readFileSync(path.join(dir, "NOTES.md"), "utf8"); } catch { return; }
         // (A paragraph is whole once a blank line follows it, or the worker has ended.)
+        // (...or, with no blank line, once the file ends a line and has not grown since the last look.)
         const end = text.lastIndexOf("\n\n");
-        const upto = all ? text.length : end < 0 ? 0 : end + 2;
+        const settled = text.length === seen && text.endsWith("\n");
+        seen = text.length;
+        const upto = all || settled ? text.length : end < 0 ? 0 : end + 2;
         if (upto <= noted) return;
         const fresh = text.slice(noted, upto).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
         // (Each is noted as sent once it is: one the lab does not take leaves the rest for the next time.)

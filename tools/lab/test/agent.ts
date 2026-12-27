@@ -406,7 +406,7 @@ try {
       fs.rmSync(gone.file);
       eq("its file removed: its session is refused, and its token opens no other", [(await j("POST", "/api/agent/poll", { name: "gone" }, g)).status, (await open(gone.token)).status], [401, 401]);
       const twice = mintToken(labRoot, "gone");
-      eq("a token made again for a name: the old one is out, the new one in", [(await open(gone.token)).status, (await open(twice.token)).status], [401, 200]);
+      eq("a token made again for a name: the old one is out, the new one in, and a session the old one opened stays over", [(await open(gone.token)).status, (await open(twice.token)).status, (await j("POST", "/api/agent/poll", { name: "gone" }, g)).status], [401, 200, 401]);
       fs.rmSync(twice.file);
     }
 

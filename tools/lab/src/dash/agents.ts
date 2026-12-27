@@ -206,9 +206,11 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
     return (held = next);
   };
   // Sessions: in memory alone. A lab that starts again has none, and its agents ask anew.
-  interface Session { agent: string; id: string; token: string; expires: number }
+  // (A session is of the machine's token that opened it: that token gone, by its file's removal
+  // or another made for the name, the session is over, whatever the name has since.)
+  interface Session { agent: string; id: string; token: string; expires: number; of: string }
   const sessions = new Map<string, Session>();
-  const live = (x: Session) => x.expires > core.now() && [...machines().byHash.values()].includes(x.agent);
+  const live = (x: Session) => x.expires > core.now() && machines().byHash.get(x.of) === x.agent;
   const sweep = () => { for (const [k, x] of sessions) if (!live(x)) sessions.delete(k); };
   const secrets = () => { sweep(); return [...machines().tokens, ...[...sessions.values()].map((x) => x.token)]; };
 
@@ -278,7 +280,7 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       // (A machine's sessions are few: an agent that starts over and over does not fill the lab.)
       const own = [...sessions.entries()].filter(([, x]) => x.agent === agent);
       for (const [k] of own.slice(0, Math.max(0, own.length - (SESSIONS_MOST - 1)))) sessions.delete(k);
-      const x: Session = { agent, id: `s${crypto.randomBytes(4).toString("hex")}`, token: `s.${crypto.randomBytes(32).toString("base64url")}`, expires: core.now() + SESSION_S };
+      const x: Session = { agent, id: `s${crypto.randomBytes(4).toString("hex")}`, token: `s.${crypto.randomBytes(32).toString("base64url")}`, expires: core.now() + SESSION_S, of: sha(given) };
       sessions.set(sha(x.token), x);
       db.prepare("UPDATE agents SET session = ? WHERE name = ?").run(x.id, agent);
       // (Kept: when it began, and when the one before it was last heard.)

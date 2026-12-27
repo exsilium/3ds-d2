@@ -75,6 +75,11 @@ From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
   - `-fkeep-inline-functions` with a section a function and the link dropping what nothing reaches: the source defines some functions `inline` in one unit and calls them from others, which GCC emits nowhere otherwise.
   - One function named by its symbol in the source, whose name newlib's `unsigned long` spells otherwise (in `0002-newlib.patch`).
 - **No `.3dsx` of it:** `3dsxtool` refuses ("Unaligned relocation!"). A `.3dsx` loads at any address, so every address stored in the program is listed for the loader, and the format takes only those on a 4-byte boundary; the game's packed records hold addresses that are not. The ELF itself is what Azahar is given, and a console is given a CIA, which is built for one address and lists none (as the AOT build is).
+- **It starts in Azahar** (2026-12-27; `tools/redivivus/ctr-run.sh [seconds] [script]` gives the ELF to the project's Azahar and brings back what it printed and the frames its scripted run kept, to `build/redivivus/ctr/run/`). The game's own start runs: it finds the game's files, makes its folders, writes its log ("Diablo II running under Linux", 96 MB of memory, the application's path) and says it is starting its software video drivers. It gets no further yet: no frame is drawn. What starting took, all in `ctr-compat/compat.c`, before the game's `main`:
+  - a name to be started under (`argv[0]`: a 3DS program given to an emulator, or a CIA, has no arguments at all, and the game reads its own name);
+  - where things are, as the variables the layer reads on any other system (`D2_MPQ_DIR`, `D2_INSTALL_DIR`, `HOME`): the game's files where the AOT build reads them (`/3ds/3ds-d2/game`), the red build's own beside them (`/3ds/3ds-d2/red`);
+  - what it prints kept in files there (`log.txt`, `err.txt`), there being no terminal;
+  - paths from the card's root, with no `sdmc:` before them, and `getcwd` answering so (wrapped at the link): the layer knows no devices, puts a `/` before what it is given and takes a colon for a Windows drive's, and newlib's `mkdir` reads outside its table of devices for a device it does not know (wrapped too: such a path is refused and said in the log).
 - The unaligned floats, with a toolchain that is GCC.
 
 

@@ -18,6 +18,7 @@
 #include <spawn.h>
 #include <time.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <3ds.h>
 
 #define PAGE 0x1000u
@@ -134,3 +135,69 @@ ssize_t pwrite(int fd, const void* buf, size_t n, off_t at) {
 }
 /* A file's times: the SD card's driver keeps its own, and has no call to set them. */
 int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; return 0; }
+
+/* ---- the start ----
+ * Before the game's main: where it finds the game's files and keeps its own, said as the
+ * variables its layer reads on any other system (a 3DS program is started with none), and what
+ * it prints kept in a file, a line at a time, since there is no terminal to print to.
+ * The folders are the port's own on the SD card (/3ds/3ds-d2): the game's files where the
+ * AOT build reads them, the red build's own beside them. */
+/* (Said from the card's root, with no "sdmc:" before them: the layer takes a colon in a path
+ * for a Windows drive's, and newlib has no device of that name. The card is made the place a
+ * path without a device is read from.) */
+#define RED_DIR "/3ds/3ds-d2/red"
+extern int __system_argc;
+extern char** __system_argv;
+static char* red_argv[] = { (char*)RED_DIR "/diablo2", NULL };
+__attribute__((constructor)) static void redivivus_ctr_start(void) {
+    /* A program started with no arguments at all (an ELF given to an emulator, a CIA) has not
+     * even its own name: the game reads argv[0]. */
+    if (__system_argc < 1 || !__system_argv || !__system_argv[0]) { __system_argc = 1; __system_argv = red_argv; }
+    chdir("sdmc:/");
+    mkdir("/3ds", 0777);
+    mkdir("/3ds/3ds-d2", 0777);
+    mkdir(RED_DIR, 0777);
+    setenv("D2_MPQ_DIR", "/3ds/3ds-d2/game", 0);
+    setenv("D2_INSTALL_DIR", RED_DIR, 0);
+    setenv("HOME", RED_DIR, 0);
+    setenv("XDG_DATA_HOME", RED_DIR, 0);
+    chdir(RED_DIR);
+    /* (A scripted run, where a script is there: Win32Posix's own, D2_POSIX_SCRIPT.) */
+    if (access(RED_DIR "/script.txt", F_OK) == 0) setenv("D2_POSIX_SCRIPT", RED_DIR "/script.txt", 0);
+    if (freopen(RED_DIR "/log.txt", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
+    if (freopen(RED_DIR "/err.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    printf("red: started; application memory %lu KiB, free %lu KiB\n",
+           (unsigned long)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 10), (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
+}
+
+/* ---- a path with a device newlib does not know ----
+ * newlib's mkdir (and its kin) index their table of devices with what the lookup returns, and
+ * the lookup returns -1 for a name before a colon that is no device's: a read far outside the
+ * table, not an error. The layer makes such paths where it takes a Windows one for its own. The
+ * calls are wrapped at the link (-Wl,--wrap): a path whose device is unknown is refused as one
+ * that is not there, and said once in the log. */
+#include <sys/iosupport.h>
+static int red_known(const char* what, const char* path) {
+    if (!path) { errno = EFAULT; return 0; }
+    const char* colon = strchr(path, ':');
+    if (!colon || FindDevice(path) >= 0) return 1;
+    static int said;
+    if (said++ < 20) printf("red: %s of \"%s\": no such device\n", what, path);
+    errno = ENODEV;
+    return 0;
+}
+int __real_mkdir(const char* path, mode_t mode);
+int __wrap_mkdir(const char* path, mode_t mode) { return red_known("mkdir", path) ? __real_mkdir(path, mode) : -1; }
+
+/* The folder the program is in, as the layer can use it: newlib says it with its device
+ * ("sdmc:/3ds/..."), and the layer, which knows no devices, puts a "/" before that and takes the
+ * colon for a drive's. Said from the card's root instead, which newlib reads the same way while
+ * the card is the device a path without one is read from. */
+char* __real_getcwd(char* buf, size_t size);
+char* __wrap_getcwd(char* buf, size_t size) {
+    char* got = __real_getcwd(buf, size);
+    if (!got) return NULL;
+    char* colon = strchr(got, ':');
+    if (colon && colon[1] == '/' && !memchr(got, '/', (size_t)(colon - got))) memmove(got, colon + 1, strlen(colon + 1) + 1);
+    return got;
+}

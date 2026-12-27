@@ -17,6 +17,7 @@ import type { Core, Experiment } from "./experiments.ts";
 import type { Tests, TestsJob } from "./tests.ts";
 import { Refused } from "./refused.ts";
 import type { PackageHeld, PackageText, Packages } from "./package.ts";
+import type { TaskJob, Work } from "./work.ts";
 import { CHARACTER, PROFILE_NAME, ownProfilesDir } from "./solo.ts";
 
 export const PROTOCOL = 1;
@@ -49,7 +50,7 @@ export interface Agents {
   tokenFile: string;
   register(b: Record<string, unknown>): { name: string; protocol: number; silent_s: number };
   /** An agent asks: its job if it has none, and whether the one it runs is to stop. */
-  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean };
+  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean; task?: TaskJob | null };
   /** An agent is asked to pull its checkout and start again (#224): told the next time it has no work. */
   askUpdate(name: string): { asked: number };
   /** What an agent says of an update it was asked for: it starts again after saying it, where it can. */
@@ -133,7 +134,7 @@ export function putFile(outDir: string, relGiven: unknown, offset: number, bytes
 }
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 
-export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages): Agents {
+export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages, work?: Work): Agents {
   const tokenFile = path.join(core.root, "build/lab/agent-token");
   let token = "";
   try { token = fs.readFileSync(tokenFile, "utf8").trim(); } catch { /* made below */ }
@@ -220,6 +221,8 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       seen(name);
       // (A tests job it runs, #210: asked the same way whether to stop.)
       if (b.running_tests != null) return { job: null, cancel: tests ? tests.stopAsked(name, Number(b.running_tests)) : true };
+      // (A task its coding agent works on, #224: the same.)
+      if (b.running_task != null) return { job: null, cancel: work ? work.stopAsked(name, Number(b.running_task)) : true };
       if (b.running != null) {
         const e = core.row(Number(b.running));
         // (One it does not know of any more, removed here meanwhile, is to stop as well.)
@@ -230,6 +233,7 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       for (const r of db.prepare("SELECT id FROM experiments WHERE status = 'running' AND agent = ?").all(name) as { id: number }[])
         core.set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
       tests?.lost(name);
+      work?.lost(name);
       // Asked to update itself: before any more work, so that the work is done by the new one.
       if ((db.prepare("SELECT update_asked FROM agents WHERE name = ?").get(name) as { update_asked: number | null }).update_asked != null)
         return { job: null, cancel: false, update: true };
@@ -239,7 +243,13 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       // No experiment waits for it: a commit's test lanes, if it runs those (an agent of a checkout
       // from before them never said so, and is not given one).
       // (The package's versions in force, #224: told while it has no work, which is when it reads them.)
-      if (!next) return { job: null, cancel: false, tests: (can as { tests?: boolean }).tests && tests ? tests.take(name) : null, package: packages?.held(name) };
+      if (!next) {
+        const t = (can as { tests?: boolean }).tests && tests ? tests.take(name) : null;
+        // No experiment and no lanes: a task for its coding agent (#224), if it has one. Given with
+        // the package's versions, which it brings up to date before it starts on it.
+        const task = !t && (can as { work?: boolean }).work && work ? work.take(name) : null;
+        return { job: null, cancel: false, tests: t, package: packages?.held(name), task };
+      }
       const dir = core.folder(next);
       fs.mkdirSync(dir, { recursive: true });
       let profile_def: Record<string, unknown> | null = null;

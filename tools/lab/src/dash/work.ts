@@ -1,0 +1,263 @@
+// Work given to an agent on another machine (#224): the message board and the tasks.
+//
+// The board is threads of messages, each tied to something of the lab's or the project's (a task,
+// an issue, a commit, an experiment) or to nothing ("general"). Who writes there: the owner (from
+// the lab's own machine), the chief (the agent on the lab's machine, which says so), and a
+// worker, by its machine's name, in the threads of its own tasks. What is written there is kept.
+// It is information for whoever reads it: an agent acts on its task and its package.
+//
+// A task is a goal, its scope, the branch to work on and what done means, given to one agent.
+// Only the lab's own machine makes one. Its states: offered (it waits for the agent), working
+// (the agent has taken it: its coding agent runs), waiting (the worker asked for a decision and
+// stopped; an answer in its thread and "resume" offer it again), done, failed, cancelled.
+// What the worker leaves is in the task's folder (build/lab/tasks/<id>): what it said, its
+// REPORT.md or QUESTION.md, and result.json (the branch, its last commit, whether it is pushed).
+import fs from "node:fs";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { Refused } from "./refused.ts";
+import { putFile, SILENT_S } from "./agents.ts";
+import type { Core } from "./experiments.ts";
+
+export const THREAD = /^(general|task-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
+/** A branch a task may name: a feature's, never one of the two the project is released from. */
+export const TASK_BRANCH = /^(feature|fix|docs|task)\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const BASE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$/;
+export const MESSAGE_MOST = 16000, FIELD_MOST = 8000;
+export const TURNS = { least: 1, most: 300, usual: 60 };
+const SILENT = "the agent went silent";
+
+export interface Message { id: number; thread: string; author: string; text: string; created: number }
+export interface ThreadMark { thread: string; messages: number; last: number; last_author: string; title: string | null }
+export interface TaskRow {
+  id: number; created: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string;
+  issue: number | null; agent: string; turns: number; status: string; round: number;
+  started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
+}
+export type TaskShown = Omit<TaskRow, "out_dir" | "result"> & { thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null };
+/** What an agent is given of a task: its words, and what was said in its thread so far. */
+export interface TaskJob {
+  id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number;
+  thread: { author: string; text: string; created: number }[];
+}
+
+export interface Work {
+  threads(): ThreadMark[];
+  thread(name: string): { thread: string; messages: Message[] };
+  /** A message from the lab's own machine: the owner's, or the chief's where it says so. */
+  post(b: Record<string, unknown>): Message;
+  tasks(): TaskShown[];
+  task(id: number, tail: number): { task: TaskShown; messages: Message[]; log: string[]; report: string | null; question: string | null };
+  create(b: Record<string, unknown>): TaskShown;
+  cancel(id: number): { removed: boolean; task: TaskShown | null };
+  /** A task that waits for a decision is offered again: the worker reads its thread, the answer in it. */
+  resume(id: number): TaskShown;
+  // ---- the agent's side (the caller has seen to its token and its name) ----
+  take(agent: string): TaskJob | null;
+  stopAsked(agent: string, id: number): boolean;
+  lost(agent: string): void;
+  file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
+  done(agent: string, id: number, b: Record<string, unknown>): { status: string };
+  /** A worker's message, in the thread of a task of its own. */
+  say(agent: string, b: Record<string, unknown>): Message;
+  stop(): void;
+}
+
+const words = (v: unknown, what: string, most: number, needed = true): string => {
+  if (v == null && !needed) return "";
+  if (typeof v !== "string") throw new Refused(400, `${what}: words`);
+  const t = v.replace(/\r\n/g, "\n").trim();
+  if (needed && !t) throw new Refused(400, `${what}: it is empty`);
+  if (t.length > most) throw new Refused(413, `${what}: more than ${most} characters`);
+  return t;
+};
+
+export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => string[] } = {}): Work {
+  const row = (id: number) => (Number.isInteger(id) ? (db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined) : undefined);
+  const set = (id: number, f: Partial<TaskRow>) => {
+    const keys = Object.keys(f);
+    if (keys.length) db.prepare(`UPDATE tasks SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((k) => (f as Record<string, string | number | null>)[k]), id);
+  };
+  const folder = (id: number) => path.join(core.root, "build/lab/tasks", String(id));
+  const shown = (r: TaskRow): TaskShown => {
+    const { out_dir: _o, result, ...rest } = r;
+    let res: TaskShown["result"] = null;
+    try { res = result ? JSON.parse(result) : null; } catch { /* none */ }
+    return { ...rest, thread: `task-${r.id}`, result: res };
+  };
+  // What a message, a task or a package must never carry: checked for what the lab itself holds.
+  const clean = (text: string, what: string) => {
+    for (const s of o.secrets?.() ?? []) if (s.length >= 16 && text.includes(s)) throw new Refused(400, `${what}: it holds the lab's token, which is never written anywhere`);
+    return text;
+  };
+  const add = (thread: string, author: string, text: string): Message => {
+    const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created) VALUES (?, ?, ?, ?)").run(thread, author, text, core.now()).lastInsertRowid);
+    return db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as Message;
+  };
+  const messages = (thread: string) => db.prepare("SELECT * FROM messages WHERE thread = ? ORDER BY id").all(thread) as unknown as Message[];
+  const read = (dir: string | null, name: string): string | null => {
+    if (!dir) return null;
+    try { const t = fs.readFileSync(path.join(dir, name), "utf8").trim(); return t ? t.slice(0, MESSAGE_MOST) : null; } catch { return null; }
+  };
+  const mine = (agent: string, id: number): TaskRow => {
+    const r = row(id);
+    if (!r || r.agent !== agent) throw new Refused(404, `no task ${id} of ${agent}'s`);
+    const late = r.status === "failed" && r.error === SILENT;
+    if (r.status !== "working" && r.status !== "cancelled" && !late) throw new Refused(409, `task ${id} is ${r.status}`);
+    return r;
+  };
+
+  // An agent that stopped asking while it worked on one: the task has failed. What it brings later is still taken.
+  const watch = setInterval(() => {
+    const rows = db.prepare(`
+      SELECT t.id FROM tasks t JOIN agents a ON a.name = t.agent
+      WHERE t.status = 'working' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number }[];
+    for (const r of rows) set(r.id, { status: "failed", ended: core.now(), error: SILENT });
+  }, 5000);
+  watch.unref();
+
+  return {
+    threads() {
+      const rows = db.prepare(`
+        SELECT thread, COUNT(*) AS messages, MAX(created) AS last,
+               (SELECT author FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_author
+        FROM messages m GROUP BY thread ORDER BY MAX(id) DESC LIMIT 500`).all() as unknown as Omit<ThreadMark, "title">[];
+      return rows.map((t) => {
+        const id = /^task-(\d+)$/.exec(t.thread)?.[1];
+        return { ...t, title: id ? row(Number(id))?.title ?? null : null };
+      });
+    },
+    thread(name) {
+      if (!THREAD.test(name)) throw new Refused(400, "thread: general, task-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      return { thread: name, messages: messages(name) };
+    },
+    post(b) {
+      const thread = typeof b.thread === "string" ? b.thread : "general";
+      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      const id = /^task-(\d+)$/.exec(thread)?.[1];
+      if (id && !row(Number(id))) throw new Refused(404, `no task ${id}`);
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
+      return add(thread, b.as === "chief" ? "chief" : "owner", clean(words(b.text, "text", MESSAGE_MOST), "text"));
+    },
+    tasks() {
+      return (db.prepare("SELECT * FROM tasks ORDER BY id DESC LIMIT 300").all() as unknown as TaskRow[]).map(shown);
+    },
+    task(id, tail) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      let log: string[] = [];
+      if (r.out_dir && tail > 0) {
+        try { log = fs.readFileSync(path.join(r.out_dir, "worker.log"), "utf8").split("\n").slice(-tail - 1).filter((l, i, a) => i < a.length - 1 || l); } catch { /* nothing has come yet */ }
+      }
+      return { task: shown(r), messages: messages(`task-${id}`), log, report: read(r.out_dir, "REPORT.md"), question: read(r.out_dir, "QUESTION.md") };
+    },
+    create(b) {
+      const agent = typeof b.agent === "string" ? b.agent : "";
+      const a = db.prepare("SELECT can, local FROM agents WHERE name = ?").get(agent) as { can: string; local: number } | undefined;
+      if (!a) throw new Refused(404, `no agent ${agent || "named"} has registered`);
+      if (a.local) throw new Refused(409, `${agent} is the lab's own machine: a task is for an agent on another`);
+      let can: { work?: boolean; why_not?: Record<string, string> } = {};
+      try { can = JSON.parse(a.can); } catch { /* says nothing */ }
+      if (!can.work) throw new Refused(409, `${agent} has no coding agent to work with${can.why_not?.work ? ` (${can.why_not.work})` : ""}`);
+      const title = clean(words(b.title, "title", 160), "title").replace(/\s+/g, " ");
+      const goal = clean(words(b.goal, "goal", FIELD_MOST), "goal");
+      const scope = clean(words(b.scope, "scope", FIELD_MOST, false), "scope");
+      const done_when = clean(words(b.done_when, "done_when", FIELD_MOST), "done_when");
+      if (typeof b.branch !== "string" || !TASK_BRANCH.test(b.branch) || b.branch.includes("..")) throw new Refused(400, "branch: the task's own, feature/…, fix/…, docs/… or task/…");
+      const base = b.base == null ? "development" : b.base;
+      if (typeof base !== "string" || !BASE.test(base) || base.includes("..")) throw new Refused(400, "base: the branch the task's is cut from");
+      // (One agent to a branch: no other task that is not over has it.)
+      const other = db.prepare("SELECT id FROM tasks WHERE branch = ? AND status IN ('offered', 'working', 'waiting')").get(b.branch) as { id: number } | undefined;
+      if (other) throw new Refused(409, `branch: task ${other.id} has ${b.branch}, and is not over`);
+      const issue = b.issue == null || b.issue === "" ? null : Number(b.issue);
+      if (issue != null && (!Number.isInteger(issue) || issue < 1 || issue > 9999999)) throw new Refused(400, "issue: its number");
+      const turns = b.turns == null || b.turns === "" ? TURNS.usual : Number(b.turns);
+      if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
+      const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, agent, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, agent, turns).lastInsertRowid);
+      add(`task-${id}`, b.as === "owner" ? "owner" : "chief", `Task ${id} for ${agent}, on ${b.branch} (from ${base})${issue ? `, for #${issue}` : ""}: ${title}`);
+      return shown(row(id)!);
+    },
+    cancel(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      if (r.status === "offered" || r.status === "waiting") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled."); }
+      else if (r.status === "working") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
+      else throw new Refused(409, `task ${id} is ${r.status}`);
+      return { removed: false, task: shown(row(id)!) };
+    },
+    resume(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      if (r.status !== "waiting" && r.status !== "failed") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, or that failed, is offered again`);
+      set(id, { status: "offered", ended: null, error: null, exit_status: null });
+      return shown(row(id)!);
+    },
+
+    take(agent) {
+      const next = db.prepare("SELECT * FROM tasks WHERE status = 'offered' AND agent = ? ORDER BY id LIMIT 1").get(agent) as unknown as TaskRow | undefined;
+      if (!next) return null;
+      const dir = folder(next.id);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      const round = next.round + 1;
+      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round });
+      add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
+      return {
+        id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns,
+        thread: messages(`task-${next.id}`).map((m) => ({ author: m.author, text: m.text, created: m.created })),
+      };
+    },
+    stopAsked(agent, id) {
+      const r = row(id);
+      return !r || r.agent !== agent || r.status === "cancelled";
+    },
+    lost(agent) {
+      for (const r of db.prepare("SELECT id FROM tasks WHERE status = 'working' AND agent = ?").all(agent) as { id: number }[]) {
+        set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+        add(`task-${r.id}`, "chief", "The agent began again without it: failed. It can be offered again.");
+      }
+    },
+    file(agent, id, rel, offset, bytes) {
+      return putFile(mine(agent, id).out_dir!, rel, offset, bytes);
+    },
+    done(agent, id, b) {
+      const r = mine(agent, id);
+      const code = Number.isInteger(b.code) ? (b.code as number) : null;
+      if (r.status === "cancelled") return { status: "cancelled" };
+      const thread = `task-${id}`;
+      let result: string | null = null;
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(r.out_dir!, "result.json"), "utf8")) as Record<string, unknown>;
+        result = JSON.stringify({
+          branch: typeof j.branch === "string" ? j.branch.slice(0, 120) : undefined, commit: typeof j.commit === "string" && /^[0-9a-f]{7,40}$/.test(j.commit) ? j.commit : undefined,
+          pushed: j.pushed === true, commits: Number.isInteger(j.commits) ? j.commits : undefined,
+        });
+      } catch { /* the script did not get that far */ }
+      const report = read(r.out_dir, "REPORT.md"), question = read(r.out_dir, "QUESTION.md");
+      if (typeof b.problem === "string" && b.problem) {
+        set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: ${b.problem.slice(0, 400)}`, result });
+        add(thread, agent, `Failed: ${b.problem.slice(0, 400)}`);
+      } else if (question) {
+        // It asked for a decision and stopped: the question in the thread, the task waiting.
+        set(id, { status: "waiting", ended: core.now(), exit_status: code, error: null, result });
+        add(thread, agent, `A decision is needed before this goes on:\n\n${question}`);
+      } else if (report) {
+        set(id, { status: "done", ended: core.now(), exit_status: code, error: null, result });
+        add(thread, agent, report);
+      } else {
+        set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: the worker left no report (status ${code ?? "none"}; worker.log has what it said)`, result });
+        add(thread, agent, `Failed: the worker ended with no report (status ${code ?? "none"}).`);
+      }
+      return { status: row(id)!.status };
+    },
+    say(agent, b) {
+      const thread = typeof b.thread === "string" ? b.thread : "";
+      const id = Number(/^task-(\d+)$/.exec(thread)?.[1]);
+      const r = row(id);
+      if (!r || r.agent !== agent) throw new Refused(404, `thread: a task of ${agent}'s own`);
+      return add(thread, agent, clean(words(b.text, "text", MESSAGE_MOST), "text"));
+    },
+    stop() { clearInterval(watch); },
+  };
+}

@@ -1,6 +1,7 @@
 # Sourced by package-at.sh and tests-at.sh: a named commit checked out beside this checkout (#195, #210).
 #   checkout_at <commit> [<slot>]   sets full (the whole hash) and wt (the clone's folder, from $ROOT)
 #   used_at                  marks the clone used now, and lets go of all but the two used last
+#   submodules_at <clone>    the submodules a build reads, in a clone of this repository
 # With a slot the clone is build/lab/agent/checkouts/<slot>, one folder whatever the commit: what
 # was built there for the commit before is still there, and a build makes again only what the
 # commit changed (the tests' lanes, #210: a clone made anew for each commit built everything again,
@@ -25,18 +26,23 @@ checkout_at() {
   git -C "$wt" cat-file -e "$full^{commit}" 2>/dev/null || git -C "$wt" fetch --quiet "$ROOT" "$full" || return 3
   git -C "$wt" checkout --quiet --detach "$full" || return 3
   [ "$(git -C "$wt" rev-parse HEAD)" = "$full" ] || { echo "$wt is not at $full"; return 3; }
-  # The submodules a build reads, each from this checkout's own copy where it has one (nothing, or
-  # little, is fetched); kolbot and D2BS are the lab's and stay out, as .gitmodules has them.
+  submodules_at "$wt" || return 3
+}
+# submodules_at <clone>: the submodules a build reads, each from this checkout's own copy where it
+# has one (nothing, or little, is fetched); kolbot and D2BS are the lab's and stay out, as
+# .gitmodules has them.
+submodules_at() {
+  local key sub name
   while read -r key sub; do
     name="${key#submodule.}"; name="${name%.path}"
-    [ "$(git -C "$wt" config -f .gitmodules "submodule.$name.update" || true)" = none ] && continue
+    [ "$(git -C "$1" config -f .gitmodules "submodule.$name.update" || true)" = none ] && continue
     if [ -d "$ROOT/.git/modules/$name" ]; then
       # (--dissociate: its objects copied in, not pointed at where the container cannot see.)
-      git -C "$wt" submodule update --init --reference "$ROOT/.git/modules/$name" --dissociate "$sub" || return 3
+      git -C "$1" submodule update --init --reference "$ROOT/.git/modules/$name" --dissociate "$sub" || return 3
     else
-      git -C "$wt" submodule update --init "$sub" || return 3
+      git -C "$1" submodule update --init "$sub" || return 3
     fi
-  done < <(git -C "$wt" config -f .gitmodules --get-regexp '^submodule\..*\.path$')
+  done < <(git -C "$1" config -f .gitmodules --get-regexp '^submodule\..*\.path$')
 }
 used_at() {
   local used old

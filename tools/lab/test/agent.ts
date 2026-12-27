@@ -22,7 +22,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-agent-"));
 const labRoot = path.join(tmp, "lab"), farRoot = path.join(tmp, "far");
 const fake = path.resolve(import.meta.dirname, "fake-session.mjs");
-const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${host}'s`, cores: 4 }, memory_mb: 8192, bench: { single_ms: ms, work: "test" } }, can: { targets: ["lane", "azahar"], why_not: {}, tests: true } });
+const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${host}'s`, cores: 4 }, memory_mb: 8192, bench: { single_ms: ms, work: "test" } }, can: { work: true, targets: ["lane", "azahar"], why_not: {}, tests: true } });
 
 // (The branch the lab follows is where this says: nothing is asked of a remote here.)
 let branchAt: string | null = null;
@@ -92,7 +92,7 @@ try {
 
   // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
   let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
-  const startFar = () => startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; } });
+  const startFar = () => startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
   agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
@@ -256,6 +256,62 @@ try {
     await agent.stop();
     agent = startFar();
     await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
+  }
+
+  // ---- the message board and the tasks (#224) ----
+  {
+    const task = (more: Record<string, unknown> = {}) => j("POST", "/api/tasks", { agent: "far", title: "One thing", goal: "Do the one thing.", done_when: "It is done.", branch: "task/one-thing", ...more });
+    const one = async (id: number) => (await j("GET", `/api/tasks/${id}`)).json;
+    const ends = (id: number, ...states: string[]) => until(`task ${id} is ${states.join(" or ")}`, async () => { const t = (await one(id)).task; return states.includes(t.status) ? t : null; }, 40000);
+    eq("a task for a machine that never registered", (await task({ agent: "nobody" })).status, 404);
+    eq("a task for the lab's own machine", (await task({ agent: "labmac" })).status, 409);
+    eq("a task with no goal", (await task({ goal: " " })).status, 400);
+    eq("a task that does not say what done means", (await task({ done_when: undefined })).status, 400);
+    eq("a task on development", (await task({ branch: "development" })).status, 400);
+    eq("a task on a branch with a command in it", (await task({ branch: "task/x; rm -rf ." })).status, 400);
+    eq("a task with more turns than a task has", (await task({ turns: 9999 })).status, 400);
+    eq("a task that holds the lab's token", (await task({ goal: `use ${token}` })).status, 400);
+
+    const t1 = await task({ issue: 224, scope: "Only the one file." });
+    eq("a task is offered to its agent, with a thread of its own", [t1.status, t1.json.status === "offered" || t1.json.status === "working", t1.json.thread], [200, true, `task-${t1.json.id}`]);
+    eq("one agent to a branch: a second task on it while the first is not over", (await task()).status, 409);
+    const d1 = await ends(t1.json.id, "done", "failed");
+    eq("the worker's report ends it, with the branch and its commit", [d1.status, d1.result?.branch, d1.result?.commit, d1.result?.pushed, d1.round], ["done", "task/one-thing", "c".repeat(40), true, 1]);
+    const o1 = await one(t1.json.id);
+    eq("its thread: the chief gives it, the agent takes it, the agent reports", o1.messages.map((m: any) => m.author), ["chief", "far", "far"]);
+    check("the report is the thread's last message, and the worker was started with the package", o1.messages[2].text.includes("Done on task/one-thing") && o1.messages[2].text.includes("the package began: # The package") && o1.report?.includes("ran: nothing"), o1.messages[2]);
+    check("what the worker said is kept", o1.log.some((l: string) => l.includes("fake worker: task") && l.includes("60 turns")), o1.log);
+
+    // A worker that needs a decision: it asks and stops, the answer is given in the thread, and it goes on.
+    const t2 = await task({ branch: "task/two-ways", goal: "ask which way, then do it." });
+    const w2 = await ends(t2.json.id, "waiting", "done", "failed");
+    eq("a question leaves the task waiting", w2.status, "waiting");
+    check("and is in its thread", (await one(t2.json.id)).messages.at(-1).text.includes("Which of the two ways is wanted?"));
+    eq("a task that waits is not offered again by itself", (await one(t2.json.id)).task.status, "waiting");
+    eq("the owner answers in the thread", (await j("POST", "/api/board", { thread: `task-${t2.json.id}`, text: "take the second way" })).json.author, "owner");
+    eq("and the task is offered again", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).json.status, "offered");
+    const d2 = await ends(t2.json.id, "done", "failed", "waiting");
+    eq("the worker reads the answer and ends it, in its second round", [d2.status, d2.round], ["done", 2]);
+    eq("resume of a task that is done", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 409);
+
+    // A worker that leaves nothing, and one that is cancelled.
+    const t3 = await task({ branch: "task/silent", goal: "be silent" });
+    eq("no report: failed, and said so", [(await ends(t3.json.id, "failed", "done")).status, /left no report/.test((await one(t3.json.id)).task.error)], ["failed", true]);
+    const t4 = await task({ branch: "task/slow", goal: "be slow" });
+    await until("the slow one is taken", async () => (await one(t4.json.id)).task.status === "working", 30000);
+    eq("a task that is worked on, cancelled", (await j("POST", `/api/tasks/${t4.json.id}/cancel`, {})).json.task.status, "cancelled");
+    await until("the agent stops its worker and is free again", async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "far")?.online && agent.idle(), 40000);
+    eq("and it stays cancelled", (await one(t4.json.id)).task.status, "cancelled");
+
+    // The board beside the tasks.
+    eq("a message to a thread that is none", (await j("POST", "/api/board", { thread: "../x", text: "hello" })).status, 400);
+    eq("a message to a task there is none of", (await j("POST", "/api/board", { thread: "task-99999", text: "hello" })).status, 404);
+    eq("a message that holds the lab's token", (await j("POST", "/api/board", { text: token })).status, 400);
+    eq("the chief writes as the chief, to an issue's thread", (await j("POST", "/api/board", { thread: "issue-224", text: "The first task is done.", as: "chief" })).json.author, "chief");
+    eq("an agent writes in its own task's thread, with the lab's token", [(await j("POST", "/api/agent/far/board", { thread: `task-${t1.json.id}`, text: "A note." }, token)).json.author, (await j("POST", "/api/agent/far/board", { thread: "general", text: "x" }, token)).status, (await fetch(`${base}/api/agent/far/board`, { method: "POST", body: "{}" })).status], ["far", 404, 401]);
+    const threads = (await j("GET", "/api/board")).json.threads as any[];
+    check("the threads, the latest first, a task's with its title", threads[0].thread === `task-${t1.json.id}` && threads[0].title === "One thing" && threads.some((t) => t.thread === "issue-224" && t.messages === 1), threads.slice(0, 3));
+    eq("a thread's messages in their order", (await j("GET", "/api/board?thread=issue-224")).json.messages.map((m: any) => [m.author, m.text]), [["chief", "The first task is done."]]);
   }
 
   // ---- a commit's test lanes on the agent (#210) ----

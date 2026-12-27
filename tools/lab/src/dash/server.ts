@@ -20,6 +20,7 @@ import { Refused, startExperiments } from "./experiments.ts";
 import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
 import { startPackages } from "./package.ts";
+import { startWork } from "./work.ts";
 import { startFollow } from "./follow.ts";
 import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
@@ -97,7 +98,8 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     seedFile: opts.packageSeed === undefined ? path.join(experiments.core.root, "build/lab/package/common.md") : opts.packageSeed || undefined,
     secrets: () => [agentToken],
   });
-  const agents = startAgents(db, experiments.core, tests, packages);
+  const work = startWork(db, experiments.core, { secrets: () => [agentToken] });
+  const agents = startAgents(db, experiments.core, tests, packages, work);
   try { agentToken = fs.readFileSync(agents.tokenFile, "utf8").trim(); } catch { /* none */ }
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
@@ -276,6 +278,19 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       if (m[3] === "character" && post) return agents.characterIn(name, id, await json(96 << 20));
       if (m[3] === "done" && post) return agents.done(name, id, await json());
     }
+    // A task's files and its end, and what its worker says in its thread (#224).
+    if ((m = /^\/api\/agent\/([^/]+)\/tasks\/(\d+)\/(file|done)$/.exec(p))) {
+      const name = agents.known(m[1]), id = Number(m[2]);
+      agents.seen(name);
+      if (m[3] === "file" && req.method === "PUT")
+        return work.file(name, id, url.searchParams.get("path") ?? "", Number(url.searchParams.get("offset") ?? 0), await raw(req, 8 << 20));
+      if (m[3] === "done" && post) return work.done(name, id, await json());
+    }
+    if ((m = /^\/api\/agent\/([^/]+)\/board$/.exec(p)) && post) {
+      const name = agents.known(m[1]);
+      agents.seen(name);
+      return work.say(name, await json());
+    }
     // A tests job's files and its end (#210), as an experiment's.
     if ((m = /^\/api\/agent\/([^/]+)\/tests\/(\d+)\/(file|done)$/.exec(p))) {
       const name = agents.known(m[1]), id = Number(m[2]);
@@ -382,6 +397,27 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const tail = Number(url.searchParams.get("tail") ?? 200);
       if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
       return experiments.detail(id, tail);
+    }
+    // The message board and the tasks (#224). Read by anyone who reads the lab; written and given
+    // from the machine itself, as an experiment is started.
+    if (p === "/api/board" && get) return url.searchParams.get("thread") ? work.thread(url.searchParams.get("thread")!) : { threads: work.threads() };
+    if (p === "/api/board" && post) {
+      controlled(req);
+      return work.post(await body(req));
+    }
+    if (p === "/api/tasks" && get) return work.tasks();
+    if (p === "/api/tasks" && post) {
+      controlled(req);
+      return work.create(await body(req));
+    }
+    if ((m = /^\/api\/tasks\/(\d+)\/(cancel|resume)$/.exec(p)) && post) {
+      controlled(req);
+      return m[2] === "cancel" ? work.cancel(Number(m[1])) : work.resume(Number(m[1]));
+    }
+    if ((m = /^\/api\/tasks\/(\d+)$/.exec(p)) && get) {
+      const tail = Number(url.searchParams.get("tail") ?? 200);
+      if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
+      return work.task(Number(m[1]), tail);
     }
     // Tests jobs (#210): a commit's test lanes on an agent. Asked for and cancelled as experiments are.
     if (p === "/api/lanes" && get) return tests.lanes();

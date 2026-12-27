@@ -180,6 +180,42 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       ALTER TABLE agents ADD COLUMN updated TEXT;   -- JSON: {at, ok, from, to, said, restarts}
     `);
   },
+  // The message board and the tasks (#224): work given to an agent on another machine, and what is
+  // said about it. A message belongs to a thread (general, task-<n>, issue-<n>, experiment-<n>,
+  // commit-<hash>) and has an author (owner, chief, or an agent's name).
+  (db) => {
+    db.exec(`
+      CREATE TABLE messages (
+        id INTEGER PRIMARY KEY,
+        thread TEXT NOT NULL,
+        author TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created INTEGER NOT NULL
+      );
+      CREATE INDEX messages_thread ON messages (thread, id);
+      CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY,
+        created INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT '',
+        done_when TEXT NOT NULL DEFAULT '',
+        branch TEXT NOT NULL,                     -- the task's own, which its worker pushes
+        base TEXT NOT NULL DEFAULT 'development', -- what it is cut from
+        issue INTEGER,
+        agent TEXT NOT NULL,                      -- the machine whose coding agent works on it
+        turns INTEGER NOT NULL,                   -- the most its coding agent takes
+        status TEXT NOT NULL DEFAULT 'offered',   -- offered, working, waiting, done, failed, cancelled
+        round INTEGER NOT NULL DEFAULT 0,         -- how many times it was taken
+        started INTEGER,
+        ended INTEGER,
+        exit_status INTEGER,
+        out_dir TEXT,
+        error TEXT,
+        result TEXT                               -- JSON: {branch, commit, pushed, commits}
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

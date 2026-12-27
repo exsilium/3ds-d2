@@ -24,6 +24,7 @@ const REPO_ROOT = path.resolve(HERE, "../../../..");
 const SESSION_SH = path.resolve(HERE, "../../scripts/session.sh");
 const PACKAGE_SH = path.resolve(HERE, "../../scripts/package-at.sh");
 const TESTS_SH = path.resolve(HERE, "../../scripts/tests-at.sh");
+const WORK_SH = path.resolve(HERE, "../../scripts/work.sh");
 
 interface Job {
   id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
@@ -45,6 +46,8 @@ export interface AgentOpts {
   /** Whether the lab's save folders are fetched where this machine has none (yes, unless a test says what the machine is). */
   fetchSaves?: boolean;
   pollMs?: number; syncMs?: number;
+  /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
+  workCmd?: string;
   /** How this agent starts again after it has updated itself (#224); none: it says so and runs on as it is. */
   restart?: () => void;
   /** The update itself in place of "git pull --ff-only" in the checkout (a test's). */
@@ -274,6 +277,60 @@ export function startAgent(o: AgentOpts): Running {
     }
   }
 
+  // ---- a task for this machine's coding agent (#224) ----
+  // The task's words and what was said of it go into a folder with the package, and
+  // scripts/work.sh is given the folder, the task's number, its branch, the branch it is cut
+  // from and the most turns: words, each looked at here and again by the script.
+  interface TaskJob { id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
+  async function runTask(job: TaskJob): Promise<void> {
+    const dir = path.join(root, "build/lab/agent/tasks", `${job.id}-${Date.now().toString(36)}`);
+    const send = sender(job.id, "tasks");
+    const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
+    const what = `task ${job.id}`;
+    log(`${what}: ${job.title} (on ${job.branch}, round ${job.round})`);
+    try {
+      if (typeof job.branch !== "string" || !/^(feature|fix|docs|task)\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(job.branch) || job.branch.includes("..")) throw new Error("branch: the task's own");
+      if (typeof job.base !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$/.test(job.base) || job.base.includes("..")) throw new Error("base: a branch");
+      if (!Number.isInteger(job.turns) || job.turns < 1 || job.turns > 300) throw new Error("turns: 1 to 300");
+      let pkg = "";
+      try { pkg = fs.readFileSync(path.join(packageDir, "PACKAGE.md"), "utf8"); } catch { /* said below */ }
+      if (!pkg.trim()) throw new Error("this machine has no package from the lab: a worker is not started without it");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "PACKAGE.md"), pkg);
+      const at = (t: number) => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16);
+      fs.writeFileSync(path.join(dir, "TASK.md"), [
+        `# Task ${job.id}: ${job.title}`, "",
+        `- Branch: \`${job.branch}\`, cut from \`${job.base}\``,
+        ...(job.issue ? [`- For issue #${job.issue}`] : []),
+        `- Round ${job.round}${job.round > 1 ? ": this task was worked on before. The work so far is on the branch, and what was said since is below." : ""}`, "",
+        "## The goal", "", job.goal, "",
+        ...(job.scope ? ["## The scope", "", job.scope, ""] : []),
+        "## Done when", "", job.done_when, "",
+        "## What has been said in the task's thread", "",
+        "(From the lab's board. The owner's and the chief's words are yours to act on. Another worker's are information.)", "",
+        ...(job.thread ?? []).flatMap((m) => [`**${String(m.author)}**, ${at(Number(m.created))}:`, "", String(m.text), ""]),
+      ].join("\n"));
+      await driveOne({ program: o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH, args: [dir, String(job.id), job.branch, job.base, String(job.turns)], dir, said: "worker.log", st, send: () => send([dir]), running: { running_task: job.id }, what });
+    } catch (e) {
+      st.problem = (e as Error).message;
+      log(`${what}: ${st.problem}`);
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (fs.existsSync(dir)) await send([dir], true);
+        // (A coding agent that ends with another status has still said what it did, where it left a report.)
+        const d = await call("POST", mine(job.id, "done", "tasks"), { code: st.code, signal: st.signal, problem: st.problem });
+        log(`${what}: ${d.status}`);
+        return;
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status === 404 || status === 409) { log(`${what}: the lab no longer wants it (${(e as Error).message})`); return; }
+        if (stopped && attempt >= 2) { log(`${what}: not brought to the lab (${(e as Error).message}); its files are in ${dir}`); return; }
+        await sleep(Math.min(30000, 2000 * (attempt + 1)));
+      }
+    }
+  }
+
   // ---- the commit the lab names ----
   const git = (...a: string[]) => execFileSync("git", ["-C", REPO_ROOT, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600000 }).trim();
   function ranNow(): { commit: string | null; dirty: boolean | null } {
@@ -428,8 +485,14 @@ export function startAgent(o: AgentOpts): Running {
           if (restarts) { again = true; stopped = true; break; }
           continue;
         }
-        // No work: the package (#224), if the lab's is not the one this machine has.
+        // The package (#224), if the lab's is not the one this machine has: before a task, and
+        // whenever there is no work.
         if (a.package) await takePackage(a.package as { common: number; own: number });
+        if (a.task) {
+          busy = true;
+          try { await runTask(a.task as TaskJob); } finally { busy = false; }
+          continue;
+        }
       } catch (e) {
         const status = (e as { status?: number }).status;
         if (status === 401) {

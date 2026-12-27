@@ -1,0 +1,86 @@
+#!/bin/bash
+# A task of the lab's worked on by this machine's coding agent (#224):
+#   tools/lab/scripts/work.sh <task-dir> <task's number> <branch> <base> <turns>
+# <task-dir> has TASK.md (the task and what was said in its thread) and PACKAGE.md (the lab's
+# package), written by the lab's agent here, which runs this. What it is asked is words: the
+# task's branch, the branch it is cut from and a number. The command is this script's own.
+#
+# The work is done in a clone of this repository beside it and not in it
+# (build/lab/agent/work/task-<n>, kept between a task's rounds), on the task's branch: the one
+# at the remote where there is one, else cut from the base at the remote.
+#
+# The coding agent: Mistral Vibe ("vibe") in its programmatic mode, one task and out, with the
+# most turns the task gives. LAB_WORKER names another command of the same form, LAB_WORKER_ARGS
+# adds to its arguments (its approval switch, a price limit), and LAB_WORKER_SH names a script
+# run in its place as "<script> <task-dir> <clone> <prompt-file> <turns>".
+#
+# In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
+# what the coding agent wrote there (REPORT.md, or QUESTION.md where it needs a decision), and
+# result.json: the branch, its last commit, how many commits it is past the base, and whether
+# the remote has it.
+set -uo pipefail
+cd "$(dirname "$0")/../../.."
+ROOT="$PWD"
+dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}"
+[ -d "$dir" ] && [[ "$id" =~ ^[1-9][0-9]{0,8}$ ]] && [[ "$branch" =~ ^(feature|fix|docs|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ ]] \
+  && [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$ ]] && [[ "$turns" =~ ^[1-9][0-9]{0,2}$ ]] \
+  || { echo "work.sh <task-dir> <task's number> <branch> <base> <turns>" >&2; exit 2; }
+case "$branch$base" in *..*) echo "work.sh: no .. in a branch's name" >&2; exit 2 ;; esac
+dir="$(cd "$dir" && pwd)"
+[ -f "$dir/TASK.md" ] && [ -f "$dir/PACKAGE.md" ] || { echo "work.sh: $dir has no TASK.md and PACKAGE.md"; exit 2; }
+
+. "$ROOT/tools/lab/scripts/at-common.sh"
+clone="$ROOT/build/lab/agent/work/task-$id"
+url="$(git remote get-url origin)" || { echo "work.sh: this checkout has no remote named origin"; exit 3; }
+if [ ! -d "$clone/.git" ]; then
+  rm -rf "$clone"
+  mkdir -p "$(dirname "$clone")"
+  git clone --quiet --local --no-checkout "$ROOT" "$clone" || exit 3
+  git -C "$clone" remote set-url origin "$url"
+fi
+git -C "$clone" fetch --quiet --prune origin || { echo "work.sh: the remote was not reached"; exit 3; }
+git -C "$clone" rev-parse -q --verify "origin/$base^{commit}" >/dev/null || { echo "work.sh: the remote has no branch $base"; exit 3; }
+if git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
+  # (A round after the first: the work so far is here. What the remote has of it is merged in.)
+  git -C "$clone" checkout --quiet "$branch" || exit 3
+  if git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null; then git -C "$clone" merge --quiet --ff-only "origin/$branch" 2>/dev/null || true; fi
+elif git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null; then
+  git -C "$clone" checkout --quiet -b "$branch" "origin/$branch" || exit 3
+else
+  git -C "$clone" checkout --quiet -b "$branch" "origin/$base" || exit 3
+fi
+submodules_at "$clone" || { echo "work.sh: the submodules were not checked out"; exit 3; }
+echo "work.sh: task $id in $clone on $branch (at $(git -C "$clone" rev-parse --short=12 HEAD), from $base)"
+
+prompt="$dir/PROMPT.md"
+cat > "$prompt" <<EOF
+You are a worker of this project's lab, on the machine $(hostname -s).
+
+1. Read $dir/PACKAGE.md: who you are here, the rules, how to work. All of it, first.
+2. Read $dir/TASK.md: your task, and what has been said about it.
+3. Do the task in this folder. It is a clone of the repository on the task's branch, $branch.
+   The game's files and the saves are not in it: they are at $ROOT/dist/game and $ROOT/dist/save.
+   Give those paths to a lane that asks for them, and copy nothing out of them.
+4. When the task is done, write $dir/REPORT.md as the package says a report is written.
+   If you need a decision that is not yours to take, write the question in $dir/QUESTION.md
+   in place of a report, and stop. Write one of the two, never both.
+EOF
+
+rm -f "$dir/REPORT.md" "$dir/QUESTION.md"
+if [ -n "${LAB_WORKER_SH:-}" ]; then
+  "$LAB_WORKER_SH" "$dir" "$clone" "$prompt" "$turns"; code=$?
+else
+  worker="${LAB_WORKER:-vibe}"
+  command -v "$worker" >/dev/null || { echo "work.sh: no coding agent \"$worker\" on this machine (LAB_WORKER names another)"; exit 4; }
+  # shellcheck disable=SC2086
+  ( cd "$clone" && "$worker" --prompt "$(cat "$prompt")" --max-turns "$turns" ${LAB_WORKER_ARGS:-} ); code=$?
+fi
+echo "work.sh: the coding agent ended with status $code"
+
+commit="$(git -C "$clone" rev-parse HEAD)"
+ahead="$(git -C "$clone" rev-list --count "origin/$base..HEAD" 2>/dev/null || echo 0)"
+at_remote="$(git -C "$clone" ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)"
+pushed=false; [ -n "$at_remote" ] && [ "$at_remote" = "$commit" ] && pushed=true
+printf '{"branch":"%s","commit":"%s","commits":%s,"pushed":%s}\n' "$branch" "$commit" "$ahead" "$pushed" > "$dir/result.json"
+echo "work.sh: $branch at ${commit:0:12}, $ahead past $base, $([ $pushed = true ] && echo "at the remote" || echo "not at the remote")"
+exit $code

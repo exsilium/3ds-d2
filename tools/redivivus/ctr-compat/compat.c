@@ -23,27 +23,116 @@
 
 #define PAGE 0x1000u
 
-/* Anonymous memory alone: a page's alignment, zeroed, from the heap. An address asked for is a
- * hint the heap cannot follow; with MAP_FIXED it is refused. */
-void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
-    (void)prot; (void)offset;
-    if (!(flags & MAP_ANON) || fd != -1 || !length || (addr && (flags & MAP_FIXED))) { errno = EINVAL; return MAP_FAILED; }
-    size_t n = (length + PAGE - 1) & ~(size_t)(PAGE - 1);
-    void* p = memalign(PAGE, n);
-    {   /* (What the game asks for, while the red build's memory is being worked out: the first of them, and every one refused.) */
-        static int said, total_kib;
-        if (p) total_kib += (int)(n >> 10);
-        if (!p || said++ < 40) printf("red: mmap %lu KiB at %p prot %d -> %p (given so far %d KiB; heap free %lu KiB)\n", (unsigned long)(n >> 10), addr, prot, p, total_kib, (unsigned long)(mallinfo().fordblks >> 10));
+/* ---- the game's VirtualAlloc ----
+ * The layer reserves address space with mmap(PROT_NONE), commits pages of it with mprotect,
+ * decommits a page with mmap(MAP_FIXED, PROT_NONE) and releases with munmap: on a system with
+ * virtual memory a reservation costs nothing until a page of it is touched. The game makes
+ * hundreds of 64 KiB reservations and commits little of each, so backing every reservation with
+ * real memory runs a 3DS out before the title screen.
+ *
+ * Here a reservation is address space alone, in a region above the C library's heap, and a page
+ * is given real memory when it is committed and gives it back when it is decommitted, by the
+ * kernel's own call (svcControlMemory at the page's address). The C library's heap and the
+ * linear heap are said small (below), so that what the application has is the pages' to take. */
+u32 __ctru_heap_size = 48u << 20;          /* newlib's malloc: the C++ library's, SDL's, the layer's own */
+u32 __ctru_linear_heap_size = 8u << 20;    /* the screens' frame buffers and the sound's */
+#define VM_SPAN (96u << 20)                /* address space for reservations: more than the memory there is */
+#define VM_PAGES (VM_SPAN / PAGE)
+enum { VM_FREE = 0, VM_RESERVED = 1, VM_COMMITTED = 2 };
+static unsigned char vm_page[VM_PAGES];
+static LightLock vm_lock;
+static int vm_ready;
+static uintptr_t vm_base(void) { return 0x08000000u + __ctru_heap_size; }
+static void vm_enter(void) { if (!vm_ready) { LightLock_Init(&vm_lock); vm_ready = 1; } LightLock_Lock(&vm_lock); }
+static int vm_mine(const void* addr, size_t length) {
+    uintptr_t a = (uintptr_t)addr;
+    return a >= vm_base() && a + length <= vm_base() + VM_SPAN && a + length >= a && !(a & (PAGE - 1));
+}
+/* Pages first..first+n given real memory where they have none, a run at a time; zeroed. */
+static int vm_commit(size_t first, size_t n) {
+    for (size_t i = first; i < first + n;) {
+        if (vm_page[i] == VM_COMMITTED) { i++; continue; }
+        size_t k = i;
+        while (k < first + n && vm_page[k] != VM_COMMITTED) k++;
+        u32 at = (u32)(vm_base() + i * PAGE), got = 0;
+        Result rc = svcControlMemory(&got, at, 0, (u32)((k - i) * PAGE), MEMOP_ALLOC, MEMPERM_READ | MEMPERM_WRITE);
+        if (R_FAILED(rc)) {
+            static int said;
+            if (said++ < 8) printf("red: no memory for %lu KiB of the game's pages at %08lx: the kernel says %08lx (the application's free: %lu KiB)\n", (unsigned long)(((k - i) * PAGE) >> 10), (unsigned long)at, (unsigned long)rc, (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
+            return 0;
+        }
+        memset((void*)at, 0, (k - i) * PAGE);
+        for (; i < k; i++) vm_page[i] = VM_COMMITTED;
     }
-    if (!p) { errno = ENOMEM; return MAP_FAILED; }
-    memset(p, 0, n);
+    return 1;
+}
+static void vm_decommit(size_t first, size_t n) {
+    for (size_t i = first; i < first + n;) {
+        if (vm_page[i] != VM_COMMITTED) { i++; continue; }
+        size_t k = i;
+        while (k < first + n && vm_page[k] == VM_COMMITTED) k++;
+        u32 at = (u32)(vm_base() + i * PAGE), got = 0;
+        /* (No permissions named for a free, as libctru's own frees name none: the kernel refuses any other word here.) */
+        Result rc = svcControlMemory(&got, at, 0, (u32)((k - i) * PAGE), MEMOP_FREE, 0);
+        if (R_FAILED(rc)) { static int said; if (said++ < 8) printf("red: %lu KiB at %08lx were not given back: the kernel says %08lx\n", (unsigned long)(((k - i) * PAGE) >> 10), (unsigned long)at, (unsigned long)rc); }
+        for (; i < k; i++) vm_page[i] = VM_RESERVED;
+    }
+}
+void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
+    (void)offset;
+    if (!(flags & MAP_ANON) || fd != -1 || !length) { errno = EINVAL; return MAP_FAILED; }
+    size_t n = (length + PAGE - 1) / PAGE, first = VM_PAGES;
+    vm_enter();
+    if (addr && vm_mine(addr, n * PAGE)) {
+        size_t at = ((uintptr_t)addr - vm_base()) / PAGE, k = 0;
+        if (flags & MAP_FIXED) first = at;   /* over what is there: the layer decommits a page so */
+        else { while (k < n && vm_page[at + k] == VM_FREE) k++; if (k == n) first = at; }
+    } else if (addr && (flags & MAP_FIXED)) { LightLock_Unlock(&vm_lock); errno = EINVAL; return MAP_FAILED; }
+    if (first == VM_PAGES) {
+        /* The first free run, begun on a 64 KiB boundary (Windows' granularity, which the layer
+         * aligns every reservation to by asking for that much more and giving the ends back). */
+        for (size_t at = 0; at + n <= VM_PAGES; at += 16) {
+            size_t k = 0;
+            while (k < n && vm_page[at + k] == VM_FREE) k++;
+            if (k == n) { first = at; break; }
+        }
+        if (first == VM_PAGES) { LightLock_Unlock(&vm_lock); printf("red: no address space for a reservation of %lu KiB\n", (unsigned long)((n * PAGE) >> 10)); errno = ENOMEM; return MAP_FAILED; }
+    }
+    void* p = (void*)(vm_base() + first * PAGE);
+    if (prot == PROT_NONE) {
+        vm_decommit(first, n);
+        for (size_t i = first; i < first + n; i++) vm_page[i] = VM_RESERVED;
+    } else {
+        for (size_t i = first; i < first + n; i++) if (vm_page[i] == VM_FREE) vm_page[i] = VM_RESERVED;
+        if (!vm_commit(first, n)) { LightLock_Unlock(&vm_lock); errno = ENOMEM; return MAP_FAILED; }
+    }
+    LightLock_Unlock(&vm_lock);
     return p;
 }
-/* The layer gives back the ends of a reservation it over-asked for, to align it: a part of a
- * block cannot be given back to the heap, and is kept. A whole block is freed by its start
- * (munmap of a start that malloc did not give is the caller's mistake, as with mmap's). */
-int munmap(void* addr, size_t length) { (void)length; if (!addr) { errno = EINVAL; return -1; } return 0; }
-int mprotect(void* addr, size_t length, int prot) { (void)addr; (void)length; (void)prot; return 0; }
+int munmap(void* addr, size_t length) {
+    size_t n = (length + PAGE - 1) / PAGE;
+    if (!vm_mine(addr, n * PAGE)) { errno = EINVAL; return -1; }
+    size_t first = ((uintptr_t)addr - vm_base()) / PAGE;
+    vm_enter();
+    vm_decommit(first, n);
+    memset(vm_page + first, VM_FREE, n);
+    LightLock_Unlock(&vm_lock);
+    return 0;
+}
+/* A page made readable or writable is committed (the layer's VirtualAlloc(MEM_COMMIT)); one made
+ * inaccessible keeps what it holds, as Windows' does. A 3DS program cannot refuse itself a page. */
+int mprotect(void* addr, size_t length, int prot) {
+    size_t n = (length + PAGE - 1) / PAGE;
+    if (!vm_mine(addr, n * PAGE)) return 0;
+    if (prot == PROT_NONE) return 0;
+    size_t first = ((uintptr_t)addr - vm_base()) / PAGE;
+    vm_enter();
+    for (size_t i = first; i < first + n; i++) if (vm_page[i] == VM_FREE) vm_page[i] = VM_RESERVED;
+    int ok = vm_commit(first, n);
+    LightLock_Unlock(&vm_lock);
+    if (!ok) { errno = ENOMEM; return -1; }
+    return 0;
+}
 
 void* dlopen(const char* path, int mode) { (void)path; (void)mode; return NULL; }
 int dlclose(void* handle) { (void)handle; return 0; }
@@ -151,6 +240,15 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
  * for a Windows drive's, and newlib has no device of that name. The card is made the place a
  * path without a device is read from.) */
 #define RED_DIR "/3ds/3ds-d2/red"
+/* What the run used, said at its end: the C library's heap and the game's pages. */
+static void red_at_exit(void) {
+    struct mallinfo m = mallinfo();
+    size_t reserved = 0, committed = 0;
+    for (size_t i = 0; i < VM_PAGES; i++) { if (vm_page[i]) reserved++; if (vm_page[i] == VM_COMMITTED) committed++; }
+    printf("red: ended; heap %lu KiB in use of %lu KiB taken from its %lu; the game's pages: %lu KiB committed of %lu KiB reserved; the application's free: %lu KiB\n",
+           (unsigned long)(m.uordblks >> 10), (unsigned long)(m.arena >> 10), (unsigned long)(__ctru_heap_size >> 10),
+           (unsigned long)(committed * 4), (unsigned long)(reserved * 4), (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
+}
 extern int __system_argc;
 extern char** __system_argv;
 static char* red_argv[] = { (char*)RED_DIR "/diablo2", NULL };
@@ -171,6 +269,7 @@ __attribute__((constructor)) static void redivivus_ctr_start(void) {
     if (access(RED_DIR "/script.txt", F_OK) == 0) setenv("D2_POSIX_SCRIPT", RED_DIR "/script.txt", 0);
     if (freopen(RED_DIR "/log.txt", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
     if (freopen(RED_DIR "/err.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    atexit(red_at_exit);
     printf("red: started; application memory %lu KiB, free %lu KiB\n",
            (unsigned long)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 10), (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
 }

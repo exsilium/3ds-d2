@@ -5,6 +5,7 @@
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
 import fs from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -72,6 +73,12 @@ export interface DashOpts {
   allowRemoteControl?: boolean;
   /** Whether a machine of the lab's that has no game files is given the lab's (#224). False: --no-give-game. */
   giveGame?: boolean;
+  /** The commit the lab's checkout is at (12 characters), in place of asking git (a test's). */
+  head?: () => string | null;
+  /** The lab's own checkout pulled, in place of git (a test's). */
+  pull?: () => { ok: boolean; from: string; to: string; said: string };
+  /** How this server is started again on the code its checkout has now (the command line's own way; none: it is not). */
+  restart?: () => void;
   /** Whether a request from the machine itself may always start and cancel (true unless said: a test's way of being "elsewhere"). */
   localControl?: boolean;
   /** The experiments' runner in place of tools/lab/scripts/session.sh (LAB_SESSION_CMD says the same). */
@@ -111,7 +118,35 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     secrets: () => secrets(),
   });
   const work = startWork(db, experiments.core, { secrets: () => secrets(), issue: opts.issue });
-  const agents = startAgents(db, experiments.core, tests, packages, work, opts.giveGame !== false);
+  // The lab's own checkout (#224): the commit it is at now, and the one this server was started
+  // on. An agent that is at another updates by itself; a lab whose two differ runs older code
+  // than it has, and is started again from its own machine.
+  const git = (...a: string[]) => spawnSync("git", a, { cwd: experiments.core.root, encoding: "utf8", timeout: 180000 });
+  let headSeen = { at: 0, commit: null as string | null };
+  const head = opts.head ?? (() => {
+    if (Date.now() - headSeen.at > 5000) {
+      const r = git("rev-parse", "--short=12", "HEAD");
+      headSeen = { at: Date.now(), commit: r.status === 0 && /^[0-9a-f]{12}$/.test(r.stdout.trim()) ? r.stdout.trim() : null };
+    }
+    return headSeen.commit;
+  });
+  const startedOn = head();
+  const labUpdateFile = path.join(experiments.core.root, "build/lab/lab-update.json");
+  const labPull = opts.pull ?? (() => {
+    const from = head() ?? "";
+    const r = git("pull", "--ff-only");
+    headSeen.at = 0;
+    const lines = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").map((l) => l.trim()).filter(Boolean);
+    return { ok: r.status === 0, from, to: head() ?? from, said: (lines[lines.length - 1] ?? (r.status === 0 ? "pulled" : "git pull failed")).slice(0, 300) };
+  });
+  const labState = () => {
+    let updated: unknown = null;
+    try { updated = JSON.parse(fs.readFileSync(labUpdateFile, "utf8")); } catch { /* never */ }
+    const now = head();
+    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated };
+  };
+  let closing = false;
+  const agents = startAgents(db, experiments.core, tests, packages, work, { giveGame: opts.giveGame !== false, head });
   secrets = agents.secrets;
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
@@ -363,7 +398,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     let m: RegExpExecArray | null;
 
     if (p === "/api/meta" && get)
-      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), own: isOwn(req), local_agent: experiments.core.localName };
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), own: isOwn(req), lab: labState(), local_agent: experiments.core.localName };
     if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
     if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
       const id = Number(m[1]);
@@ -468,6 +503,39 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     if (p === "/api/board" && post) {
       ownMachine(req);
       return work.post(await body(req));
+    }
+    // The lab itself (#224): its checkout pulled, and this server started again on what it has.
+    // From the lab's own machine alone. A pull that brings nothing still starts it again when
+    // the code it runs is not the code it has.
+    if (p === "/api/lab/update" && post) {
+      ownMachine(req);
+      const b = await body(req);
+      const u = b.pull === false ? { ok: true, from: head() ?? "", to: head() ?? "", said: "not pulled: started again on the checkout as it is" } : labPull();
+      const restarts = !!opts.restart && (u.ok || b.pull === false) && (b.restart === true || u.to !== startedOn);
+      fs.mkdirSync(path.dirname(labUpdateFile), { recursive: true });
+      fs.writeFileSync(labUpdateFile, JSON.stringify({ at: experiments.core.now(), ...u, restarts }));
+      if (restarts) setTimeout(() => opts.restart!(), 300).unref();
+      return { ...u, restarts };
+    }
+    // What the chief is to be told of (#224), after the last it has: held until there is
+    // something, or the time is up (300 seconds at most).
+    if (p === "/api/chief/wait" && get) {
+      const since = Number(url.searchParams.get("since") ?? 0), most = Math.min(300, Math.max(0, Number(url.searchParams.get("timeout") ?? 60)));
+      const until = Date.now() + most * 1000;
+      for (;;) {
+        const events = work.events(since);
+        if (events.length || Date.now() >= until || closing) return { events, last: events.length ? events[events.length - 1].id : since };
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    if (p === "/api/agents/sessions" && get) return { sessions: agents.sessionsKept() };
+    if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/auto$/.exec(p)) && post) {
+      ownMachine(req);
+      return agents.setAuto(m[1], (await body(req)).on !== false);
+    }
+    if ((m = /^\/api\/tasks\/(\d+)\/drop-clone$/.exec(p)) && post) {
+      ownMachine(req);
+      return work.dropClone(Number(m[1]));
     }
     if (p === "/api/proposals" && get) return work.proposals();
     if (p === "/api/proposals" && post) {
@@ -689,7 +757,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
         port: (server.address() as AddressInfo).port,
         follow,
         // (The experiment running is ended first: its end is written to the database.)
-        close: () => (follow?.stop(), agents.stop(), tests.stop(), work.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
+        close: () => (closing = true, follow?.stop(), agents.stop(), tests.stop(), work.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
           server.close(() => { db.close(); done(); });
           server.closeAllConnections();
         })),
@@ -709,11 +777,24 @@ if (import.meta.main) {
   const play = opts["follow-play"] != null ? Number(opts["follow-play"]) : undefined;
   if (play != null && (!Number.isInteger(play) || play < 30 || play > 14400)) { console.error("--follow-play: seconds in Azahar for each commit, 30 to 14400"); process.exit(2); }
   const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000, playSeconds: play } : undefined;
-  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], giveGame: !opts["no-give-game"], sessionCmd: opts["session-cmd"], follow }).then(
+  // Started again (#224): this server closed, then a new process of the same command line on the
+  // code the checkout has now, this one staying only to wait for it and to end as it ends (so
+  // whoever started the lab, a terminal or a service, still has it).
+  let self: { close: () => Promise<void> } | null = null;
+  const restart = () => {
+    console.log("lab dashboard: starting again on the checkout's code");
+    void (self?.close() ?? Promise.resolve()).then(() => {
+      const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
+      for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
+      next.on("exit", (code) => process.exit(code ?? 0));
+    });
+  };
+  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], giveGame: !opts["no-give-game"], sessionCmd: opts["session-cmd"], follow, restart }).then(
     (d) => {
+      self = d;
       console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`);
       // Stopped by hand: the experiment running is not left without anyone waiting for it.
-      for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { d.close().then(() => process.exit(0)); });
+      for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { if (self) d.close().then(() => process.exit(0)); });
     },
     (e) => { console.error(`lab dashboard: ${e.message}`); process.exit(1); },
   );

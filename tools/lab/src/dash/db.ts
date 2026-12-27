@@ -268,6 +268,32 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       );
     `);
   },
+  // What the proposals of 2026-12-27 asked for (#224): an agent that updates by itself when it is
+  // not at the lab's commit (a switch an agent, on unless said), the task clones it holds and one
+  // asked to be dropped, its sessions kept, and what the chief is to be told of.
+  (db) => {
+    db.exec(`
+      ALTER TABLE agents ADD COLUMN auto_update INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE agents ADD COLUMN auto_tried TEXT;
+      ALTER TABLE agents ADD COLUMN clones TEXT;
+      ALTER TABLE tasks ADD COLUMN drop_clone INTEGER;
+      CREATE TABLE agent_sessions (
+        id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        opened INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        ended INTEGER,
+        commit_at TEXT
+      );
+      CREATE TABLE chief_events (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        ref TEXT NOT NULL,
+        text TEXT NOT NULL
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

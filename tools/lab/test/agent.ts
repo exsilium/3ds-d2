@@ -30,7 +30,9 @@ let branchAt: string | null = null;
 // (The lab's first package, #224: a file of this test's, as a machine's own would be.)
 const seedFile = path.join(tmp, "first-package.md");
 fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, and its server started again.)
+let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -458,6 +460,75 @@ try {
       const marks = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${lab.id}`);
       eq("its thread on the board has its title and its state", [marks.title, marks.status], [lab.title, "accepted"]);
       eq("and a proposal for an issue has that issue as its thread's", ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${mine.json.id}`).issue, 224);
+    }
+
+    // What the chief is told of, and its wait.
+    {
+      const wait = async (since: number, timeout = 0) => (await j("GET", `/api/chief/wait?since=${since}&timeout=${timeout}`)).json;
+      const all = await wait(0);
+      const kinds = (all.events as any[]).map((e) => e.kind);
+      check("the chief is told of a task that ended, one that waits, a proposal of an agent's, and the owner's word: not of its own", kinds.includes("task-done") && kinds.includes("task-waiting") && kinds.includes("proposal") && kinds.includes("proposal-accepted") && kinds.includes("owner-wrote") && !(all.events as any[]).some((e) => e.text.startsWith("chief proposes")), kinds);
+      const t0 = Date.now();
+      const none = await wait(all.last, 2);
+      check("nothing new: the wait holds for its time and says so", none.events.length === 0 && none.last === all.last && Date.now() - t0 >= 1500, [none, Date.now() - t0]);
+      const held = wait(all.last, 20);
+      setTimeout(() => void j("POST", "/api/board", { thread: "general", text: "A word for the chief." }), 400);
+      const got = await held;
+      check("something new ends the wait at once, with it", got.events.length === 1 && got.events[0].kind === "owner-wrote" && got.events[0].ref === "general" && got.last > all.last && Date.now() - t0 < 12000, got);
+    }
+
+    // Sessions are kept; an agent's switch for updating by itself.
+    {
+      const kept = (await j("GET", "/api/agents/sessions")).json.sessions as any[];
+      const near = kept.filter((x) => x.agent === "near");
+      check("an agent's sessions are kept: when each began, and the one before a new one ended", near.length === 2 && near[0].ended === null && near[1].ended != null && kept.some((x) => x.agent === "far" && x.opened > 0), near);
+      eq("an agent updates by itself unless said; said from the lab's own machine", [((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "near").auto_update, (await j("POST", "/api/agents/near/auto", { on: false })).json.auto_update, ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "near").auto_update], [true, false, false]);
+    }
+
+    // An agent that is not at the lab's commit updates by itself: told once for each commit of the lab's.
+    {
+      const nearToken = (await j("POST", "/api/agent/session", undefined, fs.readFileSync(path.join(labRoot, "build/lab/agent-tokens/near"), "utf8").trim())).json.token as string;
+      const reg = (commit: string) => j("POST", "/api/agent/register", { name: "near", protocol: 1, spec: { repo: { commit } }, can: { work: true, targets: [], why_not: {} } }, nearToken);
+      const poll = async (more: Record<string, unknown> = {}) => (await j("POST", "/api/agent/poll", { name: "near", ...more }, nearToken)).json;
+      await reg("bbbbbbbbbbbb");
+      await j("POST", "/api/agents/near/auto", { on: true });
+      eq("where the lab's commit cannot be said, no agent is told to update", (await poll()).update, undefined);
+      labHead = "cccccccccccc";
+      const first = await poll();
+      eq("not at the lab's commit: told to update, by itself, and once", [first.update, first.auto, (await poll()).update], [true, "cccccccccccc", undefined]);
+      labHead = "dddddddddddd";
+      eq("the lab at another commit: told again", (await poll()).auto, "dddddddddddd");
+      await reg("eeeeeeeeeeee");
+      labHead = "eeeeeeeeeeee";
+      eq("at the lab's commit: not told", (await poll()).update, undefined);
+      labHead = "ffffffffffff";
+      await j("POST", "/api/agents/near/auto", { on: false });
+      eq("its switch off: not told, though it is not at the lab's commit", (await poll()).update, undefined);
+      labHead = null;
+
+      // The task clones it holds, and one dropped.
+      const held = (await j("GET", "/api/tasks")).json.find((t: any) => t.agent === "near" && t.status === "cancelled").id as number;
+      await poll({ clones: [{ task: held, bytes: 5 << 20, pushed: false }, { task: 99999, bytes: 1 << 20, pushed: true }] });
+      const seen = ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "near").clones;
+      eq("an agent says the task clones it holds: how large, pushed or not", [seen.list.length, seen.list[0].bytes, seen.list[0].pushed, (await one(held)).task.clone], [2, 5 << 20, false, { bytes: 5 << 20, pushed: false }]);
+      eq("a clone is dropped from the lab's own machine, and not one in use", [(await j("POST", `/api/tasks/${held}/drop-clone`, {})).status, (await j("POST", "/api/tasks/99999/drop-clone", {})).status], [200, 404]);
+      eq("the agent is told which to remove, until it holds it no more", [(await poll()).drop, (await poll({ clones: [{ task: held, bytes: 1, pushed: false }] })).drop, (await poll({ clones: [] })).drop, (await one(held)).task.drop_clone, (await one(held)).task.clone], [[held], [held], [], null, null]);
+    }
+
+    // The lab's own checkout pulled, and its server started again.
+    {
+      const lab = (await j("GET", "/api/meta")).json.lab;
+      eq("the lab says what it runs and whether it can start again", [lab.started_on, lab.stale, lab.can_restart], [null, false, true]);
+      const u = await j("POST", "/api/lab/update", {});
+      await new Promise((r) => setTimeout(r, 600));
+      eq("pulled to another commit: it starts again", [u.json.ok, u.json.to, u.json.restarts, labRestarts], [true, "bbbbbbbbbbbb", true, 1]);
+      labPulled = { ok: false, from: "bbbbbbbbbbbb", to: "bbbbbbbbbbbb", said: "fatal: Not possible to fast-forward" };
+      const bad = await j("POST", "/api/lab/update", { restart: true });
+      await new Promise((r) => setTimeout(r, 600));
+      eq("a pull that failed: not started again, and it says why", [bad.json.restarts, labRestarts, (await j("GET", "/api/meta")).json.lab.updated.said], [false, 1, "fatal: Not possible to fast-forward"]);
+      const asIs = await j("POST", "/api/lab/update", { pull: false, restart: true });
+      await new Promise((r) => setTimeout(r, 600));
+      eq("started again on the checkout as it is, with no pull", [asIs.json.restarts, labRestarts], [true, 2]);
     }
 
     // A thread and the issue it adds to.

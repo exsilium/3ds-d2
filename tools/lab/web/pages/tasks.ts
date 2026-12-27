@@ -11,6 +11,7 @@ import type { Agent } from "../lib.ts";
 import { md } from "../md.ts";
 import { avatar, first, talk } from "../talk.ts";
 import type { Message } from "../talk.ts";
+import { messageActs } from "../acts.ts";
 
 interface Task {
   id: number; created: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string;
@@ -18,7 +19,9 @@ interface Task {
   agent: string; turns: number; status: string; round: number; session: string | null; started: number | null; ended: number | null;
   exit_status: number | null; error: string | null; thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
   messages: number; last: { author: string; text: string; created: number } | null;
+  clone: { bytes: number; pushed: boolean } | null; drop_clone: number | null;
 }
+const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
 interface Detail { task: Task; issue_text: string | null; messages: Message[]; log: string[]; report: string | null; question: string | null }
 interface Meta { control: boolean; own?: boolean }
 
@@ -145,7 +148,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   // ---- one of them open ----
   let openCard: HTMLElement | null = null;
   // (The parts of it that change while it is looked at, each drawn again by itself.)
-  const thread = talk(), threadBox = thread.el, headBox = h("div"), logBox = h("pre", { class: "term" }), waitBox = h("div");
+  const thread = talk(own ? messageActs(() => open?.task.issue ?? null) : undefined), threadBox = thread.el, headBox = h("div"), logBox = h("pre", { class: "term" }), waitBox = h("div");
   let shownStatus = "";
   const steps = (t: Task): HTMLElement => {
     const at = t.status === "offered" ? 0 : t.status === "working" ? 1 : t.status === "waiting" ? 2 : 3;
@@ -171,6 +174,12 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           fact("Round", String(t.round || "–")), t.session ? fact("Session", h("span", { class: "mono" }, t.session)) : null, fact("Took", clock(t)), fact("Turns, at most", String(t.turns)),
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
         t.error ? h("p", { class: "error" }, t.error) : null,
+        t.clone ? h("div", { class: "task-clone" }, h("span", null, "Its clone on ", h("span", { class: "mono" }, t.agent), `: ${gb(t.clone.bytes)}, `,
+          t.clone.pushed ? "its branch at the remote (nothing is lost with it)." : h("b", { class: "error" }, "not pushed: its work is in this clone alone.")),
+          t.drop_clone ? h("span", { class: "chip st-running" }, "to be removed at the agent's next call")
+            : own && !["working", "offered"].includes(t.status) ? h("button", { type: "button", class: "chip danger", onclick: () => {
+              if (window.confirm(t.clone!.pushed ? `Remove task ${t.id}'s clone on ${t.agent}?` : `Remove task ${t.id}'s clone on ${t.agent}? Its branch was NOT pushed: the commits and changes in it are lost for good.`)) void act(() => api(`/api/tasks/${t.id}/drop-clone`, {}));
+            } }, "Drop the clone") : null) : null,
         t.issue ? h("details", { class: "task-words task-issue" },
           h("summary", null, "Part of ", issueChip(t, true), h("span", { class: "dim" }, open.issue_text ? " · the issue is its guidance: the worker is given it with the task, as it read then" : " · its text was not to be had when the task was given: the worker has the number alone")),
           open.issue_text ? md(open.issue_text) : null) : null,

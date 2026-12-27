@@ -8,6 +8,7 @@
 import { api, h, when } from "../lib.ts";
 import { avatar, first, talk } from "../talk.ts";
 import type { Message } from "../talk.ts";
+import { messageActs } from "../acts.ts";
 
 interface Issue { issue: number | null; issue_title: string | null; issue_url: string | null; issue_fixed: boolean }
 interface ThreadMark extends Issue { thread: string; messages: number; last: number; last_author: string; last_text: string; title: string | null; status: string | null }
@@ -107,7 +108,7 @@ export async function boardPage(arg: string): Promise<HTMLElement> {
     h("div", { class: "row" }, kindSel, idIn, h("button", { type: "button", onclick: begin }, "Open")), newErr);
 
   // ---- the open one ----
-  const conv = talk();
+  const conv = talk(own ? messageActs(() => opened?.issue ?? null) : undefined);
   conv.show(messages);
   let pane: HTMLElement;
   if (open) {

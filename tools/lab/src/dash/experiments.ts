@@ -723,6 +723,7 @@ export function startExperiments(db: DatabaseSync, opts: ExperimentsOpts = {}): 
         registered: r.registered as number, last_seen: r.last_seen as number,
         update_asked: (r.update_asked as number | null) ?? null, updated: parse(r.updated, null),
         session: (r.session as string | null) ?? null,
+        auto_update: r.auto_update !== 0, clones: parse(r.clones, null),
         running: running.get(r.name as string) ?? null,
         online: r.local === 1 || now() - (r.last_seen as number) <= 60,
       }));

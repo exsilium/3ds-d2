@@ -38,11 +38,14 @@ export interface TaskRow {
   issue: number | null; issue_title: string | null; issue_url: string | null; issue_text: string | null;
   agent: string; turns: number; status: string; round: number; /** The agent's session that took it last. */ session: string | null;
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
+  drop_clone: number | null;
 }
 export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text"> & {
   thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
   /** Its thread: how many messages, and the last of them (its first lines). */
   messages: number; last: { author: string; text: string; created: number } | null;
+  /** Its clone on its agent's machine, as the agent last said: how large, and whether its branch is at the remote. None: there is none. */
+  clone: { bytes: number; pushed: boolean } | null; drop_clone: number | null;
 };
 /** What an agent is given of a task: its words, and what was said in its thread so far. */
 export interface TaskJob {
@@ -77,6 +80,12 @@ export interface Work {
   /** A task that waits for a decision is offered again: the worker reads its thread, the answer in it. */
   resume(id: number): TaskShown;
   // ---- the agent's side (the caller has seen to its token and its name) ----
+  /** What the chief is to be told of, after one it has: a task that ended or waits, a proposal, the owner's word. */
+  events(since: number): { id: number; at: number; kind: string; ref: string; text: string }[];
+  /** A task's clone on its agent's machine is to be removed (work that was not pushed goes with it): the agent is told at its next call. */
+  dropClone(id: number): { task: number; agent: string };
+  /** The tasks whose clones an agent is to remove, and those it has removed (no longer among what it holds). */
+  drops(agent: string, held: number[] | null): number[];
   /** An agent's session, as its call has just said: what the agent writes from here on is that session's. */
   calls(agent: string, session: string): void;
   take(agent: string): TaskJob | null;
@@ -120,7 +129,13 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     try { res = result ? JSON.parse(result) : null; } catch { /* none */ }
     const n = (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`task-${r.id}`) as { n: number }).n;
     const last = db.prepare("SELECT author, substr(text, 1, 400) AS text, created FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 1").get(`task-${r.id}`) as { author: string; text: string; created: number } | undefined;
-    return { ...rest, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null };
+    let clone: { bytes: number; pushed: boolean } | null = null;
+    try {
+      const held = JSON.parse((db.prepare("SELECT clones FROM agents WHERE name = ?").get(r.agent) as { clones: string | null } | undefined)?.clones ?? "null") as { list?: { task: number; bytes: number; pushed: boolean }[] } | null;
+      const c = held?.list?.find((x) => x.task === r.id);
+      if (c) clone = { bytes: c.bytes, pushed: c.pushed };
+    } catch { /* none said */ }
+    return { ...rest, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone };
   };
   // What a message, a task or a package must never carry: checked for what the lab itself holds.
   const clean = (text: string, what: string) => {
@@ -139,6 +154,8 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created, session) VALUES (?, ?, ?, ?, ?)").run(thread, author, text, core.now(), calling.get(author) ?? null).lastInsertRowid);
     return db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as Message;
   };
+  // What the chief is to be told of: written as it happens, read by the chief's wait.
+  const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
   const shownProposal = (p: Omit<Proposal, "thread" | "messages">): Proposal => ({ ...p, thread: `proposal-${p.id}`,
     messages: (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`proposal-${p.id}`) as { n: number }).n });
   const lookIssue = (n: number) => (o.issue ?? ((x: number) => ghIssue(core.root, x)))(n);
@@ -226,6 +243,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         const seen = lookIssue(n);
         if (seen) db.prepare("INSERT INTO thread_issues (thread, issue, title, url) VALUES (?, ?, ?, ?)").run(thread, n, seen.title, seen.url);
       }
+      if (b.as !== "chief") tell("owner-wrote", thread, `The owner wrote in ${thread}: ${text.replace(/\s+/g, " ").slice(0, 200)}`);
       return add(thread, b.as === "chief" ? "chief" : "owner", text);
     },
     tasks() {
@@ -287,6 +305,22 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     },
 
     calls(agent, session) { calling.set(agent, session); },
+    events(since) {
+      return db.prepare("SELECT * FROM chief_events WHERE id > ? ORDER BY id LIMIT 100").all(Number.isInteger(since) ? since : 0) as unknown as { id: number; at: number; kind: string; ref: string; text: string }[];
+    },
+    dropClone(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      if (r.status === "working" || r.status === "offered") throw new Refused(409, `task ${id} is ${r.status}: its clone is in use`);
+      db.prepare("UPDATE tasks SET drop_clone = 1 WHERE id = ?").run(id);
+      return { task: id, agent: r.agent };
+    },
+    drops(agent, held) {
+      const asked = (db.prepare("SELECT id FROM tasks WHERE drop_clone = 1 AND agent = ?").all(agent) as { id: number }[]).map((r) => r.id);
+      if (!held) return asked;
+      for (const id of asked.filter((x) => !held.includes(x))) db.prepare("UPDATE tasks SET drop_clone = NULL WHERE id = ?").run(id);
+      return asked.filter((x) => held.includes(x));
+    },
     take(agent) {
       const next = db.prepare("SELECT * FROM tasks WHERE status = 'offered' AND agent = ? ORDER BY id LIMIT 1").get(agent) as unknown as TaskRow | undefined;
       if (!next) return null;
@@ -310,6 +344,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     lost(agent) {
       for (const r of db.prepare("SELECT id FROM tasks WHERE status = 'working' AND agent = ?").all(agent) as { id: number }[]) {
         set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+        tell("task-failed", `task-${r.id}`, `Task ${r.id} failed: ${agent} began again without it.`);
         add(`task-${r.id}`, "chief", "The agent began again without it: failed. It can be offered again.");
       }
     },
@@ -352,7 +387,9 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: the worker left no report (status ${code ?? "none"}; worker.log has what it said)`, result });
         add(thread, agent, `Failed: the worker ended with no report (status ${code ?? "none"}).`);
       }
-      return { status: row(id)!.status };
+      const now = row(id)!;
+      tell(`task-${now.status}`, thread, `Task ${id} (${now.title.slice(0, 80)}) on ${agent}: ${now.status === "waiting" ? "waits for a decision" : now.status}${now.error ? `: ${now.error.slice(0, 120)}` : ""}.`);
+      return { status: now.status };
     },
     proposals() {
       return (db.prepare("SELECT * FROM proposals ORDER BY id DESC LIMIT 500").all() as unknown as Omit<Proposal, "thread" | "messages">[]).map(shownProposal);
@@ -367,6 +404,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (same) return shownProposal(same);
       const id = Number(db.prepare("INSERT INTO proposals (created, author, session, about, title, text, task, issue) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .run(core.now(), author, calling.get(author) ?? null, about, title, text, task, issue).lastInsertRowid);
+      if (author !== "chief") tell("proposal", `proposal-${id}`, `${author} proposes, for ${about === "lab" ? "the lab" : "3ds-d2"}: ${title}`);
       add(`proposal-${id}`, author, `**${title}** (for ${about === "lab" ? "the lab" : "3ds-d2"}${task ? `, from task ${task}` : ""})\n\n${text}`);
       return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
     },
@@ -384,6 +422,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const reason = clean(words(b.reason, "reason", FIELD_MOST, decision !== "accept"), "reason");
       const status = decision === "accept" ? "accepted" : decision === "decline" ? "declined" : "escalated";
       db.prepare("UPDATE proposals SET status = ?, decided_by = ?, decided = ?, reason = ? WHERE id = ?").run(status, by, core.now(), reason || null, id);
+      if (by === "owner") tell(`proposal-${status}`, `proposal-${id}`, `The owner ${status} proposal ${id} (${p.title.slice(0, 80)})${reason ? `: ${reason.slice(0, 160)}` : "."}`);
       add(`proposal-${id}`, by, `${decision === "accept" ? "Accepted." : decision === "decline" ? "Declined." : "This is the owner's to decide: passed on."}${reason ? ` ${reason}` : ""}`);
       return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
     },

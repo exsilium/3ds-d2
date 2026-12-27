@@ -56,6 +56,8 @@ export interface AgentOpts {
   workCmd?: string;
   /** How this agent starts again after it has updated itself (#224); none: it says so and runs on as it is. */
   restart?: () => void;
+  /** The commit this agent's process began on, in place of asking git (a test's). */
+  startedOn?: string;
   /** The update itself in place of "git pull --ff-only" in the checkout (a test's). */
   pull?: () => { ok: boolean; from: string; to: string; said: string };
   log?: (line: string) => void;
@@ -541,6 +543,28 @@ export function startAgent(o: AgentOpts): Running {
   // Its own checkout brought up to its branch at the remote: fast-forward only, and not at all
   // over changes that are not committed (they are someone's work).
   let again = false;
+  // The clones of tasks this machine holds (scripts/work.sh makes one a task under workDir and
+  // removes it once its branch is at the remote): each with its size and whether its branch is there.
+  const workDir = path.join(root, "build/lab/agent/work");
+  let clonesSaid = 0;
+  function clones(): { task: number; bytes: number; pushed: boolean }[] {
+    const out: { task: number; bytes: number; pushed: boolean }[] = [];
+    let names: string[] = [];
+    try { names = fs.readdirSync(workDir); } catch { return out; }
+    for (const n of names) {
+      const id = Number(/^task-(\d+)$/.exec(n)?.[1]);
+      if (!id) continue;
+      const dir = path.join(workDir, n);
+      const du = spawnSync("du", ["-sk", dir], { encoding: "utf8", timeout: 60000 });
+      const g = (...a: string[]) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", timeout: 20000 });
+      const branch = g("rev-parse", "--abbrev-ref", "HEAD").stdout.trim();
+      const pushed = !!branch && g("rev-parse", "HEAD").stdout.trim() === g("rev-parse", "-q", "--verify", `origin/${branch}`).stdout.trim() && !g("status", "--porcelain").stdout.trim();
+      out.push({ task: id, bytes: (Number(du.stdout.split(/\s/)[0]) || 0) * 1024, pushed });
+    }
+    return out;
+  }
+  // (The commit this process began on: its code is that commit's, whatever the checkout has since.)
+  const startedOn = o.startedOn ?? spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: root, encoding: "utf8", timeout: 20000 }).stdout.trim();
   function pull(): { ok: boolean; from: string; to: string; said: string } {
     const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8", timeout: 180000 });
     const head = () => git("rev-parse", "--short=12", "HEAD").stdout.trim();
@@ -579,7 +603,10 @@ export function startAgent(o: AgentOpts): Running {
         // still holds as its running work ended without a word.)
         let began = false;
         if (!registered) { await register(); registered = true; began = true; }
-        const a = await call("POST", "/api/agent/poll", began ? { name: o.name, began: true } : { name: o.name });
+        // (The task clones this machine holds, said at its start and every few minutes: how large, and whether pushed.)
+        const say: Record<string, unknown> = began ? { name: o.name, began: true } : { name: o.name };
+        if (Date.now() - clonesSaid > 300000) { say.clones = clones(); clonesSaid = Date.now(); }
+        const a = await call("POST", "/api/agent/poll", say);
         if (a.job) {
           busy = true;
           try { await run(a.job as Job); } finally { busy = false; }
@@ -592,10 +619,22 @@ export function startAgent(o: AgentOpts): Running {
         }
         // Asked to update itself (#224): its checkout pulled, the lab told, and this process
         // started again where it can be (the new one registers and says what it is of).
+        // (The clones it was asked to remove: the task's folder under its work, and nothing else.)
+        if (Array.isArray(a.drop) && a.drop.length) {
+          for (const id of a.drop as unknown[]) {
+            if (!Number.isInteger(id) || (id as number) < 1) continue;
+            fs.rmSync(path.join(workDir, `task-${id}`), { recursive: true, force: true });
+            log(`task ${id}'s clone removed, as asked`);
+          }
+          clonesSaid = 0;
+        }
         if (a.update) {
           const u = (o.pull ?? pull)();
-          const restarts = u.ok && !!o.restart;
-          log(`asked to update: ${u.from} to ${u.to}${u.ok ? "" : " (not updated)"}: ${u.said}${restarts ? "; starting again" : u.ok ? "; not started again (no way given to): the new code is used when this agent is next started" : ""}`);
+          // (Asked for by the lab's owner: started again whatever came, if the pull went. By itself,
+          // for not being at the lab's commit: when the code here is no longer what this process
+          // began on, pulled just now or committed here since, as for an agent in the lab's own checkout.)
+          const restarts = !!o.restart && (a.auto ? !!u.to && u.to !== startedOn : u.ok);
+          log(`${a.auto ? `not at the lab's commit (${String(a.auto)}): updating by itself` : "asked to update"}: ${u.from} to ${u.to}${u.ok ? "" : " (not updated)"}: ${u.said}${restarts ? "; starting again" : u.ok ? "; not started again (no way given to): the new code is used when this agent is next started" : ""}`);
           await call("POST", `/api/agent/${encodeURIComponent(o.name)}/updated`, { ...u, restarts });
           if (restarts) { again = true; stopped = true; break; }
           continue;
@@ -605,7 +644,7 @@ export function startAgent(o: AgentOpts): Running {
         if (a.task) {
           busy = true;
           // (The package first, inside the task's own run: if it cannot be taken the task is told so.)
-          try { await runTask(a.task as TaskJob, a.package as { common: number; own: number } | undefined); } finally { busy = false; }
+          try { await runTask(a.task as TaskJob, a.package as { common: number; own: number } | undefined); } finally { busy = false; clonesSaid = 0; }
           continue;
         }
         if (a.package) await takePackage(a.package as { common: number; own: number });

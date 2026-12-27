@@ -59,6 +59,10 @@ export interface Agents {
   tokens(): { name: string; fingerprint: string; made: number; sessions: number }[];
   /** A machine put out: its token's file removed, its sessions with it. */
   revoke(name: string): { removed: boolean };
+  /** Whether an agent updates by itself when it is not at the lab's commit (#224): set from the lab's own machine. */
+  setAuto(name: string, on: boolean): { name: string; auto_update: boolean };
+  /** The agents' sessions the lab has seen, the latest first. */
+  sessionsKept(): SessionKept[];
   /** A machine's token, shown at an agent's start: a session of its own, or nothing if the token is no machine's. */
   openSession(given: string | undefined): { agent: string; session: string; token: string; expires: number } | null;
   /** Who calls with these words after "Bearer ": a live session's machine and the session, or nothing. */
@@ -67,7 +71,7 @@ export interface Agents {
   secrets(): string[];
   register(b: Record<string, unknown>): { name: string; protocol: number; silent_s: number };
   /** An agent asks: its job if it has none, and whether the one it runs is to stop. */
-  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean; task?: TaskJob | null };
+  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean; auto?: string; drop?: number[]; task?: TaskJob | null };
   /** An agent is asked to pull its checkout and start again (#224): told the next time it has no work. */
   askUpdate(name: string): { asked: number };
   /** What an agent says of an update it was asked for: it starts again after saying it, where it can. */
@@ -171,7 +175,15 @@ const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+
 
 /** A file of the game's folder: a plain name, not hidden. */
 const GAME_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages, work?: Work, giveGame = true): Agents {
+export interface AgentsOpts {
+  /** Whether a machine with no game files is given the lab's. */
+  giveGame?: boolean;
+  /** The commit the lab's own checkout is at now (12 characters), or nothing where that cannot be said. */
+  head?: () => string | null;
+}
+export interface SessionKept { id: string; agent: string; opened: number; last: number; ended: number | null; commit_at: string | null }
+export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages, work?: Work, o: AgentsOpts = {}): Agents {
+  const giveGame = o.giveGame !== false;
   const sums = new Map<string, string>();
   const tokensDir = path.join(core.root, "build/lab/agent-tokens");
   const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
@@ -269,11 +281,24 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       const x: Session = { agent, id: `s${crypto.randomBytes(4).toString("hex")}`, token: `s.${crypto.randomBytes(32).toString("base64url")}`, expires: core.now() + SESSION_S };
       sessions.set(sha(x.token), x);
       db.prepare("UPDATE agents SET session = ? WHERE name = ?").run(x.id, agent);
+      // (Kept: when it began, and when the one before it was last heard.)
+      db.prepare("UPDATE agent_sessions SET ended = last WHERE agent = ? AND ended IS NULL").run(agent);
+      db.prepare("INSERT INTO agent_sessions (id, agent, opened, last) VALUES (?, ?, ?, ?)").run(x.id, agent, core.now(), core.now());
       return { agent, session: x.id, token: x.token, expires: x.expires };
     },
     identify(given) {
       const x = given ? sessions.get(sha(given)) : undefined;
-      return x && live(x) ? { name: x.agent, session: x.id } : null;
+      if (!x || !live(x)) return null;
+      db.prepare("UPDATE agent_sessions SET last = ? WHERE id = ? AND last < ?").run(core.now(), x.id, core.now() - 20);
+      return { name: x.agent, session: x.id };
+    },
+    setAuto(name, on) {
+      const n = known(name);
+      db.prepare("UPDATE agents SET auto_update = ?, auto_tried = NULL WHERE name = ?").run(on ? 1 : 0, n);
+      return { name: n, auto_update: on };
+    },
+    sessionsKept() {
+      return db.prepare("SELECT * FROM agent_sessions ORDER BY opened DESC, rowid DESC LIMIT 200").all() as unknown as SessionKept[];
     },
     known,
     seen(name) { seen(name); },
@@ -309,7 +334,11 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
         INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, ?, ?, ?, ?, ?)
         ON CONFLICT (name) DO UPDATE SET protocol = excluded.protocol, spec = excluded.spec, can = excluded.can, last_seen = excluded.last_seen`)
         .run(b.name, PROTOCOL, spec, can, core.now(), core.now());
-      if (typeof b.session === "string") db.prepare("UPDATE agents SET session = ? WHERE name = ?").run(b.session, b.name);
+      if (typeof b.session === "string") {
+        db.prepare("UPDATE agents SET session = ? WHERE name = ?").run(b.session, b.name);
+        const at = (obj(b.spec) as { repo?: { commit?: unknown } }).repo?.commit;
+        db.prepare("UPDATE agent_sessions SET commit_at = ? WHERE id = ?").run(typeof at === "string" ? at.slice(0, 40) : null, b.session);
+      }
       return { name: b.name, protocol: PROTOCOL, silent_s: SILENT_S };
     },
     poll(b) {
@@ -332,9 +361,29 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       // (A task is lost only to an agent that says it has just begun: a poll with nothing running
       // is also what an agent sends between taking a task and starting on it.)
       if (b.began === true) work?.lost(name);
+      // The task clones it holds, when it says (#224), and the ones it is to remove.
+      let held: number[] | null = null;
+      if (Array.isArray(b.clones)) {
+        const list = (b.clones as Record<string, unknown>[]).slice(0, 200).filter((c) => Number.isInteger(c?.task) && Number.isFinite(c?.bytes))
+          .map((c) => ({ task: c.task as number, bytes: Math.max(0, Math.round(c.bytes as number)), pushed: c.pushed === true }));
+        db.prepare("UPDATE agents SET clones = ? WHERE name = ?").run(JSON.stringify({ at: core.now(), list }), name);
+        held = list.map((c) => c.task);
+      }
+      const drop = work ? work.drops(name, held) : [];
       // Asked to update itself: before any more work, so that the work is done by the new one.
-      if ((db.prepare("SELECT update_asked FROM agents WHERE name = ?").get(name) as { update_asked: number | null }).update_asked != null)
-        return { job: null, cancel: false, update: true };
+      const me = db.prepare("SELECT update_asked, auto_update, auto_tried, spec FROM agents WHERE name = ?").get(name) as { update_asked: number | null; auto_update: number; auto_tried: string | null; spec: string };
+      if (me.update_asked != null) return { job: null, cancel: false, update: true, drop };
+      // Not at the lab's commit, and it updates by itself: told once for each commit of the lab's
+      // (one it cannot reach, the lab's not being pushed, is not asked for again and again).
+      const head = o.head?.() ?? null;
+      if (head && me.auto_update && me.auto_tried !== head) {
+        let at: string | null = null;
+        try { at = (JSON.parse(me.spec) as { repo?: { commit?: string } }).repo?.commit ?? null; } catch { /* none said */ }
+        if (at && at !== head) {
+          db.prepare("UPDATE agents SET auto_tried = ? WHERE name = ?").run(head, name);
+          return { job: null, cancel: false, update: true, auto: head, drop };
+        }
+      }
       const can = JSON.parse((db.prepare("SELECT can FROM agents WHERE name = ?").get(name) as { can: string }).can) as { targets?: string[] };
       const next = (db.prepare("SELECT * FROM experiments WHERE status = 'queued' AND agent = ? ORDER BY id").all(name) as unknown as Experiment[])
         .find((e) => (can.targets ?? []).includes(e.target));
@@ -346,7 +395,7 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
         // No experiment and no lanes: a task for its coding agent (#224), if it has one. Given with
         // the package's versions, which it brings up to date before it starts on it.
         const task = !t && (can as { work?: boolean }).work && work ? work.take(name) : null;
-        return { job: null, cancel: false, tests: t, package: packages?.held(name), task };
+        return { job: null, cancel: false, tests: t, package: packages?.held(name), task, drop };
       }
       const dir = core.folder(next);
       fs.mkdirSync(dir, { recursive: true });

@@ -647,3 +647,13 @@ button.chip.issue.on { background: color-mix(in srgb, var(--accent) 18%, transpa
 .proposal-decide textarea { width: 100%; box-sizing: border-box; }
 .kind-proposal > .board-icon, .kind-proposal > header > .board-icon { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 55%, transparent); }
 .proposal .task-last > span:last-child { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.agent-clones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 0.88rem; }
+.agent-clones a { text-decoration: none; }
+.agent-sessions summary { cursor: pointer; font-size: 0.88rem; color: var(--ink2); }
+.agent-sessions table { font-size: 0.82rem; margin-top: 4px; }
+.agent-sessions td { padding: 2px 10px 2px 0; }
+.agent-lab { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--wash); display: flex; flex-direction: column; gap: 8px; font-size: 0.9rem; }
+.agent-lab.stale { border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
+.say-acts { display: flex; gap: 6px; margin-top: 6px; opacity: 0; transition: opacity 0.12s ease; }
+.say:hover .say-acts, .say:focus-within .say-acts { opacity: 1; }
+.task-clone { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 8px 12px; border-radius: 8px; border: 1px dashed var(--border); font-size: 0.9rem; }

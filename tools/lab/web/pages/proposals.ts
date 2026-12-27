@@ -16,6 +16,8 @@ interface Meta { control: boolean; own?: boolean }
 
 const form = { about: "lab", title: "", text: "", issue: "" };
 let formOpen = false;
+/** The form for a proposal, opened with some of it written (a message that is to become one). */
+export function prefillProposal(f: Partial<typeof form>): void { Object.assign(form, f); formOpen = true; }
 let said = "";
 let about = "";   // "", "lab" or "3ds-d2": which are shown
 const reasons = new Map<number, string>();

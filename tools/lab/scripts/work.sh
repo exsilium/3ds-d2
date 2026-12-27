@@ -10,10 +10,12 @@
 # remote), on the task's branch: the one
 # at the remote where there is one, else cut from the base at the remote.
 #
-# The coding agent: Mistral Vibe ("vibe") in its programmatic mode, one task and out, with the
-# most turns the task gives. LAB_WORKER names another command of the same form, LAB_WORKER_ARGS
-# adds to its arguments (its approval switch, a price limit), and LAB_WORKER_SH names a script
-# run in its place as "<script> <task-dir> <clone> <prompt-file> <turns>".
+# The coding agent: Mistral Vibe ("vibe", 3.x) in its headless mode, one task and out, with the
+# most turns the task gives and an hour at most (LAB_WORKER_SECONDS). Its tool calls are approved
+# without asking (LAB_WORKER_APPROVAL=auto-approve unless said): nobody is there to ask.
+# LAB_WORKER names another command of the same form, LAB_WORKER_ARGS adds to its arguments
+# (--max-price 2, --model …), and LAB_WORKER_SH names a script run in its place as
+# "<script> <task-dir> <clone> <prompt-file> <turns>".
 #
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
 # what the coding agent wrote there (REPORT.md, or QUESTION.md where it needs a decision), and
@@ -87,8 +89,14 @@ if [ -n "${LAB_WORKER_SH:-}" ]; then
 else
   worker="${LAB_WORKER:-vibe}"
   command -v "$worker" >/dev/null || { echo "work.sh: no coding agent \"$worker\" on this machine (LAB_WORKER names another)"; exit 4; }
+  # Its headless mode: the prompt from its file, in the clone, with the task's turns and a time
+  # limit as the most it takes, and what the run cost left in the folder (vibe/export.json).
+  # Nobody is there to be asked, so its tool calls are approved as LAB_WORKER_APPROVAL says:
+  # auto-approve unless said (ask, accept-edits and smart-approve are its other policies: a call
+  # they would ask about is one the run cannot make).
   # shellcheck disable=SC2086
-  ( cd "$clone" && "$worker" --prompt "$(cat "$prompt")" --max-turns "$turns" ${LAB_WORKER_ARGS:-} ); code=$?
+  "$worker" --prompt-file "$prompt" --workdir "$clone" --max-turns "$turns" --time-limit "${LAB_WORKER_SECONDS:-3600}" \
+    --approval-policy "${LAB_WORKER_APPROVAL:-auto-approve}" --output text --output-dir "$dir/vibe" ${LAB_WORKER_ARGS:-}; code=$?
 fi
 echo "work.sh: the coding agent ended with status $code"
 

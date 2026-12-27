@@ -592,16 +592,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     saved_extra=("${RUN_EXTRA[@]}"); RUN_EXTRA=()
     run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
     # The one CIA (issue #205): 3ds-d2-aot-..., the game's code compiled ahead (CpuAot) and no Box86
-    # in it. It needs <game-dir>: the recompiler reads its Game.exe. The x86 CIA, the game's code
-    # run by Box86 on the console, was built beside it until 0.6.0 and is gone: it had fallen
-    # behind (no PlugY, no network play, none of what calls into the game from a native), and the
-    # AOT build is what is measured and released. Box86 stays the lanes' reference on the host.
-    # D2_CIA_CPU is still read, so that a command of before says what happened and builds nothing else.
-    case "${D2_CIA_CPU:-aot}" in
-    aot) ;;
-    x86|both) die "D2_CIA_CPU=${D2_CIA_CPU}: the x86 (Box86) CIA is no longer built (issue #205); package-cia <game-dir> builds the AOT one" ;;
-    *) die "D2_CIA_CPU is aot (or not set)" ;;
-    esac
+    # in it. It needs <game-dir>: the recompiler reads its Game.exe.
     cia_cpus=aot
     [ -n "$art" ] || die "package-cia <game-dir>: the recompiler reads its Game.exe"
     aot_build_asked="${D2_AOT_BUILD:-}"; aot_set_asked="${D2_AOT_SET:-}"

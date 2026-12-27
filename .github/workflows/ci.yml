@@ -9,8 +9,8 @@
 #   or log.
 # cia: at a push to development, the AOT build's CIA (the game's files on the SD card, none inside)
 #   as the public pre-release "dev" (3ds-d2-dev.cia), replaced at each push: the tag and the name never
-#   change, so one QR code in FBI always installs the latest. Not the x86 build. By hand (workflow_dispatch with "cia") from another branch: the same
-#   as a draft, ci-<branch>, which nobody else sees, to try the job.
+#   change, so one QR code in FBI always installs the latest. By hand (workflow_dispatch with "cia")
+#   from another branch: the same as a draft, ci-<branch>, which nobody else sees, to try the job.
 name: CI
 
 on:

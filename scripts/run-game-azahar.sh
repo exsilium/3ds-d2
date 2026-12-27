@@ -175,7 +175,7 @@ fi
 [ -n "$cia" ] || cia="$(ls -t "$ROOT"/dist/cia/3ds-d2-aot-*.cia 2>/dev/null | head -1)"
 [ -f "$cia" ] || die "no CIA (scripts/docker.sh package-cia dist/game)"
 case "$cia" in /*) ;; *) cia="$PWD/$cia" ;; esac   # Azahar takes a relative path from its own folder ("File not found")
-case "$(basename "$cia")" in 3ds-d2-x86-*) title=0d2d3e00 ;; *) title=0d2d3d00 ;; esac   # (an x86 CIA of before v0.7.0 was a title of its own, issue #116)
+title=0d2d3d00   # the AOT CIA's title
 content="$SDMC/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/$title/content"
 before="$(ls "$content" 2>/dev/null || true)"
 ilog="$(mktemp)"

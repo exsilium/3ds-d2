@@ -570,7 +570,7 @@ export function startAgent(o: AgentOpts): Running {
         const g = async (...a: string[]) => (await outOf("git", ["-C", dir, ...a])).trim();
         // ("pushed": nothing is in it alone: no commit that no remote branch has, no file changed or new.)
         const head = await g("rev-parse", "HEAD");
-        const pushed = !!head && !(await g("log", "--oneline", "-1", "HEAD", "--not", "--remotes")) && !(await g("status", "--porcelain"));
+        const pushed = !!head && !(await g("log", "--oneline", "-1", "HEAD", "--not", "--remotes")) && !(await g("status", "--porcelain")).split("\n").some((l) => l.trim() && l.trim() !== "?? .lab-used");   // (.lab-used: work.sh's own mark)
         out.push({ task: id, bytes: (Number((await outOf("du", ["-sk", dir])).split(/\s/)[0]) || 0) * 1024, pushed });
       }
       clonesFound = out;

@@ -14,6 +14,7 @@ import { boardPage } from "./pages/board.ts";
 
 const page = document.getElementById("page")!;
 let turn = 0;
+let shownHash = "";
 
 async function route(): Promise<void> {
   const [name = "sessions", arg = ""] = location.hash.replace(/^#\/?/, "").split("/");
@@ -39,8 +40,12 @@ async function route(): Promise<void> {
     const el = await made;
     // (A page asked for before this one may answer after it: only the last one asked for is shown.)
     if (mine !== turn) return;
+    // A page drawn again for itself (a task that is looked at again while it is worked on) stays
+    // where it was read; only another page begins at its top.
+    const same = shownHash === location.hash, y = window.scrollY;
+    shownHash = location.hash;
     page.replaceChildren(el);
-    window.scrollTo(0, 0);
+    window.scrollTo(0, same ? y : 0);
   } catch (e) {
     if (mine !== turn) return;
     page.replaceChildren(h("div", { class: "card empty error" }, (e as Error).message));

@@ -33,6 +33,10 @@ export async function agentsPage(): Promise<HTMLElement> {
   const own = tk.own;
   const act = async (f: () => Promise<unknown>) => { try { await f(); } catch (e) { said = (e as Error).message; } again(); };
   const tokenOf = (name: string) => tk.tokens.find((t) => t.name === name);
+  // The lab's own checkout, to set each agent's beside: one that is at another commit runs other code.
+  const labAt = agents.find((a) => a.local)?.spec.repo;
+  const apart = (a: Agent) => !a.local && !!labAt?.commit && !!a.spec.repo?.commit && a.spec.repo.commit !== labAt.commit;
+  const behind = agents.filter((a) => apart(a) && a.online && !a.update_asked);
 
   // ---- a machine ----
   const card = (a: Agent): HTMLElement => {
@@ -72,7 +76,8 @@ export async function agentsPage(): Promise<HTMLElement> {
         able(targets.includes("console"), "console", can.why_not?.console ?? "the console is the lab's own machine's"), able(!!can.tests || a.local, "tests"), able(!!can.work && !a.local, "tasks", a.local ? "given to an agent beside the lab" : can.why_not?.work)),
       whyNot.length ? h("ul", { class: "agent-why dim" }, whyNot.map(([k, v]) => h("li", null, h("b", null, k), `: ${v}`))) : null,
       h("div", { class: "task-facts" },
-        fact("Checkout", s.repo?.commit ? h("span", null, h("span", { class: "mono" }, `${s.repo.branch ?? "?"} @ ${s.repo.commit}`), s.repo.dirty ? h("span", { class: "chip" }, "changed files") : null) : null),
+        fact("Checkout", s.repo?.commit ? h("span", null, h("span", { class: "mono" }, `${s.repo.branch ?? "?"} @ ${s.repo.commit}`), s.repo.dirty ? h("span", { class: "chip" }, "changed files") : null,
+          apart(a) ? h("span", { class: "chip st-failed", title: `The lab's own checkout is ${labAt?.branch ?? "?"} @ ${labAt?.commit}: "Update it" pulls this one's branch and starts its agent again` }, "not the lab's commit") : null) : null),
         fact("Processor", s.cpu?.model ? `${s.cpu.model.replace(/\(R\)|\(TM\)| CPU/g, "")} · ${s.cpu.cores ?? "?"} threads` : null),
         fact("Memory", s.memory_mb ? `${Math.round(s.memory_mb / 1024)} GB` : null),
         fact("Graphics", (s.gpus ?? (s.gpu ? [s.gpu] : [])).join(", ") || null),
@@ -152,7 +157,10 @@ export async function agentsPage(): Promise<HTMLElement> {
         h("span", { class: "task-badge is-done" }, h("i", null, "●"), `${online} connected`),
         h("span", { class: "task-badge" }, `${agents.filter((a) => !a.local).length} known`),
         h("span", { class: "task-badge is-working" }, `${withAi} with a coding agent`)),
-      h("span", { class: "spacer" }), h("a", { class: "chip", href: "#/package" }, "what they are given: the package →")),
+      h("span", { class: "spacer" }),
+      own && behind.length ? h("button", { type: "button", title: "Each pulls its checkout's branch and starts its agent again on what came, once it has no work",
+        onclick: () => void act(async () => { for (const a of behind) await api(`/api/agents/${a.name}/update`, {}); }) }, `Update the ${behind.length} not at the lab's commit`) : null,
+      h("a", { class: "chip", href: "#/package" }, "what they are given: the package →")),
     said_ ? h("div", { class: "card pkg note error" }, said_) : null,
     h("div", { class: "agent-cards" }, agents.map(card), waiting.map(waitingCard)),
     guide);

@@ -6,7 +6,8 @@
 # task's branch, the branch it is cut from and a number. The command is this script's own.
 #
 # The work is done in a clone of this repository beside it and not in it
-# (build/lab/agent/work/task-<n>, kept between a task's rounds), on the task's branch: the one
+# (build/lab/agent/work/task-<n>, kept between a task's rounds and until its work is at the
+# remote), on the task's branch: the one
 # at the remote where there is one, else cut from the base at the remote.
 #
 # The coding agent: Mistral Vibe ("vibe") in its programmatic mode, one task and out, with the
@@ -38,7 +39,14 @@ if [ ! -d "$clone/.git" ]; then
   git clone --quiet --local --no-checkout "$ROOT" "$clone" || exit 3
   git -C "$clone" remote set-url origin "$url"
 fi
-git -C "$clone" fetch --quiet --prune origin || { echo "work.sh: the remote was not reached"; exit 3; }
+# (The remote is asked up to three times: a moment's loss of the network is not the task's end.)
+fetched=1
+for try in 1 2 3; do
+  git -C "$clone" fetch --quiet --prune origin && { fetched=0; break; }
+  echo "work.sh: the remote was not reached (try $try of 3)"
+  sleep $((try * 10))
+done
+[ $fetched = 0 ] || { echo "work.sh: the remote was not reached"; exit 3; }
 git -C "$clone" rev-parse -q --verify "origin/$base^{commit}" >/dev/null || { echo "work.sh: the remote has no branch $base"; exit 3; }
 if git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
   # (A round after the first: the work so far is here. What the remote has of it is merged in.)
@@ -49,7 +57,11 @@ elif git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null;
 else
   git -C "$clone" checkout --quiet -b "$branch" "origin/$base" || exit 3
 fi
-submodules_at "$clone" || { echo "work.sh: the submodules were not checked out"; exit 3; }
+# (A round after the first has them already: asked for again only where one is not checked out
+# at what the branch names.)
+if git -C "$clone" submodule status 2>/dev/null | grep -v '/kolbot\|/d2bs' | grep -q '^[-+]'; then
+  submodules_at "$clone" || { echo "work.sh: the submodules were not checked out"; exit 3; }
+fi
 echo "work.sh: task $id in $clone on $branch (at $(git -C "$clone" rev-parse --short=12 HEAD), from $base)"
 
 prompt="$dir/PROMPT.md"
@@ -61,12 +73,15 @@ You are a worker of this project's lab, on the machine $(hostname -s).
 3. Do the task in this folder. It is a clone of the repository on the task's branch, $branch.
    The game's files and the saves are not in it: they are at $ROOT/dist/game and $ROOT/dist/save.
    Give those paths to a lane that asks for them, and copy nothing out of them.
-4. When the task is done, write $dir/REPORT.md as the package says a report is written.
+4. As you go, say what you are at: append a short note to $dir/NOTES.md, a blank line after
+   each. Each note is put in the task's thread for the owner and the chief to read. A few
+   notes for a task, at its turns: what you found, what you chose, what you are about to run.
+5. When the task is done, write $dir/REPORT.md as the package says a report is written.
    If you need a decision that is not yours to take, write the question in $dir/QUESTION.md
    in place of a report, and stop. Write one of the two, never both.
 EOF
 
-rm -f "$dir/REPORT.md" "$dir/QUESTION.md"
+rm -f "$dir/REPORT.md" "$dir/QUESTION.md" "$dir/NOTES.md"
 if [ -n "${LAB_WORKER_SH:-}" ]; then
   "$LAB_WORKER_SH" "$dir" "$clone" "$prompt" "$turns"; code=$?
 else
@@ -83,4 +98,15 @@ at_remote="$(git -C "$clone" ls-remote origin "refs/heads/$branch" 2>/dev/null |
 pushed=false; [ -n "$at_remote" ] && [ "$at_remote" = "$commit" ] && pushed=true
 printf '{"branch":"%s","commit":"%s","commits":%s,"pushed":%s}\n' "$branch" "$commit" "$ahead" "$pushed" > "$dir/result.json"
 echo "work.sh: $branch at ${commit:0:12}, $ahead past $base, $([ $pushed = true ] && echo "at the remote" || echo "not at the remote")"
+# A clone is half a GB. One whose work is all at the remote, with its report written, is let go
+# of; of the others the three used last are kept (work that is not pushed is in its clone alone:
+# a fourth is said, not removed).
+touch "$clone/.lab-used"
+if [ $pushed = true ] && [ -s "$dir/REPORT.md" ]; then
+  echo "work.sh: its work is at the remote: letting go of the clone"
+  rm -rf "$clone"
+fi
+ls -dt "$ROOT"/build/lab/agent/work/task-*/.lab-used 2>/dev/null | tail -n +4 | while read -r used; do
+  echo "work.sh: $(dirname "$used") is an older task's clone with work that was not pushed: still there"
+done
 exit $code

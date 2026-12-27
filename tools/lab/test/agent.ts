@@ -303,6 +303,12 @@ try {
     await until("the agent stops its worker and is free again", async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "far")?.online && agent.idle(), 40000);
     eq("and it stays cancelled", (await one(t4.json.id)).task.status, "cancelled");
 
+    // What a worker notes as it goes is in the thread before its report.
+    const t5 = await task({ branch: "task/with-notes", goal: "take notes as you go." });
+    await ends(t5.json.id, "done", "failed");
+    eq("its notes, each a message of its own, between its taking the task and its report", (await one(t5.json.id)).messages.map((m: any) => m.text.split("\n")[0].slice(0, 34)),
+      [`Task ${t5.json.id} for far, on task/with-notes`.slice(0, 34), "Taken.", "Read the task: one file to change.", "Changed it; about to run its lane.", "Done on task/with-notes."]);
+
     // The board beside the tasks.
     eq("a message to a thread that is none", (await j("POST", "/api/board", { thread: "../x", text: "hello" })).status, 400);
     eq("a message to a task there is none of", (await j("POST", "/api/board", { thread: "task-99999", text: "hello" })).status, 404);

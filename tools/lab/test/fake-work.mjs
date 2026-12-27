@@ -8,6 +8,12 @@ const [dir, id, branch, base, turns] = process.argv.slice(2);
 const task = fs.readFileSync(path.join(dir, "TASK.md"), "utf8");
 const pkg = fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8");
 console.log(`fake worker: task ${id} on ${branch} from ${base}, ${turns} turns; the package is ${pkg.length} characters`);
+if (/\bnotes\b/.test(task)) {
+  fs.appendFileSync(path.join(dir, "NOTES.md"), "Read the task: one file to change.\n\n");
+  await new Promise((r) => setTimeout(r, 1500));
+  fs.appendFileSync(path.join(dir, "NOTES.md"), "Changed it; about to run its lane.\n");
+  await new Promise((r) => setTimeout(r, 300));
+}
 if (/\bslow\b/.test(task)) await new Promise((r) => setTimeout(r, 60000));
 fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ branch, commit: "c".repeat(40), commits: 2, pushed: true }));
 if (/\bsilent\b/.test(task)) process.exit(0);

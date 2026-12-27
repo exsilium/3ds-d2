@@ -193,7 +193,7 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       seen(n);
       const word = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[^\x20-\x7e]/g, " ").slice(0, most) : "");
       db.prepare("UPDATE agents SET update_asked = NULL, updated = ? WHERE name = ?").run(JSON.stringify({
-        at: core.now(), ok: b.ok === true, from: word(b.from, 40), to: word(b.to, 40), said: word(b.said, 300), restarts: b.restarts === true,
+        at: core.now(), ok: b.ok === true, from: word(b.from, 40), to: word(b.to, 40), said: word(b.said, 300).split(token).join("[the lab's token: taken out]"), restarts: b.restarts === true,
       }), n);
       return { ok: true };
     },
@@ -233,7 +233,9 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       for (const r of db.prepare("SELECT id FROM experiments WHERE status = 'running' AND agent = ?").all(name) as { id: number }[])
         core.set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
       tests?.lost(name);
-      work?.lost(name);
+      // (A task is lost only to an agent that says it has just begun: a poll with nothing running
+      // is also what an agent sends between taking a task and starting on it.)
+      if (b.began === true) work?.lost(name);
       // Asked to update itself: before any more work, so that the work is done by the new one.
       if ((db.prepare("SELECT update_asked FROM agents WHERE name = ?").get(name) as { update_asked: number | null }).update_asked != null)
         return { job: null, cancel: false, update: true };

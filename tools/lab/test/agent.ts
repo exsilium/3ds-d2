@@ -309,14 +309,52 @@ try {
     eq("its notes, each a message of its own, between its taking the task and its report", (await one(t5.json.id)).messages.map((m: any) => m.text.split("\n")[0].slice(0, 34)),
       [`Task ${t5.json.id} for far, on task/with-notes`.slice(0, 34), "Taken.", "Read the task: one file to change.", "Changed it; about to run its lane.", "Done on task/with-notes."]);
 
+    // What a second worker's review of this found (task 2 of the lab's own), each as a case. A
+    // machine of the test's own, "near", spoken for by hand: no agent runs for it.
+    {
+      const as = (p: string, body?: unknown, method = "POST") => j(method, p, body, token);
+      await as("/api/agent/register", { name: "near", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } });
+      const give = async (branch: string) => (await task({ agent: "near", branch })).json.id as number;
+      const put = (id: number, name: string, text: string) => fetch(`${base}/api/agent/near/tasks/${id}/file?path=${name}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: text });
+      // A poll with nothing running, between taking a task and starting on it, is not an agent that began again.
+      const a = await give("task/near-a");
+      eq("an agent that asks for work is given its task", (await as("/api/agent/poll", { name: "near" })).json.task?.id, a);
+      await as("/api/agent/poll", { name: "near" });
+      eq("a poll with nothing running leaves a task it has just taken as it was", (await one(a)).task.status, "working");
+      await as("/api/agent/poll", { name: "near", began: true });
+      eq("an agent that says it began again has lost it", [(await one(a)).task.status, (await one(a)).task.error], ["failed", "the agent began again without it"]);
+      // The lab's token in what a worker leaves.
+      const b = await give("task/near-b");
+      await as("/api/agent/poll", { name: "near" });
+      eq("a file that holds the lab's token is not kept", (await put(b, "notes.txt", `the token is ${token}`)).status, 400);
+      eq("a worker writes in its thread while it works", (await as("/api/agent/near/board", { thread: `task-${b}`, text: "At it." })).status, 200);
+      // A cancel that crosses a report: cancelled it stays, and the report is kept.
+      await put(b, "REPORT.md", "Done, as the cancel came.\n");
+      await put(b, "result.json", JSON.stringify({ branch: "task/near-b", commit: "d".repeat(40), commits: 1, pushed: true }));
+      await j("POST", `/api/tasks/${b}/cancel`, {});
+      eq("its end after the cancel", (await as(`/api/agent/near/tasks/${b}/done`, { code: 0 })).json.status, "cancelled");
+      const ob = await one(b);
+      check("the report written by then is in the thread, and what came back is kept", ob.task.status === "cancelled" && ob.task.result?.commit === "d".repeat(40) && ob.messages.at(-1).text.includes("Done, as the cancel came."), ob.messages.at(-1));
+      eq("and a worker writes no more in the thread of a task that is over", (await as("/api/agent/near/board", { thread: `task-${b}`, text: "Later." })).status, 409);
+      // A round's files are kept when the task is offered again.
+      const c = await give("task/near-c");
+      await as("/api/agent/poll", { name: "near" });
+      await put(c, "QUESTION.md", "Which way?\n");
+      await as(`/api/agent/near/tasks/${c}/done`, { code: 0 });
+      await j("POST", `/api/tasks/${c}/resume`, {});
+      eq("offered again and taken, its second round", (await as("/api/agent/poll", { name: "near" })).json.task?.round, 2);
+      check("the first round's files are still the lab's", fs.existsSync(path.join(labRoot, "build/lab/tasks", String(c), "round-1/QUESTION.md")) && fs.existsSync(path.join(labRoot, "build/lab/tasks", String(c), "round-2")));
+      await j("POST", `/api/tasks/${c}/cancel`, {});
+    }
+
     // The board beside the tasks.
     eq("a message to a thread that is none", (await j("POST", "/api/board", { thread: "../x", text: "hello" })).status, 400);
     eq("a message to a task there is none of", (await j("POST", "/api/board", { thread: "task-99999", text: "hello" })).status, 404);
     eq("a message that holds the lab's token", (await j("POST", "/api/board", { text: token })).status, 400);
     eq("the chief writes as the chief, to an issue's thread", (await j("POST", "/api/board", { thread: "issue-224", text: "The first task is done.", as: "chief" })).json.author, "chief");
-    eq("an agent writes in its own task's thread, with the lab's token", [(await j("POST", "/api/agent/far/board", { thread: `task-${t1.json.id}`, text: "A note." }, token)).json.author, (await j("POST", "/api/agent/far/board", { thread: "general", text: "x" }, token)).status, (await fetch(`${base}/api/agent/far/board`, { method: "POST", body: "{}" })).status], ["far", 404, 401]);
+    eq("an agent writes in no thread but a task of its own that it works on, and not without the lab's token", [(await j("POST", "/api/agent/far/board", { thread: `task-${t1.json.id}`, text: "A note." }, token)).status, (await j("POST", "/api/agent/far/board", { thread: "general", text: "x" }, token)).status, (await fetch(`${base}/api/agent/far/board`, { method: "POST", body: "{}" })).status], [409, 404, 401]);
     const threads = (await j("GET", "/api/board")).json.threads as any[];
-    check("the threads, the latest first, a task's with its title", threads[0].thread === `task-${t1.json.id}` && threads[0].title === "One thing" && threads.some((t) => t.thread === "issue-224" && t.messages === 1), threads.slice(0, 3));
+    check("the threads, the one written in last first, a task's with its title", threads[0].thread === "issue-224" && threads[0].messages === 1 && threads.some((t) => t.thread === `task-${t1.json.id}` && t.title === "One thing"), threads.slice(0, 3));
     eq("a thread's messages in their order", (await j("GET", "/api/board?thread=issue-224")).json.messages.map((m: any) => [m.author, m.text]), [["chief", "The first task is done."]]);
   }
 

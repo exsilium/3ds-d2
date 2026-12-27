@@ -538,6 +538,12 @@ try {
       try {
         const m = await (await fetch(`${there}/api/meta`)).json() as any;
         eq(`beyond this machine${allow ? ", control allowed" : ""}: meta says so`, m.control, allow);
+        // What gives work to a coding agent is the lab's own machine's alone, the experiments opened or not (#224).
+        eq(`beyond this machine${allow ? ", control allowed" : ""}: no task, no message, no package, no update from elsewhere`,
+          [m.own, (await send("/api/tasks", { agent: "x", title: "t", goal: "g", done_when: "d", branch: "task/x" })).status, (await send("/api/board", { text: "hello" })).status,
+            (await send("/api/package", { text: "a package" })).status, (await send("/api/agents/x/update", {})).status, (await send("/api/tasks/1/cancel", {})).status],
+          [false, 403, 403, 403, 403, 403]);
+        eq(`beyond this machine${allow ? ", control allowed" : ""}: they can be read`, [(await fetch(`${there}/api/tasks`)).status, (await fetch(`${there}/api/board`)).status, (await fetch(`${there}/api/package`)).status], [200, 200, 200]);
         const q = await send("/api/experiments", { ...ok, runs: 10 });
         if (!allow) {
           check("beyond this machine: starting one is refused, and why", q.status === 403 && q.json.error.includes("--allow-remote-control"), q);

@@ -9,8 +9,11 @@ const task = fs.readFileSync(path.join(dir, "TASK.md"), "utf8");
 const pkg = fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8");
 console.log(`fake worker: task ${id} on ${branch} from ${base}, ${turns} turns; the package is ${pkg.length} characters`);
 if (/\bnotes\b/.test(task)) {
-  fs.appendFileSync(path.join(dir, "NOTES.md"), "Read the task: one file to change.\n\n");
-  await new Promise((r) => setTimeout(r, 1500));
+  // (A note and the blank line after it as two writes, a moment apart, as a coding agent may make them.)
+  fs.appendFileSync(path.join(dir, "NOTES.md"), "Read the task: one file to change.");
+  await new Promise((r) => setTimeout(r, 900));
+  fs.appendFileSync(path.join(dir, "NOTES.md"), "\n\n");
+  await new Promise((r) => setTimeout(r, 900));
   fs.appendFileSync(path.join(dir, "NOTES.md"), "Changed it; about to run its lane.\n");
   await new Promise((r) => setTimeout(r, 300));
 }

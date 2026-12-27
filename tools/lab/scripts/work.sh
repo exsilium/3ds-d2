@@ -26,7 +26,7 @@ cd "$(dirname "$0")/../../.."
 ROOT="$PWD"
 dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}"
 [ -d "$dir" ] && [[ "$id" =~ ^[1-9][0-9]{0,8}$ ]] && [[ "$branch" =~ ^(feature|fix|docs|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ ]] \
-  && [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$ ]] && [[ "$turns" =~ ^[1-9][0-9]{0,2}$ ]] \
+  && [[ "$base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$ ]] && [[ "$turns" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$turns" -le 300 ] \
   || { echo "work.sh <task-dir> <task's number> <branch> <base> <turns>" >&2; exit 2; }
 case "$branch$base" in *..*) echo "work.sh: no .. in a branch's name" >&2; exit 2 ;; esac
 dir="$(cd "$dir" && pwd)"
@@ -53,7 +53,9 @@ git -C "$clone" rev-parse -q --verify "origin/$base^{commit}" >/dev/null || { ec
 if git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
   # (A round after the first: the work so far is here. What the remote has of it is merged in.)
   git -C "$clone" checkout --quiet "$branch" || exit 3
-  if git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null; then git -C "$clone" merge --quiet --ff-only "origin/$branch" 2>/dev/null || true; fi
+  if git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null; then
+    git -C "$clone" merge --quiet --ff-only "origin/$branch" 2>/dev/null || echo "work.sh: the remote's $branch and the clone's have parted: the clone's is worked on, and the worker is to merge the remote's"
+  fi
 elif git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null; then
   git -C "$clone" checkout --quiet -b "$branch" "origin/$branch" || exit 3
 else

@@ -90,6 +90,12 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     for (const s of o.secrets?.() ?? []) if (s.length >= 16 && text.includes(s)) throw new Refused(400, `${what}: it holds the lab's token, which is never written anywhere`);
     return text;
   };
+  // What a worker leaves in a file is its own words, not looked at before it came: the lab's
+  // token in it is taken out before it is kept in a thread (a text given here is refused whole).
+  const scrub = (text: string) => {
+    for (const s of o.secrets?.() ?? []) if (s.length >= 16) text = text.split(s).join("[the lab's token: taken out]");
+    return text;
+  };
   const add = (thread: string, author: string, text: string): Message => {
     const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created) VALUES (?, ?, ?, ?)").run(thread, author, text, core.now()).lastInsertRowid);
     return db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as Message;
@@ -97,7 +103,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   const messages = (thread: string) => db.prepare("SELECT * FROM messages WHERE thread = ? ORDER BY id").all(thread) as unknown as Message[];
   const read = (dir: string | null, name: string): string | null => {
     if (!dir) return null;
-    try { const t = fs.readFileSync(path.join(dir, name), "utf8").trim(); return t ? t.slice(0, MESSAGE_MOST) : null; } catch { return null; }
+    try { const t = scrub(fs.readFileSync(path.join(dir, name), "utf8")).trim(); return t ? t.slice(0, MESSAGE_MOST) : null; } catch { return null; }
   };
   const mine = (agent: string, id: number): TaskRow => {
     const r = row(id);
@@ -147,7 +153,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (!r) throw new Refused(404, `no task ${id}`);
       let log: string[] = [];
       if (r.out_dir && tail > 0) {
-        try { log = fs.readFileSync(path.join(r.out_dir, "worker.log"), "utf8").split("\n").slice(-tail - 1).filter((l, i, a) => i < a.length - 1 || l); } catch { /* nothing has come yet */ }
+        try { log = scrub(fs.readFileSync(path.join(r.out_dir, "worker.log"), "utf8")).split("\n").slice(-tail - 1).filter((l, i, a) => i < a.length - 1 || l); } catch { /* nothing has come yet */ }
       }
       return { task: shown(r), messages: messages(`task-${id}`), log, report: read(r.out_dir, "REPORT.md"), question: read(r.out_dir, "QUESTION.md") };
     },
@@ -197,10 +203,11 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     take(agent) {
       const next = db.prepare("SELECT * FROM tasks WHERE status = 'offered' AND agent = ? ORDER BY id LIMIT 1").get(agent) as unknown as TaskRow | undefined;
       if (!next) return null;
-      const dir = folder(next.id);
+      // (A round's folder is its own: what an earlier round left is kept beside it.)
+      const round = next.round + 1;
+      const dir = path.join(folder(next.id), `round-${round}`);
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
-      const round = next.round + 1;
       set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round });
       add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
       return {
@@ -219,12 +226,13 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       }
     },
     file(agent, id, rel, offset, bytes) {
+      // (A file with the lab's token in it is not kept: it is never written anywhere.)
+      for (const s of o.secrets?.() ?? []) if (s.length >= 16 && bytes.includes(s)) throw new Refused(400, "the file holds the lab's token, which is never written anywhere");
       return putFile(mine(agent, id).out_dir!, rel, offset, bytes);
     },
     done(agent, id, b) {
       const r = mine(agent, id);
       const code = Number.isInteger(b.code) ? (b.code as number) : null;
-      if (r.status === "cancelled") return { status: "cancelled" };
       const thread = `task-${id}`;
       let result: string | null = null;
       try {
@@ -235,6 +243,13 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         });
       } catch { /* the script did not get that far */ }
       const report = read(r.out_dir, "REPORT.md"), question = read(r.out_dir, "QUESTION.md");
+      if (r.status === "cancelled") {
+        // Cancelled while it worked: it stays cancelled, and what it had done by then is kept all
+        // the same (a report written, a branch pushed, as the cancel crossed them).
+        set(id, { exit_status: code, result });
+        if (report) add(thread, agent, `It was cancelled, and this had been written by then:\n\n${report}`);
+        return { status: "cancelled" };
+      }
       if (typeof b.problem === "string" && b.problem) {
         set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: ${b.problem.slice(0, 400)}`, result });
         add(thread, agent, `Failed: ${b.problem.slice(0, 400)}`);
@@ -256,6 +271,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const id = Number(/^task-(\d+)$/.exec(thread)?.[1]);
       const r = row(id);
       if (!r || r.agent !== agent) throw new Refused(404, `thread: a task of ${agent}'s own`);
+      if (r.status !== "working") throw new Refused(409, `task ${id} is ${r.status}: a worker writes in its thread while it works on it`);
       return add(thread, agent, clean(words(b.text, "text", MESSAGE_MOST), "text"));
     },
     stop() { clearInterval(watch); },

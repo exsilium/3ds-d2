@@ -5,7 +5,7 @@ import { api, h, when } from "../lib.ts";
 
 export interface Message { id: number; thread: string; author: string; text: string; created: number }
 interface ThreadMark { thread: string; messages: number; last: number; last_author: string; title: string | null }
-interface Meta { control: boolean }
+interface Meta { control: boolean; own?: boolean }
 
 const THREAD = /^(general|task-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
 // What is being written in a thread, kept while the page is drawn again.
@@ -51,7 +51,9 @@ function tiedTo(thread: string): HTMLElement | string {
 
 export async function boardPage(arg: string): Promise<HTMLElement> {
   const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
-  const meta = await api<Meta>("/api/meta");
+  const meta0 = await api<Meta>("/api/meta");
+  // (Written from the lab's own machine alone: "control" is the experiments', which a lab can open further.)
+  const meta = { control: meta0.own ?? meta0.control };
   const board = await api<{ threads: ThreadMark[] }>("/api/board");
   const open = THREAD.test(arg) ? arg : "";
   let messages: Message[] = [];

@@ -12,7 +12,7 @@ interface Shown {
   agents: { name: string; own: Text | null; own_versions: Mark[]; given: { common: number; own: number; at: number } | null; current: boolean }[];
 }
 
-interface Meta { control: boolean }
+interface Meta { control: boolean; own?: boolean }
 
 // What is being written, kept while the page is drawn again: by scope ("" the common one).
 const drafts = new Map<string, string>();
@@ -20,7 +20,9 @@ let said = "";
 
 export async function packagePage(arg: string): Promise<HTMLElement> {
   const shown = await api<Shown>("/api/package");
-  const meta = await api<Meta>("/api/meta");
+  const meta0 = await api<Meta>("/api/meta");
+  // (Written from the lab's own machine alone: "control" is the experiments', which a lab can open further.)
+  const meta = { control: meta0.own ?? meta0.control };
   const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
   // #/package/<scope>-<version>: one version read ("common-2", "ForwardUntoDawn-1").
   const old = /^(.+)-(\d+)$/.exec(arg);

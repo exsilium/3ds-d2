@@ -12,7 +12,7 @@ interface Task {
   exit_status: number | null; error: string | null; thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
 }
 interface Detail { task: Task; messages: Message[]; log: string[]; report: string | null; question: string | null }
-interface Meta { control: boolean }
+interface Meta { control: boolean; own?: boolean }
 
 const form = { agent: "", title: "", branch: "task/", base: "development", issue: "", turns: "60", goal: "", scope: "", done_when: "" };
 let said = "";
@@ -25,7 +25,9 @@ function statusOf(t: Task): HTMLElement {
 
 export async function tasksPage(arg: string): Promise<HTMLElement> {
   const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
-  const meta = await api<Meta>("/api/meta");
+  const meta0 = await api<Meta>("/api/meta");
+  // (Written from the lab's own machine alone: "control" is the experiments', which a lab can open further.)
+  const meta = { control: meta0.own ?? meta0.control };
   const tasks = await api<Task[]>("/api/tasks");
   const agents = await api<Agent[]>("/api/agents");
   const workers = agents.filter((a) => !a.local && (a.can as { work?: boolean }).work);

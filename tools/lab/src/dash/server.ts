@@ -112,6 +112,13 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
   };
   const mayControl = (req: http.IncomingMessage) => !open || !!opts.allowRemoteControl || (opts.localControl !== false && fromHere(req));
+  // What gives work to an agent that writes and runs code (#224: the package, the tasks, the
+  // board, an agent's update) is the lab's own machine's alone. --allow-remote-control opens the
+  // experiments to whoever reaches the port, and does not open these.
+  const isOwn = (req: http.IncomingMessage) => !open || (opts.localControl !== false && fromHere(req));
+  const ownMachine = (req: http.IncomingMessage) => {
+    if (!isOwn(req)) throw new HttpError(403, "the package, the tasks and the board are written from the lab's own machine alone, whatever --allow-remote-control says");
+  };
   const controlled = (req: http.IncomingMessage) => {
     if (!mayControl(req)) throw new HttpError(403, "experiments are started and cancelled from the machine itself: this server listens beyond it (--host), and was not started with --allow-remote-control");
   };
@@ -308,7 +315,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     let m: RegExpExecArray | null;
 
     if (p === "/api/meta" && get)
-      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), local_agent: experiments.core.localName };
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), own: isOwn(req), local_agent: experiments.core.localName };
     if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
     if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
       const id = Number(m[1]);
@@ -359,17 +366,17 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     }
     if (p === "/api/agents" && get) return experiments.agents();
     // The package (#224): what an agent that registers is given. Read by anyone who reads the lab;
-    // changed as an experiment is started, from the machine itself.
+    // changed from the lab's own machine alone (ownMachine: --allow-remote-control does not open it).
     if (p === "/api/package" && get) return packages.shown();
     if (p === "/api/package" && post) {
-      controlled(req);
+      ownMachine(req);
       return packages.put(await body(req));
     }
     if ((m = /^\/api\/package\/(common|[A-Za-z0-9][A-Za-z0-9._-]{0,62})\/(\d+)$/.exec(p)) && get) return packages.version(m[1] === "common" ? "" : m[1], Number(m[2]));
     // A machine asked to update itself (#224): to pull its checkout and start again. A word, as
     // every job is: what is pulled is its own branch from its own remote, and nothing is named.
     if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/update$/.exec(p)) && post) {
-      controlled(req);
+      ownMachine(req);
       return agents.askUpdate(m[1]);
     }
     // A machine's baseline asked for (#210): its fixed sample run, queued as an experiment is.
@@ -399,19 +406,19 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       return experiments.detail(id, tail);
     }
     // The message board and the tasks (#224). Read by anyone who reads the lab; written and given
-    // from the machine itself, as an experiment is started.
+    // from the lab's own machine alone.
     if (p === "/api/board" && get) return url.searchParams.get("thread") ? work.thread(url.searchParams.get("thread")!) : { threads: work.threads() };
     if (p === "/api/board" && post) {
-      controlled(req);
+      ownMachine(req);
       return work.post(await body(req));
     }
     if (p === "/api/tasks" && get) return work.tasks();
     if (p === "/api/tasks" && post) {
-      controlled(req);
+      ownMachine(req);
       return work.create(await body(req));
     }
     if ((m = /^\/api\/tasks\/(\d+)\/(cancel|resume)$/.exec(p)) && post) {
-      controlled(req);
+      ownMachine(req);
       return m[2] === "cancel" ? work.cancel(Number(m[1])) : work.resume(Number(m[1]));
     }
     if ((m = /^\/api\/tasks\/(\d+)$/.exec(p)) && get) {
@@ -603,7 +610,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
         port: (server.address() as AddressInfo).port,
         follow,
         // (The experiment running is ended first: its end is written to the database.)
-        close: () => (follow?.stop(), agents.stop(), tests.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
+        close: () => (follow?.stop(), agents.stop(), tests.stop(), work.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
           server.close(() => { db.close(); done(); });
           server.closeAllConnections();
         })),

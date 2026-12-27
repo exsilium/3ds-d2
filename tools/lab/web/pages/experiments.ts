@@ -209,6 +209,8 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
   const localAgent = meta.local_agent ?? agents.find((a) => a.local)?.name ?? "";
   if (!agents.some((a) => a.name === form.agent)) form.agent = localAgent;
   const control = meta.control !== false;
+  // (An agent's update is the lab's own machine's to ask for, whatever a lab opens of its experiments: #224.)
+  const own = (meta as { own?: boolean }).own ?? control;
   const pinned = /^\d+$/.test(arg) ? Number(arg) : null;
   let list = first;
 
@@ -693,7 +695,7 @@ export async function experimentsPage(arg: string): Promise<HTMLElement> {
           // Its own update (#224): its checkout pulled and the agent started again, asked for here.
           a.local ? null : h("small", null,
             a.update_asked != null ? h("span", { class: "chip", title: `asked ${when(a.update_asked)}: it does it when it has no work` }, "update asked")
-              : h("button", { type: "button", class: "chip", disabled: !control, title: "Its checkout pulled (its own branch, fast-forward only) and the agent started again, when it next has no work", onclick: async () => {
+              : h("button", { type: "button", class: "chip", disabled: !own, title: "Its checkout pulled (its own branch, fast-forward only) and the agent started again, when it next has no work", onclick: async () => {
                 if (!window.confirm(`Ask ${a.name} to pull its checkout and start again?`)) return;
                 try { await api(`/api/agents/${encodeURIComponent(a.name)}/update`, {}); } catch (e) { window.alert((e as Error).message); }
               } }, "update")),

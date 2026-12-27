@@ -206,12 +206,14 @@ export function startAgent(o: AgentOpts): Running {
 
   // A command of the lab's own run to its end, its files sent as they are made and the lab asked
   // meanwhile whether to stop. `st` is the run's state, which the caller reads after.
+  // What a program this agent starts is given of its own surroundings: all but the lab's token.
+  const childEnv = (): NodeJS.ProcessEnv => { const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root }; delete e.LAB_AGENT_TOKEN; return e; };
   interface Driven { problem: string | null; code: number | null; signal: string | null; cancelled: boolean }
   async function driveOne(x: { program: string; args: string[]; dir: string; said: string; st: Driven; send: () => Promise<void>; running: Record<string, number>; what: string }): Promise<void> {
     const { st } = x;
     const fd = fs.openSync(path.join(x.dir, x.said), "a");
     const node = /\.(mjs|js|ts)$/.test(x.program);
-    const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, LAB_ROOT: root } });
+    const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: childEnv() });
     fs.closeSync(fd);
     child = c;
     st.code = null; st.signal = null;
@@ -282,13 +284,15 @@ export function startAgent(o: AgentOpts): Running {
   // scripts/work.sh is given the folder, the task's number, its branch, the branch it is cut
   // from and the most turns: words, each looked at here and again by the script.
   interface TaskJob { id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
-  async function runTask(job: TaskJob): Promise<void> {
+  async function runTask(job: TaskJob, want?: { common: number; own: number }): Promise<void> {
     const dir = path.join(root, "build/lab/agent/tasks", `${job.id}-${Date.now().toString(36)}`);
     const send = sender(job.id, "tasks");
     const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
     const what = `task ${job.id}`;
     log(`${what}: ${job.title} (on ${job.branch}, round ${job.round})`);
     try {
+      if (!Number.isInteger(job.id) || job.id < 1) throw new Error("id: the task's number");
+      if (want) await takePackage(want);
       if (typeof job.branch !== "string" || !/^(feature|fix|docs|task)\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(job.branch) || job.branch.includes("..")) throw new Error("branch: the task's own");
       if (typeof job.base !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$/.test(job.base) || job.base.includes("..")) throw new Error("base: a branch");
       if (!Number.isInteger(job.turns) || job.turns < 1 || job.turns > 300) throw new Error("turns: 1 to 300");
@@ -311,17 +315,24 @@ export function startAgent(o: AgentOpts): Running {
         ...(job.thread ?? []).flatMap((m) => [`**${String(m.author)}**, ${at(Number(m.created))}:`, "", String(m.text), ""]),
       ].join("\n"));
       // What the worker notes as it goes (NOTES.md in the folder, a note a paragraph) is put in
-      // the task's thread while it works: the coding agent has not the lab's token, this agent has.
+      // the task's thread while it works, by this agent: the coding agent is not given the lab's
+      // token (it is kept out of what it is started with; the token's file is on this machine all
+      // the same, and the package says it is not to be read).
       let noted = 0;
       const relay = async (all = false) => {
         let text = "";
         try { text = fs.readFileSync(path.join(dir, "NOTES.md"), "utf8"); } catch { return; }
         // (A paragraph is whole once a blank line follows it, or the worker has ended.)
-        const upto = all ? text.length : text.lastIndexOf("\n\n") + 2;
+        const end = text.lastIndexOf("\n\n");
+        const upto = all ? text.length : end < 0 ? 0 : end + 2;
         if (upto <= noted) return;
         const fresh = text.slice(noted, upto).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+        // (Each is noted as sent once it is: one the lab does not take leaves the rest for the next time.)
+        for (const note of fresh) {
+          await call("POST", `/api/agent/${encodeURIComponent(o.name)}/board`, { thread: `task-${job.id}`, text: note.slice(0, 4000) });
+          noted = text.indexOf(note, noted) + note.length;
+        }
         noted = upto;
-        for (const note of fresh.slice(0, 20)) await call("POST", `/api/agent/${encodeURIComponent(o.name)}/board`, { thread: `task-${job.id}`, text: note.slice(0, 4000) });
       };
       await driveOne({ program: o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH, args: [dir, String(job.id), job.branch, job.base, String(job.turns)], dir, said: "worker.log", st, send: async () => { await send([dir]); await relay(); }, running: { running_task: job.id }, what });
       try { await relay(true); } catch { /* the report says the rest */ }
@@ -477,8 +488,11 @@ export function startAgent(o: AgentOpts): Running {
     let registered = false;
     while (!stopped) {
       try {
-        if (!registered) { await register(); registered = true; }
-        const a = await call("POST", "/api/agent/poll", { name: o.name });
+        // (began: this agent has just started or registered again, and runs nothing: what the lab
+        // still holds as its running work ended without a word.)
+        let began = false;
+        if (!registered) { await register(); registered = true; began = true; }
+        const a = await call("POST", "/api/agent/poll", began ? { name: o.name, began: true } : { name: o.name });
         if (a.job) {
           busy = true;
           try { await run(a.job as Job); } finally { busy = false; }
@@ -501,12 +515,13 @@ export function startAgent(o: AgentOpts): Running {
         }
         // The package (#224), if the lab's is not the one this machine has: before a task, and
         // whenever there is no work.
-        if (a.package) await takePackage(a.package as { common: number; own: number });
         if (a.task) {
           busy = true;
-          try { await runTask(a.task as TaskJob); } finally { busy = false; }
+          // (The package first, inside the task's own run: if it cannot be taken the task is told so.)
+          try { await runTask(a.task as TaskJob, a.package as { common: number; own: number } | undefined); } finally { busy = false; }
           continue;
         }
+        if (a.package) await takePackage(a.package as { common: number; own: number });
       } catch (e) {
         const status = (e as { status?: number }).status;
         if (status === 401) {

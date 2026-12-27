@@ -228,14 +228,27 @@ node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name
   again). Nothing is done by hand for a session.
   - *From the page:* the dashboard's **Agents** page shows each machine (whether it is heard
     from, its session, its checkout, what it can run, the coding agent it has, its token's
-    fingerprint) and has the steps for a new one, with **Make its token**, **New token** and
-    **Put it out**: from the lab's own machine alone, and never showing a token.
+    fingerprint) and has the steps for a new one, with **Make its token**, **New token**,
+    **Rename** and **Put it out**: from the lab's own machine alone, and never showing a token.
   - *Who calls is what the token says.* A name in a call that is not the token's own is refused:
     one machine cannot take another's work, write in its threads or end its tasks.
   - *What a session did says so:* a message in a thread, a task and an experiment each record the
     session that wrote or took it, and the pages show it.
   - *A machine out:* remove its file on the lab's machine; its sessions are refused at its next
     call. *Another token for it:* the command again, and the copy; the old one is out at once.
+  - *A machine renamed:* **Rename** on its card in the Agents page, from the lab's own machine
+    alone, gives it another name, and everything the lab keeps under the old one goes with it:
+    its experiments, test jobs, sessions, tasks, messages and proposals, the labels made from
+    the name (`baseline of <name> at ...`), its own package's texts and its kept sessions. Its
+    token's file is renamed with it, so that the agent started again on that machine with the
+    new `--name` is let in (the token's text is unchanged; the lab knows it by the file's name),
+    and its live sessions end. One transaction: all of it or none. Refused while the old name
+    has work running (an experiment, a tests job, a task being worked on; queued and offered
+    work goes with the name), for the lab's own machine, and for a name that is not an agent's.
+    Where the new name is an agent already, the two are one machine: the old one's history moves
+    to it, which keeps its own baseline if it has one and the earlier of the two first-seen
+    dates, and the old record is removed — its token's file removed where the new name has one,
+    renamed where it has none. Free text that mentions the old name is left as it is.
   - *An agent on the lab's own machine* beside the lab (`--name` other than the machine's) reads
     its token where the command wrote it: nothing to copy.
   - *From before this:* the one token every machine had (`build/lab/agent-token` on the lab's

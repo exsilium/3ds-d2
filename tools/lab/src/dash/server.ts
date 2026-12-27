@@ -93,16 +93,17 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const db: DatabaseSync = openDb(dbFile);
   const experiments = startExperiments(db, { cmd: opts.sessionCmd, packageCmd: opts.packageCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
   const tests = startTests(db, experiments.core);
-  // (What a package never carries is checked against what this lab holds: its agents' token.)
-  let agentToken = "";
+  // (What a package never carries is checked against what this lab holds: its machines' tokens
+  // and their sessions'.)
+  let secrets: () => string[] = () => [];
   const packages = startPackages(db, {
     now: experiments.core.now,
     seedFile: opts.packageSeed === undefined ? path.join(experiments.core.root, "build/lab/package/common.md") : opts.packageSeed || undefined,
-    secrets: () => [agentToken],
+    secrets: () => secrets(),
   });
-  const work = startWork(db, experiments.core, { secrets: () => [agentToken], issue: opts.issue });
+  const work = startWork(db, experiments.core, { secrets: () => secrets(), issue: opts.issue });
   const agents = startAgents(db, experiments.core, tests, packages, work);
-  try { agentToken = fs.readFileSync(agents.tokenFile, "utf8").trim(); } catch { /* none */ }
+  secrets = agents.secrets;
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
@@ -253,12 +254,27 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     }
     return Buffer.concat(chunks);
   }
-  // The agents' calls (agents.ts): each with the lab's token, whatever machine it comes from. Not a
-  // page's: no browser sends that header to another site's address by itself.
+  // The agents' calls (agents.ts), whatever machine they come from. A machine's own token opens a
+  // session and does nothing else; every other call carries a session's token, and who calls is
+  // what the token says: a name in the call that is another's is refused. Not a page's: no
+  // browser sends that header to another site's address by itself.
   async function agentApi(req: http.IncomingMessage, url: URL): Promise<unknown> {
     const given = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-    if (!agents.allowed(given)) throw new HttpError(401, "the lab's token (build/lab/agent-token on the lab's machine), as Authorization: Bearer");
     const p = url.pathname.replace(/\/+$/, "");
+    if (p === "/api/agent/session" && req.method === "POST") {
+      const s = agents.openSession(given);
+      if (!s) throw new HttpError(401, "this machine's token (made on the lab's machine: node tools/lab/src/dash/agent-token.ts <name>), as Authorization: Bearer");
+      return s;
+    }
+    const who = agents.identify(given);
+    if (!who) throw new HttpError(401, "a session's token, as Authorization: Bearer: POST /api/agent/session with this machine's token gives one");
+    work.calls(who.name, who.session);
+    // (The name in a call is the caller's own, or the call is not made.)
+    const own = (name: unknown): string => {
+      if (name !== who.name) throw new HttpError(403, `this token is ${who.name}'s: it does not speak for ${String(name).slice(0, 64)}`);
+      return who.name;
+    };
+    for (const part of p.split("/").slice(3, 4)) if (!["register", "poll", "saves", "given"].includes(part)) own(decodeURIComponent(part));
     const json = async (most = 1 << 20) => {
       try {
         const o = JSON.parse((await raw(req, most)).toString("utf8") || "{}");
@@ -271,8 +287,15 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     };
     const post = req.method === "POST";
     let m: RegExpExecArray | null;
-    if (p === "/api/agent/register" && post) return agents.register(await json());
-    if (p === "/api/agent/poll" && post) return agents.poll(await json());
+    if (p === "/api/agent/register" && post) { const b = await json(); own(b.name); return agents.register({ ...b, session: who.session }); }
+    if (p === "/api/agent/poll" && post) {
+      const b = await json();
+      own(b.name);
+      const out = agents.poll(b);
+      // (An experiment it is given is that session's, as a task is.)
+      if (out.job) db.prepare("UPDATE experiments SET session = ? WHERE id = ?").run(who.session, (out.job as { id: number }).id);
+      return out;
+    }
     if (p === "/api/agent/saves" && req.method === "GET") return agents.saves();
     if ((m = /^\/api\/agent\/given\/([A-Za-z0-9._-]{1,64})$/.exec(p)) && req.method === "GET") return agents.given(m[1]);
     if ((m = /^\/api\/agent\/saves\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && req.method === "GET") return agents.save(m[1]);

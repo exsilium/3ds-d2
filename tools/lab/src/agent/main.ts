@@ -1,8 +1,9 @@
 // A lab agent (#195): this machine registers with a lab, asks it for work, runs an experiment with
 // the session script as the lab's own machine does, and sends what the run leaves as it is made.
 //   node src/agent/main.ts --server http://lab:4780 [--name <this machine's>] [--token-file <file>]
-// The token is the lab's (build/lab/agent-token on its machine), copied here to the same place, or
-// given as LAB_AGENT_TOKEN. The lab is reached over HTTP or, behind a proxy, HTTPS: the address says.
+// The token is this machine's own, made on the lab's machine for its name (node
+// src/dash/agent-token.ts <name>) and copied here as build/lab/agent-token, or given as
+// LAB_AGENT_TOKEN. It is shown to the lab once, for a session; the calls carry the session's. The lab is reached over HTTP or, behind a proxy, HTTPS: the address says.
 //
 // What the lab can tell an agent is a job in words (a profile's name, a target, a time, a character,
 // a commit): never a command. The profile is one of this checkout's own; the game's files are this
@@ -69,13 +70,28 @@ export function startAgent(o: AgentOpts): Running {
   let stopped = false, busy = false;
   let child: ChildProcess | null = null;
 
-  async function call(method: string, p: string, body?: unknown, raw?: Buffer): Promise<any> {
+  // This machine's token is shown to the lab once, for a session of this process's own (#224):
+  // every call carries the session's token, and what this agent does there says which session
+  // did it. A session ends (its time, or the lab started again): another is asked for, by itself.
+  let session: { id: string; token: string } | null = null;
+  async function openSession(): Promise<void> {
+    const res = await fetch(`${base}/api/agent/session`, { method: "POST", headers: { authorization: `Bearer ${o.token}` }, signal: AbortSignal.timeout(60000) });
+    const j = (await res.json().catch(() => null)) as { agent?: string; session?: string; token?: string; error?: string } | null;
+    if (!res.ok || !j?.token || !j.session) throw Object.assign(new Error(`POST /api/agent/session: ${res.status} ${j?.error ?? ""}`), { status: res.status, machine: true });
+    if (j.agent !== o.name) throw Object.assign(new Error(`this machine's token is ${j.agent}'s at the lab, and this agent is named ${o.name}: start it with --name ${j.agent}, or have a token made for ${o.name}`), { status: 403 });
+    if (session?.id !== j.session) log(`session ${j.session}`);
+    session = { id: j.session, token: j.token };
+  }
+  async function call(method: string, p: string, body?: unknown, raw?: Buffer, again = true): Promise<any> {
+    if (!session) await openSession();
     const res = await fetch(base + p, {
       method,
-      headers: { authorization: `Bearer ${o.token}`, ...(raw ? { "content-type": "application/octet-stream" } : body !== undefined ? { "content-type": "application/json" } : {}) },
+      headers: { authorization: `Bearer ${session!.token}`, ...(raw ? { "content-type": "application/octet-stream" } : body !== undefined ? { "content-type": "application/json" } : {}) },
       body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
       signal: AbortSignal.timeout(60000),
     });
+    // (The session was not known any more: another, and the call once more.)
+    if (res.status === 401 && again) { session = null; return call(method, p, body, raw, false); }
     const text = await res.text();
     let json: any = null;
     try { json = JSON.parse(text); } catch { /* not the lab's answer */ }
@@ -529,13 +545,17 @@ export function startAgent(o: AgentOpts): Running {
         if (a.package) await takePackage(a.package as { common: number; own: number });
       } catch (e) {
         const status = (e as { status?: number }).status;
-        if (status === 401) {
+        if (status === 401 || (status === 403 && !registered)) {
           // (A fingerprint, not the token: enough to set this machine's beside the lab's.)
           const mark = createHash("sha256").update(o.token).digest("hex").slice(0, 12);
-          log(`the lab refused the token: this machine's is not the lab's.`);
-          log(`  this machine's token: ${o.token.length} characters, fingerprint ${mark}`);
-          log(`  on the lab's machine:  tr -d '\\n' < build/lab/agent-token | shasum -a 256 | cut -c1-12`);
-          log(`  if they differ, copy the file itself (scp), not its text: a character changed in the copy is enough.`);
+          if (status === 403) log((e as Error).message);
+          else {
+            log(`the lab refused this machine's token: it is not the one the lab holds for a machine.`);
+            log(`  this machine's token: ${o.token.length} characters, fingerprint ${mark}`);
+            log(`  on the lab's machine:  tr -d '\\n' < build/lab/agent-tokens/${o.name} | shasum -a 256 | cut -c1-12`);
+            log(`  no such file there: node tools/lab/src/dash/agent-token.ts ${o.name}   (and copy the file here, as build/lab/agent-token)`);
+            log(`  if the two differ, copy the file itself (scp), not its text: a character changed in the copy is enough.`);
+          }
           stopped = true;
           break;
         }
@@ -563,12 +583,15 @@ export function startAgent(o: AgentOpts): Running {
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2), opt: Record<string, string> = {};
   for (let i = 0; i + 1 < argv.length; i += 2) opt[argv[i].replace(/^--/, "")] = argv[i + 1];
-  const tokenFile = opt["token-file"] ?? path.join(REPO_ROOT, "build/lab/agent-token");
+  const name0 = opt.name ?? os.hostname().split(".")[0];
+  // This machine's token: the file copied here, or, for an agent on the lab's own machine beside
+  // the lab, the file the lab made for its name.
+  const tokenFile = opt["token-file"] ?? [path.join(REPO_ROOT, "build/lab/agent-tokens", name0), path.join(REPO_ROOT, "build/lab/agent-token")].find((f) => fs.existsSync(f)) ?? path.join(REPO_ROOT, "build/lab/agent-token");
   let token = process.env.LAB_AGENT_TOKEN ?? "";
   if (!token) { try { token = fs.readFileSync(tokenFile, "utf8").trim(); } catch { /* said below */ } }
   if (!opt.server || !/^https?:\/\/[^/]+/.test(opt.server) || !token) {
     console.error("node src/agent/main.ts --server http://<the lab>:4780 [--name <this machine's>] [--token-file <file>]");
-    if (!token) console.error(`no token: the lab's build/lab/agent-token, copied to ${tokenFile} (or LAB_AGENT_TOKEN)`);
+    if (!token) console.error(`no token: this machine's, made on the lab's machine (node tools/lab/src/dash/agent-token.ts ${name0}) and copied to ${tokenFile} (or LAB_AGENT_TOKEN)`);
     process.exit(2);
   }
   const name = (opt.name ?? os.hostname().split(".")[0]).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63);

@@ -9,12 +9,13 @@
 import { api, h, mss, when } from "../lib.ts";
 import type { Agent } from "../lib.ts";
 import { md } from "../md.ts";
-import type { Message } from "./board.ts";
+import { avatar, first, talk } from "../talk.ts";
+import type { Message } from "../talk.ts";
 
 interface Task {
   id: number; created: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string;
   issue: number | null; issue_title: string | null; issue_url: string | null;
-  agent: string; turns: number; status: string; round: number; started: number | null; ended: number | null;
+  agent: string; turns: number; status: string; round: number; session: string | null; started: number | null; ended: number | null;
   exit_status: number | null; error: string | null; thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
   messages: number; last: { author: string; text: string; created: number } | null;
 }
@@ -25,7 +26,6 @@ const form = { agent: "", title: "", branch: "task/", base: "development", issue
 let formOpen = false;
 let said = "";
 const drafts = new Map<number, string>();
-const unfolded = new Set<number>();   // messages read whole
 let logOpen: boolean | null = null;   // the session's log: open while it is worked on, unless said
 
 const WORD: Record<string, string> = { offered: "offered", working: "working", waiting: "waiting for a decision", done: "done", failed: "failed", cancelled: "cancelled" };
@@ -36,10 +36,6 @@ const live = (t: Task) => t.status === "working" || t.status === "offered";
 
 function badge(t: Task): HTMLElement {
   return h("span", { class: `task-badge is-${t.status}`, title: t.error ?? "" }, h("i", null, ICON[t.status] ?? "·"), WORD[t.status] ?? t.status);
-}
-function who(author: string): string { return author === "owner" ? "owner" : author === "chief" ? "chief" : "worker"; }
-function avatar(author: string): HTMLElement {
-  return h("span", { class: `avatar by-${who(author)}`, title: author }, author === "owner" ? "O" : author === "chief" ? "C" : author.slice(0, 1).toUpperCase());
 }
 /** How long it has taken, counted on while it is worked on (the element is kept up by tick()). */
 function clock(t: Task): HTMLElement {
@@ -60,7 +56,6 @@ function issueChip(t: Task, long = false): HTMLElement | null {
   a.addEventListener("click", (e) => e.stopPropagation());
   return a;
 }
-const first = (text: string, n: number) => { const l = text.replace(/[#*`>|-]+/g, " ").replace(/\s+/g, " ").trim(); return l.length > n ? `${l.slice(0, n)}…` : l; };
 
 export async function tasksPage(arg: string): Promise<HTMLElement> {
   const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -137,17 +132,8 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   // ---- one of them open ----
   let openCard: HTMLElement | null = null;
   // (The parts of it that change while it is looked at, each drawn again by itself.)
-  const threadBox = h("div", { class: "talk" }), headBox = h("div"), logBox = h("pre", { class: "term" }), waitBox = h("div");
-  let shownMessages = -1, shownStatus = "";
-  const bubble = (m: Message): HTMLElement => {
-    const long = m.text.length > 1100 && !unfolded.has(m.id);
-    const body = md(long ? `${m.text.slice(0, 900)}…` : m.text);
-    return h("div", { class: `say by-${who(m.author)}` }, avatar(m.author),
-      h("div", { class: "say-box" },
-        h("div", { class: "say-head" }, h("b", null, m.author), h("span", { class: "dim" }, when(m.created))),
-        body,
-        long ? h("button", { type: "button", class: "chip", onclick: () => { unfolded.add(m.id); shownMessages = -1; drawOpen(); } }, `read all of it (${m.text.length.toLocaleString()} characters)`) : null));
-  };
+  const thread = talk(), threadBox = thread.el, headBox = h("div"), logBox = h("pre", { class: "term" }), waitBox = h("div");
+  let shownStatus = "";
   const steps = (t: Task): HTMLElement => {
     const at = t.status === "offered" ? 0 : t.status === "working" ? 1 : t.status === "waiting" ? 2 : 3;
     const names = ["Given", "Worked on", t.status === "waiting" ? "A decision" : "Its answer", t.status === "failed" ? "Failed" : t.status === "cancelled" ? "Cancelled" : "Done"];
@@ -169,7 +155,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
         steps(t),
         h("div", { class: "task-facts" },
           fact("Machine", h("span", { class: "mono" }, t.agent)), fact("Branch", h("span", { class: "mono" }, t.branch)), fact("Cut from", h("span", { class: "mono" }, t.base)),
-          fact("Round", String(t.round || "–")), fact("Took", clock(t)), fact("Turns, at most", String(t.turns)),
+          fact("Round", String(t.round || "–")), t.session ? fact("Session", h("span", { class: "mono" }, t.session)) : null, fact("Took", clock(t)), fact("Turns, at most", String(t.turns)),
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
         t.error ? h("p", { class: "error" }, t.error) : null,
         t.issue ? h("details", { class: "task-words task-issue" },
@@ -199,11 +185,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
         area, h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => void write(true) }, "Answer, and offer it again"), writeBtn, err)));
       else waitBox.replaceChildren(h("div", { class: "task-reply" }, area, h("div", { class: "row" }, writeBtn, err)));
     }
-    // (Messages that have come since are added under the ones that are there, and only they come in.)
-    if (shownMessages >= 0 && open.messages.length > shownMessages) {
-      for (const m of open.messages.slice(shownMessages)) { const b = bubble(m); b.classList.add("new"); threadBox.append(b); }
-    } else if (open.messages.length !== shownMessages) threadBox.replaceChildren(...open.messages.map(bubble));
-    shownMessages = open.messages.length;
+    thread.show(open.messages);
     // (The session's words: the last of them kept in sight while they come, unless they were scrolled up in.)
     const atEnd = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 24;
     const text = open.log.join("\n");

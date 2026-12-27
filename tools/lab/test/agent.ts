@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startServer } from "../src/dash/server.ts";
+import { mintToken } from "../src/dash/agents.ts";
 import { startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
@@ -54,13 +55,24 @@ const ended = (id: number, ms = 30000) => until(`experiment ${id} ends`, async (
 let agent: ReturnType<typeof startAgent> | null = null;
 try {
   // ---- the token ----
-  const tokenFile = path.join(labRoot, "build/lab/agent-token");
-  const token = fs.readFileSync(tokenFile, "utf8").trim();
-  check("the lab made its token, for its owner alone", token.length >= 32 && (fs.statSync(tokenFile).mode & 0o077) === 0, fs.statSync(tokenFile).mode.toString(8));
-  eq("an agent's call without the token", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 })).status, 401);
-  eq("and with another", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 }, token.slice(0, -2) + "xx")).status, 401);
+  // A machine has a token of its own, made on the lab's machine; an agent shows it once for a
+  // session, and its calls carry the session's (#224).
+  const farMade = mintToken(labRoot, "far");
+  const machineToken = farMade.token;
+  check("a machine's token is made for its owner alone, in a file of its name", machineToken.length >= 32 && path.basename(farMade.file) === "far" && (fs.statSync(farMade.file).mode & 0o077) === 0, fs.statSync(farMade.file).mode.toString(8));
+  const open = async (t: string) => j("POST", "/api/agent/session", undefined, t);
+  const session = async (name: string) => (await open(mintToken(labRoot, name).token)).json.token as string;
+  eq("no session without a machine's token, or with what is none", [(await j("POST", "/api/agent/session")).status, (await open(machineToken.slice(0, -2) + "xx")).status], [401, 401]);
+  const s0 = await open(machineToken);
+  check("a machine's token opens a session of that machine's, with a token of its own and an end", s0.status === 200 && s0.json.agent === "far" && /^s[0-9a-f]{8}$/.test(s0.json.session) && s0.json.token !== machineToken && s0.json.expires > Date.now() / 1000, s0.json);
+  const token = s0.json.token as string;
+  eq("an agent's call without a token", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 })).status, 401);
+  eq("and with what is no session's", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 }, token.slice(0, -2) + "xx")).status, 401);
+  eq("a machine's own token opens a session and does nothing else", [(await j("POST", "/api/agent/register", { name: "far", protocol: 1 }, machineToken)).status, (await j("GET", "/api/agent/saves", undefined, machineToken)).status], [401, 401]);
   eq("an agent of another time's protocol", (await j("POST", "/api/agent/register", { name: "far", protocol: 99 }, token)).status, 409);
-  eq("an agent under the lab's own name", (await j("POST", "/api/agent/register", { name: "labmac", protocol: 1 }, token)).status, 409);
+  eq("a name that is not the token's own: the lab's machine's, or another's", [(await j("POST", "/api/agent/register", { name: "labmac", protocol: 1 }, token)).status, (await j("POST", "/api/agent/register", { name: "other", protocol: 1 }, token)).status, (await j("POST", "/api/agent/poll", { name: "other" }, token)).status, (await j("GET", "/api/agent/other/package", undefined, token)).status], [403, 403, 403, 403]);
+  check("no token is made for the lab's own machine to be called with", (() => { mintToken(labRoot, "labmac"); return true; })() && (await open(fs.readFileSync(path.join(labRoot, "build/lab/agent-tokens/labmac"), "utf8").trim())).status === 401);
+  fs.rmSync(path.join(labRoot, "build/lab/agent-tokens/labmac"));
   eq("an agent that asks before it registered", (await j("POST", "/api/agent/poll", { name: "far" }, token)).status, 404);
 
   // ---- the lab's own machine is an agent ----
@@ -92,7 +104,7 @@ try {
 
   // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
   let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
-  const startFar = () => startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
+  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
   agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
@@ -207,7 +219,7 @@ try {
   await until("it runs", async () => (await experiment(stay.json.id))?.status === "running");
   const put = async (rel: string) => (await fetch(`${base}/api/agent/far/jobs/${stay.json.id}/file?path=${encodeURIComponent(rel)}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status;
   eq("files outside the folder are refused", [await put("../outside.txt"), await put("/etc/x"), await put("a/../../b"), await put("shots/ok.txt")], [400, 400, 400, 200]);
-  eq("another agent's experiment is not this one's", (await fetch(`${base}/api/agent/other/jobs/${stay.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 404);
+  eq("another agent's experiment is not this one's", (await fetch(`${base}/api/agent/other/jobs/${stay.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 403);
   await ended(stay.json.id);
 
   // ---- the package an agent is given (#224) ----
@@ -314,10 +326,11 @@ try {
     // What a second worker's review of this found (task 2 of the lab's own), each as a case. A
     // machine of the test's own, "near", spoken for by hand: no agent runs for it.
     {
-      const as = (p: string, body?: unknown, method = "POST") => j(method, p, body, token);
+      const nearToken = await session("near");
+      const as = (p: string, body?: unknown, method = "POST") => j(method, p, body, nearToken);
       await as("/api/agent/register", { name: "near", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } });
       const give = async (branch: string) => (await task({ agent: "near", branch })).json.id as number;
-      const put = (id: number, name: string, text: string) => fetch(`${base}/api/agent/near/tasks/${id}/file?path=${name}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: text });
+      const put = (id: number, name: string, text: string) => fetch(`${base}/api/agent/near/tasks/${id}/file?path=${name}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${nearToken}` }, body: text });
       // A poll with nothing running, between taking a task and starting on it, is not an agent that began again.
       const a = await give("task/near-a");
       eq("an agent that asks for work is given its task", (await as("/api/agent/poll", { name: "near" })).json.task?.id, a);
@@ -329,7 +342,16 @@ try {
       const b = await give("task/near-b");
       await as("/api/agent/poll", { name: "near" });
       eq("a file that holds the lab's token is not kept", (await put(b, "notes.txt", `the token is ${token}`)).status, 400);
-      eq("a worker writes in its thread while it works", (await as("/api/agent/near/board", { thread: `task-${b}`, text: "At it." })).status, 200);
+      const wrote = await as("/api/agent/near/board", { thread: `task-${b}`, text: "At it." });
+      eq("a worker writes in its thread while it works", wrote.status, 200);
+      // Each session is its own, and what it wrote says which.
+      const nearAgain = (await open(fs.readFileSync(path.join(labRoot, "build/lab/agent-tokens/near"), "utf8").trim())).json;
+      const wrote2 = await j("POST", "/api/agent/near/board", { thread: `task-${b}`, text: "At it still." }, nearAgain.token);
+      check("a message says which of the agent's sessions wrote it, and the task which took it", /^s[0-9a-f]{8}$/.test(wrote.json.session) && wrote2.json.session === nearAgain.session && wrote2.json.session !== wrote.json.session && (await one(b)).task.session === wrote.json.session, [wrote.json.session, wrote2.json.session]);
+      eq("the owner's and the chief's have none", (await one(b)).messages[0].session, null);
+      eq("one machine's session does not speak for another: its thread, its files, its task's end", [(await j("POST", "/api/agent/near/board", { thread: `task-${b}`, text: "x" }, token)).status,
+        (await fetch(`${base}/api/agent/near/tasks/${b}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, (await j("POST", `/api/agent/near/tasks/${b}/done`, { code: 0 }, token)).status], [403, 403, 403]);
+      eq("a session's token in a message, as a machine's, is never written", [(await j("POST", "/api/board", { text: nearAgain.token })).status, (await j("POST", "/api/board", { text: machineToken })).status], [400, 400]);
       // A cancel that crosses a report: cancelled it stays, and the report is kept.
       await put(b, "REPORT.md", "Done, as the cancel came.\n");
       await put(b, "result.json", JSON.stringify({ branch: "task/near-b", commit: "d".repeat(40), commits: 1, pushed: true }));
@@ -347,6 +369,18 @@ try {
       eq("offered again and taken, its second round", (await as("/api/agent/poll", { name: "near" })).json.task?.round, 2);
       check("the first round's files are still the lab's", fs.existsSync(path.join(labRoot, "build/lab/tasks", String(c), "round-1/QUESTION.md")) && fs.existsSync(path.join(labRoot, "build/lab/tasks", String(c), "round-2")));
       await j("POST", `/api/tasks/${c}/cancel`, {});
+    }
+
+    // A machine put out: its file removed, its sessions with it, at its next call.
+    {
+      const gone = mintToken(labRoot, "gone");
+      const g = (await open(gone.token)).json.token as string;
+      eq("a machine's session, while the lab holds its token", (await j("POST", "/api/agent/register", { name: "gone", protocol: 1, spec: {}, can: {} }, g)).status, 200);
+      fs.rmSync(gone.file);
+      eq("its file removed: its session is refused, and its token opens no other", [(await j("POST", "/api/agent/poll", { name: "gone" }, g)).status, (await open(gone.token)).status], [401, 401]);
+      const twice = mintToken(labRoot, "gone");
+      eq("a token made again for a name: the old one is out, the new one in", [(await open(gone.token)).status, (await open(twice.token)).status], [401, 200]);
+      fs.rmSync(twice.file);
     }
 
     // The board beside the tasks.
@@ -488,7 +522,7 @@ try {
   eq("a baseline of what the machine no longer is, is said to be", (await farNow()).baseline_stale, true);
 
   // (An agent of a checkout from before tests jobs never said it runs them.)
-  await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, token);
+  await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, await session("old"));
   const old = await tests({ agent: "old" });
   check("an agent that does not run tests jobs is not given one", old.status === 409 && /from before them/.test(old.json?.error ?? ""), old.json);
 } finally {

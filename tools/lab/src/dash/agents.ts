@@ -1,10 +1,16 @@
 // The lab's side of its agents (#195): machines that register, ask for work, run an experiment with
 // the session script as this one does, and send what it left. src/agent/main.ts is the other side.
 //
-// Every call carries the lab's token (build/lab/agent-token, made at the server's first start and
-// copied to the agent's machine by hand): the dashboard has no notion of a user, and an agent takes
-// work and writes files here. Nothing an agent is told is a command line: a job is a profile's
-// name, a target, a time and the like, the words the page itself can ask for.
+// Who calls (#224): a machine has a token of its own, made on the lab's machine for its name
+// (build/lab/agent-tokens/<name>, src/dash/agent-token.ts) and copied to it by hand, once. An
+// agent's process shows it once, at its start, and is given a session's token for it: every call
+// after that carries the session's, and the lab knows from it which machine calls and which of
+// its sessions. An agent's name is the credential's: one in a request that is another's is
+// refused. A machine is put out by removing its file, its sessions with it.
+//
+// The dashboard has no notion of a user, and an agent takes work and writes files here. Nothing
+// an agent is told is a command line: a job is a profile's name, a target, a time and the like,
+// the words the page itself can ask for.
 //
 // An experiment's files come into its own folder as they are made (the bot's record and the
 // pictures while it runs, the logs at its end), so the pages read a far run as a near one.
@@ -45,9 +51,16 @@ export interface Job {
 export interface CharacterFiles { name: string; files: { path: string; b64: string }[] }
 
 export interface Agents {
-  /** Whether the words after "Bearer " are the lab's token. */
-  allowed(given: string | undefined): boolean;
-  tokenFile: string;
+  /** Where the machines' tokens are, a file a machine, named as it is. */
+  tokensDir: string;
+  /** A token for a machine, made and written to its file (an old one of its is replaced): the lab's owner's to copy there. */
+  mint(name: string): { file: string; token: string };
+  /** A machine's token, shown at an agent's start: a session of its own, or nothing if the token is no machine's. */
+  openSession(given: string | undefined): { agent: string; session: string; token: string; expires: number } | null;
+  /** Who calls with these words after "Bearer ": a live session's machine and the session, or nothing. */
+  identify(given: string | undefined): { name: string; session: string } | null;
+  /** Every token the lab holds, the machines' and the live sessions': what is never written anywhere. */
+  secrets(): string[];
   register(b: Record<string, unknown>): { name: string; protocol: number; silent_s: number };
   /** An agent asks: its job if it has none, and whether the one it runs is to stop. */
   poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean; task?: TaskJob | null };
@@ -132,18 +145,49 @@ export function putFile(outDir: string, relGiven: unknown, offset: number, bytes
   if (offset === 0 && bytes.length > (8 << 20)) { sum(outDir); if (total > FOLDER_MOST) throw new Refused(413, "the job's folder is full"); }
   return { size: offset + bytes.length };
 }
+/** A machine's token, made and written to its file under a lab's root (build/lab/agent-tokens/<name>, its owner's alone). */
+export function mintToken(root: string, name: string): { file: string; token: string } {
+  if (!AGENT_NAME.test(name)) throw new Refused(400, "name: the machine's, of letters, digits, ., - and _");
+  const dir = path.join(root, "build/lab/agent-tokens");
+  const token = crypto.randomBytes(32).toString("base64url");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // (Written beside and moved over: the folder is seen to have changed, and an old token of its is out.)
+  const file = path.join(dir, name), tmp = path.join(dir, `.${name}.${process.pid}`);
+  fs.writeFileSync(tmp, token + "\n", { mode: 0o600 });
+  fs.renameSync(tmp, file);
+  return { file, token };
+}
+/** How long a session's token holds (an agent asks for another by itself), and how many a machine has at once. */
+export const SESSION_S = 12 * 3600, SESSIONS_MOST = 8;
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 
 export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, packages?: Packages, work?: Work): Agents {
-  const tokenFile = path.join(core.root, "build/lab/agent-token");
-  let token = "";
-  try { token = fs.readFileSync(tokenFile, "utf8").trim(); } catch { /* made below */ }
-  if (token.length < 32) {
-    token = crypto.randomBytes(32).toString("base64url");
-    fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
-    fs.writeFileSync(tokenFile, token + "\n", { mode: 0o600 });
-  }
-  const want = crypto.createHash("sha256").update(token).digest();
+  const tokensDir = path.join(core.root, "build/lab/agent-tokens");
+  const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
+  // The machines' tokens as their folder has them: read again when the folder has changed (a
+  // file added, replaced or removed), so that a machine put out is out at its next call.
+  let held = { stamp: -1, byHash: new Map<string, string>(), tokens: [] as string[] };
+  const machines = () => {
+    let stamp = 0;
+    try { stamp = fs.statSync(tokensDir).mtimeMs; } catch { /* no machine yet */ }
+    if (stamp === held.stamp) return held;
+    const next = { stamp, byHash: new Map<string, string>(), tokens: [] as string[] };
+    if (stamp) for (const f of fs.readdirSync(tokensDir)) {
+      if (!AGENT_NAME.test(f) || f === core.localName) continue;
+      let t = "";
+      try { t = fs.readFileSync(path.join(tokensDir, f), "utf8").trim(); } catch { continue; }
+      if (t.length < 32) continue;
+      next.byHash.set(sha(t), f);
+      next.tokens.push(t);
+    }
+    return (held = next);
+  };
+  // Sessions: in memory alone. A lab that starts again has none, and its agents ask anew.
+  interface Session { agent: string; id: string; token: string; expires: number }
+  const sessions = new Map<string, Session>();
+  const live = (x: Session) => x.expires > core.now() && [...machines().byHash.values()].includes(x.agent);
+  const sweep = () => { for (const [k, x] of sessions) if (!live(x)) sessions.delete(k); };
+  const secrets = () => { sweep(); return [...machines().tokens, ...[...sessions.values()].map((x) => x.token)]; };
 
   const seen = (name: string) => db.prepare("UPDATE agents SET last_seen = ? WHERE name = ?").run(core.now(), name);
   const known = (name: unknown): string => {
@@ -174,14 +218,35 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
   watch.unref();
 
   return {
-    tokenFile,
+    tokensDir,
+    secrets,
+    mint(name) {
+      if (typeof name !== "string" || !AGENT_NAME.test(name)) throw new Refused(400, "name: the machine's, of letters, digits, ., - and _");
+      if (name === core.localName) throw new Refused(409, `${name} is the lab's own machine, which needs no token`);
+      const made = mintToken(core.root, name);
+      held.stamp = -1;
+      return made;
+    },
+    openSession(given) {
+      if (!given) return null;
+      // (Looked up by its hash: nothing is compared a character at a time.)
+      const agent = machines().byHash.get(sha(given));
+      if (!agent) return null;
+      sweep();
+      // (A machine's sessions are few: an agent that starts over and over does not fill the lab.)
+      const own = [...sessions.entries()].filter(([, x]) => x.agent === agent);
+      for (const [k] of own.slice(0, Math.max(0, own.length - (SESSIONS_MOST - 1)))) sessions.delete(k);
+      const x: Session = { agent, id: `s${crypto.randomBytes(4).toString("hex")}`, token: `s.${crypto.randomBytes(32).toString("base64url")}`, expires: core.now() + SESSION_S };
+      sessions.set(sha(x.token), x);
+      db.prepare("UPDATE agents SET session = ? WHERE name = ?").run(x.id, agent);
+      return { agent, session: x.id, token: x.token, expires: x.expires };
+    },
+    identify(given) {
+      const x = given ? sessions.get(sha(given)) : undefined;
+      return x && live(x) ? { name: x.agent, session: x.id } : null;
+    },
     known,
     seen(name) { seen(name); },
-    allowed(given) {
-      if (!given) return false;
-      const got = crypto.createHash("sha256").update(given).digest();
-      return crypto.timingSafeEqual(got, want);
-    },
     askUpdate(name) {
       const n = known(name);
       const at = core.now();
@@ -193,7 +258,7 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       seen(n);
       const word = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[^\x20-\x7e]/g, " ").slice(0, most) : "");
       db.prepare("UPDATE agents SET update_asked = NULL, updated = ? WHERE name = ?").run(JSON.stringify({
-        at: core.now(), ok: b.ok === true, from: word(b.from, 40), to: word(b.to, 40), said: word(b.said, 300).split(token).join("[the lab's token: taken out]"), restarts: b.restarts === true,
+        at: core.now(), ok: b.ok === true, from: word(b.from, 40), to: word(b.to, 40), said: secrets().reduce((t, x) => t.split(x).join("[the lab's token: taken out]"), word(b.said, 300)), restarts: b.restarts === true,
       }), n);
       return { ok: true };
     },
@@ -214,6 +279,7 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
         INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, ?, ?, ?, ?, ?)
         ON CONFLICT (name) DO UPDATE SET protocol = excluded.protocol, spec = excluded.spec, can = excluded.can, last_seen = excluded.last_seen`)
         .run(b.name, PROTOCOL, spec, can, core.now(), core.now());
+      if (typeof b.session === "string") db.prepare("UPDATE agents SET session = ? WHERE name = ?").run(b.session, b.name);
       return { name: b.name, protocol: PROTOCOL, silent_s: SILENT_S };
     },
     poll(b) {

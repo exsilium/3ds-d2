@@ -212,13 +212,34 @@ A second machine with a checkout of this repository, Docker, Node 24 and its own
 ```sh
 # on the lab's machine: the dashboard, reachable from the other one
 node tools/lab/src/dash/server.ts --host 0.0.0.0 --port 4780 --allow-remote-control
-# on the other machine: the lab's token copied to build/lab/agent-token (scp, mode 600), then
-node tools/lab/src/agent/main.ts --server http://<the lab>:4780
+# on the lab's machine, once for the other machine: a token of its own, under its name
+node tools/lab/src/dash/agent-token.ts <its name>
+scp build/lab/agent-tokens/<its name> <it>:<its checkout>/build/lab/agent-token
+# on the other machine
+node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name>
 ```
 
-- **The token** is made by the server at its first start (`build/lab/agent-token`). Every call of
-  an agent carries it. It is never committed and never printed: when it is refused, the agent
-  prints a fingerprint to set beside the lab's.
+- **A token a machine, a session a start** (#224). A machine's token is made on the lab's machine
+  for its name (`build/lab/agent-tokens/<name>`, the owner's alone) and copied to it by hand, once.
+  It is never committed and never printed: the command prints a fingerprint, and an agent whose
+  token is refused prints its own to set beside it. An agent shows the token once, at its start,
+  and the lab gives it a session with a token of its own; every call carries the session's, and
+  another is asked for by itself when one ends (after twelve hours, or when the lab starts
+  again). Nothing is done by hand for a session.
+  - *Who calls is what the token says.* A name in a call that is not the token's own is refused:
+    one machine cannot take another's work, write in its threads or end its tasks.
+  - *What a session did says so:* a message in a thread, a task and an experiment each record the
+    session that wrote or took it, and the pages show it.
+  - *A machine out:* remove its file on the lab's machine; its sessions are refused at its next
+    call. *Another token for it:* the command again, and the copy; the old one is out at once.
+  - *An agent on the lab's own machine* beside the lab (`--name` other than the machine's) reads
+    its token where the command wrote it: nothing to copy.
+  - *From before this:* the one token every machine had (`build/lab/agent-token` on the lab's
+    machine) opens nothing any more. Each machine is given its own, once.
+  - *What it does not do:* a machine's token file can be read by whatever runs on that machine,
+    its coding agent too (the package forbids it; nothing prevents it), and a copied token works
+    from anywhere until its file is removed. What is limited is how far one goes: a machine, not
+    the lab.
 - **A job is words, never a command line:** a profile's name, a target, a time, a character, a
   commit, the names of lanes. What each word runs is the agent's own checkout's to say.
 - **What the lab gives an agent:** the save folders and `dist/dspfirm.cdc` where it has none, a

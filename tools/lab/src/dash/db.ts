@@ -225,6 +225,16 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       ALTER TABLE tasks ADD COLUMN issue_text TEXT;
     `);
   },
+  // An agent's session (#224): each start of an agent's process has one, given by the lab, and
+  // what it does says which: a message it wrote, a task or an experiment it took.
+  (db) => {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN session TEXT;
+      ALTER TABLE tasks ADD COLUMN session TEXT;
+      ALTER TABLE experiments ADD COLUMN session TEXT;
+      ALTER TABLE agents ADD COLUMN session TEXT;
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

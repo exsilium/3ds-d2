@@ -28,12 +28,12 @@ export const MESSAGE_MOST = 16000, FIELD_MOST = 8000;
 export const TURNS = { least: 1, most: 300, usual: 60 };
 const SILENT = "the agent went silent";
 
-export interface Message { id: number; thread: string; author: string; text: string; created: number }
-export interface ThreadMark { thread: string; messages: number; last: number; last_author: string; title: string | null }
+export interface Message { id: number; thread: string; author: string; text: string; created: number; /** The agent's session that wrote it (#224); none for the owner and the chief. */ session: string | null }
+export interface ThreadMark { thread: string; messages: number; last: number; last_author: string; /** The last message's first words. */ last_text: string; title: string | null; /** A task's state, for a task's thread. */ status: string | null }
 export interface TaskRow {
   id: number; created: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string;
   issue: number | null; issue_title: string | null; issue_url: string | null; issue_text: string | null;
-  agent: string; turns: number; status: string; round: number;
+  agent: string; turns: number; status: string; round: number; /** The agent's session that took it last. */ session: string | null;
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
 }
 export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text"> & {
@@ -61,6 +61,8 @@ export interface Work {
   /** A task that waits for a decision is offered again: the worker reads its thread, the answer in it. */
   resume(id: number): TaskShown;
   // ---- the agent's side (the caller has seen to its token and its name) ----
+  /** An agent's session, as its call has just said: what the agent writes from here on is that session's. */
+  calls(agent: string, session: string): void;
   take(agent: string): TaskJob | null;
   stopAsked(agent: string, id: number): boolean;
   lost(agent: string): void;
@@ -115,8 +117,10 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     for (const s of o.secrets?.() ?? []) if (s.length >= 16) text = text.split(s).join("[the lab's token: taken out]");
     return text;
   };
+  // (An agent's messages say which of its sessions wrote them: the one its last call came with.)
+  const calling = new Map<string, string>();
   const add = (thread: string, author: string, text: string): Message => {
-    const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created) VALUES (?, ?, ?, ?)").run(thread, author, text, core.now()).lastInsertRowid);
+    const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created, session) VALUES (?, ?, ?, ?, ?)").run(thread, author, text, core.now(), calling.get(author) ?? null).lastInsertRowid);
     return db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as Message;
   };
   const messages = (thread: string) => db.prepare("SELECT * FROM messages WHERE thread = ? ORDER BY id").all(thread) as unknown as Message[];
@@ -145,11 +149,13 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     threads() {
       const rows = db.prepare(`
         SELECT thread, COUNT(*) AS messages, MAX(created) AS last,
-               (SELECT author FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_author
-        FROM messages m GROUP BY thread ORDER BY MAX(id) DESC LIMIT 500`).all() as unknown as Omit<ThreadMark, "title">[];
+               (SELECT author FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_author,
+               (SELECT substr(text, 1, 300) FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_text
+        FROM messages m GROUP BY thread ORDER BY MAX(id) DESC LIMIT 500`).all() as unknown as Omit<ThreadMark, "title" | "status">[];
       return rows.map((t) => {
         const id = /^task-(\d+)$/.exec(t.thread)?.[1];
-        return { ...t, title: id ? row(Number(id))?.title ?? null : null };
+        const task = id ? row(Number(id)) : undefined;
+        return { ...t, title: task?.title ?? null, status: task?.status ?? null };
       });
     },
     thread(name) {
@@ -222,6 +228,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       return shown(row(id)!);
     },
 
+    calls(agent, session) { calling.set(agent, session); },
     take(agent) {
       const next = db.prepare("SELECT * FROM tasks WHERE status = 'offered' AND agent = ? ORDER BY id LIMIT 1").get(agent) as unknown as TaskRow | undefined;
       if (!next) return null;
@@ -230,7 +237,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const dir = path.join(folder(next.id), `round-${round}`);
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
-      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round });
+      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round, session: calling.get(agent) ?? null });
       add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
       return {
         id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns,

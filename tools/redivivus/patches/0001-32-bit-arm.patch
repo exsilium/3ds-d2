@@ -1,0 +1,54 @@
+diff --git a/Source/D2Headers/D2Arch.h b/Source/D2Headers/D2Arch.h
+index 8d93115d8..221741edc 100644
+--- a/Source/D2Headers/D2Arch.h
++++ b/Source/D2Headers/D2Arch.h
+@@ -52,7 +52,7 @@
+ #define D2_OS_IOS 1
+ #endif
+ 
+-#if defined(D2_ARCH_X86) || defined(D2_ARCH_X64) || defined(D2_ARCH_ARM64) || defined(D2_ARCH_PPC)
++#if defined(D2_ARCH_X86) || defined(D2_ARCH_X64) || defined(D2_ARCH_ARM64) || defined(D2_ARCH_PPC) || defined(D2_ARCH_ARM32)
+ // given (cmake/check-macppc.sh)
+ #elif defined(_M_IX86) || defined(__i386__)
+ #define D2_ARCH_X86 1
+@@ -63,6 +63,12 @@
+ #define D2_BIG_ENDIAN 1
+ #elif defined(__aarch64__) || defined(__arm64__)
+ #define D2_ARCH_ARM64 1
++#elif defined(__arm__)
++// 3ds-d2: 32-bit ARM (the 3DS's ARM11). It has the 32-bit x86's layout (4-byte pointers, the low
++// byte first, the same alignments as VC8's), so it takes that branch wherever a branch is about
++// layout, and D2_ARCH_ARM32 says where the processor itself matters.
++#define D2_ARCH_X86 1
++#define D2_ARCH_ARM32 1
+ #else
+ #error "D2Arch.h: unsupported target architecture (expected x86, x86-64, ARM64 or PowerPC)"
+ #endif
+diff --git a/Source/D2Headers/d2_platform.h b/Source/D2Headers/d2_platform.h
+index a7d14e44c..409527da2 100644
+--- a/Source/D2Headers/d2_platform.h
++++ b/Source/D2Headers/d2_platform.h
+@@ -975,7 +975,8 @@ static inline errno_t _strncpy_s(char* dst, size_t dsz, const char* src, size_t
+ // (Win32PosixClock.h) as it does the Win32 clocks.
+ extern "C" __time32_t Win32PosixTime32(__time32_t* pTime);
+ #define _time32 Win32PosixTime32
+-#elif defined(__LP64__)
++#elif defined(__LP64__) || D2_ARCH_ARM32
++// (3ds-d2: a 32-bit ARM's C library has a 64-bit time_t too, the 3DS's among them.)
+ static inline __time32_t D2_Time32(__time32_t* pTime) {
+     __time32_t nTime = (__time32_t)time(nullptr);
+     if (pTime) *pTime = nTime;
+diff --git a/Source/StormMac/Win32Posix/KernelMemory.cpp b/Source/StormMac/Win32Posix/KernelMemory.cpp
+index 6a7ab744c..3a7ec802c 100644
+--- a/Source/StormMac/Win32Posix/KernelMemory.cpp
++++ b/Source/StormMac/Win32Posix/KernelMemory.cpp
+@@ -152,6 +152,9 @@ LPVOID Reserve(uintptr_t nAddress, size_t nSize, DWORD flAllocationType, DWORD f
+ // The end of the user address space (47 bits on x86-64, 48 on arm64), Mach's name for it.
+ #if defined(__x86_64__)
+ constexpr uintptr_t MACH_VM_MAX_ADDRESS = (uintptr_t)1 << 47;
++#elif UINTPTR_MAX == 0xffffffffu
++// 3ds-d2: a 32-bit address space ends where its addresses do.
++constexpr uintptr_t MACH_VM_MAX_ADDRESS = (uintptr_t)0xfffff000u;
+ #else
+ constexpr uintptr_t MACH_VM_MAX_ADDRESS = (uintptr_t)1 << 48;
+ #endif

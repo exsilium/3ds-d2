@@ -683,6 +683,7 @@ redivivus-arm32)   # (issue #206): Redivivus' headless server built from its sou
     [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-arm32: no third_party/redivivus (git submodule update --init third_party/redivivus)"
     ensure_image hosttest "$HOSTTEST_IMAGE"
     redivivus_image
+    "$ROOT/tools/redivivus/source.sh"
     RUN_EXTRA=(-e "TARGET=${TARGET:-}" -e "BUILD_TYPE=${BUILD_TYPE:-}" -e "JOBS=${JOBS:-}" -e "OPT=${OPT:-}" -e "WHAT=${WHAT:-}" -e "CC=${CC:-}" -e "DEBUG=${DEBUG:-}")
     run_in "$REDIVIVUS_IMAGE" sh -c 'TARGET=${TARGET:-} BUILD_TYPE=${BUILD_TYPE:-} JOBS=${JOBS:-6} OPT=${OPT:-} WHAT=${WHAT:-server} CC=${CC:-} tools/redivivus/arm32-build.sh' ;;
 redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, with the 3DS's own toolchain
@@ -691,6 +692,7 @@ redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, w
     [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-ctr: no third_party/redivivus (git submodule update --init third_party/redivivus)"
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     docker build -q --target redivivus-ctr -t "$REDIVIVUS_CTR_IMAGE" "$(host_path "$ROOT")" >/dev/null
+    "$ROOT/tools/redivivus/source.sh"
     RUN_EXTRA=(-e "JOBS=${JOBS:-}")
     run_in "$REDIVIVUS_CTR_IMAGE" sh -c 'JOBS=${JOBS:-6} tools/redivivus/ctr-build.sh' ;;
 redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu's user emulation with the game's

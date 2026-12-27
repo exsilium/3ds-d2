@@ -5,10 +5,10 @@
 #
 #   scripts/docker.sh redivivus-arm32
 #
-# Redivivus' own Linux build (third_party/redivivus/cmake/linux-modern.cmake) knows x86_64 and
-# arm64 and stops at any other processor's name. Nothing in it then reads the name it accepted,
-# so the name given here is "aarch64" and the compiler is what says the target. (The submodule
-# is not changed for this.)
+# Redivivus' own Linux build (cmake/linux-modern.cmake) knows x86_64 and arm64 and stops at any
+# other processor's name. Nothing in it then reads the name it accepted, so the name given here
+# is "aarch64" and the compiler is what says the target.
+# The source is the submodule's with this repository's patches on it (source.sh).
 set(D2_LINUX_MODERN ON CACHE BOOL "The native Linux build (cmake/linux-modern.cmake)" FORCE)
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
@@ -38,35 +38,16 @@ endif()
 # (Units listed in skip-units.txt are compiled as empty ones: cc-skip.sh says which and why.)
 set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_CURRENT_LIST_DIR}/cc-skip.sh")
 set(_cpu "-march=armv6k -mtune=mpcore -mfpu=vfp -mfloat-abi=hard -marm")
-# Its architecture header (Source/D2Headers/D2Arch.h) knows x86, x86-64, ARM64 and PowerPC, and
-# takes one given from outside in place of the compiler's. D2_ARCH names what the source is told
-# it is built for: "X86", the nearest of the four (32 bits, the low byte first, the original's
-# own layout), is the first thing to try; what then does not compile is where the source means
-# the processor and not the layout.
-set(D2_ARCH "X86" CACHE STRING "What Redivivus' source is told its target is: X86, or empty for none")
-list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_ARCH)
-if(D2_ARCH)
-    string(APPEND _cpu " -DD2_ARCH_${D2_ARCH}=1")
-endif()
-# What the first build stopped at, all four of them in the layer under the game and none in the
-# game's own code, and what is given here to get past each for the measurement's sake:
-#   - time_t is 64 bits in this system's C library (as it is in the 3DS's), and three units pass
-#     the 32-bit time's address where time() is called (_time32): the C library's 32-bit time.
-#   - Win32Posix's KernelMemory.cpp has a 48-bit address as a constant: let through as a warning.
-# A build to run would have these two put right in the source.
-set(D2_PAST ON CACHE BOOL "Get past the four units the first 32-bit ARM build stopped at")
-list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES D2_PAST)
-if(D2_PAST)
-    # (Files stay 64-bit, said again because this compiler takes the two together: with 32-bit
-    # ones readdir() gives no entry of a file system whose numbers do not fit in 32 bits, and the
-    # game then finds no MPQ in a folder that has them all.)
-    if(D2_COMPILER STREQUAL "clang")
-        # (clang has the 32-bit time by itself, and no -fpermissive: the unit with the 48-bit
-        # constant is compiled by GCC, gcc-units.txt.)
-        string(APPEND _cpu " -D_FILE_OFFSET_BITS=64 -fmax-type-align=1")
-    else()
-        string(APPEND _cpu " -U_TIME_BITS -D_FILE_OFFSET_BITS=64 -fpermissive")
-    endif()
+# (The source knows a 32-bit ARM by tools/redivivus/patches/0001: the first builds here told its
+# architecture header "X86" from outside.)
+# The 32-bit time and the layer's 48-bit address, which the first builds here got past with
+# flags, are put right in the source by the same patch. What is left:
+#   - Files are 64-bit, said for clang, which has not GCC's default here: with 32-bit ones
+#     readdir() gives no entry of a file system whose numbers do not fit in 32 bits, and the game
+#     then finds no MPQ in a folder that has them all.
+#   - clang's -fmax-type-align=1: above, at D2_COMPILER.
+if(D2_COMPILER STREQUAL "clang")
+    string(APPEND _cpu " -D_FILE_OFFSET_BITS=64 -fmax-type-align=1")
 endif()
 # Redivivus builds with no optimisation. D2_OPT gives one (-O2, -Os) for the sizes and the speed
 # of an optimised build. With it the link lacked nine functions the source defines "inline" in

@@ -4,7 +4,7 @@
 # before it did. Nothing is linked: what does not compile says what the layer under the game asks
 # for that a 3DS has not. Leaves build/redivivus/ctr: configure.txt, build.txt, summary.txt.
 set -u
-src=third_party/redivivus out=build/redivivus/ctr
+src=build/redivivus/src out=build/redivivus/ctr
 mkdir -p "$out"
 # The source told what it is on and for (ctr.cmake says why these two).
 # Its build defines the software renderer's and the layer's targets only where it finds OpenGL
@@ -15,7 +15,7 @@ mkdir -p "$fake/GL"
 : > "$fake/GL/gl.h"; : > "$fake/GL/glu.h"
 [ -f "$fake/libGL.a" ] || { arm-none-eabi-ar rcs "$fake/libGL.a"; arm-none-eabi-ar rcs "$fake/libGLU.a"; }
 export CC_SKIP_LIST="$PWD/tools/redivivus/skip-units-ctr.txt"
-export CFLAGS="-DD2_OS_LINUX=1 -DD2_ARCH_X86=1" CXXFLAGS="-DD2_OS_LINUX=1 -DD2_ARCH_X86=1 -fpermissive"
+export CFLAGS="-DD2_OS_LINUX=1" CXXFLAGS="-DD2_OS_LINUX=1 -fpermissive"
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/ctr.cmake" \
     -DSDL3_DIR=/opt/ctr-sdl3/lib/cmake/SDL3 -DREDIVIVUS_OPENGL=OFF \
     -DOPENGL_gl_LIBRARY="$fake/libGL.a" -DOPENGL_glu_LIBRARY="$fake/libGLU.a" -DOPENGL_INCLUDE_DIR="$fake" \

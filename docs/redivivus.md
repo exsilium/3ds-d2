@@ -1,6 +1,6 @@
 # The game built from Redivivus' source
 
-[Redivivus](https://github.com/jaenster/redivivus) (MIT, the Redivivus contributors) is Diablo II 1.14d's Game.exe recovered as C++ source that builds. It is the submodule `third_party/redivivus`, at a pinned commit and unchanged: nothing of it is copied into this repository.
+[Redivivus](https://github.com/jaenster/redivivus) (MIT, the Redivivus contributors) is Diablo II 1.14d's Game.exe recovered as C++ source that builds. It is the submodule `third_party/redivivus`, at a pinned commit and never changed. What this port changes in it is a series of patches in this repository, applied to a copy at build time (below); nothing else of it is kept here.
 
 Where this is to lead (#197, #206): the game's code as a build of that source for the 3DS, with our own code where we change it, in place of the x86 recompiled to C ([aot.md](aot.md)). The recompiled build is the released one until a build from source runs on a console and is measured beside it.
 
@@ -34,14 +34,21 @@ WHAT=game CC=clang OPT=-O2 SCRIPT=world scripts/docker.sh redivivus-arm32-run di
 
 The second goes from the title screen through the class screen into a new game and saves frames of the Rogue Encampment. The game's files are mounted read-only for the run and copied nowhere.
 
-## How the source is built unchanged
+## The source, and our patches on it
 
-Redivivus knows x86, x86-64, ARM64 and PowerPC, on Windows, macOS and Linux. The files in `tools/redivivus/` get a 32-bit ARM build out of it without a change to it:
+Redivivus knows x86, x86-64, ARM64 and PowerPC, on Windows, macOS and Linux. What it needs to know of a 32-bit ARM and of a 3DS is ours to add, as patches:
 
-- **`arm32-linux.cmake`**, the toolchain file. Redivivus' architecture header takes a target given from outside: it is told `X86`, the 32-bit layout the source was written for. Its Linux build stops at a processor's name it does not know and reads the accepted one nowhere else: the name given is `aarch64`, and the compiler says the target.
+- **`tools/redivivus/source.sh`** copies the submodule at its pin into `build/redivivus/src` and applies `tools/redivivus/patches/*.patch` there, in their names' order. Every step builds from that copy. It is made again only when the pin or a patch changes.
+- **A patch is written** by editing the copy and taking `tools/redivivus/source.sh diff`, saved as `patches/NNNN-what.patch`. `source.sh fresh` makes the copy anew (edits in it are lost).
+- **Why patches and not a branch of our own of it:** upstream moves fast, and a fork would be forever catching up; and we keep what we change, not the whole of it. Nothing outside these steps depends on the submodule: without it the recompiled build is the game.
+- **`0001-32-bit-arm.patch`**: a 32-bit ARM by name (it takes the 32-bit x86's branch wherever a branch is about layout, and `D2_ARCH_ARM32` says where the processor matters), the 32-bit time where the C library's is 64 bits, and the end of a 32-bit address space in the layer's memory.
+
+The files that build it:
+
+- **`arm32-linux.cmake`**, the toolchain file. Redivivus' Linux build stops at a processor's name it does not know and reads the accepted one nowhere else: the name given is `aarch64`, and the compiler says the target.
 - **`cc-skip.sh`**, a compiler launcher, with three lists beside it:
   - `skip-units.txt`: units compiled as empty. Two of the OpenGL renderer, which is left out but which the build compiles before the rest (a `va_list` taken for a `char*`).
-  - `gcc-units.txt`: units compiled by GCC in a clang build. One of the layer's, with a 48-bit address as a constant.
+  - `gcc-units.txt`: units compiled by GCC in a clang build. None now.
   - `noinline-units.txt`: units not inlined in an optimised clang build. D2Game defines three functions `inline` in a header and calls them from units that do not read it.
 - **SDL3** is built in the image for 32-bit ARM as a static library with its dummy video and audio: a frame is drawn to memory, and Redivivus' own scripted run (`D2_POSIX_SCRIPT`) saves the ones a script asks for.
 
@@ -49,7 +56,7 @@ Redivivus knows x86, x86-64, ARM64 and PowerPC, on Windows, macOS and Linux. The
 
 - **The game's code compiles for it**: all 538 units of the whole game, with the two above set aside.
 - **Unaligned floats.** The game's records are packed as the original's are, a float in one can sit at any address, and the source reads it through a plain pointer. x86 and arm64 load that as it is; a 32-bit ARM's VFP load faults. The GCC build stops there, in the sound's positions, on entering a game. clang's `-fmax-type-align=1` takes every pointer as one that may be unaligned, and that build plays. GCC has no such switch.
-- **The 32-bit time.** Three units pass a 32-bit time's address where the C library's `time()` is 64 bits, as the 3DS's is. Got past here with the C library's 32-bit time; to be put right in the source for a 3DS.
+- **The 32-bit time.** Three units pass a 32-bit time's address where the C library's `time()` is 64 bits, as the 3DS's is: put right by the first patch.
 
 ## What a 3DS build needs
 

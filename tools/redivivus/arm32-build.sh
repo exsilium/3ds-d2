@@ -9,7 +9,7 @@ set -u
 # "-clang" in its name.
 # WHAT=game: the whole game (d2_modern: the client too, on SDL3) in place of the server, in
 # build/redivivus/arm32-game<OPT>.
-src=third_party/redivivus
+src=build/redivivus/src
 if [ "${WHAT:-server}" = game ]; then
     out="build/redivivus/arm32-game${CC:+-$CC}${OPT:-}" which="-DREDIVIVUS_OPENGL=OFF" TARGET="${TARGET:-d2_modern}"
 else

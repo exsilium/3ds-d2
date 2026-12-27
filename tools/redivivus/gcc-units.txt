@@ -1,2 +1,2 @@
 # Units compiled by the cross GCC in a clang build of the 32-bit ARM measurements (cc-skip.sh).
-Source/StormMac/Win32Posix/KernelMemory.cpp a 48-bit address as a constant: an error to clang, a warning to GCC with -fpermissive
+# None now: the layer's 48-bit constant, which clang refused, is put right by patches/0001.

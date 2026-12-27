@@ -1,0 +1,215 @@
+// The lab's agents (#224): the machines that take its work. Each as a card: whether it is heard
+// from, its session, its checkout, what it can run (lanes, the emulator, the tests, tasks) and
+// the coding agent it has for tasks, its machine, and its token (by fingerprint). Under them, how
+// a new one is brought in, with its token made here: from the lab's own machine alone.
+import { api, h, mss, when } from "../lib.ts";
+import type { Agent } from "../lib.ts";
+
+interface TokenMark { name: string; fingerprint: string; made: number; sessions: number }
+interface Tokens { tokens: TokenMark[]; dir: string; host: string; own: boolean }
+interface TaskMark { id: number; title: string; agent: string; status: string }
+interface Made { name: string; file: string; fingerprint: string }
+interface SessionKept { id: string; agent: string; opened: number; last: number; ended: number | null; commit_at: string | null }
+interface Lab { started_on: string | null; head: string | null; stale: boolean; can_restart: boolean; updated: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean } | null }
+const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
+
+let newName = "";
+let made: Made | null = null;
+let said = "";
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const nowS = () => Math.floor(Date.now() / 1000);
+
+/** A line to run, with a button that copies it. */
+function command(text: string): HTMLElement {
+  const btn = h("button", { type: "button", class: "chip" }, "copy");
+  btn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(text); btn.textContent = "copied"; setTimeout(() => { btn.textContent = "copy"; }, 1500); } catch { btn.textContent = "select it"; } });
+  return h("div", { class: "cmd" }, h("code", null, text), btn);
+}
+const ago = (t: number) => { const d = nowS() - t; return d < 90 ? `${Math.max(0, d)} s ago` : d < 5400 ? `${Math.round(d / 60)} min ago` : d < 172800 ? `${Math.round(d / 3600)} h ago` : when(t); };
+
+export async function agentsPage(): Promise<HTMLElement> {
+  const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
+  const [agents, tk, tasks, kept, meta] = await Promise.all([
+    api<Agent[]>("/api/agents"), api<Tokens>("/api/agents/tokens"),
+    api<TaskMark[]>("/api/tasks").catch(() => [] as TaskMark[]),
+    api<{ sessions: SessionKept[] }>("/api/agents/sessions").then((r) => r.sessions).catch(() => [] as SessionKept[]),
+    api<{ lab?: Lab }>("/api/meta"),
+  ]);
+  const lab = meta.lab ?? null;
+  const own = tk.own;
+  const act = async (f: () => Promise<unknown>) => { try { await f(); } catch (e) { said = (e as Error).message; } again(); };
+  const tokenOf = (name: string) => tk.tokens.find((t) => t.name === name);
+  // The lab started again: asked, then waited for until it answers on its new code.
+  const restartLab = async (pull: boolean) => {
+    try {
+      const u = await api<{ ok: boolean; said: string; restarts: boolean }>("/api/lab/update", { pull, restart: true });
+      if (!u.restarts) { said = `The lab was not started again: ${u.said}`; again(); return; }
+      said = "The lab is starting again…";
+      for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 1500)); try { await api("/api/meta"); said = "The lab has started again."; break; } catch { /* not yet */ } }
+    } catch (e) { said = (e as Error).message; }
+    again();
+  };
+  // The lab's own checkout, to set each agent's beside: one that is at another commit runs other code.
+  const labAt = { commit: lab?.head ?? agents.find((a) => a.local)?.spec.repo?.commit ?? null, branch: agents.find((a) => a.local)?.spec.repo?.branch ?? null };
+  const apart = (a: Agent) => !a.local && !!labAt?.commit && !!a.spec.repo?.commit && a.spec.repo.commit !== labAt.commit;
+  const behind = agents.filter((a) => apart(a) && a.online && !a.update_asked);
+
+  // ---- a machine ----
+  const card = (a: Agent): HTMLElement => {
+    const s = a.spec, can = a.can as { targets?: string[]; why_not?: Record<string, string>; tests?: boolean; work?: boolean };
+    const token = tokenOf(a.name);
+    const state = a.local ? "own" : a.online ? "online" : !token ? "out" : "silent";
+    const word = { own: "the lab's own machine", online: "connected", silent: `not heard from since ${ago(a.last_seen)}`, out: "put out: it has no token" }[state];
+    const working = tasks.filter((t) => t.agent === a.name && t.status === "working");
+    const able = (on: boolean, label: string, why?: string) => h("span", { class: `able${on ? " yes" : ""}`, title: on ? "" : why ?? "" }, h("i", null, on ? "✓" : "–"), label);
+    const targets = can.targets ?? [];
+    const fact = (k: string, v: HTMLElement | string | null) => (v ? h("div", { class: "fact" }, h("small", null, k), h("div", null, v)) : null);
+    const whyNot = Object.entries(can.why_not ?? {}).filter(([, v]) => v);
+    const buttons: HTMLElement[] = [];
+    if (!a.local && own) {
+      buttons.push(a.update_asked
+        ? h("span", { class: "chip st-running" }, "asked to update")
+        : h("button", { type: "button", class: "chip", disabled: !a.online, title: "Its checkout pulled, and the agent started again on what came", onclick: () => void act(() => api(`/api/agents/${a.name}/update`, {})) }, "Update it"));
+      buttons.push(h("button", { type: "button", class: "chip", title: "Another token for it: the one it has is out at once, and the new one is to be copied to it",
+        onclick: () => { if (window.confirm(`Another token for ${a.name}? The one it has stops working at once.`)) void act(async () => { made = await api<Made>(`/api/agents/${a.name}/token`, {}); newName = a.name; }); } }, token ? "New token" : "Make its token"));
+      buttons.push(h("button", { type: "button", class: `chip${a.auto_update !== false ? " on" : ""}`, title: "When it has no work and is not at the lab's commit, it pulls its checkout and starts again by itself. Off: only when asked.",
+        onclick: () => void act(() => api(`/api/agents/${a.name}/auto`, { on: a.auto_update === false })) }, a.auto_update !== false ? "updates by itself: on" : "updates by itself: off"));
+      if (token) buttons.push(h("button", { type: "button", class: "chip danger", title: "Its token's file removed: its sessions are refused at its next call",
+        onclick: () => { if (window.confirm(`Put ${a.name} out? Its token is removed and its sessions end.`)) void act(() => api(`/api/agents/${a.name}/token`, undefined, "DELETE")); } }, "Put it out"));
+    }
+    return h("section", { class: `card agent-card is-${state}` },
+      h("header", null, h("span", { class: `dot is-${state}` }), h("h3", null, a.name), h("span", { class: "dim" }, word), h("span", { class: "spacer" }),
+        a.session ? h("span", { class: "chip session", title: "Its session at the lab: each start of an agent has one, and what it writes and takes says which" }, a.session) : null),
+      h("div", { class: "agent-now" },
+        a.running ? h("a", { class: "task-badge is-working", href: `#/experiments/${a.running}` }, h("i", null, "●"), `runs experiment ${a.running}`) : null,
+        working.map((t) => h("a", { class: "task-badge is-working", href: `#/tasks/${t.id}` }, h("i", null, "●"), `works on task ${t.id}: ${t.title.slice(0, 50)}`)),
+        !a.running && !working.length ? h("span", { class: "dim" }, a.online ? "idle: asks for work" : "–") : null),
+      // The coding agent, where it has one: what a task is worked on with.
+      s.worker ? h("div", { class: "agent-ai" }, h("span", { class: "agent-ai-mark" }, "AI"),
+        h("div", null, h("b", null, /vibe/i.test(s.worker.command ?? "") ? "Mistral Vibe" : s.worker.command ?? "a coding agent"), h("span", { class: "mono dim" }, ` ${s.worker.version ?? ""}`),
+          h("div", { class: "dim" }, a.local ? "On this machine; tasks are given to an agent beside the lab, not to the lab itself." : "Takes tasks: works on a branch of its own and reports in the task's thread.")))
+        : h("div", { class: "agent-ai none" }, h("span", { class: "agent-ai-mark" }, "AI"), h("div", { class: "dim" }, can.why_not?.work ?? "No coding agent found on it (vibe): it takes experiments and tests, not tasks.")),
+      h("div", { class: "ables" },
+        able(targets.includes("lane"), "lanes", can.why_not?.lane), able(targets.includes("azahar"), "Azahar", can.why_not?.azahar),
+        able(targets.includes("console"), "console", can.why_not?.console ?? "the console is the lab's own machine's"), able(!!can.tests || a.local, "tests"), able(!!can.work && !a.local, "tasks", a.local ? "given to an agent beside the lab" : can.why_not?.work)),
+      whyNot.length ? h("ul", { class: "agent-why dim" }, whyNot.map(([k, v]) => h("li", null, h("b", null, k), `: ${v}`))) : null,
+      h("div", { class: "task-facts" },
+        fact("Checkout", s.repo?.commit ? h("span", null, h("span", { class: "mono" }, `${s.repo.branch ?? "?"} @ ${s.repo.commit}`), s.repo.dirty ? h("span", { class: "chip" }, "changed files") : null,
+          apart(a) ? h("span", { class: "chip st-failed", title: `The lab's own checkout is ${labAt?.branch ?? "?"} @ ${labAt?.commit}: "Update it" pulls this one's branch and starts its agent again` }, "not the lab's commit") : null) : null),
+        fact("Processor", s.cpu?.model ? `${s.cpu.model.replace(/\(R\)|\(TM\)| CPU/g, "")} · ${s.cpu.cores ?? "?"} threads` : null),
+        fact("Memory", s.memory_mb ? `${Math.round(s.memory_mb / 1024)} GB` : null),
+        fact("Graphics", (s.gpus ?? (s.gpu ? [s.gpu] : [])).join(", ") || null),
+        fact("System", s.os?.platform ? `${s.os.platform === "darwin" ? "macOS" : s.os.platform} ${s.os.version ?? ""}` : null),
+        fact("Docker", s.docker ? `${s.docker.version ?? "?"} · ${s.docker.cpus ?? "?"} CPUs` : "not running"),
+        fact("Node", s.node ?? null), fact("Azahar", s.azahar?.version ?? null),
+        fact("Bench", s.bench?.single_ms ? `${s.bench.single_ms} ms` : null),
+        fact("Baseline", a.baseline?.frames_median != null ? h("span", null, `${a.baseline.frames_median} frames/window`, a.baseline_stale ? h("span", { class: "chip st-failed" }, "of another machine") : null) : null),
+        fact("Saves", s.saves?.length ? `${s.saves.length}` : null),
+        fact("Registered", a.local ? null : when(a.registered)),
+        fact("Token", a.local ? "none needed" : token ? h("span", null, h("span", { class: "mono" }, token.fingerprint), h("span", { class: "dim" }, ` · made ${when(token.made)} · ${token.sessions} live ${token.sessions === 1 ? "session" : "sessions"}`)) : h("span", { class: "error" }, "none: it cannot call"))),
+      // The task clones it holds: how much of its disk, and which tasks'.
+      a.clones?.list.length ? h("div", { class: "agent-clones" }, h("b", null, `Task clones: ${gb(a.clones.list.reduce((n, c) => n + c.bytes, 0))}`),
+        a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Nothing is in it alone (no commit the remote has not, no changed file): nothing is lost with the clone. Dropped from the task's page." : "It holds work that is nowhere else: commits not pushed, or changed files. Dropped from the task's page." }, `task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · work not pushed"}`))) : null,
+      // Its sessions, the latest first: each start of its agent.
+      (() => {
+        const mine = kept.filter((x) => x.agent === a.name).slice(0, 6);
+        return mine.length ? h("details", { class: "agent-sessions" }, h("summary", null, `Its sessions (${kept.filter((x) => x.agent === a.name).length})`),
+          h("table", null, h("tbody", null, mine.map((x) => h("tr", null, h("td", null, h("span", { class: "chip session" }, x.id)), h("td", null, when(x.opened)),
+            h("td", { class: "dim" }, x.ended ? `to ${when(x.ended)}` : x.id === a.session ? "now" : `last heard ${when(x.last)}`), h("td", { class: "mono dim" }, x.commit_at ?? "")))))) : null;
+      })(),
+      a.local && lab ? h("div", { class: `agent-lab${lab.stale ? " stale" : ""}` },
+        h("div", null, h("b", null, "The lab's server"), " runs ", h("span", { class: "mono" }, lab.started_on ?? "?"),
+          lab.stale ? [", and its checkout is at ", h("span", { class: "mono" }, lab.head ?? "?"), ": it runs older code than it has."] : ", its checkout's commit.",
+          lab.updated ? h("div", { class: `dim${lab.updated.ok ? "" : " error"}` }, `Last update ${when(lab.updated.at)}: ${lab.updated.ok ? (lab.updated.from === lab.updated.to ? `nothing new (${lab.updated.said})` : `${lab.updated.from} → ${lab.updated.to}`) : `failed: ${lab.updated.said}`}`) : null),
+        own && lab.can_restart ? h("div", { class: "row" },
+          h("button", { type: "button", class: lab.stale ? "primary" : "chip", title: "This server ends and begins again on the code its checkout has now: the page is gone for a few seconds, and the agents ask for new sessions by themselves",
+            onclick: () => { if (window.confirm("Start the lab's server again on its checkout's code? The page is gone for a few seconds.")) void restartLab(false); } }, "Start it again"),
+          h("button", { type: "button", class: "chip", title: "git pull --ff-only in the lab's checkout first", onclick: () => { if (window.confirm("Pull the lab's checkout and start its server again?")) void restartLab(true); } }, "Pull, and start it again")) : null) : null,
+      a.updated ? h("p", { class: `dim${a.updated.ok ? "" : " error"}` }, `Last update ${when(a.updated.at)}: ${a.updated.ok ? (a.updated.from === a.updated.to ? `already at ${a.updated.to}` : `${a.updated.from} → ${a.updated.to}`) : `failed: ${a.updated.said}`}`) : null,
+      buttons.length ? h("div", { class: "row" }, buttons) : null);
+  };
+  // (Machines with a token that have not come yet.)
+  const waiting = tk.tokens.filter((t) => !agents.some((a) => a.name === t.name));
+  const waitingCard = (t: TokenMark) => h("section", { class: "card agent-card is-waiting" },
+    h("header", null, h("span", { class: "dot is-silent" }), h("h3", null, t.name), h("span", { class: "dim" }, "has a token, has not connected yet")),
+    h("div", { class: "task-facts" }, h("div", { class: "fact" }, h("small", null, "Token"), h("div", null, h("span", { class: "mono" }, t.fingerprint), h("span", { class: "dim" }, ` · made ${when(t.made)}`)))),
+    own ? h("div", { class: "row" }, h("button", { type: "button", class: "chip", onclick: () => { newName = t.name; made = { name: t.name, file: `${tk.dir}/${t.name}`, fingerprint: t.fingerprint }; again(); } }, "How it connects"),
+      h("button", { type: "button", class: "chip danger", onclick: () => void act(() => api(`/api/agents/${t.name}/token`, undefined, "DELETE")) }, "Remove its token")) : null);
+
+  // ---- a new one ----
+  const labUrl = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname) ? `http://${tk.host}:${location.port || "4780"}` : location.origin;
+  const nameIn = h("input", { type: "text", class: "mono", placeholder: "the machine's name, e.g. its hostname", value: newName, maxlength: "63" }) as HTMLInputElement;
+  nameIn.addEventListener("input", () => { newName = nameIn.value.trim(); });
+  const makeBtn = h("button", { type: "button", class: "primary", disabled: !own }, "Make its token");
+  makeBtn.addEventListener("click", () => {
+    if (!NAME.test(newName)) { said = "A name of letters, digits, ., - and _."; again(); return; }
+    if (tokenOf(newName) && !window.confirm(`${newName} has a token: another puts the one it has out at once. Make it?`)) return;
+    void act(async () => { made = await api<Made>(`/api/agents/${newName}/token`, {}); });
+  });
+  const name = made?.name ?? (NAME.test(newName) ? newName : "<name>");
+  const beside = name.startsWith(tk.host);
+  const step = (n: number, title: string, ...kids: (HTMLElement | string | null)[]) => h("div", { class: `guide-step${n === 2 && made ? " done" : ""}` }, h("i", null, n === 2 && made ? "✓" : String(n)), h("div", null, h("h4", null, title), ...kids));
+  const need = (what: string, ...kids: (HTMLElement | string)[]) => h("tr", null, h("td", null, h("b", null, what)), h("td", null, ...kids));
+  const guide = h("section", { class: "card pkg agent-guide" },
+    h("header", null, h("h3", null, "Bring in a new agent"), h("span", { class: "dim" }, "a machine with a checkout of this repository that takes the lab's work")),
+    step(1, "What the machine needs",
+      h("p", null, "A checkout of this repository with its submodules, and Node 24. The rest depends on what it is to take: it says for itself what it can do, and why not, once it connects."),
+      command("git clone --recurse-submodules git@github.com:exsilium/3ds-d2.git && cd 3ds-d2"),
+      h("div", { class: "scroll" }, h("table", { class: "needs" },
+        h("thead", null, h("tr", null, h("th", null, "To take"), h("th", null, "It needs"))),
+        h("tbody", null,
+          need("Anything", "Node 24; its token (the next steps)."),
+          need("Tests, and experiments in the lane", "Docker, running, and 3 GB free for the game's files, which the lab gives it (see below). The bot's submodules: ", h("code", null, "git submodule update --init --checkout third_party/kolbot third_party/d2bs"), "."),
+          need("Experiments in Azahar", "The above, and Azahar installed (", h("code", null, "AZAHAR=<its path>"), " if it is not where the scripts look). On a Mac, GNU sed: ", h("code", null, "brew install gnu-sed"), ". A package in ", h("code", null, "dist/cia"), ", or Docker to build one."),
+          need("Tasks", "A coding agent: Mistral Vibe, ", h("code", null, "vibe"), " on the PATH and signed in. Git set up to push to this repository (it works on a branch of its own and pushes it). ", h("code", null, "tmux"), ", if its sessions are to be watched.")))),
+      h("div", { class: "guide-flow" },
+        h("div", null, h("b", null, "The lab gives it"), h("p", null, "At its start, what it lacks: the game's files (", h("code", null, "dist/game"), ", 1.9 GB, each file checked as it comes; a copy broken off goes on), the test save folders (", h("code", null, "dist/save"), ") and ", h("code", null, "dist/dspfirm.cdc"), ". Then the package, and a lab character's save for an experiment that goes on with one.")),
+        h("div", null, h("b", null, "The game's files, with care"), h("p", null, "Only a machine with a token is given them, and an agent sends them nowhere. The calls are plain HTTP: reach the lab over your private network (Tailscale), not an open one. Not at all: start the lab with ", h("code", null, "--no-give-game"), ", or the agent with ", h("code", null, "LAB_FETCH_GAME=0"), ", and copy ", h("code", null, "dist/game"), " by hand.")),
+        h("div", null, h("b", null, "It sends the lab"), h("p", null, "What its work leaves: an experiment's record, pictures and logs, a tests job's results, a task's report and notes, and a lab character's save back."))),
+      h("p", { class: "dim" }, "What a machine has and can take, before it connects:"),
+      command("node tools/lab/src/agent/spec.ts")),
+    step(2, "Its token, made here",
+      h("p", null, "A machine has a token of its own, under its name. It is made on the lab's machine and written to a file; it is never shown, here or anywhere."),
+      h("div", { class: "row" }, nameIn, makeBtn, own ? null : h("span", { class: "dim" }, "from the lab's own machine alone")),
+      made ? h("p", { class: "guide-made" }, "✓ ", h("b", null, made.name), "'s token is in ", h("code", null, made.file), ", fingerprint ", h("span", { class: "mono" }, made.fingerprint), ".") : null,
+      h("p", { class: "dim" }, "Or in a terminal on the lab's machine:"), command(`node tools/lab/src/dash/agent-token.ts ${name}`)),
+    step(3, "The token to the machine, once",
+      beside ? h("p", null, "An agent on the lab's own machine, beside the lab, reads the file where it is: nothing to copy.")
+        : h("p", null, "The file itself, not its text, from the lab's machine to the other's checkout:"),
+      beside ? null : command(`scp ${tk.dir}/${name} ${name}:<its checkout>/build/lab/agent-token`)),
+    step(4, "Start the agent there",
+      command(`node tools/lab/src/agent/main.ts --server ${labUrl} --name ${name}`),
+      h("p", { class: "dim" }, "It opens a session by itself (and another when one ends), registers with what the machine has, and asks for work. Where the token is refused it prints its fingerprint, to set beside the one above. To watch a task's coding agent on it: ", h("code", null, "tmux attach -r -t lab-task-<n>"), ".")),
+    step(5, "It appears above",
+      h("p", null, "With what it can run and, if it has a coding agent, as one that takes tasks. It is given the ", h("a", { href: "#/package" }, "package"), " at its first call. From then on: ",
+        h("b", null, "Update it"), " pulls its checkout and starts it again; ", h("b", null, "New token"), " replaces its token; ", h("b", null, "Put it out"), " removes it.")));
+
+  const said_ = said;
+  said = "";
+  const allClones = agents.flatMap((a) => a.clones?.list ?? []);
+  const clonesAll = allClones.reduce((n, c) => n + c.bytes, 0), clonesLoose = allClones.filter((c) => !c.pushed).reduce((n, c) => n + c.bytes, 0);
+  const online = agents.filter((a) => a.online && !a.local).length, withAi = agents.filter((a) => !a.local && (a.can as { work?: boolean }).work).length;
+  const root = h("div", { class: "agents-page" },
+    h("div", { class: "head" }, h("h1", null, "Agents"),
+      h("div", { class: "task-pills" },
+        h("span", { class: "task-badge is-done" }, h("i", null, "●"), `${online} connected`),
+        h("span", { class: "task-badge" }, `${agents.filter((a) => !a.local).length} known`),
+        h("span", { class: "task-badge is-working" }, `${withAi} with a coding agent`),
+        clonesAll ? h("span", { class: `task-badge${clonesLoose ? " is-waiting" : ""}`, title: "The clones of tasks on the agents' machines: one whose branch was pushed is removed by itself; one that was not is dropped from its task's page" },
+          `task clones: ${gb(clonesAll)}${clonesLoose ? `, ${gb(clonesLoose)} with work not pushed` : ""}`) : null,
+        lab?.stale ? h("span", { class: "task-badge is-failed" }, "the lab runs older code than it has") : null),
+      h("span", { class: "spacer" }),
+      own && behind.length ? h("button", { type: "button", title: "Each pulls its checkout's branch and starts its agent again on what came, once it has no work",
+        onclick: () => void act(async () => { for (const a of behind) await api(`/api/agents/${a.name}/update`, {}); }) }, `Update the ${behind.length} not at the lab's commit`) : null,
+      h("a", { class: "chip", href: "#/package" }, "what they are given: the package →")),
+    said_ ? h("div", { class: "card pkg note error" }, said_) : null,
+    h("div", { class: "agent-cards" }, agents.map(card), waiting.map(waitingCard)),
+    guide);
+  // Looked at again every ten seconds while nothing is being written.
+  const timer = setInterval(() => {
+    if (!document.body.contains(root)) { clearInterval(timer); return; }
+    if (document.activeElement === nameIn) return;
+    again();
+  }, 10000);
+  return root;
+}

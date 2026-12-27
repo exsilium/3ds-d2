@@ -155,6 +155,145 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec("ALTER TABLE experiments ADD COLUMN purpose TEXT");
   },
+  // The package (#224): what a registered agent is given before any work, a version a change. A
+  // scope is '' for the text every agent has, or an agent's name for one of its own; an agent's
+  // row says which versions it was last given.
+  (db) => {
+    db.exec(`
+      CREATE TABLE packages (
+        id INTEGER PRIMARY KEY,
+        scope TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created INTEGER NOT NULL,
+        UNIQUE (scope, version)
+      );
+      ALTER TABLE agents ADD COLUMN package TEXT;   -- JSON: {common, own, at}: the versions it was given, and when
+    `);
+  },
+  // An agent asked to update itself (#224): to pull its checkout and start again. When it was
+  // asked (null: not, or done), and what it said of the last time.
+  (db) => {
+    db.exec(`
+      ALTER TABLE agents ADD COLUMN update_asked INTEGER;
+      ALTER TABLE agents ADD COLUMN updated TEXT;   -- JSON: {at, ok, from, to, said, restarts}
+    `);
+  },
+  // The message board and the tasks (#224): work given to an agent on another machine, and what is
+  // said about it. A message belongs to a thread (general, task-<n>, issue-<n>, experiment-<n>,
+  // commit-<hash>) and has an author (owner, chief, or an agent's name).
+  (db) => {
+    db.exec(`
+      CREATE TABLE messages (
+        id INTEGER PRIMARY KEY,
+        thread TEXT NOT NULL,
+        author TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created INTEGER NOT NULL
+      );
+      CREATE INDEX messages_thread ON messages (thread, id);
+      CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY,
+        created INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT '',
+        done_when TEXT NOT NULL DEFAULT '',
+        branch TEXT NOT NULL,                     -- the task's own, which its worker pushes
+        base TEXT NOT NULL DEFAULT 'development', -- what it is cut from
+        issue INTEGER,
+        agent TEXT NOT NULL,                      -- the machine whose coding agent works on it
+        turns INTEGER NOT NULL,                   -- the most its coding agent takes
+        status TEXT NOT NULL DEFAULT 'offered',   -- offered, working, waiting, done, failed, cancelled
+        round INTEGER NOT NULL DEFAULT 0,         -- how many times it was taken
+        started INTEGER,
+        ended INTEGER,
+        exit_status INTEGER,
+        out_dir TEXT,
+        error TEXT,
+        result TEXT                               -- JSON: {branch, commit, pushed, commits}
+      );
+    `);
+  },
+  // The issue a task is for, as its guidance (#224): its title, its address and its text as they
+  // were when the task was given. The worker is given them with the task.
+  (db) => {
+    db.exec(`
+      ALTER TABLE tasks ADD COLUMN issue_title TEXT;
+      ALTER TABLE tasks ADD COLUMN issue_url TEXT;
+      ALTER TABLE tasks ADD COLUMN issue_text TEXT;
+    `);
+  },
+  // An agent's session (#224): each start of an agent's process has one, given by the lab, and
+  // what it does says which: a message it wrote, a task or an experiment it took.
+  (db) => {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN session TEXT;
+      ALTER TABLE tasks ADD COLUMN session TEXT;
+      ALTER TABLE experiments ADD COLUMN session TEXT;
+      ALTER TABLE agents ADD COLUMN session TEXT;
+    `);
+  },
+  // The issue a thread of the board's is about (#224): the larger piece of work a discussion
+  // adds to, as a task has one. A task's thread has its task's; these are the other threads'.
+  (db) => {
+    db.exec(`
+      CREATE TABLE thread_issues (
+        thread TEXT PRIMARY KEY,
+        issue INTEGER NOT NULL,
+        title TEXT,
+        url TEXT
+      );
+    `);
+  },
+  // Proposals (#224): what an agent, the chief or the owner thinks the lab or the port should
+  // have. The chief accepts or declines one, or passes it to the owner, whose word is the last.
+  (db) => {
+    db.exec(`
+      CREATE TABLE proposals (
+        id INTEGER PRIMARY KEY,
+        created INTEGER NOT NULL,
+        author TEXT NOT NULL,                     -- an agent's name, 'chief' or 'owner'
+        session TEXT,
+        about TEXT NOT NULL,                      -- 'lab' or '3ds-d2'
+        title TEXT NOT NULL,
+        text TEXT NOT NULL,
+        task INTEGER,                             -- the task it came up in
+        issue INTEGER,
+        status TEXT NOT NULL DEFAULT 'proposed',  -- proposed, escalated, accepted, declined
+        decided_by TEXT,
+        decided INTEGER,
+        reason TEXT
+      );
+    `);
+  },
+  // What the proposals of 2026-12-27 asked for (#224): an agent that updates by itself when it is
+  // not at the lab's commit (a switch an agent, on unless said), the task clones it holds and one
+  // asked to be dropped, its sessions kept, and what the chief is to be told of.
+  (db) => {
+    db.exec(`
+      ALTER TABLE agents ADD COLUMN auto_update INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE agents ADD COLUMN auto_tried TEXT;
+      ALTER TABLE agents ADD COLUMN clones TEXT;
+      ALTER TABLE tasks ADD COLUMN drop_clone INTEGER;
+      CREATE TABLE agent_sessions (
+        id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        opened INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        ended INTEGER,
+        commit_at TEXT
+      );
+      CREATE TABLE chief_events (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        ref TEXT NOT NULL,
+        text TEXT NOT NULL
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

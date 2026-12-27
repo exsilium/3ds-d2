@@ -1,10 +1,13 @@
 // The dashboard's server: a JSON API over the database, and the files of web/.
-//   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--session-cmd file]
+//   node src/dash/server.ts [--port 4780] [--db file] [--host 0.0.0.0] [--allow-remote-control] [--no-give-game] [--session-cmd file]
 //                           [--follow <branch> [--follow-agent <name>] [--follow-every <seconds>] [--follow-play <seconds>]]
 // It listens on 127.0.0.1 unless told otherwise: it reads any log path it is given, starts bot
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
 import fs from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import os from "node:os";
+import crypto from "node:crypto";
 import path from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
@@ -19,6 +22,8 @@ import { describe, ingestPath } from "./ingest.ts";
 import { Refused, startExperiments } from "./experiments.ts";
 import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
+import { startPackages } from "./package.ts";
+import { startWork } from "./work.ts";
 import { startFollow } from "./follow.ts";
 import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
@@ -66,12 +71,24 @@ export interface DashOpts {
   host?: string;
   /** Experiments may be started and cancelled by whoever reaches the port, though it listens beyond this machine. */
   allowRemoteControl?: boolean;
+  /** Whether a machine of the lab's that has no game files is given the lab's (#224). False: --no-give-game. */
+  giveGame?: boolean;
+  /** The commit the lab's checkout is at (12 characters), in place of asking git (a test's). */
+  head?: () => string | null;
+  /** The lab's own checkout pulled, in place of git (a test's). */
+  pull?: () => { ok: boolean; from: string; to: string; said: string };
+  /** How this server is started again on the code its checkout has now (the command line's own way; none: it is not). */
+  restart?: () => void;
   /** Whether a request from the machine itself may always start and cancel (true unless said: a test's way of being "elsewhere"). */
   localControl?: boolean;
   /** The experiments' runner in place of tools/lab/scripts/session.sh (LAB_SESSION_CMD says the same). */
   sessionCmd?: string;
   /** The builder of a named commit's package for the server's own machine, in place of scripts/package-at.sh. */
   packageCmd?: string;
+  /** An issue as the project's host has it, in place of asking "gh" (a test's). */
+  issue?: (n: number) => { title: string; url: string; text: string } | null;
+  /** The first common package's text (#224) where the lab has none: build/lab/package/common.md if the machine has one, unless said; "": none. */
+  packageSeed?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
   root?: string;
   /** The server's own machine as an agent: its name, and what it is in place of asking it (a test's). */
@@ -81,13 +98,56 @@ export interface DashOpts {
   follow?: FollowOpts;
 }
 
+/** An answer that is a file's bytes from a place on, not JSON. */
+class Stream {
+  file: string; from: number; size: number;
+  constructor(file: string, from: number, size: number) { this.file = file; this.from = from; this.size = size; }
+}
 export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
   const dbFile = opts.db ?? DEFAULT_DB;
   const db: DatabaseSync = openDb(dbFile);
   const experiments = startExperiments(db, { cmd: opts.sessionCmd, packageCmd: opts.packageCmd, root: opts.root, localName: opts.localName, localSpec: opts.localSpec });
   const tests = startTests(db, experiments.core);
-  const agents = startAgents(db, experiments.core, tests);
+  // (What a package never carries is checked against what this lab holds: its machines' tokens
+  // and their sessions'.)
+  let secrets: () => string[] = () => [];
+  const packages = startPackages(db, {
+    now: experiments.core.now,
+    seedFile: opts.packageSeed === undefined ? path.join(experiments.core.root, "build/lab/package/common.md") : opts.packageSeed || undefined,
+    secrets: () => secrets(),
+  });
+  const work = startWork(db, experiments.core, { secrets: () => secrets(), issue: opts.issue });
+  // The lab's own checkout (#224): the commit it is at now, and the one this server was started
+  // on. An agent that is at another updates by itself; a lab whose two differ runs older code
+  // than it has, and is started again from its own machine.
+  const git = (...a: string[]) => spawnSync("git", a, { cwd: experiments.core.root, encoding: "utf8", timeout: 180000 });
+  let headSeen = { at: 0, commit: null as string | null };
+  const head = opts.head ?? (() => {
+    if (Date.now() - headSeen.at > 5000) {
+      const r = git("rev-parse", "--short=12", "HEAD");
+      headSeen = { at: Date.now(), commit: r.status === 0 && /^[0-9a-f]{12}$/.test(r.stdout.trim()) ? r.stdout.trim() : null };
+    }
+    return headSeen.commit;
+  });
+  const startedOn = head();
+  const labUpdateFile = path.join(experiments.core.root, "build/lab/lab-update.json");
+  const labPull = opts.pull ?? (() => {
+    const from = head() ?? "";
+    const r = git("pull", "--ff-only");
+    headSeen.at = 0;
+    const lines = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").map((l) => l.trim()).filter(Boolean);
+    return { ok: r.status === 0, from, to: head() ?? from, said: (lines[lines.length - 1] ?? (r.status === 0 ? "pulled" : "git pull failed")).slice(0, 300) };
+  });
+  const labState = () => {
+    let updated: unknown = null;
+    try { updated = JSON.parse(fs.readFileSync(labUpdateFile, "utf8")); } catch { /* never */ }
+    const now = head();
+    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated };
+  };
+  let closing = false;
+  const agents = startAgents(db, experiments.core, tests, packages, work, { giveGame: opts.giveGame !== false, head });
+  secrets = agents.secrets;
   const follow = opts.follow ? startFollow(tests, experiments.core.now, { log: (l) => console.log(`[follow] ${l}`), ...opts.follow }, experiments) : null;
   // Starting a session takes the machine's emulator or its container for up to hours: not for a
   // network's visitors, unless the one who started the server said so.
@@ -99,6 +159,13 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
   };
   const mayControl = (req: http.IncomingMessage) => !open || !!opts.allowRemoteControl || (opts.localControl !== false && fromHere(req));
+  // What gives work to an agent that writes and runs code (#224: the package, the tasks, the
+  // board, an agent's update) is the lab's own machine's alone. --allow-remote-control opens the
+  // experiments to whoever reaches the port, and does not open these.
+  const isOwn = (req: http.IncomingMessage) => !open || (opts.localControl !== false && fromHere(req));
+  const ownMachine = (req: http.IncomingMessage) => {
+    if (!isOwn(req)) throw new HttpError(403, "the package, the tasks and the board are written from the lab's own machine alone, whatever --allow-remote-control says");
+  };
   const controlled = (req: http.IncomingMessage) => {
     if (!mayControl(req)) throw new HttpError(403, "experiments are started and cancelled from the machine itself: this server listens beyond it (--host), and was not started with --allow-remote-control");
   };
@@ -231,12 +298,27 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     }
     return Buffer.concat(chunks);
   }
-  // The agents' calls (agents.ts): each with the lab's token, whatever machine it comes from. Not a
-  // page's: no browser sends that header to another site's address by itself.
+  // The agents' calls (agents.ts), whatever machine they come from. A machine's own token opens a
+  // session and does nothing else; every other call carries a session's token, and who calls is
+  // what the token says: a name in the call that is another's is refused. Not a page's: no
+  // browser sends that header to another site's address by itself.
   async function agentApi(req: http.IncomingMessage, url: URL): Promise<unknown> {
     const given = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-    if (!agents.allowed(given)) throw new HttpError(401, "the lab's token (build/lab/agent-token on the lab's machine), as Authorization: Bearer");
     const p = url.pathname.replace(/\/+$/, "");
+    if (p === "/api/agent/session" && req.method === "POST") {
+      const s = agents.openSession(given);
+      if (!s) throw new HttpError(401, "this machine's token (made on the lab's machine: node tools/lab/src/dash/agent-token.ts <name>), as Authorization: Bearer");
+      return s;
+    }
+    const who = agents.identify(given);
+    if (!who) throw new HttpError(401, "a session's token, as Authorization: Bearer: POST /api/agent/session with this machine's token gives one");
+    work.calls(who.name, who.session);
+    // (The name in a call is the caller's own, or the call is not made.)
+    const own = (name: unknown): string => {
+      if (name !== who.name) throw new HttpError(403, `this token is ${who.name}'s: it does not speak for ${String(name).slice(0, 64)}`);
+      return who.name;
+    };
+    for (const part of p.split("/").slice(3, 4)) if (!["register", "poll", "saves", "given", "game"].includes(part)) own(decodeURIComponent(part));
     const json = async (most = 1 << 20) => {
       try {
         const o = JSON.parse((await raw(req, most)).toString("utf8") || "{}");
@@ -249,12 +331,29 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     };
     const post = req.method === "POST";
     let m: RegExpExecArray | null;
-    if (p === "/api/agent/register" && post) return agents.register(await json());
-    if (p === "/api/agent/poll" && post) return agents.poll(await json());
+    if (p === "/api/agent/register" && post) { const b = await json(); own(b.name); return agents.register({ ...b, session: who.session }); }
+    if (p === "/api/agent/poll" && post) {
+      const b = await json();
+      own(b.name);
+      const out = agents.poll(b);
+      // (An experiment it is given is that session's, as a task is.)
+      if (out.job) db.prepare("UPDATE experiments SET session = ? WHERE id = ?").run(who.session, (out.job as { id: number }).id);
+      return out;
+    }
     if (p === "/api/agent/saves" && req.method === "GET") return agents.saves();
+    if (p === "/api/agent/game" && req.method === "GET") return agents.game();
+    if ((m = /^\/api\/agent\/game\/([^/]+)$/.exec(p)) && req.method === "GET") {
+      // (Its bytes as they are, from where the agent has them to: a copy broken off goes on.)
+      const f = agents.gameFile(decodeURIComponent(m[1]));
+      const from = Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? "")?.[1] ?? 0);
+      if (!Number.isSafeInteger(from) || from > f.size) throw new HttpError(416, "range: past the file's end");
+      return new Stream(f.file, from, f.size);
+    }
     if ((m = /^\/api\/agent\/given\/([A-Za-z0-9._-]{1,64})$/.exec(p)) && req.method === "GET") return agents.given(m[1]);
     if ((m = /^\/api\/agent\/saves\/([A-Za-z][A-Za-z0-9_-]{0,31})$/.exec(p)) && req.method === "GET") return agents.save(m[1]);
     if ((m = /^\/api\/agent\/([^/]+)\/baseline$/.exec(p)) && post) return agents.baseline(m[1], await json());
+    if ((m = /^\/api\/agent\/([^/]+)\/package$/.exec(p)) && req.method === "GET") return agents.packageFor(m[1]);
+    if ((m = /^\/api\/agent\/([^/]+)\/updated$/.exec(p)) && post) return agents.updated(m[1], await json());
     if ((m = /^\/api\/agent\/([^/]+)\/jobs\/(\d+)\/(file|character|done)$/.exec(p))) {
       const name = m[1], id = Number(m[2]);
       if (m[3] === "file" && req.method === "PUT")
@@ -262,6 +361,25 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       if (m[3] === "character" && req.method === "GET") return agents.characterOut(name, id);
       if (m[3] === "character" && post) return agents.characterIn(name, id, await json(96 << 20));
       if (m[3] === "done" && post) return agents.done(name, id, await json());
+    }
+    // A task's files and its end, and what its worker says in its thread (#224).
+    if ((m = /^\/api\/agent\/([^/]+)\/tasks\/(\d+)\/(file|done)$/.exec(p))) {
+      const name = agents.known(m[1]), id = Number(m[2]);
+      agents.seen(name);
+      if (m[3] === "file" && req.method === "PUT")
+        return work.file(name, id, url.searchParams.get("path") ?? "", Number(url.searchParams.get("offset") ?? 0), await raw(req, 8 << 20));
+      if (m[3] === "done" && post) return work.done(name, id, await json());
+    }
+    // What an agent thinks the lab or the port should have (#224): the chief's to decide, or the owner's.
+    if ((m = /^\/api\/agent\/([^/]+)\/proposals$/.exec(p)) && post) {
+      const name = agents.known(m[1]);
+      agents.seen(name);
+      return work.propose(name, await json());
+    }
+    if ((m = /^\/api\/agent\/([^/]+)\/board$/.exec(p)) && post) {
+      const name = agents.known(m[1]);
+      agents.seen(name);
+      return work.say(name, await json());
     }
     // A tests job's files and its end (#210), as an experiment's.
     if ((m = /^\/api\/agent\/([^/]+)\/tests\/(\d+)\/(file|done)$/.exec(p))) {
@@ -280,7 +398,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     let m: RegExpExecArray | null;
 
     if (p === "/api/meta" && get)
-      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), local_agent: experiments.core.localName };
+      return { schema: SCHEMA_VERSION, db: dbFile, metrics: publicMetrics(), sources: ["console", "azahar", "lane", "unknown"], control: mayControl(req), own: isOwn(req), lab: labState(), local_agent: experiments.core.localName };
     if (p === "/api/sessions" && get) return listSessions(db).map(withSummary);
     if ((m = /^\/api\/sessions\/(\d+)$/.exec(p))) {
       const id = Number(m[1]);
@@ -330,6 +448,29 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       return removeProfile(m[1], experiments.core.root);
     }
     if (p === "/api/agents" && get) return experiments.agents();
+    // The machines' tokens (#224): who has one, by its fingerprint. Made and removed from the
+    // lab's own machine alone; a token itself is in its file and in no answer.
+    if (p === "/api/agents/tokens" && get) return { tokens: agents.tokens(), dir: path.relative(experiments.core.root, agents.tokensDir), host: os.hostname().split(".")[0], own: isOwn(req) };
+    if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/token$/.exec(p)) && (post || del)) {
+      ownMachine(req);
+      if (del) return agents.revoke(m[1]);
+      const made = agents.mint(m[1]);
+      return { name: m[1], file: path.relative(experiments.core.root, made.file), fingerprint: crypto.createHash("sha256").update(made.token).digest("hex").slice(0, 12) };
+    }
+    // The package (#224): what an agent that registers is given. Read by anyone who reads the lab;
+    // changed from the lab's own machine alone (ownMachine: --allow-remote-control does not open it).
+    if (p === "/api/package" && get) return packages.shown();
+    if (p === "/api/package" && post) {
+      ownMachine(req);
+      return packages.put(await body(req));
+    }
+    if ((m = /^\/api\/package\/(common|[A-Za-z0-9][A-Za-z0-9._-]{0,62})\/(\d+)$/.exec(p)) && get) return packages.version(m[1] === "common" ? "" : m[1], Number(m[2]));
+    // A machine asked to update itself (#224): to pull its checkout and start again. A word, as
+    // every job is: what is pulled is its own branch from its own remote, and nothing is named.
+    if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/update$/.exec(p)) && post) {
+      ownMachine(req);
+      return agents.askUpdate(m[1]);
+    }
     // A machine's baseline asked for (#210): its fixed sample run, queued as an experiment is.
     if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/baseline$/.exec(p)) && post) {
       controlled(req);
@@ -355,6 +496,75 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const tail = Number(url.searchParams.get("tail") ?? 200);
       if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
       return experiments.detail(id, tail);
+    }
+    // The message board and the tasks (#224). Read by anyone who reads the lab; written and given
+    // from the lab's own machine alone.
+    if (p === "/api/board" && get) return url.searchParams.get("thread") ? work.thread(url.searchParams.get("thread")!) : { threads: work.threads() };
+    if (p === "/api/board" && post) {
+      ownMachine(req);
+      return work.post(await body(req));
+    }
+    // The lab itself (#224): its checkout pulled, and this server started again on what it has.
+    // From the lab's own machine alone. A pull that brings nothing still starts it again when
+    // the code it runs is not the code it has.
+    if (p === "/api/lab/update" && post) {
+      ownMachine(req);
+      const b = await body(req);
+      const u = b.pull === false ? { ok: true, from: head() ?? "", to: head() ?? "", said: "not pulled: started again on the checkout as it is" } : labPull();
+      const restarts = !!opts.restart && (u.ok || b.pull === false) && (b.restart === true || u.to !== startedOn);
+      fs.mkdirSync(path.dirname(labUpdateFile), { recursive: true });
+      fs.writeFileSync(labUpdateFile, JSON.stringify({ at: experiments.core.now(), ...u, restarts }));
+      if (restarts) setTimeout(() => opts.restart!(), 300).unref();
+      return { ...u, restarts };
+    }
+    // What the chief is to be told of (#224), after the last it has: held until there is
+    // something, or the time is up (300 seconds at most).
+    if (p === "/api/chief/wait" && get) {
+      const since = Number(url.searchParams.get("since") ?? 0), most = Math.min(300, Math.max(0, Number(url.searchParams.get("timeout") ?? 60)));
+      const until = Date.now() + most * 1000;
+      for (;;) {
+        const events = work.events(since);
+        if (events.length || Date.now() >= until || closing) return { events, last: events.length ? events[events.length - 1].id : since };
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    if (p === "/api/agents/sessions" && get) return { sessions: agents.sessionsKept() };
+    if ((m = /^\/api\/agents\/([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/auto$/.exec(p)) && post) {
+      ownMachine(req);
+      return agents.setAuto(m[1], (await body(req)).on !== false);
+    }
+    if ((m = /^\/api\/tasks\/(\d+)\/drop-clone$/.exec(p)) && post) {
+      ownMachine(req);
+      return work.dropClone(Number(m[1]));
+    }
+    if (p === "/api/proposals" && get) return work.proposals();
+    if (p === "/api/proposals" && post) {
+      ownMachine(req);
+      const b = await body(req);
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new HttpError(400, "as: chief, or nothing for the owner");
+      return work.propose(b.as === "chief" ? "chief" : "owner", b);
+    }
+    if ((m = /^\/api\/proposals\/(\d+)\/decide$/.exec(p)) && post) {
+      ownMachine(req);
+      return work.decide(Number(m[1]), await body(req));
+    }
+    if (p === "/api/board/link" && post) {
+      ownMachine(req);
+      return work.link(await body(req));
+    }
+    if (p === "/api/tasks" && get) return work.tasks();
+    if (p === "/api/tasks" && post) {
+      ownMachine(req);
+      return work.create(await body(req));
+    }
+    if ((m = /^\/api\/tasks\/(\d+)\/(cancel|resume)$/.exec(p)) && post) {
+      ownMachine(req);
+      return m[2] === "cancel" ? work.cancel(Number(m[1])) : work.resume(Number(m[1]));
+    }
+    if ((m = /^\/api\/tasks\/(\d+)$/.exec(p)) && get) {
+      const tail = Number(url.searchParams.get("tail") ?? 200);
+      if (!Number.isInteger(tail) || tail < 0 || tail > 5000) throw new HttpError(400, "tail: lines of the log, 0 to 5000");
+      return work.task(Number(m[1]), tail);
     }
     // Tests jobs (#210): a commit's test lanes on an agent. Asked for and cancelled as experiments are.
     if (p === "/api/lanes" && get) return tests.lanes();
@@ -519,6 +729,13 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       if (pic) media(req, res, url, pic);
       else if (url.pathname.startsWith("/api/")) {
         const out = url.pathname.startsWith("/api/agent/") ? await agentApi(req, url) : await api(req, url);
+        if (out instanceof Stream) {
+          res.writeHead(out.from ? 206 : 200, { "content-type": "application/octet-stream", "content-length": out.size - out.from, "cache-control": "no-store",
+            ...(out.from ? { "content-range": `bytes ${out.from}-${out.size - 1}/${out.size}` } : {}) });
+          if (out.from >= out.size) { res.end(); return; }
+          fs.createReadStream(out.file, { start: out.from }).on("error", () => res.destroy()).pipe(res);
+          return;
+        }
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         res.end(JSON.stringify(out));
       } else if (req.method === "GET" || req.method === "HEAD") file(res, url.pathname);
@@ -540,7 +757,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
         port: (server.address() as AddressInfo).port,
         follow,
         // (The experiment running is ended first: its end is written to the database.)
-        close: () => (follow?.stop(), agents.stop(), tests.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
+        close: () => (closing = true, follow?.stop(), agents.stop(), tests.stop(), work.stop(), experiments.stop()).then(() => new Promise<void>((done) => {
           server.close(() => { db.close(); done(); });
           server.closeAllConnections();
         })),
@@ -550,7 +767,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
 }
 
 if (import.meta.main) {
-  const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control"]);
+  const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control", "no-give-game"]);
   const port = opts.port ? Number(opts.port) : 4780;
   // --host 0.0.0.0: for the networks this machine is on (nobody is asked who they are: sessions can be
   // read, and their labels, notes and tags changed, by whoever reaches the port). Experiments are
@@ -560,11 +777,24 @@ if (import.meta.main) {
   const play = opts["follow-play"] != null ? Number(opts["follow-play"]) : undefined;
   if (play != null && (!Number.isInteger(play) || play < 30 || play > 14400)) { console.error("--follow-play: seconds in Azahar for each commit, 30 to 14400"); process.exit(2); }
   const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000, playSeconds: play } : undefined;
-  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], sessionCmd: opts["session-cmd"], follow }).then(
+  // Started again (#224): this server closed, then a new process of the same command line on the
+  // code the checkout has now, this one staying only to wait for it and to end as it ends (so
+  // whoever started the lab, a terminal or a service, still has it).
+  let self: { close: () => Promise<void> } | null = null;
+  const restart = () => {
+    console.log("lab dashboard: starting again on the checkout's code");
+    void (self?.close() ?? Promise.resolve()).then(() => {
+      const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
+      for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
+      next.on("exit", (code) => process.exit(code ?? 0));
+    });
+  };
+  startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], giveGame: !opts["no-give-game"], sessionCmd: opts["session-cmd"], follow, restart }).then(
     (d) => {
+      self = d;
       console.log(`lab dashboard: http://${opts.host ?? "127.0.0.1"}:${d.port}/  (database ${opts.db ?? DEFAULT_DB})`);
       // Stopped by hand: the experiment running is not left without anyone waiting for it.
-      for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { d.close().then(() => process.exit(0)); });
+      for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { if (self) d.close().then(() => process.exit(0)); });
     },
     (e) => { console.error(`lab dashboard: ${e.message}`); process.exit(1); },
   );

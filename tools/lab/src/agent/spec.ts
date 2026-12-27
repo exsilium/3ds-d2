@@ -20,8 +20,10 @@ export interface Spec {
   node: string;
   docker: { version: string; cpus: number | null; memory_mb: number | null } | null;
   azahar: { path: string; version: string | null } | null;
+  /** The coding agent a task is worked on with (#224): its command, and what it says its version is. */
+  worker: { command: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
-  game_files: boolean;              // dist/game is there (never sent anywhere: only that it is)
+  game_files: boolean;              // dist/game is there (an agent sends it nowhere: only that it is)
   dspfirm: boolean;                 // dist/dspfirm.cdc is there: the emulated console has sound
   gnu_sed: boolean;                 // scripts/measure-smoothness.sh edits Azahar's settings with it (a Mac's own sed is another)
   soloplay: boolean;                // kolbot-SoloPlay is checked out too (its profiles run here)
@@ -145,6 +147,13 @@ export function spec(): Spec {
     repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
     dspfirm: fs.existsSync(path.join(REPO_ROOT, "dist/dspfirm.cdc")),
+    worker: (() => {
+      const command = process.env.LAB_WORKER || "vibe";
+      // (A script given in its place is taken at its word: scripts/work.sh says how it is run.)
+      if (process.env.LAB_WORKER_SH) return { command: process.env.LAB_WORKER_SH, version: null };
+      if (!/^[A-Za-z0-9._-]{1,64}$/.test(command) || say("sh", ["-c", `command -v ${command}`]) == null) return null;
+      return { command, version: (say(command, ["--version"]) ?? "").split("\n")[0].slice(0, 80) || null };
+    })(),
     gnu_sed: process.platform === "darwin" ? say("sh", ["-c", "command -v gsed"]) != null : true,
     soloplay: hasSoloPlay(),
     kolbot: hasKolbot(),
@@ -170,7 +179,9 @@ export function capabilities(s: Spec): Capabilities {
   // A commit's test lanes (#210): each a build in Docker, in a clone of the commit. The lanes that
   // play the game say for themselves when its files or a save are not here.
   if (!s.docker) why_not.tests = "Docker is not running";
-  return { targets: ["lane", "azahar"].filter((t) => !why_not[t]), why_not, tests: !why_not.tests };
+  // A task for a coding agent (#224): this machine has one (scripts/work.sh says which it starts).
+  if (!s.worker) why_not.work = `no coding agent on this machine ("${process.env.LAB_WORKER || "vibe"}" is not a command here; LAB_WORKER names another)`;
+  return { targets: ["lane", "azahar"].filter((t) => !why_not[t]), why_not, tests: !why_not.tests, work: !why_not.work };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

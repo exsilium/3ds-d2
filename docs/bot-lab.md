@@ -212,18 +212,48 @@ A second machine with a checkout of this repository, Docker, Node 24 and its own
 ```sh
 # on the lab's machine: the dashboard, reachable from the other one
 node tools/lab/src/dash/server.ts --host 0.0.0.0 --port 4780 --allow-remote-control
-# on the other machine: the lab's token copied to build/lab/agent-token (scp, mode 600), then
-node tools/lab/src/agent/main.ts --server http://<the lab>:4780
+# on the lab's machine, once for the other machine: a token of its own, under its name
+node tools/lab/src/dash/agent-token.ts <its name>
+scp build/lab/agent-tokens/<its name> <it>:<its checkout>/build/lab/agent-token
+# on the other machine
+node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name>
 ```
 
-- **The token** is made by the server at its first start (`build/lab/agent-token`). Every call of
-  an agent carries it. It is never committed and never printed: when it is refused, the agent
-  prints a fingerprint to set beside the lab's.
+- **A token a machine, a session a start** (#224). A machine's token is made on the lab's machine
+  for its name (`build/lab/agent-tokens/<name>`, the owner's alone) and copied to it by hand, once.
+  It is never committed and never printed: the command prints a fingerprint, and an agent whose
+  token is refused prints its own to set beside it. An agent shows the token once, at its start,
+  and the lab gives it a session with a token of its own; every call carries the session's, and
+  another is asked for by itself when one ends (after twelve hours, or when the lab starts
+  again). Nothing is done by hand for a session.
+  - *From the page:* the dashboard's **Agents** page shows each machine (whether it is heard
+    from, its session, its checkout, what it can run, the coding agent it has, its token's
+    fingerprint) and has the steps for a new one, with **Make its token**, **New token** and
+    **Put it out**: from the lab's own machine alone, and never showing a token.
+  - *Who calls is what the token says.* A name in a call that is not the token's own is refused:
+    one machine cannot take another's work, write in its threads or end its tasks.
+  - *What a session did says so:* a message in a thread, a task and an experiment each record the
+    session that wrote or took it, and the pages show it.
+  - *A machine out:* remove its file on the lab's machine; its sessions are refused at its next
+    call. *Another token for it:* the command again, and the copy; the old one is out at once.
+  - *An agent on the lab's own machine* beside the lab (`--name` other than the machine's) reads
+    its token where the command wrote it: nothing to copy.
+  - *From before this:* the one token every machine had (`build/lab/agent-token` on the lab's
+    machine) opens nothing any more. Each machine is given its own, once.
+  - *What it does not do:* a machine's token file can be read by whatever runs on that machine,
+    its coding agent too (the package forbids it; nothing prevents it), and a copied token works
+    from anywhere until its file is removed. What is limited is how far one goes: a machine, not
+    the lab.
 - **A job is words, never a command line:** a profile's name, a target, a time, a character, a
   commit, the names of lanes. What each word runs is the agent's own checkout's to say.
 - **What the lab gives an agent:** the save folders and `dist/dspfirm.cdc` where it has none, a
-  character for a run, a profile made in the dashboard (checked again there). The game's files
-  are never sent: each machine has its own.
+  character for a run, a profile made in the dashboard (checked again there).
+- **The game's files:** a machine that has none in `dist/game` is given the lab's at its agent's
+  start (1.9 GB; each file checked against its sum, a copy broken off goes on). Only a session
+  of a machine that has a token is given them, and they are in no log, thread, cache or folder
+  of the lab's. The calls are plain HTTP: the lab is reached over a private network (Tailscale)
+  or not at all. `--no-give-game` on the server: the lab gives none; `LAB_FETCH_GAME=0` for an
+  agent: it asks for none. An agent sends the game's files nowhere.
 - **Figures belong to the machine they were measured on:** the comparison says better or worse
   only between runs of one machine.
 
@@ -275,6 +305,53 @@ does the same. It says what the machine is, beside its results: it corrects none
 the machine's Azahar, processor, system or graphics is another, the table says the baseline is of
 what the machine was. The lab's own machine has one too: a commit named for it is built beside
 its checkout as on an agent.
+
+### The package: what an agent is given before any work
+
+The lab is to give development work to a coding agent on a registered machine (#224). The first piece of that is the package: what such an agent has to know and how it is expected to work.
+
+- **Two texts.** The common one, for every agent, and one of an agent's own beside it where a machine needs it. A change is a new version; all are kept.
+- **Where it is read and changed:** the dashboard's **Package** page: the text in force, its versions, which versions each agent was last given, an agent's own. It is changed from the lab's own machine, as an experiment is started. A text that holds the lab's token is refused.
+- **How an agent gets it:** when it asks for work and there is none, the lab tells it the versions in force. If they are not the ones it has, it asks for the texts and keeps them in `build/lab/agent/package/`: `common.md`, `own.md`, and `PACKAGE.md`, the two as the one text a worker is started with.
+- **The texts are the lab's alone.** They are in its database, not in the repository. A lab that has none takes its first from `build/lab/package/common.md` if its machine has that file (never committed, as all of `build/`), or has none until one is written on the page.
+- `GET /api/package`, `POST /api/package {scope?, text, note?}` (no scope: the common one; an agent's name: its own), `GET /api/package/common/<version>`.
+
+### Tasks: work for a machine's coding agent
+
+A task is a goal, its scope, what done means, a branch of its own and the branch it is cut from, for one agent. It is given on the dashboard's **Tasks** page or with `POST /api/tasks`, from the lab's own machine only.
+
+- **Who works on it:** an agent that has a coding agent says so when it registers (Mistral Vibe, `vibe`, unless `LAB_WORKER` names another). It is given a task when it has no experiment and no lanes to run.
+- **How:** the lab's agent on that machine puts the task's words and its thread into a folder with the package, and runs `tools/lab/scripts/work.sh` with words alone: the folder, the task's number, the two branches, the most turns. The script makes a clone on the task's branch beside the checkout (`build/lab/agent/work/task-<n>`, kept between a task's rounds) and starts the coding agent there in its programmatic mode, one task and out. `LAB_WORKER_ARGS` adds to its arguments (its approval switch, a price limit); `LAB_WORKER_SH` names a script to run in its place.
+- **Updates:** an agent with no work that is not at the lab's commit pulls its checkout and starts again by itself, told once for each commit of the lab's (**updates by itself** on its card on the Agents page: on unless turned off; **Update it** asks at once). The lab's own server is started again from the Agents page, on its own machine: **Start it again** on the code its checkout has, or **Pull, and start it again** (`POST /api/lab/update`); it closes, starts a new process of its own command line and ends when that one ends, and its agents ask for new sessions by themselves. If a commit breaks the agents so that they cannot update, they are pulled and started by hand.
+- **The chief's wait:** `node tools/lab/src/chief.ts wait [--timeout <seconds>]` ends as soon as the lab has something for its chief (a task that ended or waits for a decision, an agent's proposal, the owner's decision on one, the owner's word in a thread), printing it, and remembers where it got to (`build/lab/chief-cursor`). `GET /api/chief/wait?since=<n>&timeout=<s>` is what it asks.
+- **Task clones:** an agent says which task clones it holds, how large, and whether each one's branch is at the remote; the Agents page sums them and a task's page has **Drop the clone** (asked for from the lab's own machine, done by the agent at its next call; never by time alone, and a clone that was not pushed says so before it is dropped).
+- **Sessions kept:** each session an agent opened is kept (when it began, when it was last heard, the commit its agent was on), and listed on its card.
+- **A message into a task or a proposal:** a message on the Board or in a task's thread has **→ a task** and **→ a proposal**, which begin one with its words, for its thread's issue.
+- **Proposals:** what an agent sees that the lab or the port should have, and that is not its task, it proposes and does not build: a heading and a few sentences in `PROPOSALS.md` in the task's folder (`About: lab` or `About: 3ds-d2`), which its lab agent hands in at the task's end. The chief accepts or declines each with a reason, or passes it to the owner, whose word is the last; the owner and the chief propose too. Each proposal has a thread on the board (`proposal-<n>`), and the **Proposals** page shows them by state, the ones that wait for the owner first, with **Accept**, **Decline** and, for an accepted one, **Make a task of it**. `GET/POST /api/proposals`, `POST /api/proposals/<n>/decide` (the lab's own machine alone), `POST /api/agent/<name>/proposals`.
+- **A thread's issue:** every thread of the board says which issue it adds to, where it adds to one. A task's thread has its task's; an issue's thread is about that issue; any other (general, a commit's, an experiment's) is tied to one from the Board, from the lab's own machine, and untied the same way. The Board and the Tasks page show the issues with how many threads or tasks each has, and one chosen shows its own alone.
+- **Its issue:** a task may name the issue it is for. The issue is then its guidance: its title, its address and its text are asked for with `gh` when the task is given, kept with the task, shown on the Tasks page, and given to the worker at the end of its `TASK.md`, as the whole that the task is a part of.
+- **Watching it:** where the machine has tmux the coding agent runs in a session named `lab-task-<n>`, which can be attached to while it works: `tmux attach -r -t lab-task-<n>` on that machine (`-r`: to look, without a hand on it). What it shows is the agent's own account as it goes, made readable (`tools/lab/scripts/watch.mjs`): what it thinks, each command it runs with its output, what it says. The same is the task's `worker.log` in the lab, and the session ends with the task. `LAB_WORKER_TMUX=0`: no session.
+- **Its notes:** what it appends to `NOTES.md` in the task's folder is put in the task's thread while it works, a note a message.
+- **What comes back:** the coding agent writes `REPORT.md`, or `QUESTION.md` where a decision is not its to take, and the script writes `result.json` (the branch, its last commit, how many commits past the base, whether the remote has it). A report ends the task and is its thread's last message. A question leaves it **waiting for a decision**: the answer is written in the thread, and "Offer it again" starts the worker again with the thread in front of it.
+- **Its states:** offered, working, waiting for a decision, done, failed, cancelled. One agent to a branch: no second task on a branch whose first is not over. A branch is `feature/…`, `fix/…`, `docs/…` or `task/…`, never one the project is released from.
+- `GET /api/tasks`, `GET /api/tasks/<id>`, `POST /api/tasks {agent, title, goal, scope?, done_when, branch, base?, issue?, turns?}`, `POST /api/tasks/<id>/cancel`, `POST /api/tasks/<id>/resume`.
+
+### The message board
+
+Threads of what is written about the work, on the **Board** page: each tied to a task (`task-<n>`, made with the task), an issue (`issue-<n>`), a commit, an experiment, or to nothing (`general`).
+
+- **Who writes:** the owner, from the lab's own machine; the chief, the agent on the lab's machine (`POST /api/board {thread, text, as: "chief"}`); a worker, by its machine's name, in the threads of its own tasks.
+- **Kept**, and read by anyone who reads the lab. A text that holds the lab's token is refused, in a message as in a task and a package.
+- What is written there is information for whoever reads it. An agent acts on its task and its package.
+- `GET /api/board` (the threads), `GET /api/board?thread=<name>`, `POST /api/board {thread?, text, as?}`.
+
+### An agent asked to update itself
+
+The machines' table has **update** beside an agent's commit (`POST /api/agents/<name>/update`). It is a word, as every job is: nothing is named.
+
+- The next time the agent has no work it pulls its own checkout: its own branch from its own remote, fast-forward only, and not at all over changes that are not committed.
+- It tells the lab from which commit to which, or why not, and then starts again: a new process of the same command line, with the new code, which registers and says what it is of. However it was started (a terminal, a service) still has it.
+- Until it has done it, it is given no other work.
 
 ## What a bot's session is good for
 

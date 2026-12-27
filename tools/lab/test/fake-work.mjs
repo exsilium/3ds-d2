@@ -1,0 +1,30 @@
+// A stand-in for scripts/work.sh in test/agent.ts: fake-work.mjs <task-dir> <id> <branch> <base> <turns>
+// It reads the task as the coding agent would and leaves what one would leave: a report, or a
+// question where the task's goal says "ask" and its thread has no answer yet, or nothing where
+// the goal says "silent". result.json says the branch and a commit.
+import fs from "node:fs";
+import path from "node:path";
+const [dir, id, branch, base, turns] = process.argv.slice(2);
+const task = fs.readFileSync(path.join(dir, "TASK.md"), "utf8");
+const pkg = fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8");
+console.log(`fake worker: task ${id} on ${branch} from ${base}, ${turns} turns; the package is ${pkg.length} characters`);
+if (/For issue #224/.test(task) && !/## The issue this task is for: #224, The issue's title\n[\s\S]*The whole of what is being built\./.test(task)) { console.log("fake worker: the task has not its issue's text"); process.exit(9); }
+if (/\bnotes\b/.test(task)) {
+  // (What it thinks the lab should have: proposed, not built.)
+  fs.writeFileSync(path.join(dir, "PROPOSALS.md"), "## A count of the lab's tests on its pages\nAbout: lab\n\nThe pages say nothing of how the lab itself is tested. A line would do.\n\n## A faster town walk\n\nThe walk is slow.\n");
+  // (A note and the blank line after it as two writes, a moment apart, as a coding agent may make them.)
+  fs.appendFileSync(path.join(dir, "NOTES.md"), "Read the task: one file to change.");
+  await new Promise((r) => setTimeout(r, 900));
+  fs.appendFileSync(path.join(dir, "NOTES.md"), "\n\n");
+  await new Promise((r) => setTimeout(r, 900));
+  fs.appendFileSync(path.join(dir, "NOTES.md"), "Changed it; about to run its lane.\n");
+  await new Promise((r) => setTimeout(r, 300));
+}
+if (/\bslow\b/.test(task)) await new Promise((r) => setTimeout(r, 60000));
+fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ branch, commit: "c".repeat(40), commits: 2, pushed: true }));
+if (/\bsilent\b/.test(task)) process.exit(0);
+if (/\bask\b/.test(task) && !/take the second way/.test(task)) {
+  fs.writeFileSync(path.join(dir, "QUESTION.md"), "Which of the two ways is wanted?\n");
+  process.exit(0);
+}
+fs.writeFileSync(path.join(dir, "REPORT.md"), `Done on ${branch}.\n\n- changed: one file\n- ran: nothing\n- the package began: ${pkg.split("\n")[0]}\n`);

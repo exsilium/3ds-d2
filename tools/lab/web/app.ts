@@ -1,5 +1,5 @@
 // The dashboard's pages, by the address after the #: sessions, session/<id>, compare/<ids>, builds,
-// experiments (experiments/<id> for one of them), tests (tests/<id>).
+// experiments (experiments/<id> for one of them), tests (tests/<id>), tasks (tasks/<id>), board (board/<thread>), agents, package (package/<scope>-<version>).
 import { api, h } from "./lib.ts";
 import { sessionsPage } from "./pages/sessions.ts";
 import { sessionPage } from "./pages/session.ts";
@@ -8,9 +8,15 @@ import { buildsPage } from "./pages/builds.ts";
 import { experimentsPage } from "./pages/experiments.ts";
 import { characterPage } from "./pages/character.ts";
 import { testsPage } from "./pages/tests.ts";
+import { packagePage } from "./pages/package.ts";
+import { tasksPage } from "./pages/tasks.ts";
+import { boardPage } from "./pages/board.ts";
+import { agentsPage } from "./pages/agents.ts";
+import { proposalsPage } from "./pages/proposals.ts";
 
 const page = document.getElementById("page")!;
 let turn = 0;
+let shownHash = "";
 
 async function route(): Promise<void> {
   const [name = "sessions", arg = ""] = location.hash.replace(/^#\/?/, "").split("/");
@@ -28,13 +34,22 @@ async function route(): Promise<void> {
   else if (name === "experiments") made = experimentsPage(arg);
   else if (name === "character") made = characterPage(arg);
   else if (name === "tests") made = testsPage(arg);
+  else if (name === "package") made = packagePage(arg);
+  else if (name === "tasks") made = tasksPage(arg);
+  else if (name === "board") made = boardPage(arg);
+  else if (name === "agents") made = agentsPage();
+  else if (name === "proposals") made = proposalsPage();
   else made = sessionsPage();
   try {
     const el = await made;
     // (A page asked for before this one may answer after it: only the last one asked for is shown.)
     if (mine !== turn) return;
+    // A page drawn again for itself (a task that is looked at again while it is worked on) stays
+    // where it was read; only another page begins at its top.
+    const same = shownHash === location.hash, y = window.scrollY;
+    shownHash = location.hash;
     page.replaceChildren(el);
-    window.scrollTo(0, 0);
+    window.scrollTo(0, same ? y : 0);
   } catch (e) {
     if (mine !== turn) return;
     page.replaceChildren(h("div", { class: "card empty error" }, (e as Error).message));

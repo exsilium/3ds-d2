@@ -1,0 +1,439 @@
+// Work given to an agent on another machine (#224): the message board and the tasks.
+//
+// The board is threads of messages, each tied to something of the lab's or the project's (a task,
+// an issue, a commit, an experiment) or to nothing ("general"). Who writes there: the owner (from
+// the lab's own machine), the chief (the agent on the lab's machine, which says so), and a
+// worker, by its machine's name, in the threads of its own tasks. What is written there is kept.
+// It is information for whoever reads it: an agent acts on its task and its package.
+//
+// A task is a goal, its scope, the branch to work on and what done means, given to one agent.
+// Only the lab's own machine makes one. Its states: offered (it waits for the agent), working
+// (the agent has taken it: its coding agent runs), waiting (the worker asked for a decision and
+// stopped; an answer in its thread and "resume" offer it again), done, failed, cancelled.
+// What the worker leaves is in the task's folder (build/lab/tasks/<id>): what it said, its
+// REPORT.md or QUESTION.md, and result.json (the branch, its last commit, whether it is pushed).
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import type { DatabaseSync } from "node:sqlite";
+import { Refused } from "./refused.ts";
+import { putFile, SILENT_S } from "./agents.ts";
+import type { Core } from "./experiments.ts";
+
+export const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
+/** A branch a task may name: a feature's, never one of the two the project is released from. */
+export const TASK_BRANCH = /^(feature|fix|docs|task)\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const BASE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$/;
+export const MESSAGE_MOST = 16000, FIELD_MOST = 8000;
+export const TURNS = { least: 1, most: 300, usual: 60 };
+const SILENT = "the agent went silent";
+
+export interface Message { id: number; thread: string; author: string; text: string; created: number; /** The agent's session that wrote it (#224); none for the owner and the chief. */ session: string | null }
+export interface ThreadMark { thread: string; messages: number; last: number; last_author: string; /** The last message's first words. */ last_text: string; title: string | null; /** A task's state, for a task's thread. */ status: string | null;
+  /** The issue the thread adds to: a task's own, an issue's thread's, or the one it was tied to. Fixed: not one that can be changed here. */
+  issue: number | null; issue_title: string | null; issue_url: string | null; issue_fixed: boolean }
+export interface ThreadIssue { issue: number | null; issue_title: string | null; issue_url: string | null; issue_fixed: boolean }
+export interface TaskRow {
+  id: number; created: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string;
+  issue: number | null; issue_title: string | null; issue_url: string | null; issue_text: string | null;
+  agent: string; turns: number; status: string; round: number; /** The agent's session that took it last. */ session: string | null;
+  started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
+  drop_clone: number | null;
+}
+export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text"> & {
+  thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
+  /** Its thread: how many messages, and the last of them (its first lines). */
+  messages: number; last: { author: string; text: string; created: number } | null;
+  /** Its clone on its agent's machine, as the agent last said: how large, and whether its branch is at the remote. None: there is none. */
+  clone: { bytes: number; pushed: boolean } | null; drop_clone: number | null;
+};
+/** What an agent is given of a task: its words, and what was said in its thread so far. */
+export interface TaskJob {
+  id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number;
+  /** The issue the task is for, as it was when the task was given: the guidance its work is part of. */
+  issue_title: string | null; issue_url: string | null; issue_text: string | null;
+  thread: { author: string; text: string; created: number }[];
+}
+
+/** Something the lab or the port should have, as an agent, the chief or the owner sees it. */
+export interface Proposal {
+  id: number; created: number; author: string; session: string | null; about: string; title: string; text: string;
+  task: number | null; issue: number | null; status: string; decided_by: string | null; decided: number | null; reason: string | null;
+  thread: string; messages: number;
+}
+export interface Work {
+  proposals(): Proposal[];
+  /** A proposal made: by an agent (its name), or from the lab's own machine by the owner or the chief. One of the same author and title that waits is not made twice. */
+  propose(author: string, b: Record<string, unknown>): Proposal;
+  /** Decided, from the lab's own machine: the chief accepts or declines one that waits, or passes it to the owner; the owner accepts or declines any that is not decided. */
+  decide(id: number, b: Record<string, unknown>): Proposal;
+  threads(): ThreadMark[];
+  thread(name: string): { thread: string; messages: Message[] } & ThreadIssue;
+  /** A thread tied to the issue it is about, from the lab's own machine (issue: null unties it). A task's thread has its task's, and is not tied here. */
+  link(b: Record<string, unknown>): { thread: string } & ThreadIssue;
+  /** A message from the lab's own machine: the owner's, or the chief's where it says so. */
+  post(b: Record<string, unknown>): Message;
+  tasks(): TaskShown[];
+  task(id: number, tail: number): { task: TaskShown; issue_text: string | null; messages: Message[]; log: string[]; report: string | null; question: string | null };
+  create(b: Record<string, unknown>): TaskShown;
+  cancel(id: number): { removed: boolean; task: TaskShown | null };
+  /** A task that waits for a decision is offered again: the worker reads its thread, the answer in it. */
+  resume(id: number): TaskShown;
+  // ---- the agent's side (the caller has seen to its token and its name) ----
+  /** What the chief is to be told of, after one it has: a task that ended or waits, a proposal, the owner's word. */
+  events(since: number): { id: number; at: number; kind: string; ref: string; text: string }[];
+  /** A task's clone on its agent's machine is to be removed (work that was not pushed goes with it): the agent is told at its next call. */
+  dropClone(id: number): { task: number; agent: string };
+  /** The tasks whose clones an agent is to remove, and those it has removed (no longer among what it holds). */
+  drops(agent: string, held: number[] | null): number[];
+  /** An agent's session, as its call has just said: what the agent writes from here on is that session's. */
+  calls(agent: string, session: string): void;
+  take(agent: string): TaskJob | null;
+  stopAsked(agent: string, id: number): boolean;
+  lost(agent: string): void;
+  file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
+  done(agent: string, id: number, b: Record<string, unknown>): { status: string };
+  /** A worker's message, in the thread of a task of its own. */
+  say(agent: string, b: Record<string, unknown>): Message;
+  stop(): void;
+}
+
+const words = (v: unknown, what: string, most: number, needed = true): string => {
+  if (v == null && !needed) return "";
+  if (typeof v !== "string") throw new Refused(400, `${what}: words`);
+  const t = v.replace(/\r\n/g, "\n").trim();
+  if (needed && !t) throw new Refused(400, `${what}: it is empty`);
+  if (t.length > most) throw new Refused(413, `${what}: more than ${most} characters`);
+  return t;
+};
+
+/** An issue as the project's host has it: asked with the "gh" command where the machine has it. */
+export interface IssueSeen { title: string; url: string; text: string }
+function ghIssue(root: string, n: number): IssueSeen | null {
+  try {
+    const j = JSON.parse(execFileSync("gh", ["issue", "view", String(n), "--json", "title,url,body"], { cwd: root, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] })) as Record<string, unknown>;
+    return { title: String(j.title ?? "").slice(0, 300), url: String(j.url ?? "").slice(0, 300), text: String(j.body ?? "").slice(0, 40000) };
+  } catch { return null; }
+}
+
+export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => string[]; issue?: (n: number) => IssueSeen | null } = {}): Work {
+  const row = (id: number) => (Number.isInteger(id) ? (db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined) : undefined);
+  const set = (id: number, f: Partial<TaskRow>) => {
+    const keys = Object.keys(f);
+    if (keys.length) db.prepare(`UPDATE tasks SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...keys.map((k) => (f as Record<string, string | number | null>)[k]), id);
+  };
+  const folder = (id: number) => path.join(core.root, "build/lab/tasks", String(id));
+  const shown = (r: TaskRow): TaskShown => {
+    const { out_dir: _o, issue_text: _t, result, ...rest } = r;
+    let res: TaskShown["result"] = null;
+    try { res = result ? JSON.parse(result) : null; } catch { /* none */ }
+    const n = (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`task-${r.id}`) as { n: number }).n;
+    const last = db.prepare("SELECT author, substr(text, 1, 400) AS text, created FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 1").get(`task-${r.id}`) as { author: string; text: string; created: number } | undefined;
+    let clone: { bytes: number; pushed: boolean } | null = null;
+    try {
+      const held = JSON.parse((db.prepare("SELECT clones FROM agents WHERE name = ?").get(r.agent) as { clones: string | null } | undefined)?.clones ?? "null") as { list?: { task: number; bytes: number; pushed: boolean }[] } | null;
+      const c = held?.list?.find((x) => x.task === r.id);
+      if (c) clone = { bytes: c.bytes, pushed: c.pushed };
+    } catch { /* none said */ }
+    return { ...rest, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone };
+  };
+  // What a message, a task or a package must never carry: checked for what the lab itself holds.
+  const clean = (text: string, what: string) => {
+    for (const s of o.secrets?.() ?? []) if (s.length >= 16 && text.includes(s)) throw new Refused(400, `${what}: it holds the lab's token, which is never written anywhere`);
+    return text;
+  };
+  // What a worker leaves in a file is its own words, not looked at before it came: the lab's
+  // token in it is taken out before it is kept in a thread (a text given here is refused whole).
+  const scrub = (text: string) => {
+    for (const s of o.secrets?.() ?? []) if (s.length >= 16) text = text.split(s).join("[the lab's token: taken out]");
+    return text;
+  };
+  // (An agent's messages say which of its sessions wrote them: the one its last call came with.)
+  const calling = new Map<string, string>();
+  const add = (thread: string, author: string, text: string): Message => {
+    const id = Number(db.prepare("INSERT INTO messages (thread, author, text, created, session) VALUES (?, ?, ?, ?, ?)").run(thread, author, text, core.now(), calling.get(author) ?? null).lastInsertRowid);
+    return db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as Message;
+  };
+  // What the chief is to be told of: written as it happens, read by the chief's wait.
+  const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
+  const shownProposal = (p: Omit<Proposal, "thread" | "messages">): Proposal => ({ ...p, thread: `proposal-${p.id}`,
+    messages: (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`proposal-${p.id}`) as { n: number }).n });
+  const lookIssue = (n: number) => (o.issue ?? ((x: number) => ghIssue(core.root, x)))(n);
+  // The issue a thread adds to: a task's thread has its task's, an issue's thread is about that
+  // issue, and any other has the one it was tied to here.
+  const issueOf = (thread: string): ThreadIssue => {
+    const task = /^task-(\d+)$/.exec(thread)?.[1];
+    if (task) { const t = row(Number(task)); return { issue: t?.issue ?? null, issue_title: t?.issue_title ?? null, issue_url: t?.issue_url ?? null, issue_fixed: true }; }
+    const prop = /^proposal-(\d+)$/.exec(thread)?.[1];
+    if (prop) { const n = (db.prepare("SELECT issue FROM proposals WHERE id = ?").get(Number(prop)) as { issue: number | null } | undefined)?.issue ?? null; return { issue: n, issue_title: null, issue_url: null, issue_fixed: true }; }
+    const tied = db.prepare("SELECT issue, title, url FROM thread_issues WHERE thread = ?").get(thread) as { issue: number; title: string | null; url: string | null } | undefined;
+    const own = Number(/^issue-(\d+)$/.exec(thread)?.[1]);
+    if (own) return { issue: own, issue_title: tied?.title ?? null, issue_url: tied?.url ?? null, issue_fixed: true };
+    return { issue: tied?.issue ?? null, issue_title: tied?.title ?? null, issue_url: tied?.url ?? null, issue_fixed: false };
+  };
+  const messages = (thread: string) => db.prepare("SELECT * FROM messages WHERE thread = ? ORDER BY id").all(thread) as unknown as Message[];
+  const read = (dir: string | null, name: string): string | null => {
+    if (!dir) return null;
+    try { const t = scrub(fs.readFileSync(path.join(dir, name), "utf8")).trim(); return t ? t.slice(0, MESSAGE_MOST) : null; } catch { return null; }
+  };
+  const mine = (agent: string, id: number): TaskRow => {
+    const r = row(id);
+    if (!r || r.agent !== agent) throw new Refused(404, `no task ${id} of ${agent}'s`);
+    const late = r.status === "failed" && r.error === SILENT;
+    if (r.status !== "working" && r.status !== "cancelled" && !late) throw new Refused(409, `task ${id} is ${r.status}`);
+    return r;
+  };
+
+  // An agent that stopped asking while it worked on one: the task has failed. What it brings later is still taken.
+  const watch = setInterval(() => {
+    const rows = db.prepare(`
+      SELECT t.id FROM tasks t JOIN agents a ON a.name = t.agent
+      WHERE t.status = 'working' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number }[];
+    for (const r of rows) set(r.id, { status: "failed", ended: core.now(), error: SILENT });
+  }, 5000);
+  watch.unref();
+
+  return {
+    threads() {
+      const rows = db.prepare(`
+        SELECT thread, COUNT(*) AS messages, MAX(created) AS last,
+               (SELECT author FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_author,
+               (SELECT substr(text, 1, 300) FROM messages m2 WHERE m2.thread = m.thread ORDER BY id DESC LIMIT 1) AS last_text
+        FROM messages m GROUP BY thread ORDER BY MAX(id) DESC LIMIT 500`).all() as unknown as Pick<ThreadMark, "thread" | "messages" | "last" | "last_author" | "last_text">[];
+      return rows.map((t) => {
+        const id = /^task-(\d+)$/.exec(t.thread)?.[1];
+        const task = id ? row(Number(id)) : undefined;
+        const prop = /^proposal-(\d+)$/.exec(t.thread)?.[1];
+        const pr = prop ? (db.prepare("SELECT title, status FROM proposals WHERE id = ?").get(Number(prop)) as { title: string; status: string } | undefined) : undefined;
+        return { ...t, title: task?.title ?? pr?.title ?? null, status: task?.status ?? pr?.status ?? null, ...issueOf(t.thread) };
+      });
+    },
+    thread(name) {
+      if (!THREAD.test(name)) throw new Refused(400, "thread: general, task-<n>, proposal-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      return { thread: name, messages: messages(name), ...issueOf(name) };
+    },
+    link(b) {
+      const thread = typeof b.thread === "string" ? b.thread : "";
+      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, proposal-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      if (/^task-/.test(thread)) throw new Refused(409, "a task's thread adds to its task's issue: it is said when the task is given");
+      if (/^issue-/.test(thread)) throw new Refused(409, "an issue's thread is about that issue");
+      if (/^proposal-/.test(thread)) throw new Refused(409, "a proposal's thread has its proposal's issue");
+      if (b.issue == null || b.issue === "") db.prepare("DELETE FROM thread_issues WHERE thread = ?").run(thread);
+      else {
+        const n = Number(String(b.issue).replace(/^#/, ""));
+        if (!Number.isInteger(n) || n < 1 || n > 9999999) throw new Refused(400, "issue: its number");
+        const seen = lookIssue(n);
+        db.prepare("INSERT INTO thread_issues (thread, issue, title, url) VALUES (?, ?, ?, ?) ON CONFLICT (thread) DO UPDATE SET issue = excluded.issue, title = excluded.title, url = excluded.url")
+          .run(thread, n, seen?.title ?? null, seen?.url ?? null);
+      }
+      return { thread, ...issueOf(thread) };
+    },
+    post(b) {
+      const thread = typeof b.thread === "string" ? b.thread : "general";
+      if (!THREAD.test(thread)) throw new Refused(400, "thread: general, task-<n>, proposal-<n>, issue-<n>, experiment-<n> or commit-<hash>");
+      const id = /^task-(\d+)$/.exec(thread)?.[1];
+      if (id && !row(Number(id))) throw new Refused(404, `no task ${id}`);
+      const pid = /^proposal-(\d+)$/.exec(thread)?.[1];
+      if (pid && !db.prepare("SELECT 1 FROM proposals WHERE id = ?").get(Number(pid))) throw new Refused(404, `no proposal ${pid}`);
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
+      const text = clean(words(b.text, "text", MESSAGE_MOST), "text");
+      // (An issue's thread, begun: the issue's title and address are asked for once, to show with it.)
+      const n = Number(/^issue-(\d+)$/.exec(thread)?.[1]);
+      if (n && !db.prepare("SELECT 1 FROM thread_issues WHERE thread = ?").get(thread)) {
+        const seen = lookIssue(n);
+        if (seen) db.prepare("INSERT INTO thread_issues (thread, issue, title, url) VALUES (?, ?, ?, ?)").run(thread, n, seen.title, seen.url);
+      }
+      if (b.as !== "chief") tell("owner-wrote", thread, `The owner wrote in ${thread}: ${text.replace(/\s+/g, " ").slice(0, 200)}`);
+      return add(thread, b.as === "chief" ? "chief" : "owner", text);
+    },
+    tasks() {
+      return (db.prepare("SELECT * FROM tasks ORDER BY id DESC LIMIT 300").all() as unknown as TaskRow[]).map(shown);
+    },
+    task(id, tail) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      let log: string[] = [];
+      if (r.out_dir && tail > 0) {
+        try { log = scrub(fs.readFileSync(path.join(r.out_dir, "worker.log"), "utf8")).split("\n").slice(-tail - 1).filter((l, i, a) => i < a.length - 1 || l); } catch { /* nothing has come yet */ }
+      }
+      return { task: shown(r), issue_text: r.issue_text, messages: messages(`task-${id}`), log, report: read(r.out_dir, "REPORT.md"), question: read(r.out_dir, "QUESTION.md") };
+    },
+    create(b) {
+      const agent = typeof b.agent === "string" ? b.agent : "";
+      const a = db.prepare("SELECT can, local FROM agents WHERE name = ?").get(agent) as { can: string; local: number } | undefined;
+      if (!a) throw new Refused(404, `no agent ${agent || "named"} has registered`);
+      if (a.local) throw new Refused(409, `${agent} is the lab's own machine: a task is for an agent on another`);
+      let can: { work?: boolean; why_not?: Record<string, string> } = {};
+      try { can = JSON.parse(a.can); } catch { /* says nothing */ }
+      if (!can.work) throw new Refused(409, `${agent} has no coding agent to work with${can.why_not?.work ? ` (${can.why_not.work})` : ""}`);
+      const title = clean(words(b.title, "title", 160), "title").replace(/\s+/g, " ");
+      const goal = clean(words(b.goal, "goal", FIELD_MOST), "goal");
+      const scope = clean(words(b.scope, "scope", FIELD_MOST, false), "scope");
+      const done_when = clean(words(b.done_when, "done_when", FIELD_MOST), "done_when");
+      if (typeof b.branch !== "string" || !TASK_BRANCH.test(b.branch) || b.branch.includes("..")) throw new Refused(400, "branch: the task's own, feature/…, fix/…, docs/… or task/…");
+      const base = b.base == null ? "development" : b.base;
+      if (typeof base !== "string" || !BASE.test(base) || base.includes("..")) throw new Refused(400, "base: the branch the task's is cut from");
+      // (One agent to a branch: no other task that is not over has it.)
+      const other = db.prepare("SELECT id FROM tasks WHERE branch = ? AND status IN ('offered', 'working', 'waiting')").get(b.branch) as { id: number } | undefined;
+      if (other) throw new Refused(409, `branch: task ${other.id} has ${b.branch}, and is not over`);
+      const issue = b.issue == null || b.issue === "" ? null : Number(b.issue);
+      if (issue != null && (!Number.isInteger(issue) || issue < 1 || issue > 9999999)) throw new Refused(400, "issue: its number");
+      const turns = b.turns == null || b.turns === "" ? TURNS.usual : Number(b.turns);
+      if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
+      // The issue it is for is its guidance: as it reads now, kept with the task and given to the
+      // worker with it. (Where it cannot be asked for, the number alone.)
+      const seen = issue != null ? lookIssue(issue) : null;
+      const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, issue_title, issue_url, issue_text, agent, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, seen?.title ?? null, seen?.url ?? null, seen ? scrub(seen.text) : null, agent, turns).lastInsertRowid);
+      add(`task-${id}`, b.as === "owner" ? "owner" : "chief", `Task ${id} for ${agent}, on ${b.branch} (from ${base})${issue ? `, for #${issue}` : ""}: ${title}`);
+      return shown(row(id)!);
+    },
+    cancel(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      if (r.status === "offered" || r.status === "waiting") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled."); }
+      else if (r.status === "working") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
+      else throw new Refused(409, `task ${id} is ${r.status}`);
+      return { removed: false, task: shown(row(id)!) };
+    },
+    resume(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      if (r.status !== "waiting" && r.status !== "failed") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, or that failed, is offered again`);
+      set(id, { status: "offered", ended: null, error: null, exit_status: null });
+      return shown(row(id)!);
+    },
+
+    calls(agent, session) { calling.set(agent, session); },
+    events(since) {
+      return db.prepare("SELECT * FROM chief_events WHERE id > ? ORDER BY id LIMIT 100").all(Number.isInteger(since) ? since : 0) as unknown as { id: number; at: number; kind: string; ref: string; text: string }[];
+    },
+    dropClone(id) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      if (r.status === "working" || r.status === "offered") throw new Refused(409, `task ${id} is ${r.status}: its clone is in use`);
+      db.prepare("UPDATE tasks SET drop_clone = 1 WHERE id = ?").run(id);
+      return { task: id, agent: r.agent };
+    },
+    drops(agent, held) {
+      const asked = (db.prepare("SELECT id FROM tasks WHERE drop_clone = 1 AND agent = ?").all(agent) as { id: number }[]).map((r) => r.id);
+      if (!held) return asked;
+      for (const id of asked.filter((x) => !held.includes(x))) db.prepare("UPDATE tasks SET drop_clone = NULL WHERE id = ?").run(id);
+      return asked.filter((x) => held.includes(x));
+    },
+    take(agent) {
+      const next = db.prepare("SELECT * FROM tasks WHERE status = 'offered' AND agent = ? ORDER BY id LIMIT 1").get(agent) as unknown as TaskRow | undefined;
+      if (!next) return null;
+      // (A round's folder is its own: what an earlier round left is kept beside it.)
+      const round = next.round + 1;
+      const dir = path.join(folder(next.id), `round-${round}`);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round, session: calling.get(agent) ?? null });
+      add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
+      return {
+        id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns,
+        issue_title: next.issue_title, issue_url: next.issue_url, issue_text: next.issue_text,
+        thread: messages(`task-${next.id}`).map((m) => ({ author: m.author, text: m.text, created: m.created })),
+      };
+    },
+    stopAsked(agent, id) {
+      const r = row(id);
+      return !r || r.agent !== agent || r.status === "cancelled";
+    },
+    lost(agent) {
+      for (const r of db.prepare("SELECT id FROM tasks WHERE status = 'working' AND agent = ?").all(agent) as { id: number }[]) {
+        set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+        tell("task-failed", `task-${r.id}`, `Task ${r.id} failed: ${agent} began again without it.`);
+        add(`task-${r.id}`, "chief", "The agent began again without it: failed. It can be offered again.");
+      }
+    },
+    file(agent, id, rel, offset, bytes) {
+      // (A file with the lab's token in it is not kept: it is never written anywhere.)
+      for (const s of o.secrets?.() ?? []) if (s.length >= 16 && bytes.includes(s)) throw new Refused(400, "the file holds the lab's token, which is never written anywhere");
+      return putFile(mine(agent, id).out_dir!, rel, offset, bytes);
+    },
+    done(agent, id, b) {
+      const r = mine(agent, id);
+      const code = Number.isInteger(b.code) ? (b.code as number) : null;
+      const thread = `task-${id}`;
+      let result: string | null = null;
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(r.out_dir!, "result.json"), "utf8")) as Record<string, unknown>;
+        result = JSON.stringify({
+          branch: typeof j.branch === "string" ? j.branch.slice(0, 120) : undefined, commit: typeof j.commit === "string" && /^[0-9a-f]{7,40}$/.test(j.commit) ? j.commit : undefined,
+          pushed: j.pushed === true, commits: Number.isInteger(j.commits) ? j.commits : undefined,
+        });
+      } catch { /* the script did not get that far */ }
+      const report = read(r.out_dir, "REPORT.md"), question = read(r.out_dir, "QUESTION.md");
+      if (r.status === "cancelled") {
+        // Cancelled while it worked: it stays cancelled, and what it had done by then is kept all
+        // the same (a report written, a branch pushed, as the cancel crossed them).
+        set(id, { exit_status: code, result });
+        if (report) add(thread, agent, `It was cancelled, and this had been written by then:\n\n${report}`);
+        return { status: "cancelled" };
+      }
+      if (typeof b.problem === "string" && b.problem) {
+        set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: ${b.problem.slice(0, 400)}`, result });
+        add(thread, agent, `Failed: ${b.problem.slice(0, 400)}`);
+      } else if (question) {
+        // It asked for a decision and stopped: the question in the thread, the task waiting.
+        set(id, { status: "waiting", ended: core.now(), exit_status: code, error: null, result });
+        add(thread, agent, `A decision is needed before this goes on:\n\n${question}`);
+      } else if (report) {
+        set(id, { status: "done", ended: core.now(), exit_status: code, error: null, result });
+        add(thread, agent, report);
+      } else {
+        set(id, { status: "failed", ended: core.now(), exit_status: code, error: `on ${agent}: the worker left no report (status ${code ?? "none"}; worker.log has what it said)`, result });
+        add(thread, agent, `Failed: the worker ended with no report (status ${code ?? "none"}).`);
+      }
+      const now = row(id)!;
+      tell(`task-${now.status}`, thread, `Task ${id} (${now.title.slice(0, 80)}) on ${agent}: ${now.status === "waiting" ? "waits for a decision" : now.status}${now.error ? `: ${now.error.slice(0, 120)}` : ""}.`);
+      return { status: now.status };
+    },
+    proposals() {
+      return (db.prepare("SELECT * FROM proposals ORDER BY id DESC LIMIT 500").all() as unknown as Omit<Proposal, "thread" | "messages">[]).map(shownProposal);
+    },
+    propose(author, b) {
+      const about = b.about === "lab" || b.about === "3ds-d2" ? b.about : null;
+      if (!about) throw new Refused(400, "about: lab, or 3ds-d2");
+      const title = clean(words(b.title, "title", 160), "title"), text = clean(words(b.text, "text", FIELD_MOST), "text");
+      const num = (v: unknown, what: string) => { if (v == null || v === "") return null; const n = Number(String(v).replace(/^#/, "")); if (!Number.isInteger(n) || n < 1) throw new Refused(400, `${what}: its number`); return n; };
+      const task = num(b.task, "task"), issue = num(b.issue, "issue") ?? (task ? row(task)?.issue ?? null : null);
+      const same = db.prepare("SELECT * FROM proposals WHERE author = ? AND title = ? AND status IN ('proposed', 'escalated')").get(author, title) as unknown as Omit<Proposal, "thread" | "messages"> | undefined;
+      if (same) return shownProposal(same);
+      const id = Number(db.prepare("INSERT INTO proposals (created, author, session, about, title, text, task, issue) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(core.now(), author, calling.get(author) ?? null, about, title, text, task, issue).lastInsertRowid);
+      if (author !== "chief") tell("proposal", `proposal-${id}`, `${author} proposes, for ${about === "lab" ? "the lab" : "3ds-d2"}: ${title}`);
+      add(`proposal-${id}`, author, `**${title}** (for ${about === "lab" ? "the lab" : "3ds-d2"}${task ? `, from task ${task}` : ""})\n\n${text}`);
+      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
+    },
+    decide(id, b) {
+      const p = db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages"> | undefined;
+      if (!p) throw new Refused(404, `no proposal ${id}`);
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
+      const by = b.as === "chief" ? "chief" : "owner";
+      const decision = b.decision === "accept" || b.decision === "decline" || b.decision === "escalate" ? b.decision : null;
+      if (!decision) throw new Refused(400, "decision: accept, decline or escalate");
+      if (p.status === "accepted" || p.status === "declined") throw new Refused(409, `proposal ${id} is ${p.status}`);
+      // (What was passed to the owner is the owner's: the chief does not take it back.)
+      if (by === "chief" && p.status === "escalated") throw new Refused(409, `proposal ${id} is with the owner`);
+      if (by === "owner" && decision === "escalate") throw new Refused(400, "decision: the owner accepts or declines");
+      const reason = clean(words(b.reason, "reason", FIELD_MOST, decision !== "accept"), "reason");
+      const status = decision === "accept" ? "accepted" : decision === "decline" ? "declined" : "escalated";
+      db.prepare("UPDATE proposals SET status = ?, decided_by = ?, decided = ?, reason = ? WHERE id = ?").run(status, by, core.now(), reason || null, id);
+      if (by === "owner") tell(`proposal-${status}`, `proposal-${id}`, `The owner ${status} proposal ${id} (${p.title.slice(0, 80)})${reason ? `: ${reason.slice(0, 160)}` : "."}`);
+      add(`proposal-${id}`, by, `${decision === "accept" ? "Accepted." : decision === "decline" ? "Declined." : "This is the owner's to decide: passed on."}${reason ? ` ${reason}` : ""}`);
+      return shownProposal(db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as Omit<Proposal, "thread" | "messages">);
+    },
+    say(agent, b) {
+      const thread = typeof b.thread === "string" ? b.thread : "";
+      const id = Number(/^task-(\d+)$/.exec(thread)?.[1]);
+      const r = row(id);
+      if (!r || r.agent !== agent) throw new Refused(404, `thread: a task of ${agent}'s own`);
+      if (r.status !== "working") throw new Refused(409, `task ${id} is ${r.status}: a worker writes in its thread while it works on it`);
+      return add(thread, agent, clean(words(b.text, "text", MESSAGE_MOST), "text"));
+    },
+    stop() { clearInterval(watch); },
+  };
+}

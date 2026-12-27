@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startServer } from "../src/dash/server.ts";
+import { mintToken } from "../src/dash/agents.ts";
 import { startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
@@ -22,11 +23,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-agent-"));
 const labRoot = path.join(tmp, "lab"), farRoot = path.join(tmp, "far");
 const fake = path.resolve(import.meta.dirname, "fake-session.mjs");
-const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${host}'s`, cores: 4 }, memory_mb: 8192, bench: { single_ms: ms, work: "test" } }, can: { targets: ["lane", "azahar"], why_not: {}, tests: true } });
+const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${host}'s`, cores: 4 }, memory_mb: 8192, bench: { single_ms: ms, work: "test" } }, can: { work: true, targets: ["lane", "azahar"], why_not: {}, tests: true } });
 
 // (The branch the lab follows is where this says: nothing is asked of a remote here.)
 let branchAt: string | null = null;
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+// (The lab's first package, #224: a file of this test's, as a machine's own would be.)
+const seedFile = path.join(tmp, "first-package.md");
+fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
+// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, and its server started again.)
+let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -51,13 +57,24 @@ const ended = (id: number, ms = 30000) => until(`experiment ${id} ends`, async (
 let agent: ReturnType<typeof startAgent> | null = null;
 try {
   // ---- the token ----
-  const tokenFile = path.join(labRoot, "build/lab/agent-token");
-  const token = fs.readFileSync(tokenFile, "utf8").trim();
-  check("the lab made its token, for its owner alone", token.length >= 32 && (fs.statSync(tokenFile).mode & 0o077) === 0, fs.statSync(tokenFile).mode.toString(8));
-  eq("an agent's call without the token", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 })).status, 401);
-  eq("and with another", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 }, token.slice(0, -2) + "xx")).status, 401);
+  // A machine has a token of its own, made on the lab's machine; an agent shows it once for a
+  // session, and its calls carry the session's (#224).
+  const farMade = mintToken(labRoot, "far");
+  const machineToken = farMade.token;
+  check("a machine's token is made for its owner alone, in a file of its name", machineToken.length >= 32 && path.basename(farMade.file) === "far" && (fs.statSync(farMade.file).mode & 0o077) === 0, fs.statSync(farMade.file).mode.toString(8));
+  const open = async (t: string) => j("POST", "/api/agent/session", undefined, t);
+  const session = async (name: string) => (await open(mintToken(labRoot, name).token)).json.token as string;
+  eq("no session without a machine's token, or with what is none", [(await j("POST", "/api/agent/session")).status, (await open(machineToken.slice(0, -2) + "xx")).status], [401, 401]);
+  const s0 = await open(machineToken);
+  check("a machine's token opens a session of that machine's, with a token of its own and an end", s0.status === 200 && s0.json.agent === "far" && /^s[0-9a-f]{8}$/.test(s0.json.session) && s0.json.token !== machineToken && s0.json.expires > Date.now() / 1000, s0.json);
+  const token = s0.json.token as string;
+  eq("an agent's call without a token", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 })).status, 401);
+  eq("and with what is no session's", (await j("POST", "/api/agent/register", { name: "far", protocol: 1 }, token.slice(0, -2) + "xx")).status, 401);
+  eq("a machine's own token opens a session and does nothing else", [(await j("POST", "/api/agent/register", { name: "far", protocol: 1 }, machineToken)).status, (await j("GET", "/api/agent/saves", undefined, machineToken)).status], [401, 401]);
   eq("an agent of another time's protocol", (await j("POST", "/api/agent/register", { name: "far", protocol: 99 }, token)).status, 409);
-  eq("an agent under the lab's own name", (await j("POST", "/api/agent/register", { name: "labmac", protocol: 1 }, token)).status, 409);
+  eq("a name that is not the token's own: the lab's machine's, or another's", [(await j("POST", "/api/agent/register", { name: "labmac", protocol: 1 }, token)).status, (await j("POST", "/api/agent/register", { name: "other", protocol: 1 }, token)).status, (await j("POST", "/api/agent/poll", { name: "other" }, token)).status, (await j("GET", "/api/agent/other/package", undefined, token)).status], [403, 403, 403, 403]);
+  check("no token is made for the lab's own machine to be called with", (() => { mintToken(labRoot, "labmac"); return true; })() && (await open(fs.readFileSync(path.join(labRoot, "build/lab/agent-tokens/labmac"), "utf8").trim())).status === 401);
+  fs.rmSync(path.join(labRoot, "build/lab/agent-tokens/labmac"));
   eq("an agent that asks before it registered", (await j("POST", "/api/agent/poll", { name: "far" }, token)).status, 404);
 
   // ---- the lab's own machine is an agent ----
@@ -75,6 +92,17 @@ try {
   fs.mkdirSync(path.join(labRoot, "dist/save/StartHere/save/Diablo II/Save"), { recursive: true });
   fs.writeFileSync(path.join(labRoot, "dist/save/StartHere/save/registry.txt"), "the lab's registry");
   fs.writeFileSync(path.join(labRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "the lab's hero");
+  // (The game's own files, as a lab has them: a machine with none is given them, #224. One of them
+  // came part of the way before, and one is longer than a read.)
+  fs.mkdirSync(path.join(labRoot, "dist/game"), { recursive: true });
+  const big = Buffer.alloc(300000, "the lab's data. ");
+  fs.writeFileSync(path.join(labRoot, "dist/game/Game.exe"), "the lab's game");
+  fs.writeFileSync(path.join(labRoot, "dist/game/d2data.mpq"), big);
+  fs.writeFileSync(path.join(labRoot, "dist/game/d2exp.mpq"), "the lab's expansion");
+  fs.writeFileSync(path.join(labRoot, "dist/game/.hidden"), "not the game's");
+  fs.mkdirSync(path.join(farRoot, "dist/game"), { recursive: true });
+  fs.writeFileSync(path.join(farRoot, "dist/game/d2data.mpq.part"), big.subarray(0, 100000));
+  fs.writeFileSync(path.join(farRoot, "dist/game/d2exp.mpq.part"), "what is not the lab's");
   fs.mkdirSync(path.join(labRoot, "dist/save/NotASave"), { recursive: true });
   fs.mkdirSync(path.join(labRoot, "dist/save/KeptHere/save"), { recursive: true });
   fs.writeFileSync(path.join(labRoot, "dist/save/KeptHere/save/registry.txt"), "the lab's");
@@ -87,10 +115,26 @@ try {
   eq("a file the lab gives, and nothing else of its dist", [(await j("GET", "/api/agent/given/dspfirm.cdc", undefined, token)).status, (await j("GET", "/api/agent/given/secret.txt", undefined, token)).status, (await j("GET", "/api/agent/given/dspfirm.cdc")).status], [200, 404, 401]);
   eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
 
-  agent = startAgent({ server: base, name: "far", token, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {} });
+  // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
+  let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
+  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
+  agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
   eq("and the file the lab gives", fs.readFileSync(path.join(farRoot, "dist/dspfirm.cdc"), "utf8"), "the lab's firmware");
+  // The game's files, to a machine that had none.
+  eq("the agent has the game's files it lacked: one from its start, one gone on with, one begun again where what had come was not the lab's, and nothing else",
+    [fs.readFileSync(path.join(farRoot, "dist/game/Game.exe"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/game/d2data.mpq")).equals(big), fs.readFileSync(path.join(farRoot, "dist/game/d2exp.mpq"), "utf8"), fs.readdirSync(path.join(farRoot, "dist/game")).sort()],
+    ["the lab's game", true, "the lab's expansion", ["Game.exe", "d2data.mpq", "d2exp.mpq"]]);
+  {
+    const list = await j("GET", "/api/agent/game", undefined, token);
+    check("the lab says what they are: names, sizes and sums, the hidden one left out", list.status === 200 && list.json.files.map((f: any) => f.name).join() === "Game.exe,d2data.mpq,d2exp.mpq" && list.json.files[1].size === 300000 && /^[0-9a-f]{64}$/.test(list.json.files[1].sha256), list.json);
+    const get = (name: string, t?: string, range?: string) => fetch(`${base}/api/agent/game/${name}`, { headers: { ...(t ? { authorization: `Bearer ${t}` } : {}), ...(range ? { range } : {}) } });
+    eq("they are for a session of a machine that has a token, and for no one else", [(await j("GET", "/api/agent/game")).status, (await get("Game.exe")).status, (await get("Game.exe", machineToken)).status, (await get("Game.exe", "s.none")).status], [401, 401, 401, 401]);
+    const tail = await get("d2data.mpq", token, "bytes=299990-");
+    eq("a file from a place on", [tail.status, tail.headers.get("content-range"), (await tail.text()).length], [206, "bytes 299990-299999/300000", 10]);
+    eq("no file that is not the game's folder's own", [(await get(".hidden", token)).status, (await get(encodeURIComponent("../save/StartHere/save/registry.txt"), token)).status, (await get("nothing.mpq", token)).status, (await get("d2data.mpq", token, "bytes=300001-")).status], [400, 400, 404, 416]);
+  }
   eq("and its own of the same name is left as it was", fs.readFileSync(path.join(farRoot, "dist/save/KeptHere/save/registry.txt"), "utf8"), "the agent's own");
   eq("a console for another machine", (await ask({ agent: "far", target: "console", host: "192.168.1.20" })).status, 400);
 
@@ -201,8 +245,321 @@ try {
   await until("it runs", async () => (await experiment(stay.json.id))?.status === "running");
   const put = async (rel: string) => (await fetch(`${base}/api/agent/far/jobs/${stay.json.id}/file?path=${encodeURIComponent(rel)}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status;
   eq("files outside the folder are refused", [await put("../outside.txt"), await put("/etc/x"), await put("a/../../b"), await put("shots/ok.txt")], [400, 400, 400, 200]);
-  eq("another agent's experiment is not this one's", (await fetch(`${base}/api/agent/other/jobs/${stay.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 404);
+  eq("another agent's experiment is not this one's", (await fetch(`${base}/api/agent/other/jobs/${stay.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 403);
   await ended(stay.json.id);
+
+  // ---- the package an agent is given (#224) ----
+  {
+    const shown = async () => (await j("GET", "/api/package")).json as any;
+    const s0 = await shown();
+    eq("the lab's first package is the file its machine has", [s0.common?.version, s0.common?.text.startsWith("# The package"), s0.versions.length], [1, true, 1]);
+    await until("an agent with no work asks for the package", async () => (await shown()).agents.find((a: any) => a.name === "far")?.current === true, 30000);
+    const far0 = (await shown()).agents.find((a: any) => a.name === "far");
+    check("the lab says which version it was given", far0?.given?.common === 1 && far0.given.own === 0, far0);
+    const dir = path.join(farRoot, "build/lab/agent/package");
+    eq("the agent keeps it on its machine, with the versions it is of", [fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8") === s0.common.text, JSON.parse(fs.readFileSync(path.join(dir, "versions.json"), "utf8"))], [true, { common: 1, own: 0 }]);
+    eq("a package without the lab's token is not given", (await fetch(`${base}/api/agent/far/package`)).status, 401);
+    eq("the same text is no new version", (await j("POST", "/api/package", { text: s0.common.text })).json.version, 1);
+    eq("an empty common package", (await j("POST", "/api/package", { text: "  " })).status, 400);
+    eq("a package for an agent that never registered", (await j("POST", "/api/package", { scope: "nobody", text: "x" })).status, 404);
+    eq("a package that holds the lab's token", (await j("POST", "/api/package", { text: `the token is ${token}` })).status, 400);
+    const v2 = await j("POST", "/api/package", { text: s0.common.text + "\nOne more rule.\n", note: "a rule added" });
+    eq("a changed text is the next version, with its note", [v2.json.version, v2.json.note], [2, "a rule added"]);
+    eq("an agent's own text beside it", (await j("POST", "/api/package", { scope: "far", text: "This machine has no emulator.\n" })).json.version, 1);
+    check("until it asks again the lab says the agent has an earlier one", (await shown()).agents.find((a: any) => a.name === "far").current === false);
+    await until("the agent takes the new versions the next time it has no work", async () => (await shown()).agents.find((a: any) => a.name === "far")?.current === true, 30000);
+    const text = fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8");
+    check("its one text is the common one and then its own, under the machine's name", text.includes("One more rule.") && text.includes("# For this machine (far)") && text.trimEnd().endsWith("This machine has no emulator."), text.slice(-200));
+    eq("an earlier version can still be read", (await j("GET", "/api/package/common/1")).json.text, s0.common.text);
+    eq("a version there is none of", (await j("GET", "/api/package/common/9")).status, 404);
+    eq("its own emptied: it has none again", (await j("POST", "/api/package", { scope: "far", text: "" })).json.version, 2);
+    await until("and the agent's own file goes", async () => !fs.existsSync(path.join(dir, "own.md")), 30000);
+  }
+
+  // ---- an agent asked to update itself (#224) ----
+  {
+    const far = async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "far");
+    eq("an update of a machine that never registered", (await j("POST", "/api/agents/nobody/update", {})).status, 404);
+    eq("an update of the lab's own machine", (await j("POST", "/api/agents/labmac/update", {})).status, 409);
+    pulled = { ok: false, from: "aaaaaaaaaaaa", to: "aaaaaaaaaaaa", said: "the checkout has changes that are not committed: nothing pulled" };
+    check("asked: the lab says so until the agent has done it", typeof (await j("POST", "/api/agents/far/update", {})).json.asked === "number" && (await far()).update_asked != null);
+    await until("the agent says what came of it", async () => (await far()).updated != null && (await far()).update_asked == null, 30000);
+    eq("not pulled over changes: said, and the agent is not started again", [(await far()).updated.ok, (await far()).updated.restarts, restarts], [false, false, 0]);
+    pulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" };
+    await j("POST", "/api/agents/far/update", {});
+    await until("pulled: the agent starts again", async () => restarts === 1, 30000);
+    const u = (await far()).updated;
+    eq("and the lab has from which commit to which", [u.ok, u.from, u.to, u.restarts], [true, "aaaaaaaaaaaa", "bbbbbbbbbbbb", true]);
+    // (The agent the test started has stopped, as one that starts again does: the next one in its place.)
+    await agent.stop();
+    agent = startFar();
+    await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
+  }
+
+  // ---- the message board and the tasks (#224) ----
+  {
+    const task = (more: Record<string, unknown> = {}) => j("POST", "/api/tasks", { agent: "far", title: "One thing", goal: "Do the one thing.", done_when: "It is done.", branch: "task/one-thing", ...more });
+    const one = async (id: number) => (await j("GET", `/api/tasks/${id}`)).json;
+    const ends = (id: number, ...states: string[]) => until(`task ${id} is ${states.join(" or ")}`, async () => { const t = (await one(id)).task; return states.includes(t.status) ? t : null; }, 40000);
+    eq("a task for a machine that never registered", (await task({ agent: "nobody" })).status, 404);
+    eq("a task for the lab's own machine", (await task({ agent: "labmac" })).status, 409);
+    eq("a task with no goal", (await task({ goal: " " })).status, 400);
+    eq("a task that does not say what done means", (await task({ done_when: undefined })).status, 400);
+    eq("a task on development", (await task({ branch: "development" })).status, 400);
+    eq("a task on a branch with a command in it", (await task({ branch: "task/x; rm -rf ." })).status, 400);
+    eq("a task with more turns than a task has", (await task({ turns: 9999 })).status, 400);
+    eq("a task that holds the lab's token", (await task({ goal: `use ${token}` })).status, 400);
+
+    const t1 = await task({ issue: 224, scope: "Only the one file." });
+    check("the issue it is for is kept with it as it read: its title and its address", t1.json.issue === 224 && t1.json.issue_title === "The issue's title" && t1.json.issue_url === "https://example.test/issues/224", t1.json);
+    eq("a task is offered to its agent, with a thread of its own", [t1.status, t1.json.status === "offered" || t1.json.status === "working", t1.json.thread], [200, true, `task-${t1.json.id}`]);
+    eq("one agent to a branch: a second task on it while the first is not over", (await task()).status, 409);
+    const d1 = await ends(t1.json.id, "done", "failed");
+    eq("the worker's report ends it, with the branch and its commit", [d1.status, d1.result?.branch, d1.result?.commit, d1.result?.pushed, d1.round], ["done", "task/one-thing", "c".repeat(40), true, 1]);
+    const o1 = await one(t1.json.id);
+    eq("its thread: the chief gives it, the agent takes it, the agent reports", o1.messages.map((m: any) => m.author), ["chief", "far", "far"]);
+    check("the report is the thread's last message, and the worker was started with the package", o1.messages[2].text.includes("Done on task/one-thing") && o1.messages[2].text.includes("the package began: # The package") && o1.report?.includes("ran: nothing"), o1.messages[2]);
+    check("and its text is read with the task", o1.issue_text === "The whole of what is being built." && (await one(t1.json.id)).task.issue_text === undefined);
+    check("what the worker said is kept", o1.log.some((l: string) => l.includes("fake worker: task") && l.includes("60 turns")), o1.log);
+
+    // A worker that needs a decision: it asks and stops, the answer is given in the thread, and it goes on.
+    const t2 = await task({ branch: "task/two-ways", goal: "ask which way, then do it." });
+    const w2 = await ends(t2.json.id, "waiting", "done", "failed");
+    eq("a question leaves the task waiting", w2.status, "waiting");
+    check("and is in its thread", (await one(t2.json.id)).messages.at(-1).text.includes("Which of the two ways is wanted?"));
+    eq("a task that waits is not offered again by itself", (await one(t2.json.id)).task.status, "waiting");
+    eq("the owner answers in the thread", (await j("POST", "/api/board", { thread: `task-${t2.json.id}`, text: "take the second way" })).json.author, "owner");
+    eq("and the task is offered again", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).json.status, "offered");
+    const d2 = await ends(t2.json.id, "done", "failed", "waiting");
+    eq("the worker reads the answer and ends it, in its second round", [d2.status, d2.round], ["done", 2]);
+    eq("resume of a task that is done", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 409);
+
+    // A worker that leaves nothing, and one that is cancelled.
+    const t3 = await task({ branch: "task/silent", goal: "be silent" });
+    eq("no report: failed, and said so", [(await ends(t3.json.id, "failed", "done")).status, /left no report/.test((await one(t3.json.id)).task.error)], ["failed", true]);
+    const t4 = await task({ branch: "task/slow", goal: "be slow" });
+    await until("the slow one is taken", async () => (await one(t4.json.id)).task.status === "working", 30000);
+    eq("a task that is worked on, cancelled", (await j("POST", `/api/tasks/${t4.json.id}/cancel`, {})).json.task.status, "cancelled");
+    await until("the agent stops its worker and is free again", async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "far")?.online && agent.idle(), 40000);
+    eq("and it stays cancelled", (await one(t4.json.id)).task.status, "cancelled");
+
+    // What a worker notes as it goes is in the thread before its report.
+    const t5 = await task({ branch: "task/with-notes", goal: "take notes as you go." });
+    await ends(t5.json.id, "done", "failed");
+    eq("its notes, each a message of its own, between its taking the task and its report", (await one(t5.json.id)).messages.map((m: any) => m.text.split("\n")[0].slice(0, 34)),
+      [`Task ${t5.json.id} for far, on task/with-notes`.slice(0, 34), "Taken.", "Read the task: one file to change.", "Changed it; about to run its lane.", "Done on task/with-notes."]);
+
+    // What a second worker's review of this found (task 2 of the lab's own), each as a case. A
+    // machine of the test's own, "near", spoken for by hand: no agent runs for it.
+    {
+      const nearToken = await session("near");
+      const as = (p: string, body?: unknown, method = "POST") => j(method, p, body, nearToken);
+      await as("/api/agent/register", { name: "near", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } });
+      const give = async (branch: string) => (await task({ agent: "near", branch })).json.id as number;
+      const put = (id: number, name: string, text: string) => fetch(`${base}/api/agent/near/tasks/${id}/file?path=${name}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${nearToken}` }, body: text });
+      // A poll with nothing running, between taking a task and starting on it, is not an agent that began again.
+      const a = await give("task/near-a");
+      eq("an agent that asks for work is given its task", (await as("/api/agent/poll", { name: "near" })).json.task?.id, a);
+      await as("/api/agent/poll", { name: "near" });
+      eq("a poll with nothing running leaves a task it has just taken as it was", (await one(a)).task.status, "working");
+      await as("/api/agent/poll", { name: "near", began: true });
+      eq("an agent that says it began again has lost it", [(await one(a)).task.status, (await one(a)).task.error], ["failed", "the agent began again without it"]);
+      // The lab's token in what a worker leaves.
+      const b = await give("task/near-b");
+      await as("/api/agent/poll", { name: "near" });
+      eq("a file that holds the lab's token is not kept", (await put(b, "notes.txt", `the token is ${token}`)).status, 400);
+      const wrote = await as("/api/agent/near/board", { thread: `task-${b}`, text: "At it." });
+      eq("a worker writes in its thread while it works", wrote.status, 200);
+      // Each session is its own, and what it wrote says which.
+      const nearAgain = (await open(fs.readFileSync(path.join(labRoot, "build/lab/agent-tokens/near"), "utf8").trim())).json;
+      const wrote2 = await j("POST", "/api/agent/near/board", { thread: `task-${b}`, text: "At it still." }, nearAgain.token);
+      check("a message says which of the agent's sessions wrote it, and the task which took it", /^s[0-9a-f]{8}$/.test(wrote.json.session) && wrote2.json.session === nearAgain.session && wrote2.json.session !== wrote.json.session && (await one(b)).task.session === wrote.json.session, [wrote.json.session, wrote2.json.session]);
+      eq("the owner's and the chief's have none", (await one(b)).messages[0].session, null);
+      eq("one machine's session does not speak for another: its thread, its files, its task's end", [(await j("POST", "/api/agent/near/board", { thread: `task-${b}`, text: "x" }, token)).status,
+        (await fetch(`${base}/api/agent/near/tasks/${b}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, (await j("POST", `/api/agent/near/tasks/${b}/done`, { code: 0 }, token)).status], [403, 403, 403]);
+      eq("a session's token in a message, as a machine's, is never written", [(await j("POST", "/api/board", { text: nearAgain.token })).status, (await j("POST", "/api/board", { text: machineToken })).status], [400, 400]);
+      // A cancel that crosses a report: cancelled it stays, and the report is kept.
+      await put(b, "REPORT.md", "Done, as the cancel came.\n");
+      await put(b, "result.json", JSON.stringify({ branch: "task/near-b", commit: "d".repeat(40), commits: 1, pushed: true }));
+      await j("POST", `/api/tasks/${b}/cancel`, {});
+      eq("its end after the cancel", (await as(`/api/agent/near/tasks/${b}/done`, { code: 0 })).json.status, "cancelled");
+      const ob = await one(b);
+      check("the report written by then is in the thread, and what came back is kept", ob.task.status === "cancelled" && ob.task.result?.commit === "d".repeat(40) && ob.messages.at(-1).text.includes("Done, as the cancel came."), ob.messages.at(-1));
+      eq("and a worker writes no more in the thread of a task that is over", (await as("/api/agent/near/board", { thread: `task-${b}`, text: "Later." })).status, 409);
+      // A round's files are kept when the task is offered again.
+      const c = await give("task/near-c");
+      await as("/api/agent/poll", { name: "near" });
+      await put(c, "QUESTION.md", "Which way?\n");
+      await as(`/api/agent/near/tasks/${c}/done`, { code: 0 });
+      await j("POST", `/api/tasks/${c}/resume`, {});
+      eq("offered again and taken, its second round", (await as("/api/agent/poll", { name: "near" })).json.task?.round, 2);
+      check("the first round's files are still the lab's", fs.existsSync(path.join(labRoot, "build/lab/tasks", String(c), "round-1/QUESTION.md")) && fs.existsSync(path.join(labRoot, "build/lab/tasks", String(c), "round-2")));
+      await j("POST", `/api/tasks/${c}/cancel`, {});
+    }
+
+    // A machine put out: its file removed, its sessions with it, at its next call.
+    {
+      const gone = mintToken(labRoot, "gone");
+      const g = (await open(gone.token)).json.token as string;
+      eq("a machine's session, while the lab holds its token", (await j("POST", "/api/agent/register", { name: "gone", protocol: 1, spec: {}, can: {} }, g)).status, 200);
+      fs.rmSync(gone.file);
+      eq("its file removed: its session is refused, and its token opens no other", [(await j("POST", "/api/agent/poll", { name: "gone" }, g)).status, (await open(gone.token)).status], [401, 401]);
+      const twice = mintToken(labRoot, "gone");
+      eq("a token made again for a name: the old one is out, the new one in", [(await open(gone.token)).status, (await open(twice.token)).status], [401, 200]);
+      fs.rmSync(twice.file);
+    }
+
+    // A lab told not to give the game's files gives none.
+    {
+      const root = path.join(tmp, "nogive");
+      fs.mkdirSync(path.join(root, "dist/game"), { recursive: true });
+      fs.writeFileSync(path.join(root, "dist/game/Game.exe"), "this lab's game");
+      const close = await startServer({ port: 0, db: path.join(tmp, "nogive.db"), root, packageSeed: "", giveGame: false });
+      try {
+        const at = `http://127.0.0.1:${close.port}`;
+        const t = (await (await fetch(`${at}/api/agent/session`, { method: "POST", headers: { authorization: `Bearer ${mintToken(root, "x").token}` } })).json() as any).token as string;
+        const ask = async (p: string) => (await fetch(at + p, { headers: { authorization: `Bearer ${t}` } })).status;
+        eq("a lab started not to give the game's files: neither their list nor one of them", [await ask("/api/agent/game"), await ask("/api/agent/game/Game.exe"), await ask("/api/agent/saves")], [404, 404, 200]);
+      } finally { await close.close(); }
+    }
+
+    // The same from the page: a token made and removed from the lab's own machine, known by its fingerprint.
+    {
+      const mk = await j("POST", "/api/agents/paged/token", {});
+      const file = path.join(labRoot, mk.json.file ?? "x");
+      check("a token made from the page: its file and its fingerprint, and never the token", mk.status === 200 && mk.json.file === "build/lab/agent-tokens/paged" && /^[0-9a-f]{12}$/.test(mk.json.fingerprint) && !JSON.stringify(mk.json).includes(fs.readFileSync(file, "utf8").trim()), mk.json);
+      const listed = (await j("GET", "/api/agents/tokens")).json;
+      check("the machines that have one are listed by fingerprint", listed.own === true && listed.tokens.some((t: any) => t.name === "paged" && t.fingerprint === mk.json.fingerprint) && listed.tokens.some((t: any) => t.name === "far" && t.sessions >= 1) && !JSON.stringify(listed).includes(machineToken), listed);
+      eq("it opens a session", (await open(fs.readFileSync(file, "utf8").trim())).status, 200);
+      eq("the lab's own machine is given none", (await j("POST", "/api/agents/labmac/token", {})).status, 409);
+      eq("removed from the page: gone", [(await j("DELETE", "/api/agents/paged/token")).json.removed, fs.existsSync(file), ((await j("GET", "/api/agents/tokens")).json.tokens as any[]).some((t) => t.name === "paged")], [true, false, false]);
+      check("an agent's session is said with it", ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && /^s[0-9a-f]{8}$/.test(a.session)));
+    }
+
+    // Proposals: an agent's, from its task; the chief's word, or the owner's.
+    {
+      const list = async () => (await j("GET", "/api/proposals")).json as any[];
+      const fromFar = (await list()).filter((p) => p.author === "far");
+      const lab = fromFar.find((p) => p.title === "A count of the lab's tests on its pages"), port = fromFar.find((p) => p.title === "A faster town walk");
+      const from = lab ? (await one(lab.task)).task : null;
+      check("what a worker proposed in its task is with the chief: for the lab or the port, from its task, for its task's issue, by its session", !!lab && !!port && lab.about === "lab" && port.about === "3ds-d2" && lab.status === "proposed" && from?.agent === "far" && lab.issue === from.issue && /^s[0-9a-f]{8}$/.test(lab.session) && !lab.text.includes("About:"), fromFar);
+      eq("the same proposed again by a later round is not made twice", fromFar.filter((p) => p.title === lab.title).length, 1);
+      const th = (await j("GET", `/api/board?thread=proposal-${lab.id}`)).json;
+      check("it has a thread of its own, its words the first message, for its issue", th.messages.length === 1 && th.messages[0].author === "far" && th.messages[0].text.includes("A line would do.") && th.issue === from.issue && th.issue_fixed === true, th);
+      const decide = (id: number, b: unknown) => j("POST", `/api/proposals/${id}/decide`, b);
+      eq("the chief declines with a reason, and not without one", [(await decide(port.id, { decision: "decline", as: "chief" })).status, (await decide(port.id, { decision: "decline", as: "chief", reason: "Not measured: the walk's time is the game's own." })).json.status], [400, "declined"]);
+      eq("what is decided is not decided again", (await decide(port.id, { decision: "accept" })).status, 409);
+      const up = await decide(lab.id, { decision: "escalate", as: "chief", reason: "It changes what the pages show: yours." });
+      eq("the chief passes one to the owner", [up.json.status, up.json.decided_by], ["escalated", "chief"]);
+      eq("and does not take it back; the owner does not pass it on", [(await decide(lab.id, { decision: "accept", as: "chief" })).status, (await decide(lab.id, { decision: "escalate" })).status], [409, 400]);
+      const yes = await decide(lab.id, { decision: "accept" });
+      eq("the owner's word is the last", [yes.json.status, yes.json.decided_by, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).map((m) => m.author)], ["accepted", "owner", ["far", "chief", "owner"]]);
+      const mine = await j("POST", "/api/proposals", { about: "lab", title: "The lab pulls itself", text: "As its agents do.", issue: 224, as: "chief" });
+      eq("the chief and the owner propose too, from the lab's own machine", [mine.status, mine.json.author, (await j("POST", "/api/proposals", { about: "garden", title: "x", text: "y" })).status, (await j("POST", "/api/proposals", { about: "lab", title: `the token ${token}`, text: "y" })).status], [200, "chief", 400, 400]);
+      eq("an agent proposes for itself alone, with its session's token", [(await j("POST", "/api/agent/far/proposals", { about: "lab", title: "One more", text: "Words." }, token)).json.author, (await j("POST", "/api/agent/near/proposals", { about: "lab", title: "As another", text: "Words." }, token)).status, (await fetch(`${base}/api/agent/far/proposals`, { method: "POST", body: "{}" })).status], ["far", 403, 401]);
+      const marks = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${lab.id}`);
+      eq("its thread on the board has its title and its state", [marks.title, marks.status], [lab.title, "accepted"]);
+      eq("and a proposal for an issue has that issue as its thread's", ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${mine.json.id}`).issue, 224);
+    }
+
+    // What the chief is told of, and its wait.
+    {
+      const wait = async (since: number, timeout = 0) => (await j("GET", `/api/chief/wait?since=${since}&timeout=${timeout}`)).json;
+      const all = await wait(0);
+      const kinds = (all.events as any[]).map((e) => e.kind);
+      check("the chief is told of a task that ended, one that waits, a proposal of an agent's, and the owner's word: not of its own", kinds.includes("task-done") && kinds.includes("task-waiting") && kinds.includes("proposal") && kinds.includes("proposal-accepted") && kinds.includes("owner-wrote") && !(all.events as any[]).some((e) => e.text.startsWith("chief proposes")), kinds);
+      const t0 = Date.now();
+      const none = await wait(all.last, 2);
+      check("nothing new: the wait holds for its time and says so", none.events.length === 0 && none.last === all.last && Date.now() - t0 >= 1500, [none, Date.now() - t0]);
+      const held = wait(all.last, 20);
+      setTimeout(() => void j("POST", "/api/board", { thread: "general", text: "A word for the chief." }), 400);
+      const got = await held;
+      check("something new ends the wait at once, with it", got.events.length === 1 && got.events[0].kind === "owner-wrote" && got.events[0].ref === "general" && got.last > all.last && Date.now() - t0 < 12000, got);
+    }
+
+    // Sessions are kept; an agent's switch for updating by itself.
+    {
+      const kept = (await j("GET", "/api/agents/sessions")).json.sessions as any[];
+      const near = kept.filter((x) => x.agent === "near");
+      check("an agent's sessions are kept: when each began, and the one before a new one ended", near.length === 2 && near[0].ended === null && near[1].ended != null && kept.some((x) => x.agent === "far" && x.opened > 0), near);
+      eq("an agent updates by itself unless said; said from the lab's own machine", [((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "near").auto_update, (await j("POST", "/api/agents/near/auto", { on: false })).json.auto_update, ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "near").auto_update], [true, false, false]);
+    }
+
+    // An agent that is not at the lab's commit updates by itself: told once for each commit of the lab's.
+    {
+      const nearToken = (await j("POST", "/api/agent/session", undefined, fs.readFileSync(path.join(labRoot, "build/lab/agent-tokens/near"), "utf8").trim())).json.token as string;
+      const reg = (commit: string) => j("POST", "/api/agent/register", { name: "near", protocol: 1, spec: { repo: { commit } }, can: { work: true, targets: [], why_not: {} } }, nearToken);
+      const poll = async (more: Record<string, unknown> = {}) => (await j("POST", "/api/agent/poll", { name: "near", ...more }, nearToken)).json;
+      await reg("bbbbbbbbbbbb");
+      await j("POST", "/api/agents/near/auto", { on: true });
+      eq("where the lab's commit cannot be said, no agent is told to update", (await poll()).update, undefined);
+      labHead = "cccccccccccc";
+      const first = await poll();
+      eq("not at the lab's commit: told to update, by itself, and once", [first.update, first.auto, (await poll()).update], [true, "cccccccccccc", undefined]);
+      labHead = "dddddddddddd";
+      eq("the lab at another commit: told again", (await poll()).auto, "dddddddddddd");
+      await reg("eeeeeeeeeeee");
+      labHead = "eeeeeeeeeeee";
+      eq("at the lab's commit: not told", (await poll()).update, undefined);
+      labHead = "ffffffffffff";
+      await j("POST", "/api/agents/near/auto", { on: false });
+      eq("its switch off: not told, though it is not at the lab's commit", (await poll()).update, undefined);
+      labHead = null;
+
+      // The task clones it holds, and one dropped.
+      const held = (await j("GET", "/api/tasks")).json.find((t: any) => t.agent === "near" && t.status === "cancelled").id as number;
+      await poll({ clones: [{ task: held, bytes: 5 << 20, pushed: false }, { task: 99999, bytes: 1 << 20, pushed: true }] });
+      const seen = ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "near").clones;
+      eq("an agent says the task clones it holds: how large, pushed or not", [seen.list.length, seen.list[0].bytes, seen.list[0].pushed, (await one(held)).task.clone], [2, 5 << 20, false, { bytes: 5 << 20, pushed: false }]);
+      eq("a clone is dropped from the lab's own machine, and not one in use", [(await j("POST", `/api/tasks/${held}/drop-clone`, {})).status, (await j("POST", "/api/tasks/99999/drop-clone", {})).status], [200, 404]);
+      eq("the agent is told which to remove, until it holds it no more", [(await poll()).drop, (await poll({ clones: [{ task: held, bytes: 1, pushed: false }] })).drop, (await poll({ clones: [] })).drop, (await one(held)).task.drop_clone, (await one(held)).task.clone], [[held], [held], [], null, null]);
+    }
+
+    // The lab's own checkout pulled, and its server started again.
+    {
+      const lab = (await j("GET", "/api/meta")).json.lab;
+      eq("the lab says what it runs and whether it can start again", [lab.started_on, lab.stale, lab.can_restart], [null, false, true]);
+      const u = await j("POST", "/api/lab/update", {});
+      await new Promise((r) => setTimeout(r, 600));
+      eq("pulled to another commit: it starts again", [u.json.ok, u.json.to, u.json.restarts, labRestarts], [true, "bbbbbbbbbbbb", true, 1]);
+      labPulled = { ok: false, from: "bbbbbbbbbbbb", to: "bbbbbbbbbbbb", said: "fatal: Not possible to fast-forward" };
+      const bad = await j("POST", "/api/lab/update", { restart: true });
+      await new Promise((r) => setTimeout(r, 600));
+      eq("a pull that failed: not started again, and it says why", [bad.json.restarts, labRestarts, (await j("GET", "/api/meta")).json.lab.updated.said], [false, 1, "fatal: Not possible to fast-forward"]);
+      const asIs = await j("POST", "/api/lab/update", { pull: false, restart: true });
+      await new Promise((r) => setTimeout(r, 600));
+      eq("started again on the checkout as it is, with no pull", [asIs.json.restarts, labRestarts], [true, 2]);
+    }
+
+    // A thread and the issue it adds to.
+    {
+      const mark = async (thread: string) => ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === thread);
+      const t1m = await mark(`task-${t1.json.id}`);
+      eq("a task's thread adds to its task's issue, and is not tied to another here", [t1m.issue, t1m.issue_title, t1m.issue_fixed, (await j("POST", "/api/board/link", { thread: `task-${t1.json.id}`, issue: 5 })).status], [224, "The issue's title", true, 409]);
+      await j("POST", "/api/board", { thread: "commit-abcdef1", text: "About this commit." });
+      eq("a thread tied to nothing says so", [(await mark("commit-abcdef1")).issue, (await mark("commit-abcdef1")).issue_fixed], [null, false]);
+      const tied = await j("POST", "/api/board/link", { thread: "commit-abcdef1", issue: "#224" });
+      eq("tied to an issue, by its number: the issue's title and address with it", [tied.status, tied.json.issue, tied.json.issue_title, tied.json.issue_url], [200, 224, "The issue's title", "https://example.test/issues/224"]);
+      eq("and read so, in the list and in the thread", [(await mark("commit-abcdef1")).issue, (await j("GET", "/api/board?thread=commit-abcdef1")).json.issue_title], [224, "The issue's title"]);
+      eq("to another, one the lab cannot ask about: its number alone", [(await j("POST", "/api/board/link", { thread: "commit-abcdef1", issue: 7 })).json.issue, (await mark("commit-abcdef1")).issue_title], [7, null]);
+      eq("untied", [(await j("POST", "/api/board/link", { thread: "commit-abcdef1", issue: null })).json.issue, (await mark("commit-abcdef1")).issue], [null, null]);
+      eq("what is no issue's number, and what is no thread", [(await j("POST", "/api/board/link", { thread: "general", issue: "x" })).status, (await j("POST", "/api/board/link", { thread: "nothing", issue: 1 })).status], [400, 400]);
+    }
+
+    // The board beside the tasks.
+    eq("a message to a thread that is none", (await j("POST", "/api/board", { thread: "../x", text: "hello" })).status, 400);
+    eq("a message to a task there is none of", (await j("POST", "/api/board", { thread: "task-99999", text: "hello" })).status, 404);
+    eq("a message that holds the lab's token", (await j("POST", "/api/board", { text: token })).status, 400);
+    eq("the chief writes as the chief, to an issue's thread", (await j("POST", "/api/board", { thread: "issue-224", text: "The first task is done.", as: "chief" })).json.author, "chief");
+    eq("an agent writes in no thread but a task of its own that it works on, and not without the lab's token", [(await j("POST", "/api/agent/far/board", { thread: `task-${t1.json.id}`, text: "A note." }, token)).status, (await j("POST", "/api/agent/far/board", { thread: "general", text: "x" }, token)).status, (await fetch(`${base}/api/agent/far/board`, { method: "POST", body: "{}" })).status], [409, 404, 401]);
+    const threads = (await j("GET", "/api/board")).json.threads as any[];
+    check("the threads, the one written in last first, a task's with its title", threads[0].thread === "issue-224" && threads[0].messages === 1 && threads.some((t) => t.thread === `task-${t1.json.id}` && t.title === "One thing"), threads.slice(0, 3));
+    eq("a thread's messages in their order", (await j("GET", "/api/board?thread=issue-224")).json.messages.map((m: any) => [m.author, m.text]), [["chief", "The first task is done."]]);
+    {
+      const own = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === "issue-224");
+      eq("an issue's thread is about that issue, its title asked for when it is begun", [own.issue, own.issue_title, own.issue_fixed, (await j("POST", "/api/board/link", { thread: "issue-224", issue: 5 })).status], [224, "The issue's title", true, 409]);
+    }
+  }
 
   // ---- a commit's test lanes on the agent (#210) ----
   const tests = (more: Record<string, unknown>) => j("POST", "/api/tests", { agent: "far", commit: "0123abc", ...more });
@@ -332,7 +689,7 @@ try {
   eq("a baseline of what the machine no longer is, is said to be", (await farNow()).baseline_stale, true);
 
   // (An agent of a checkout from before tests jobs never said it runs them.)
-  await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, token);
+  await j("POST", "/api/agent/register", { name: "old", protocol: 1, spec: {}, can: { targets: ["lane"], why_not: {} } }, await session("old"));
   const old = await tests({ agent: "old" });
   check("an agent that does not run tests jobs is not given one", old.status === 409 && /from before them/.test(old.json?.error ?? ""), old.json);
 } finally {

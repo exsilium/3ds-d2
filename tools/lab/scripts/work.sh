@@ -17,6 +17,9 @@
 # (--max-price 2, --model …), and LAB_WORKER_SH names a script run in its place as
 # "<script> <task-dir> <clone> <prompt-file> <turns>".
 #
+# The coding agent runs in a tmux session named lab-task-<n> where the machine has tmux, to be
+# attached to and watched: tmux attach -r -t lab-task-<n>.
+#
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
 # what the coding agent wrote there (REPORT.md, or QUESTION.md where it needs a decision), and
 # result.json: the branch, its last commit, how many commits it is past the base, and whether
@@ -96,9 +99,35 @@ else
   # Nobody is there to be asked, so its tool calls are approved as LAB_WORKER_APPROVAL says:
   # auto-approve unless said (ask, accept-edits and smart-approve are its other policies: a call
   # they would ask about is one the run cannot make).
-  # shellcheck disable=SC2086
-  "$worker" --prompt-file "$prompt" --workdir "$clone" --max-turns "$turns" --time-limit "${LAB_WORKER_SECONDS:-3600}" \
-    --approval-policy "${LAB_WORKER_APPROVAL:-auto-approve}" --output text --output-dir "$dir/vibe" ${LAB_WORKER_ARGS:-}; code=$?
+  # What it says is streamed as it goes (a line of JSON a message, kept in stream.jsonl) and made
+  # readable by watch.mjs: that is what the session shows and what worker.log has.
+  cat > "$dir/run.sh" <<EOF
+#!/bin/bash
+"$worker" --prompt-file "$prompt" --workdir "$clone" --max-turns "$turns" --time-limit "${LAB_WORKER_SECONDS:-3600}" \\
+  --approval-policy "${LAB_WORKER_APPROVAL:-auto-approve}" --output streaming --output-dir "$dir/vibe" ${LAB_WORKER_ARGS:-} 2>&1 \\
+  | tee "$dir/stream.jsonl" | node "$ROOT/tools/lab/scripts/watch.mjs" 2>&1 | tee -a "$dir/session.log"
+echo "\${PIPESTATUS[0]}" > "$dir/status"
+EOF
+  chmod +x "$dir/run.sh"
+  rm -f "$dir/status"; : > "$dir/session.log"
+  # The session: in tmux where this machine has it (LAB_WORKER_TMUX=0: not), under the task's
+  # name, so that it can be attached to and watched while it runs:
+  #   tmux attach -r -t lab-task-<n>        (-r: to look, without a hand on it)
+  session="lab-task-$id"
+  if [ "${LAB_WORKER_TMUX:-1}" != 0 ] && command -v tmux >/dev/null; then
+    tmux kill-session -t "$session" 2>/dev/null || true
+    tmux new-session -d -s "$session" -x 200 -y 50 "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
+    echo "work.sh: the coding agent runs in the tmux session $session on $(hostname -s): tmux attach -r -t $session"
+    # (Stopped from outside, a cancel: the session with it.)
+    trap 'tmux kill-session -t "$session" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
+    tail -n +1 -f "$dir/session.log" & tailer=$!
+    while tmux has-session -t "$session" 2>/dev/null; do sleep 1; done
+    sleep 1; kill $tailer 2>/dev/null; wait $tailer 2>/dev/null
+    trap - TERM INT
+  else
+    "$dir/run.sh"
+  fi
+  code="$(cat "$dir/status" 2>/dev/null || echo 1)"
 fi
 echo "work.sh: the coding agent ended with status $code"
 

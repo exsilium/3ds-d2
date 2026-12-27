@@ -102,6 +102,8 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
       h("header", null, h("h3", null, `#${t.id} ${t.title}`), statusOf(t), h("span", { class: "dim" }, `${t.agent} · ${t.branch} from ${t.base}${t.issue ? ` · issue #${t.issue}` : ""} · at most ${t.turns} turns`),
         h("span", { class: "spacer" }), buttons),
       t.error ? h("p", { class: "error" }, t.error) : null,
+      t.status === "working" ? h("p", { class: "dim" }, `Its coding agent's session can be watched on ${t.agent} while it works: `, h("span", { class: "mono" }, `tmux attach -r -t lab-task-${t.id}`),
+        " (-r: to look, without a hand on it).") : null,
       t.result?.commit ? h("p", null, "Came back: ", h("b", { class: "mono" }, t.result.branch ?? t.branch), " at ", h("span", { class: "mono" }, t.result.commit.slice(0, 12)),
         `, ${t.result.commits ?? "?"} commits past ${t.base}, ${t.result.pushed ? "at the remote" : "not pushed"}.`) : null,
       part("The goal", t.goal), part("The scope", t.scope), part("Done when", t.done_when),

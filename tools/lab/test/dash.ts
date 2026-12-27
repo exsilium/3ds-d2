@@ -13,7 +13,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { REPO_ROOT, SCHEMA_VERSION, getEvents, getSession, getWindows, openDb } from "../src/dash/db.ts";
 import { ingestFile, ingestPath } from "../src/dash/ingest.ts";
 import { parseLog, splitBuildId } from "../src/dash/parse.ts";
-import { played, stats, summarize } from "../src/dash/metrics.ts";
+import { METRICS, PLAY_NOISE_PCT, judge, played, stats, summarize } from "../src/dash/metrics.ts";
 import { startServer } from "../src/dash/server.ts";
 
 let failed = 0, passed = 0;
@@ -23,6 +23,17 @@ function check(what: string, ok: boolean, got?: unknown): void {
 }
 function eq(what: string, got: unknown, want: unknown): void {
   check(`${what} is ${JSON.stringify(want)}`, JSON.stringify(got) === JSON.stringify(want), got);
+}
+
+// ---- better and worse: a comparison's own rule, and a commit's run against the one before (#210) ----
+{
+  const frames = METRICS.find((m) => m.key === "frames")!;
+  eq("under one in a hundred is the same figure", judge(frames, 200, 201).verdict, "same");
+  eq("past it, more frames are better", judge(frames, 200, 210).verdict, "better");
+  eq("a commit's run 8% under the one before: what two runs of one commit differ by", judge(frames, 226, 208, PLAY_NOISE_PCT).verdict, "same");
+  eq("12% under: worse", judge(frames, 226, 199, PLAY_NOISE_PCT).verdict, "worse");
+  eq("12% over: better", judge(frames, 200, 224, PLAY_NOISE_PCT).verdict, "better");
+  check("the difference is given either way", Math.abs((judge(frames, 226, 208, PLAY_NOISE_PCT).pct ?? 0) + 7.96) < 0.01);
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-dash-"));

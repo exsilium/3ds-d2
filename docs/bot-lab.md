@@ -260,6 +260,10 @@ lanes by name (`tools/lab/src/lanes.ts`: `fresh`, `host`, `x86`, `cpu`, `m3`, `r
   (the Baal run at the game's own speed, with the commit's package, built there once). Its frames
   per 10 s are set against the run of the commit before on the same machine, beside its status
   in the Experiments list. Off unless asked: it opens the emulator on that machine.
+  It is better or worse only past 10%: the same package played five times in a row on one
+  machine (five minutes each) had medians 219.5 to 238.5 frames per 10 s, the furthest two 8.7%
+  apart, so a smaller difference is not a change that one run shows (`PLAY_NOISE_PCT` in
+  `tools/lab/src/dash/metrics.ts`). The difference is shown either way.
 
 ### A machine's baseline
 

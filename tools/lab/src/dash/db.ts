@@ -299,7 +299,6 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec(`
       ALTER TABLE tasks ADD COLUMN usage TEXT;
-      ALTER TABLE tasks ADD COLUMN minutes INTEGER NOT NULL DEFAULT 60;
       ALTER TABLE proposals ADD COLUMN built INTEGER;
       ALTER TABLE proposals ADD COLUMN built_note TEXT;
       CREATE TABLE proposal_tasks (
@@ -308,6 +307,10 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
         PRIMARY KEY (proposal, task)
       );
     `);
+  },
+  // A task's own time limit (#224): the most minutes a round's coding agent takes.
+  (db) => {
+    db.exec("ALTER TABLE tasks ADD COLUMN minutes INTEGER NOT NULL DEFAULT 60");
   },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -189,3 +189,31 @@ diff --git a/Source/StormMac/Win32Posix/KernelMemory.cpp b/Source/StormMac/Win32
  
  uintptr_t PageZeroEnd() {
      return kGranularity;
+diff --git a/Source/Fog/Source/SFile.cpp b/Source/Fog/Source/SFile.cpp
+--- a/Source/Fog/Source/SFile.cpp
++++ b/Source/Fog/Source/SFile.cpp
+@@ -453,6 +453,24 @@
+ 
+ // 1.14d mac: 002ef76c
+ int FOG_GetSavePath(char * szPath, size_t nSize) {
++#if defined(__3DS__)
++    // The 3DS port's characters are in one folder whichever of its builds is run: D2_SAVE_DIR,
++    // a path from the card's root, said by the port's own start (ctr-compat).
++    if (const char* szSaveDir = getenv("D2_SAVE_DIR")) {
++        if (*szSaveDir && strlen(szSaveDir) + 4 < nSize) {
++            Storm::Source::SSTR::SStrCopy(szPath, "C:", nSize);
++            Storm::Source::SSTR::SStrPack(szPath, szSaveDir, nSize);
++            for (char* p = szPath; *p; ++p) {
++                if (*p == '/') {
++                    *p = '\\';
++                }
++            }
++            if (FOG_AppendBackslash(szPath, nSize)) {
++                return SafeCreateDirectoryTree(szPath);
++            }
++        }
++    }
++#endif
+     if (FOG_GetInstallPath(szPath, nSize)) {
+         Storm::Source::SSTR::SStrPack(szPath, "Save\\", nSize);
+         if (FOG_AppendBackslash(szPath, nSize)) {

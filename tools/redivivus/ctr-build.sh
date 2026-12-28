@@ -30,6 +30,12 @@ export CC_NO_DEBUG="${CC_NO_DEBUG:-1}"
 flags="$CFLAGS|$CXXFLAGS|$LDFLAGS"
 [ "$(cat "$out/flags.txt" 2>/dev/null)" = "$flags" ] || { rm -rf "$out/b/CMakeCache.txt" "$out/b/CMakeFiles"; echo "$flags" > "$out/flags.txt"; }
 # (ctype.h: glibc's headers bring isspace and the like to units that never ask for them; newlib's do not.)
+# The build's name and version, as the log's first lines say them (compat.c): the AOT build's
+# name with "-red" for its "-aot...". Written anew only when it is another, so that a build of
+# the same commit compiles nothing.
+mkdir -p "$out/gen"
+printf '#define RED_BUILD_ID "%s-red"\n#define RED_VERSION "%s"\n' "${D2_BUILD_ID:-unversioned}" "${D2_VERSION:-0.0.0-dev}" > "$out/gen/red-build.h.new"
+cmp -s "$out/gen/red-build.h.new" "$out/gen/red-build.h" 2>/dev/null && rm "$out/gen/red-build.h.new" || mv "$out/gen/red-build.h.new" "$out/gen/red-build.h"
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/ctr.cmake" \
     -DSDL3_DIR=/opt/ctr-sdl3/lib/cmake/SDL3 -DREDIVIVUS_OPENGL=OFF \
     -DOPENGL_gl_LIBRARY="$fake/libGL.a" -DOPENGL_glu_LIBRARY="$fake/libGLU.a" -DOPENGL_INCLUDE_DIR="$fake" \

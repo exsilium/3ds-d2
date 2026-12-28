@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/lock.h>
 #include <3ds.h>
+#include "red-build.h"   /* RED_BUILD_ID, RED_VERSION: written by ctr-build.sh */
 
 #define PAGE 0x1000u
 
@@ -356,6 +357,32 @@ int __wrap___syscall_cond_wait_recursive(_COND_T* cond, _LOCK_RECURSIVE_T* lock,
     return err;
 }
 
+/* ---- threads ----
+ * libctru makes the C and C++ libraries' threads (pthread_create, std::thread) at the lowest
+ * priority there is, and a 3DS runs a thread of a lower priority only while every higher one
+ * sleeps or waits. The game's main thread, in places, looks again and again for what another
+ * thread is to do, giving its turn away between looks (Sleep(0)) and never waiting: on Windows
+ * the other thread runs all the same, here it never did, and the game stood still, some runs
+ * and not others. A turn given away goes to threads of the same priority, so the game's
+ * threads are made at the priority of the thread that makes them. */
+/* A turn given away (sched_yield, the layer's Sleep(0)) is a tenth of a millisecond asleep.
+ * The game fades its sounds and then loops "while one is playing, Sleep(0)", and a 3DS gives a
+ * yielded turn to threads of the same priority alone: SDL's sound thread, of a lower one, never
+ * ran, the sound never ended, and the game stood in that loop for ever after a click in its
+ * menus, some runs and not others. Asleep, the thread lets every other one run. */
+int __wrap_sched_yield(void) { svcSleepThread(100000); return 0; }
+
+int __wrap___syscall_thread_create(struct __pthread_t** thread, void* (*func)(void*), void* arg, void* stack_addr, size_t stack_size) {
+    if (stack_addr) return EINVAL;
+    if (!stack_size) stack_size = 32 * 1024;
+    s32 priority = 0x30;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    Thread t = threadCreate((ThreadFunc)func, arg, stack_size, priority, 0, false);
+    if (!t) return ENOMEM;
+    *thread = (struct __pthread_t*)t;
+    return 0;
+}
+
 static RecursiveLock io_lock;
 static int io_ready;
 static void io_enter(void) { if (!io_ready) { RecursiveLock_Init(&io_lock); io_ready = 1; } RecursiveLock_Lock(&io_lock); }
@@ -408,12 +435,14 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
 static void red_at_exit(void) {
     struct mallinfo m = mallinfo();
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
-           (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
+           (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));    printf("session: closed\n");
 }
 extern int __system_argc;
 extern char** __system_argv;
 static char* red_argv[] = { (char*)RED_DIR "/diablo2", NULL };
-__attribute__((constructor)) static void redivivus_ctr_start(void) {
+/* (Before every other constructor: the game's own, of its C++ objects, read these variables.
+ * Run after them, the layer had already put its registry under /tmp.) */
+__attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     /* A program started with no arguments at all (an ELF given to an emulator, a CIA) has not
      * even its own name: the game reads argv[0]. */
     if (__system_argc < 1 || !__system_argv || !__system_argv[0]) { __system_argc = 1; __system_argv = red_argv; }
@@ -423,13 +452,25 @@ __attribute__((constructor)) static void redivivus_ctr_start(void) {
     mkdir(RED_DIR, 0777);
     setenv("D2_MPQ_DIR", "/3ds/3ds-d2/game", 0);
     setenv("D2_INSTALL_DIR", RED_DIR, 0);
+    /* The characters are the AOT build's own folder's (patches/0003, FOG_GetSavePath): a
+     * character made or played in either build is there for the other. */
+    setenv("D2_SAVE_DIR", "/3ds/3ds-d2/save/Diablo II/Save", 0);
     setenv("HOME", RED_DIR, 0);
     setenv("XDG_DATA_HOME", RED_DIR, 0);
     chdir(RED_DIR);
     /* (A scripted run, where a script is there: Win32Posix's own, D2_POSIX_SCRIPT.) */
     if (access(RED_DIR "/script.txt", F_OK) == 0) setenv("D2_POSIX_SCRIPT", RED_DIR "/script.txt", 0);
-    if (freopen(RED_DIR "/log.txt", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
-    if (freopen(RED_DIR "/err.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    /* The port's one log, whichever of its builds is run (sdmc:/3ds/3ds-d2/logs/game.log, with
+     * what goes to stderr beside it), begun and ended by the lines the AOT build's own has
+     * (src/game/report.h): a session of this build that does not end in order is found by the
+     * AOT build at its next start and offered as a report, like one of its own. The build's
+     * name ends in "-red". */
+    mkdir("/3ds/3ds-d2/logs", 0777);
+    if (freopen("/3ds/3ds-d2/logs/game.log", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
+    if (freopen("/3ds/3ds-d2/logs/stderr.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    printf("3ds-d2: Diablo II on the 3DS\n");
+    printf("session: start %lld build %s version %s\n", (long long)time(NULL), RED_BUILD_ID, RED_VERSION);
+    printf("red: this is the RED build: the game compiled from Redivivus' source, not the AOT build's Game.exe\n");
     atexit(red_at_exit);
     { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));

@@ -3,9 +3,11 @@
 # to dist/cia/3ds-d2-red-<version>-<id>.cia. Run in the ctrtools image by
 # `scripts/docker.sh redivivus-ctr-cia`, after `scripts/docker.sh redivivus-ctr`.
 #
-# A title of its own beside the AOT build's (0xD2D3D): unique id 0xD2D3F, "3ds-d2 red". Both
-# read the game's files from sdmc:/3ds/3ds-d2/game; the red build keeps its own beside them
-# (sdmc:/3ds/3ds-d2/red). Nothing of the game is in the CIA: the icon and banner are the drawn
+# A title of its own beside the AOT build's (0xD2D3D): the one the Box86 build had until
+# v0.6.0 (unique id 0xD2D3E, issue #116), named as the AOT build's with "(RED)" after it. An
+# install of that old build is replaced by this one. Both builds read the game's files from
+# sdmc:/3ds/3ds-d2/game and keep their characters in sdmc:/3ds/3ds-d2/save/Diablo II/Save;
+# the red build's other files are its own (sdmc:/3ds/3ds-d2/red). Nothing of the game is in the CIA: the icon and banner are the drawn
 # ones (packaging/cia/make_art.py).
 #
 # Memory: the New 3DS's 124 MB mode, which a title starts in with no restart of the console
@@ -17,11 +19,11 @@ elf="${RED_ELF:-build/redivivus/ctr/b/diablo2.elf}"
 [ -f "$elf" ] || { echo "ctr-cia.sh: no $elf (scripts/docker.sh redivivus-ctr)" >&2; exit 1; }
 work=build/redivivus/ctr/cia out=dist/cia
 rm -rf "$work"; mkdir -p "$work/romfs" "$out"
-echo "3ds-d2 red: the game files are read from sdmc:/3ds/3ds-d2/game/" > "$work/romfs/README.txt"
+echo "3ds-d2 (RED): the game files are read from sdmc:/3ds/3ds-d2/game/" > "$work/romfs/README.txt"
 version=0.7.0   # (as scripts/package-cia.sh's: the title version FBI and the HOME menu show)
 python3 -I packaging/cia/make_art.py "$work"
 bannertool makebanner -i "$work/banner.png" -a "$work/banner.wav" -o "$work/banner.bnr" >/dev/null
-bannertool makesmdh -s "3ds-d2 red" -l "Diablo II LoD 1.14d on the n3DS (Redivivus)" -p "https://github.com/exsilium/3ds-d2" \
+bannertool makesmdh -s "3ds-d2 (RED)" -l "Diablo II LoD 1.14d on the n3DS (RED)" -p "https://github.com/exsilium/3ds-d2" \
     -f visible,allow3d,recordusage -i "$work/icon.png" -o "$work/icon.icn" >/dev/null
 id="${D2_BUILD_ID:-$(sh scripts/build-id.sh 2>/dev/null || echo unversioned)}"
 cia="$out/3ds-d2-red-${D2_VERSION:-$version-dev}-$id.cia"
@@ -31,7 +33,7 @@ EOF_VERSION
 makerom -f cia -o "$cia" -target t -elf "$elf" -rsf packaging/cia/3ds-d2.rsf \
     -ver $(( (v_major << 10) | (v_minor << 4) | v_micro )) \
     -icon "$work/icon.icn" -banner "$work/banner.bnr" \
-    -DAPP_TITLE="3ds-d2 red" -DAPP_PRODUCT_CODE=CTR-H-D2DR -DAPP_UNIQUE_ID=0xD2D3F -DAPP_ROMFS="$work/romfs" \
+    -DAPP_TITLE=3ds-d2 -DAPP_PRODUCT_CODE=CTR-H-D2DX -DAPP_UNIQUE_ID=0xD2D3E -DAPP_ROMFS="$work/romfs" \
     -DAPP_MEMORY_EXT=124MB
 verify="$(ctrtool -p --verify "$cia" 2>&1)"
 echo "$verify" | grep -q "Hash: (GOOD)" && echo "$verify" | grep -q "Exheader hash: (GOOD)" &&

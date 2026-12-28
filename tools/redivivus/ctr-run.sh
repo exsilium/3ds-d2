@@ -24,9 +24,15 @@ SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
 red="$SD/3ds/3ds-d2/red" out="$ROOT/build/redivivus/ctr/run"
 rm -rf "$out"; mkdir -p "$out" "$red"
-rm -f "$red"/*.bmp "$red"/log.txt "$red"/err.txt
-# (The run's characters are its own: a script that makes one finds no other of its name.)
-rm -rf "$red/Save"
+logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)
+if [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; then
+    old="$ROOT/build/azahar-old/$(date +%Y%m%d-%H%M%S)-red"; mkdir -p "$old"
+    mv "$logs/game.log" "$logs/stderr.txt" "$old"/ 2>/dev/null || true
+fi
+rm -f "$red"/*.bmp
+# (The characters are the AOT build's folder's too, so nothing there is removed but the one the
+# scripts make: a script that makes "Tester" finds no other of that name.)
+rm -rf "$red/Save"; rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*
 cp "$ROOT/tools/redivivus/scripts/$script.txt" "$red/script.txt"
 # (A copy under a name of this run's own: the instance started for it is found by that name, and
 # no other Azahar on this machine is touched.)
@@ -35,7 +41,7 @@ run="$ROOT/build/redivivus/ctr/run-$$.elf"; [ -n "$cia" ] || cp "$elf" "$run"
 # name in its command line (no other Azahar on this machine is touched), told to end, and killed
 # if it has not: an Azahar whose program hangs or faults does not end when asked.
 mine() {
-    if [ -n "${keep_run:-}" ]; then pgrep -f "[Aa]zahar.*0d2d3f00/content" 2>/dev/null || true
+    if [ -n "${keep_run:-}" ]; then pgrep -f "[Aa]zahar.*0d2d3e00/content" 2>/dev/null || true
     else pgrep -f "[Aa]zahar.* $run\$" 2>/dev/null || pgrep -f "[Aa]zahar.*$run" 2>/dev/null || true; fi
 }
 end_mine() {
@@ -52,8 +58,8 @@ trap end_mine EXIT
 trap 'exit 130' INT TERM HUP
 if [ -n "$cia" ]; then
     # The CIA installed (azahar -i stays open after: ended once the title's content is there), and
-    # its content is what is started. The red build's title is 0xD2D3F (tools/redivivus/ctr-cia.sh).
-    content="$(dirname "$SD")/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/0d2d3f00/content"
+    # its content is what is started. The red build's title is 0xD2D3E (tools/redivivus/ctr-cia.sh).
+    content="$(dirname "$SD")/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/0d2d3e00/content"
     rm -rf "$content"
     "$AZ" -i "$cia" > "$out/install.txt" 2>&1 &
     ipid=$!
@@ -76,12 +82,12 @@ esac
 echo "the red build in Azahar for $secs s (script $script)"
 for _ in $(seq 1 "$secs"); do
     sleep 1
-    [ -f "$red/log.txt" ] && grep -q '^red: ended' "$red/log.txt" 2>/dev/null && break
+    [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null && break
 done
 end_mine
-cp "$red"/log.txt "$red"/err.txt "$out"/ 2>/dev/null || true
+cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
-echo "--- log.txt"; tail -40 "$out/log.txt" 2>/dev/null || echo "(none: the program did not reach its start)"
-echo "--- err.txt"; tail -20 "$out/err.txt" 2>/dev/null || true
+echo "--- game.log"; tail -40 "$out/game.log" 2>/dev/null || echo "(none: the program did not reach its start)"
+echo "--- stderr.txt"; tail -20 "$out/stderr.txt" 2>/dev/null || true
 ls -la "$out" | tail -n +2
 echo "Azahar instances of this run left: $(mine | wc -l | tr -d ' ')"

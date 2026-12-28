@@ -18,6 +18,8 @@ SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1
 red="$SD/3ds/3ds-d2/red" out="$ROOT/build/redivivus/ctr/run"
 rm -rf "$out"; mkdir -p "$out" "$red"
 rm -f "$red"/*.bmp "$red"/log.txt "$red"/err.txt
+# (The run's characters are its own: a script that makes one finds no other of its name.)
+rm -rf "$red/Save"
 cp "$ROOT/tools/redivivus/scripts/$script.txt" "$red/script.txt"
 # (A copy under a name of this run's own: the instance started for it is found by that name, and
 # no other Azahar on this machine is touched.)

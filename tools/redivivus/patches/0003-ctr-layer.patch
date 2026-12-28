@@ -163,3 +163,29 @@ index 401089c61..4f3da12a6 100644
      if (!TouchOn()) {
          SDL_StartTextInput(pWindow);
      }
+diff --git a/Source/StormMac/Win32Posix/KernelMemory.cpp b/Source/StormMac/Win32Posix/KernelMemory.cpp
+--- a/Source/StormMac/Win32Posix/KernelMemory.cpp
++++ b/Source/StormMac/Win32Posix/KernelMemory.cpp
+@@ -181,6 +181,14 @@
+     return true;
+ }
+ 
++#if defined(__3DS__)
++// A 3DS has no /proc: its kernel is asked, by the port's own code beside the game
++// (svcQueryMemory; libctru's header and this layer's have names in common).
++extern "C" int RedHostRegion(uintptr_t nAddress, uintptr_t* pnStart, uintptr_t* pnEnd, int* pnProt);
++bool HostRegion(uintptr_t nAddress, uintptr_t* pnStart, uintptr_t* pnEnd, int* pnProt) {
++    return RedHostRegion(nAddress, pnStart, pnEnd, pnProt) != 0;
++}
++#else
+ // The process's map at an address: the region at or after it. False past the last region. Read
+ // with the system's calls into a buffer on the stack: nothing here allocates.
+ bool HostRegion(uintptr_t nAddress, uintptr_t* pnStart, uintptr_t* pnEnd, int* pnProt) {
+@@ -222,6 +230,7 @@
+     close(fd);
+     return bFound;
+ }
++#endif
+ 
+ uintptr_t PageZeroEnd() {
+     return kGranularity;

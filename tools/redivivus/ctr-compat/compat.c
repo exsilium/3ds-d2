@@ -136,12 +136,19 @@ static void vm_set(size_t first, size_t n, unsigned char to) {
     }
     if (vm_reserved > vm_reserved_most) vm_reserved_most = vm_reserved;
     if (vm_committed > vm_committed_most) vm_committed_most = vm_committed;
-    /* (Said at each 8 MiB more reserved than ever before: what the game asks of the arena.) */
-    if (vm_reserved_most / 2048 > vm_said) {
-        vm_said = vm_reserved_most / 2048;
+}
+/* Said at each 8 MiB more reserved than ever before: what the game asks of the arena. Called
+ * with the lock given back: printing takes the C library's locks, which another thread may
+ * hold while it waits for this one. */
+static void vm_leave(void) {
+    size_t mark = vm_reserved_most / 2048, reserved = vm_reserved, committed = vm_committed;
+    int say = mark > vm_said;
+    if (say) vm_said = mark;
+    LightLock_Unlock(&vm_lock);
+    if (say) {
         struct mallinfo m = mallinfo();
         printf("red: the game's memory: %lu KiB reserved, %lu KiB of it committed, of an arena of %lu KiB; malloc has %lu KiB in use\n",
-               (unsigned long)(vm_reserved * 4), (unsigned long)(vm_committed * 4), (unsigned long)(vm_pages * 4), (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10));
+               (unsigned long)(reserved * 4), (unsigned long)(committed * 4), (unsigned long)(vm_pages * 4), (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10));
     }
 }
 void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
@@ -164,13 +171,15 @@ void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset)
         }
         if (first == (size_t)-1) {
             static int said;
+            size_t reserved = vm_reserved, committed = vm_committed;
+            LightLock_Unlock(&vm_lock);
             if (said++ < 8) printf("red: no room in the arena for %lu KiB: %lu KiB of its %lu KiB are reserved (%lu KiB committed)\n", (unsigned long)((n * PAGE) >> 10),
-                                   (unsigned long)(vm_reserved * 4), (unsigned long)(vm_pages * 4), (unsigned long)(vm_committed * 4));
-            LightLock_Unlock(&vm_lock); errno = ENOMEM; return MAP_FAILED;
+                                   (unsigned long)(reserved * 4), (unsigned long)(vm_pages * 4), (unsigned long)(committed * 4));
+            errno = ENOMEM; return MAP_FAILED;
         }
     }
     vm_set(first, n, prot == PROT_NONE ? VM_RESERVED : VM_COMMITTED);
-    LightLock_Unlock(&vm_lock);
+    vm_leave();
     return (void*)(vm_at + first * PAGE);
 }
 int munmap(void* addr, size_t length) {
@@ -178,7 +187,7 @@ int munmap(void* addr, size_t length) {
     if (!vm_mine(addr, n * PAGE)) { errno = EINVAL; return -1; }
     vm_enter();
     vm_set(((uintptr_t)addr - vm_at) / PAGE, n, VM_FREE);
-    LightLock_Unlock(&vm_lock);
+    vm_leave();
     return 0;
 }
 /* A page made readable or writable is committed (the layer's VirtualAlloc(MEM_COMMIT)); one made
@@ -189,7 +198,23 @@ int mprotect(void* addr, size_t length, int prot) {
     if (prot == PROT_NONE) return 0;
     vm_enter();
     vm_set(((uintptr_t)addr - vm_at) / PAGE, n, VM_COMMITTED);
-    LightLock_Unlock(&vm_lock);
+    vm_leave();
+    return 0;
+}
+
+/* The memory at an address or after it, for the layer's VirtualQuery and IsBadCodePtr (which
+ * read /proc/self/maps on Linux; patches/0003): where it begins and ends and what may be done
+ * with it (1 read, 2 write, 4 execute). Nothing when there is none from there on. */
+int RedHostRegion(uintptr_t address, uintptr_t* start, uintptr_t* end, int* prot) {
+    u32 at = (u32)address & ~(PAGE - 1);
+    while (at < 0x40000000u) {
+        MemInfo m; PageInfo p;
+        if (R_FAILED(svcQueryMemory(&m, &p, at))) return 0;
+        if (m.state != MEMSTATE_FREE) { *start = m.base_addr; *end = m.base_addr + m.size; *prot = (int)(m.perm & 7); return 1; }
+        u32 next = m.base_addr + m.size;
+        if (next <= at) return 0;
+        at = next;
+    }
     return 0;
 }
 
@@ -205,6 +230,15 @@ int statfs(const char* path, struct statfs* out) {
     memset(out, 0, sizeof(*out));
     out->f_bsize = (long)v.f_bsize; out->f_frsize = (long)v.f_frsize;
     out->f_blocks = v.f_blocks; out->f_bfree = v.f_bfree; out->f_bavail = v.f_bavail;
+    /* The free space is said as no more than just under 4 GiB. The game multiplies the free
+     * clusters by their size in 32 bits before it makes a character, so free space of a whole
+     * number of 4 GiB reads as none ("not enough room on your Hard Disk"); Azahar's card has
+     * 8 GiB free exactly. The game wants 5000 bytes. */
+    if (out->f_bsize > 0) {
+        unsigned long long most = (0xFFFFFFFFull - 0xFFFF) / (unsigned long long)out->f_bsize;
+        if (out->f_bfree > most) out->f_bfree = most;
+        if (out->f_bavail > most) out->f_bavail = most;
+    }
     out->f_files = v.f_files; out->f_ffree = v.f_ffree; out->f_namelen = (long)v.f_namemax;
     return 0;
 }

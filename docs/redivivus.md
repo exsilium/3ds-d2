@@ -90,6 +90,7 @@ From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
   - nothing printed while the arena's lock is held (the C library's own locks are taken to print, and a thread holding one of them may be waiting for the arena).
   - **`patches/0004-font-character.patch`**: the font code passed a 16-bit character to its glyph lookup by reading four bytes where the character was (`*(const int*)&tChar`), and on 32-bit ARM the called function takes the upper half as the caller left it: every character was "not Latin-1" and drew as the font's first glyph. The character itself is passed.
   - no text input started when the window is shown (`0003`): on a 3DS that is the system's keyboard, which takes the console until it is answered.
+- **A CIA of it** (2026-12-28): `scripts/docker.sh redivivus-ctr-cia` packs the ELF as a title of its own beside the AOT build's, "3ds-d2 red" (unique id 0xD2D3F; the AOT build's is 0xD2D3D), to `dist/cia/3ds-d2-red-<version>-<id>.cia`, 3.2 MB, with the drawn icon and banner and nothing of the game in it. It asks for the New 3DS's 124 MB mode, which needs no restart of the console. `tools/redivivus/ctr-run.sh <seconds> <script> <cia>` installs it in Azahar and starts it as a console does: the new-game run passes from the CIA as it does from the ELF. **It has not been on a console.**
 - The unaligned floats, with a toolchain that is GCC.
 
 

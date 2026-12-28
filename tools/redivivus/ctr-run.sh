@@ -22,6 +22,22 @@ cp "$ROOT/tools/redivivus/scripts/$script.txt" "$red/script.txt"
 # (A copy under a name of this run's own: the instance started for it is found by that name, and
 # no other Azahar on this machine is touched.)
 run="$ROOT/build/redivivus/ctr/run-$$.elf"; cp "$elf" "$run"
+# The instance this run starts is this run's to end, however the run ends: found by the copy's
+# name in its command line (no other Azahar on this machine is touched), told to end, and killed
+# if it has not: an Azahar whose program hangs or faults does not end when asked.
+mine() { pgrep -f "[Aa]zahar.* $run\$" 2>/dev/null || pgrep -f "[Aa]zahar.*$run" 2>/dev/null || true; }
+end_mine() {
+    local pids; pids="$(mine)"
+    [ -n "$pids" ] || { rm -f "$run"; return 0; }
+    kill $pids 2>/dev/null || true
+    for _ in 1 2 3 4 5; do sleep 1; [ -z "$(mine)" ] && break; done
+    pids="$(mine)"; [ -z "$pids" ] || kill -9 $pids 2>/dev/null || true
+    sleep 1
+    [ -z "$(mine)" ] || echo "ctr-run.sh: an Azahar of this run is still there: $(mine | tr '\n' ' ')" >&2
+    rm -f "$run"
+}
+trap end_mine EXIT
+trap 'exit 130' INT TERM HUP
 case "$AZ" in
 */Azahar.app/Contents/MacOS/*) open -n "${AZ%/Contents/MacOS/*}" --args "$run" ;;
 *) "$AZ" "$run" & ;;
@@ -31,10 +47,10 @@ for _ in $(seq 1 "$secs"); do
     sleep 1
     [ -f "$red/log.txt" ] && grep -q '^red: ended' "$red/log.txt" 2>/dev/null && break
 done
-pkill -f "run-$$.elf" 2>/dev/null || true
-sleep 1; rm -f "$run"
+end_mine
 cp "$red"/log.txt "$red"/err.txt "$out"/ 2>/dev/null || true
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
 echo "--- log.txt"; tail -40 "$out/log.txt" 2>/dev/null || echo "(none: the program did not reach its start)"
 echo "--- err.txt"; tail -20 "$out/err.txt" 2>/dev/null || true
 ls -la "$out" | tail -n +2
+echo "Azahar instances of this run left: $(mine | wc -l | tr -d ' ')"

@@ -19,103 +19,165 @@
 #include <time.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/lock.h>
 #include <3ds.h>
 
 #define PAGE 0x1000u
 
 /* ---- the game's VirtualAlloc ----
  * The layer reserves address space with mmap(PROT_NONE), commits pages of it with mprotect,
- * decommits a page with mmap(MAP_FIXED, PROT_NONE) and releases with munmap: on a system with
- * virtual memory a reservation costs nothing until a page of it is touched. The game makes
- * hundreds of 64 KiB reservations and commits little of each, so backing every reservation with
- * real memory runs a 3DS out before the title screen.
+ * decommits a page with mmap(MAP_FIXED, PROT_NONE) and releases with munmap. The game makes
+ * hundreds of 64 KiB reservations and commits little of each.
  *
- * Here a reservation is address space alone, in a region above the C library's heap, and a page
- * is given real memory when it is committed and gives it back when it is decommitted, by the
- * kernel's own call (svcControlMemory at the page's address). The C library's heap and the
- * linear heap are said small (below), so that what the application has is the pages' to take. */
-u32 __ctru_heap_size = 48u << 20;          /* newlib's malloc: the C++ library's, SDL's, the layer's own */
-u32 __ctru_linear_heap_size = 8u << 20;    /* the screens' frame buffers and the sound's */
-#define VM_SPAN (96u << 20)                /* address space for reservations: more than the memory there is */
-#define VM_PAGES (VM_SPAN / PAGE)
+ * All of it is one piece of memory here, the arena, taken whole from the C library's heap when
+ * the first reservation is made: a reservation is a run of its pages, begun on a 64 KiB boundary
+ * as Windows' are, and committing and decommitting change what is noted of a page and nothing
+ * else (a page comes to the game zeroed when it is committed). So what the game reserves has to
+ * fit in the arena, and a reservation costs its whole size.
+ *
+ * The dearer way is the one that works. Giving each page memory as it was committed (the
+ * kernel's own call at the page's address, svcControlMemory) kept reservations free, and broke
+ * the game in Azahar: the emulator reads and writes a word that lies across two pages in the
+ * memory under the first one and whatever follows it there, and pages given memory by calls of
+ * their own are neighbours in the game's addresses and not in memory. The game unpacks its
+ * archives through pointers at any byte (Storm's Decrypt takes whole words from an odd
+ * address), so the bytes of such a word that belonged to the next page were written into some
+ * other page instead and read back from it: a heap's first word changed with no write to its
+ * address, and what was unpacked was wrong. One piece of memory has no such borders (checked
+ * below, when the arena is taken). The AOT build keeps the game's memory the same way, where
+ * the reason given is the console's kernel, which maps nothing at an address a program names. */
+/* The main thread's stack: libctru gives a program 32 KiB unless it says otherwise, and the game
+ * was written for Windows' megabyte (its path buffers alone are a quarter of a kilobyte each, a
+ * few to a call). Past its end a 3DS has nothing mapped: what is written there is lost and what
+ * is read back is not what was written, which showed as pointers that were nothing. */
+u32 __stacksize__ = 1u << 20;
+/* The application's memory: the linear heap (the screens' frame buffers and the sound's), a
+ * little left with the system, and all the rest the C library's heap, which the arena is taken
+ * from. libctru's own start does this, in halves or to sizes said at the build; this one, in its
+ * place, sizes the heap to what the program was given, which is the console's mode's to say
+ * (an ELF in Azahar has 124 MiB, of which the system's own count says 96).
+ * What is left with the system is for what it takes on the program's account after the start
+ * (a page for the threads' own storage at every few threads made, among others). */
+u32 __ctru_heap_size = 0;
+u32 __ctru_linear_heap_size = 8u << 20;
+#define RED_LEFT (2u << 20)
+extern u32 __ctru_heap, __ctru_linear_heap;
+extern char* fake_heap_start; extern char* fake_heap_end;
+void __system_allocateHeaps(void) {
+    Handle limit = 0; s64 most = 0, now = 0; ResourceLimitType what = RESLIMIT_COMMIT; u32 got = 0;
+    svcGetResourceLimit(&limit, CUR_PROCESS_HANDLE);
+    svcGetResourceLimitLimitValues(&most, limit, &what, 1);
+    svcGetResourceLimitCurrentValues(&now, limit, &what, 1);
+    svcCloseHandle(limit);
+    u32 left = (u32)(most - now) & ~0xFFFu;
+    if (left < __ctru_linear_heap_size + RED_LEFT + (16u << 20)) svcBreak(USERBREAK_PANIC);
+    __ctru_heap_size = (left - __ctru_linear_heap_size - RED_LEFT) & ~0xFFFu;
+    __ctru_heap = OS_HEAP_AREA_BEGIN;
+    if (R_FAILED(svcControlMemory(&got, __ctru_heap, 0, __ctru_heap_size, MEMOP_ALLOC, MEMPERM_READ | MEMPERM_WRITE))) svcBreak(USERBREAK_PANIC);
+    if (R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, __ctru_linear_heap_size, MEMOP_ALLOC_LINEAR, MEMPERM_READ | MEMPERM_WRITE))) svcBreak(USERBREAK_PANIC);
+    mappableInit(OS_MAP_AREA_BEGIN, OS_MAP_AREA_END);
+    fake_heap_start = (char*)__ctru_heap;
+    fake_heap_end = fake_heap_start + __ctru_heap_size;
+}
+/* Of the heap, what is left to malloc: the C++ library's, SDL's, the layer's own, the threads'
+ * megabyte stacks. (Measured to the character screen: 22 MiB of it in use at the most, beside
+ * 20 MiB the game reserved in the arena, of which it committed 18.) */
+#define VM_KEEP (48u << 20)
+#define VM_MOST (160u << 20)                /* the largest arena there are notes for */
 enum { VM_FREE = 0, VM_RESERVED = 1, VM_COMMITTED = 2 };
-static unsigned char vm_page[VM_PAGES];
+static unsigned char vm_page[VM_MOST / PAGE];   /* what the game has of a page */
+static uintptr_t vm_at;                         /* the arena */
+static size_t vm_pages;
+static size_t vm_reserved, vm_committed, vm_reserved_most, vm_committed_most, vm_said;
+static size_t vm_apart; static uintptr_t vm_first_apart;
 static LightLock vm_lock;
 static int vm_ready;
-static uintptr_t vm_base(void) { return 0x08000000u + __ctru_heap_size; }
-static void vm_enter(void) { if (!vm_ready) { LightLock_Init(&vm_lock); vm_ready = 1; } LightLock_Lock(&vm_lock); }
+static void vm_start(void) {
+    size_t heap = (size_t)(fake_heap_end - fake_heap_start), want = heap > VM_KEEP + (8u << 20) ? heap - VM_KEEP : heap / 2;
+    if (want > VM_MOST) want = VM_MOST;
+    want &= ~(size_t)0xFFFF;
+    void* p = memalign(0x10000, want);
+    if (!p) return;
+    vm_at = (uintptr_t)p; vm_pages = want / PAGE;
+    /* One piece of memory: a word stored across every border between two pages is read back
+     * a byte at a time from both sides of it. */
+    size_t apart = 0; uintptr_t first_apart = 0;
+    for (size_t i = 1; i < vm_pages; i++) {
+        volatile unsigned char* b = (volatile unsigned char*)(vm_at + i * PAGE);
+        *(volatile unsigned*)(b - 2) = 0xAABBCCDDu;
+        if (b[-2] != 0xDD || b[-1] != 0xCC || b[0] != 0xBB || b[1] != 0xAA) { if (!apart++) first_apart = (uintptr_t)b; }
+        b[-2] = 0; b[-1] = 0; b[0] = 0; b[1] = 0;
+    }
+    vm_apart = apart; vm_first_apart = first_apart;
+}
+/* (Said when the log is open: the first reservation is made before that.) */
+static void vm_say(void) {
+    if (!vm_at) { printf("red: the game's memory: no arena yet, of a heap of %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10)); return; }
+    printf("red: the game's memory: an arena of %lu KiB at %08lx, of a heap of %lu KiB\n", (unsigned long)(vm_pages * 4), (unsigned long)vm_at, (unsigned long)(__ctru_heap_size >> 10));
+    if (vm_apart) printf("red: the arena is not one piece of memory: a word across a border between pages is not read back as written at %lu of them, the first at %08lx\n", (unsigned long)vm_apart, (unsigned long)vm_first_apart);
+}
+static void vm_enter(void) {
+    if (!vm_ready) { LightLock_Init(&vm_lock); vm_ready = 1; LightLock_Lock(&vm_lock); vm_start(); return; }
+    LightLock_Lock(&vm_lock);
+}
 static int vm_mine(const void* addr, size_t length) {
     uintptr_t a = (uintptr_t)addr;
-    return a >= vm_base() && a + length <= vm_base() + VM_SPAN && a + length >= a && !(a & (PAGE - 1));
+    return vm_at && a >= vm_at && a + length <= vm_at + vm_pages * PAGE && a + length >= a && !(a & (PAGE - 1));
 }
-/* Pages first..first+n given real memory where they have none, a run at a time; zeroed. */
-static int vm_commit(size_t first, size_t n) {
-    for (size_t i = first; i < first + n;) {
-        if (vm_page[i] == VM_COMMITTED) { i++; continue; }
-        size_t k = i;
-        while (k < first + n && vm_page[k] != VM_COMMITTED) k++;
-        u32 at = (u32)(vm_base() + i * PAGE), got = 0;
-        Result rc = svcControlMemory(&got, at, 0, (u32)((k - i) * PAGE), MEMOP_ALLOC, MEMPERM_READ | MEMPERM_WRITE);
-        if (R_FAILED(rc)) {
-            static int said;
-            if (said++ < 8) printf("red: no memory for %lu KiB of the game's pages at %08lx: the kernel says %08lx (the application's free: %lu KiB)\n", (unsigned long)(((k - i) * PAGE) >> 10), (unsigned long)at, (unsigned long)rc, (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
-            return 0;
-        }
-        memset((void*)at, 0, (k - i) * PAGE);
-        for (; i < k; i++) vm_page[i] = VM_COMMITTED;
+/* What a run of pages becomes. A page newly committed is zeroed, as on any system. */
+static void vm_set(size_t first, size_t n, unsigned char to) {
+    for (size_t i = first; i < first + n; i++) {
+        unsigned char was = vm_page[i];
+        if (was == to) continue;
+        if (to == VM_COMMITTED) memset((void*)(vm_at + i * PAGE), 0, PAGE);
+        vm_reserved += (to != VM_FREE) - (was != VM_FREE);
+        vm_committed += (to == VM_COMMITTED) - (was == VM_COMMITTED);
+        vm_page[i] = to;
     }
-    return 1;
-}
-static void vm_decommit(size_t first, size_t n) {
-    for (size_t i = first; i < first + n;) {
-        if (vm_page[i] != VM_COMMITTED) { i++; continue; }
-        size_t k = i;
-        while (k < first + n && vm_page[k] == VM_COMMITTED) k++;
-        u32 at = (u32)(vm_base() + i * PAGE), got = 0;
-        /* (No permissions named for a free, as libctru's own frees name none: the kernel refuses any other word here.) */
-        Result rc = svcControlMemory(&got, at, 0, (u32)((k - i) * PAGE), MEMOP_FREE, 0);
-        if (R_FAILED(rc)) { static int said; if (said++ < 8) printf("red: %lu KiB at %08lx were not given back: the kernel says %08lx\n", (unsigned long)(((k - i) * PAGE) >> 10), (unsigned long)at, (unsigned long)rc); }
-        for (; i < k; i++) vm_page[i] = VM_RESERVED;
+    if (vm_reserved > vm_reserved_most) vm_reserved_most = vm_reserved;
+    if (vm_committed > vm_committed_most) vm_committed_most = vm_committed;
+    /* (Said at each 8 MiB more reserved than ever before: what the game asks of the arena.) */
+    if (vm_reserved_most / 2048 > vm_said) {
+        vm_said = vm_reserved_most / 2048;
+        struct mallinfo m = mallinfo();
+        printf("red: the game's memory: %lu KiB reserved, %lu KiB of it committed, of an arena of %lu KiB; malloc has %lu KiB in use\n",
+               (unsigned long)(vm_reserved * 4), (unsigned long)(vm_committed * 4), (unsigned long)(vm_pages * 4), (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10));
     }
 }
 void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
     (void)offset;
     if (!(flags & MAP_ANON) || fd != -1 || !length) { errno = EINVAL; return MAP_FAILED; }
-    size_t n = (length + PAGE - 1) / PAGE, first = VM_PAGES;
+    size_t n = (length + PAGE - 1) / PAGE, first = (size_t)-1;
     vm_enter();
     if (addr && vm_mine(addr, n * PAGE)) {
-        size_t at = ((uintptr_t)addr - vm_base()) / PAGE, k = 0;
+        size_t at = ((uintptr_t)addr - vm_at) / PAGE, k = 0;
         if (flags & MAP_FIXED) first = at;   /* over what is there: the layer decommits a page so */
         else { while (k < n && vm_page[at + k] == VM_FREE) k++; if (k == n) first = at; }
     } else if (addr && (flags & MAP_FIXED)) { LightLock_Unlock(&vm_lock); errno = EINVAL; return MAP_FAILED; }
-    if (first == VM_PAGES) {
+    if (first == (size_t)-1) {
         /* The first free run, begun on a 64 KiB boundary (Windows' granularity, which the layer
          * aligns every reservation to by asking for that much more and giving the ends back). */
-        for (size_t at = 0; at + n <= VM_PAGES; at += 16) {
+        for (size_t at = 0; at + n <= vm_pages; at += 16) {
             size_t k = 0;
             while (k < n && vm_page[at + k] == VM_FREE) k++;
             if (k == n) { first = at; break; }
         }
-        if (first == VM_PAGES) { LightLock_Unlock(&vm_lock); printf("red: no address space for a reservation of %lu KiB\n", (unsigned long)((n * PAGE) >> 10)); errno = ENOMEM; return MAP_FAILED; }
+        if (first == (size_t)-1) {
+            static int said;
+            if (said++ < 8) printf("red: no room in the arena for %lu KiB: %lu KiB of its %lu KiB are reserved (%lu KiB committed)\n", (unsigned long)((n * PAGE) >> 10),
+                                   (unsigned long)(vm_reserved * 4), (unsigned long)(vm_pages * 4), (unsigned long)(vm_committed * 4));
+            LightLock_Unlock(&vm_lock); errno = ENOMEM; return MAP_FAILED;
+        }
     }
-    void* p = (void*)(vm_base() + first * PAGE);
-    if (prot == PROT_NONE) {
-        vm_decommit(first, n);
-        for (size_t i = first; i < first + n; i++) vm_page[i] = VM_RESERVED;
-    } else {
-        for (size_t i = first; i < first + n; i++) if (vm_page[i] == VM_FREE) vm_page[i] = VM_RESERVED;
-        if (!vm_commit(first, n)) { LightLock_Unlock(&vm_lock); errno = ENOMEM; return MAP_FAILED; }
-    }
+    vm_set(first, n, prot == PROT_NONE ? VM_RESERVED : VM_COMMITTED);
     LightLock_Unlock(&vm_lock);
-    return p;
+    return (void*)(vm_at + first * PAGE);
 }
 int munmap(void* addr, size_t length) {
     size_t n = (length + PAGE - 1) / PAGE;
     if (!vm_mine(addr, n * PAGE)) { errno = EINVAL; return -1; }
-    size_t first = ((uintptr_t)addr - vm_base()) / PAGE;
     vm_enter();
-    vm_decommit(first, n);
-    memset(vm_page + first, VM_FREE, n);
+    vm_set(((uintptr_t)addr - vm_at) / PAGE, n, VM_FREE);
     LightLock_Unlock(&vm_lock);
     return 0;
 }
@@ -125,12 +187,9 @@ int mprotect(void* addr, size_t length, int prot) {
     size_t n = (length + PAGE - 1) / PAGE;
     if (!vm_mine(addr, n * PAGE)) return 0;
     if (prot == PROT_NONE) return 0;
-    size_t first = ((uintptr_t)addr - vm_base()) / PAGE;
     vm_enter();
-    for (size_t i = first; i < first + n; i++) if (vm_page[i] == VM_FREE) vm_page[i] = VM_RESERVED;
-    int ok = vm_commit(first, n);
+    vm_set(((uintptr_t)addr - vm_at) / PAGE, n, VM_COMMITTED);
     LightLock_Unlock(&vm_lock);
-    if (!ok) { errno = ENOMEM; return -1; }
     return 0;
 }
 
@@ -208,23 +267,94 @@ int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t*
     return ENOSYS;   /* (the game's CreateProcess: no other program is started) */
 }
 int getpagesize(void) { return (int)PAGE; }
-/* A read or a write at a place, the file's own place put back after it. */
+/* A read or a write at a place, the file's own place put back after it. newlib has neither
+ * call, so each is a seek, the read or the write, and a seek back: three steps another thread
+ * must not come between. The game reads its archives from two threads at once through one
+ * file (its own place by read and lseek on the one, a place named each time by pread on the
+ * other), and a 3DS changes threads at any call into the system: a read begun at one thread's
+ * place and ended at the other's gives the wrong bytes, which the game then unpacks. So one
+ * lock is held over these and over the layer's own read, write and lseek (wrapped at the link). */
+/* ---- condition variables ----
+ * The C and C++ libraries' (pthread_cond_*, std::condition_variable) come down to four calls of
+ * libctru's, which keeps in the variable a count of the threads waiting on it: a waiter takes
+ * one off before it sleeps, a wake-up clears the count and wakes the sleepers only where the
+ * count says there are some, and a waiter whose time runs out puts one back. That last step
+ * can put back another thread's: a waiter not yet asleep when a wake-up clears the count sleeps
+ * all the same (the count is below zero again by the next waiter's doing), and when its time
+ * runs out the one it puts back is that next waiter's. The count then says nobody waits, the
+ * next wake-up wakes nobody, and a thread waiting with no limit of time waits for ever.
+ * The layer under the game waits for everything on one variable, the game's archive thread
+ * looks at it four times a second with a limit of time, and the main thread waits on it for
+ * each read with none: the game stopped so while it loaded its fonts.
+ *
+ * Here the variable is a count of the wake-ups there have been. A waiter reads it while it
+ * still holds the lock and sleeps only while it is what it read (the kernel's own compare,
+ * made as it puts the thread to sleep), so a wake-up between the two is never lost; a waiter
+ * may wake with no cause, which a condition variable's user has to allow for anyway.
+ * (The count is 31 bits: at a thousand wake-ups a second, 24 days of one run.) */
+int __wrap___syscall_cond_signal(_COND_T* cond) {
+    __atomic_add_fetch((s32*)cond, 1, __ATOMIC_SEQ_CST);
+    syncArbitrateAddress((s32*)cond, ARBITRATION_SIGNAL, 1);
+    return 0;
+}
+int __wrap___syscall_cond_broadcast(_COND_T* cond) {
+    __atomic_add_fetch((s32*)cond, 1, __ATOMIC_SEQ_CST);
+    syncArbitrateAddress((s32*)cond, ARBITRATION_SIGNAL, -1);
+    return 0;
+}
+int __wrap___syscall_cond_wait(_COND_T* cond, _LOCK_T* lock, uint64_t timeout_ns) {
+    s32 seen = __atomic_load_n((s32*)cond, __ATOMIC_SEQ_CST);
+    Result rc;
+    LightLock_Unlock((LightLock*)lock);
+    if (timeout_ns == UINT64_MAX) rc = syncArbitrateAddress((s32*)cond, ARBITRATION_WAIT_IF_LESS_THAN, seen + 1);
+    else rc = syncArbitrateAddressWithTimeout((s32*)cond, ARBITRATION_WAIT_IF_LESS_THAN_TIMEOUT, seen + 1, (s64)timeout_ns);
+    LightLock_Lock((LightLock*)lock);
+    return R_DESCRIPTION(rc) == RD_TIMEOUT ? ETIMEDOUT : 0;
+}
+int __wrap___syscall_cond_wait_recursive(_COND_T* cond, _LOCK_RECURSIVE_T* lock, uint64_t timeout_ns) {
+    if (lock->counter != 1) return EBADF;
+    uint32_t tag = lock->thread_tag;
+    lock->thread_tag = 0;
+    lock->counter = 0;
+    int err = __wrap___syscall_cond_wait(cond, &lock->lock, timeout_ns);
+    lock->thread_tag = tag;
+    lock->counter = 1;
+    return err;
+}
+
+static RecursiveLock io_lock;
+static int io_ready;
+static void io_enter(void) { if (!io_ready) { RecursiveLock_Init(&io_lock); io_ready = 1; } RecursiveLock_Lock(&io_lock); }
+ssize_t __real_read(int fd, void* buf, size_t n);
+ssize_t __real_write(int fd, const void* buf, size_t n);
+off_t __real_lseek(int fd, off_t at, int whence);
+ssize_t __wrap_read(int fd, void* buf, size_t n) { io_enter(); ssize_t r = __real_read(fd, buf, n); RecursiveLock_Unlock(&io_lock); return r; }
+ssize_t __wrap_write(int fd, const void* buf, size_t n) { io_enter(); ssize_t r = __real_write(fd, buf, n); RecursiveLock_Unlock(&io_lock); return r; }
+off_t __wrap_lseek(int fd, off_t at, int whence) { io_enter(); off_t r = __real_lseek(fd, at, whence); RecursiveLock_Unlock(&io_lock); return r; }
 ssize_t pread(int fd, void* buf, size_t n, off_t at) {
-    off_t was = lseek(fd, 0, SEEK_CUR);
-    if (was < 0 || lseek(fd, at, SEEK_SET) < 0) return -1;
-    ssize_t got = read(fd, buf, n);
-    int e = errno;
-    lseek(fd, was, SEEK_SET);
-    errno = e;
+    io_enter();
+    ssize_t got = -1;
+    off_t was = __real_lseek(fd, 0, SEEK_CUR);
+    if (was >= 0 && __real_lseek(fd, at, SEEK_SET) >= 0) {
+        got = __real_read(fd, buf, n);
+        int e = errno;
+        __real_lseek(fd, was, SEEK_SET);
+        errno = e;
+    }
+    RecursiveLock_Unlock(&io_lock);
     return got;
 }
 ssize_t pwrite(int fd, const void* buf, size_t n, off_t at) {
-    off_t was = lseek(fd, 0, SEEK_CUR);
-    if (was < 0 || lseek(fd, at, SEEK_SET) < 0) return -1;
-    ssize_t put = write(fd, buf, n);
-    int e = errno;
-    lseek(fd, was, SEEK_SET);
-    errno = e;
+    io_enter();
+    ssize_t put = -1;
+    off_t was = __real_lseek(fd, 0, SEEK_CUR);
+    if (was >= 0 && __real_lseek(fd, at, SEEK_SET) >= 0) {
+        put = __real_write(fd, buf, n);
+        int e = errno;
+        __real_lseek(fd, was, SEEK_SET);
+        errno = e;
+    }
+    RecursiveLock_Unlock(&io_lock);
     return put;
 }
 /* A file's times: the SD card's driver keeps its own, and has no call to set them. */
@@ -240,14 +370,11 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
  * for a Windows drive's, and newlib has no device of that name. The card is made the place a
  * path without a device is read from.) */
 #define RED_DIR "/3ds/3ds-d2/red"
-/* What the run used, said at its end: the C library's heap and the game's pages. */
+/* What the run used, said at its end: the C library's heap and the game's arena. */
 static void red_at_exit(void) {
     struct mallinfo m = mallinfo();
-    size_t reserved = 0, committed = 0;
-    for (size_t i = 0; i < VM_PAGES; i++) { if (vm_page[i]) reserved++; if (vm_page[i] == VM_COMMITTED) committed++; }
-    printf("red: ended; heap %lu KiB in use of %lu KiB taken from its %lu; the game's pages: %lu KiB committed of %lu KiB reserved; the application's free: %lu KiB\n",
-           (unsigned long)(m.uordblks >> 10), (unsigned long)(m.arena >> 10), (unsigned long)(__ctru_heap_size >> 10),
-           (unsigned long)(committed * 4), (unsigned long)(reserved * 4), (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
+    printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
+           (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
 }
 extern int __system_argc;
 extern char** __system_argv;
@@ -270,8 +397,9 @@ __attribute__((constructor)) static void redivivus_ctr_start(void) {
     if (freopen(RED_DIR "/log.txt", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
     if (freopen(RED_DIR "/err.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
     atexit(red_at_exit);
-    printf("red: started; application memory %lu KiB, free %lu KiB\n",
-           (unsigned long)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 10), (unsigned long)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
+    { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
+    printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
+    vm_say();
 }
 
 /* ---- a path with a device newlib does not know ----

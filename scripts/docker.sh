@@ -693,7 +693,7 @@ redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, w
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     docker build -q --target redivivus-ctr -t "$REDIVIVUS_CTR_IMAGE" "$(host_path "$ROOT")" >/dev/null
     "$ROOT/tools/redivivus/source.sh"
-    RUN_EXTRA=(-e "JOBS=${JOBS:-}")
+    RUN_EXTRA=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}")   # (a test: tools/redivivus/cc-skip.sh)
     run_in "$REDIVIVUS_CTR_IMAGE" sh -c 'JOBS=${JOBS:-6} tools/redivivus/ctr-build.sh' ;;
 redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu's user emulation with the game's
                # files, for SECONDS_RUN (60): build/redivivus/arm32<OPT>/run.txt. WHAT=game: the whole game,

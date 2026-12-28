@@ -23,7 +23,7 @@ export CFLAGS="-DD2_OS_LINUX=1 -idirafter $compat" CXXFLAGS="-DD2_OS_LINUX=1 -fp
 # from others, which GCC emits nowhere otherwise. Every inline function is then emitted, the
 # unused with the used, each in a section of its own; the link drops the sections nothing
 # reaches, and what only they refer to is not asked for.)
-export LDFLAGS="-Wl,--gc-sections -Wl,--wrap=mkdir -Wl,--wrap=getcwd"
+export LDFLAGS="-Wl,--gc-sections"
 # (No debug records, as the Linux measurements have none: with them the linked game is 477 MB.)
 export CC_NO_DEBUG="${CC_NO_DEBUG:-1}"
 # The flags are read when the build is first configured: configured anew when they are others.

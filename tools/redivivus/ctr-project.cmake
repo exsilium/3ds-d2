@@ -18,6 +18,11 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 function(_redivivus_ctr_link)
     if(TARGET d2_modern)
         target_link_libraries(d2_modern PRIVATE redivivus_ctr_compat)
+        # The calls ctr-compat stands in front of (compat.c says why for each): wrapped at the
+        # game's own link, not in the flags every link has (CMake's test programs have no compat).
+        foreach(_w mkdir getcwd read write lseek __syscall_cond_signal __syscall_cond_broadcast __syscall_cond_wait __syscall_cond_wait_recursive)
+            target_link_options(d2_modern PRIVATE "LINKER:--wrap=${_w}")
+        endforeach()
     endif()
 endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _redivivus_ctr_link)

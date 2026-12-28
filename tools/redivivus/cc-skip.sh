@@ -27,6 +27,14 @@ case "$1 $*" in *clang*" -O"[2s]*)
         esac
     done ;;
 esac
+# RED_UNITS (a test): the units whose path matches it (a shell pattern) are compiled with
+# RED_UNIT_FLAGS added, -O0 for one: a fault is then found in a part of the game built without
+# its inlining. (Their objects are to be removed first: the build does not know the flags changed.)
+if [ -n "${RED_UNITS:-}" ] && [ -n "${RED_UNIT_FLAGS:-}" ]; then
+    for a in "$@"; do
+        case "$a" in *.cpp|*.c) case "$a" in $RED_UNITS) set -- "$@" $RED_UNIT_FLAGS; break ;; esac ;; esac
+    done
+fi
 skip="${CC_SKIP_LIST:-$(dirname "$0")/skip-units.txt}"
 # ...and a unit named in gcc-units.txt is compiled by the cross GCC whatever the build's compiler
 # is (the same ABI, the same object format): clang's own options are left out of its command.

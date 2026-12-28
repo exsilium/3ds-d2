@@ -145,10 +145,12 @@ struct HeapSetup {
 };
 HeapSetup g_heap_setup;
 
-// The guest arena, reserved first thing in main (reserve_arena) and lent to
-// the backend when it maps it (mman_ctr.c): newlib's memalign needs the
-// arena's size + 16 MiB of contiguous heap, which the 95 MiB heap only has
-// before Game.exe and the rest of the startup take their share.
+// The guest arena, reserved in main (reserve_arena) once the log is open and
+// the bottom screen shows its first line (issue #219), and lent to the
+// backend when it maps it (mman_ctr.c): newlib's memalign needs the
+// arena's size plus its alignment's slack in contiguous heap, which the
+// 95 MiB heap only has before Game.exe and the rest of the startup take
+// their share.
 // Given back to the heap once the game has ended (give_back_arena), for the
 // report's sockets; munmap still keeps the block's address for the app then,
 // so that a late unmap does not free it a second time.
@@ -265,6 +267,7 @@ struct Host {
     const char *game_files;
 };
 std::string start_line();
+std::string starting_line();   // issue #219: the first line, before the arena
 std::string environment(std::string &detail);
 const char *closed_line();
 std::string keep_unclosed_session();
@@ -3199,7 +3202,15 @@ static const rt::Layout *reserve_arena()
         d2rt::cpu_aot_set_stack_alloc(linear_first, linear_first_free);
     static rt::Layout aot = rt::kCtrGameLayoutN3;
     const u32 span = __ctru_heap_size > kAotHostHeap ? (__ctru_heap_size - kAotHostHeap) & ~0xFFFFFu : 0;
-    if (span >= rt::kCtrGameLayout.span && (g_arena = memalign(0x1000, span))) {
+    // Issue #219: on a 64 KiB boundary, not a page's, so the arena comes out at
+    // the same address on every launch of the same build. What runs before the
+    // reservation (the log's first lines, the screens, and on a card that held
+    // an unclosed session the moving of its logs aside) takes a different
+    // number of pages each time, and a page's alignment let that move the
+    // arena with it. newlib hands the alignment slack back to the heap, so the
+    // boundary costs no heap, but memalign needs span + 64 KiB of contiguous
+    // heap while it runs.
+    if (span >= rt::kCtrGameLayout.span && (g_arena = memalign(0x10000, span))) {
         aot.name = "ctr-game-aot";
         aot.span = span;
         aot.va_size = span - aot.va_base;
@@ -3241,30 +3252,42 @@ static void give_back_arena()
 
 int main()
 {
-    const rt::Layout *const arena_layout = reserve_arena();   // before anything else takes heap
     osSetSpeedupEnable(true);   // New 3DS: 804 MHz and the L2 cache
-    gfxInit(GSP_RGB565_OES, GSP_RGB565_OES, false);
-    consoleInit(GFX_BOTTOM, &g_log_con);   // all 40 x 30 of it: text from the top, scrolling once full
-    consoleSelect(&g_log_con);
-    g_ss.set_keyboard(&g_osk);
-    g_autoplay.set_bottom(&g_ss);
     mkdir("sdmc:/3ds", 0777);
     mkdir(kRoot, 0777);
     mkdir(kSaveDir, 0777);
     mkdir(kLogDir, 0777);
+    // Issue #219: the log is opened before the arena is reserved, and its
+    // first lines are on the card at once (the writer thread starts later;
+    // until then a line goes straight to the card), so that a launch which
+    // reaches the app's own code always leaves them.
+    g_log_path = std::string(kLogDir) + "/game.log";
     // The last session's logs, if it never closed, move to a report folder
     // before this session's replace them.
     const std::string kept = report::keep_unclosed_session();
     std::remove(kTracePath);   // the last session's, if it closed (its report has its own copy)
     std::remove(kFileTracePath);
     std::remove(kFrameTracePath);
-    g_log_path = std::string(kLogDir) + "/game.log";
     g_log = open_log(false);
     std::freopen((std::string(kLogDir) + "/stderr.txt").c_str(), "w", stderr);
     // The main thread's handler is the default for the others; the guest runs here.
     threadOnException(on_cpu_exception, g_exc_stack + sizeof g_exc_stack, WRITE_DATA_TO_HANDLER_STACK);
+    const std::string starting = report::starting_line();
+    logline(starting.c_str());
+    logline(report::start_line().c_str());   // the session's line, so a launch cut short is kept as one
+    // The screens, and the same line on the bottom screen, before the arena
+    // is reserved (issue #219): a player sees the app is alive. The whole
+    // line, not screen_message's 39 columns, so that ": starting" is seen.
+    gfxInit(GSP_RGB565_OES, GSP_RGB565_OES, false);
+    consoleInit(GFX_BOTTOM, &g_log_con);   // all 40 x 30 of it: text from the top, scrolling once full
+    consoleSelect(&g_log_con);
+    g_ss.set_keyboard(&g_osk);
+    g_autoplay.set_bottom(&g_ss);
+    std::printf("%s\n", starting.c_str());
+    gfxFlushBuffers();
+    gfxScreenSwapBuffers(GFX_BOTTOM, false);   // Azahar shows a screen only once it is presented
+    const rt::Layout *const arena_layout = reserve_arena();   // after the log and the screens (issue #219)
     status("3ds-d2: Diablo II on the 3DS");
-    logline(report::start_line().c_str());
     {
         std::string luma;
         const std::string env = report::environment(luma);

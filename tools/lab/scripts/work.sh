@@ -95,6 +95,11 @@ You are a worker of this project's lab, on the machine $(hostname -s).
 EOF
 
 rm -f "$dir/REPORT.md" "$dir/QUESTION.md" "$dir/NOTES.md" "$dir/PROPOSALS.md"
+# The emulators running before the task: one that is there after it and was not before is the
+# task's own, to be ended with it (an Azahar whose program hangs or faults does not end by
+# itself, nor when asked, and stays at work on the machine).
+emus() { ps axo pid=,command= | grep -i '[a]zahar\(\.app/Contents/MacOS/\|\.AppImage\|[^ ]*\.exe\)' | awk '{print $1}' | sort -n; }
+emus_before="$(emus)"
 if [ -n "${LAB_WORKER_SH:-}" ]; then
   "$LAB_WORKER_SH" "$dir" "$clone" "$prompt" "$turns"; code=$?
 else
@@ -136,6 +141,21 @@ EOF
   code="$(cat "$dir/status" 2>/dev/null || echo 1)"
 fi
 echo "work.sh: the coding agent ended with status $code"
+# What the task started and left running. An emulator whose command line names the task's own
+# clone or folder is the task's without doubt: told to end, and killed if it has not. Any other
+# that appeared meanwhile is said and left: it may be someone else's.
+for pid in $(emus); do
+  echo "$emus_before" | grep -qx "$pid" && continue
+  line="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+  case "$line" in
+  *"$clone"*|*"$dir"*)
+    kill "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5; do sleep 1; kill -0 "$pid" 2>/dev/null || break; done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+    echo "work.sh: an emulator the task left running was ended (pid $pid)" ;;
+  *) echo "work.sh: an emulator appeared while the task ran and is not of its clone: left running (pid $pid: ${line:0:120})" ;;
+  esac
+done
 
 commit="$(git -C "$clone" rev-parse HEAD)"
 ahead="$(git -C "$clone" rev-list --count "origin/$base..HEAD" 2>/dev/null || echo 0)"

@@ -3,6 +3,9 @@
 # started in Azahar for a while (issue #206), on the host. What it printed and the frames its
 # scripted run kept come back to build/redivivus/ctr/run/.
 #   tools/redivivus/ctr-run.sh [seconds] [script] [cia]
+# RED_SCREENS=<seconds>: the console's two screens as they are that long after the start
+# (screens-top.png, screens-bottom.png; the frames a script keeps are the game's own picture,
+# before it is put on a screen).
 # With a CIA (scripts/docker.sh redivivus-ctr-cia: dist/cia/3ds-d2-red-*.cia) it is that,
 # installed in Azahar and started as a console starts it, and not the ELF.
 # The game's files are the ones on Azahar's emulated SD card (sdmc:/3ds/3ds-d2/game, where the
@@ -29,7 +32,8 @@ if [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; then
     old="$ROOT/build/azahar-old/$(date +%Y%m%d-%H%M%S)-red"; mkdir -p "$old"
     mv "$logs/game.log" "$logs/stderr.txt" "$old"/ 2>/dev/null || true
 fi
-rm -f "$red"/*.bmp
+rm -f "$red"/*.bmp "$red"/screens*
+[ -z "${RED_SCREENS:-}" ] || echo "$RED_SCREENS" > "$red/screens.txt"
 # (The characters are the AOT build's folder's too, so nothing there is removed but the one the
 # scripts make: a script that makes "Tester" finds no other of that name.)
 rm -rf "$red/Save"; rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*
@@ -87,6 +91,35 @@ done
 end_mine
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
+for f in "$red"/screens-*.raw; do
+    [ -f "$f" ] || continue
+    python3 -I - "$f" "$out/$(basename "${f%.raw}").bmp" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+w, h, fmt = struct.unpack('<III', d[:12]); d = d[12:]
+bpp = {0: 4, 1: 3}.get(fmt, 2)
+# The buffer is the screen on its side: w is the screen's height, h its width, columns first.
+W, H = h, w
+rows = []
+for y in range(H):
+    row = bytearray()
+    for x in range(W):
+        o = (x * w + (w - 1 - y)) * bpp
+        px = d[o:o + bpp]
+        if fmt == 0: b, g, r = px[1], px[2], px[3]
+        elif fmt == 1: b, g, r = px[0], px[1], px[2]
+        else:
+            v = px[0] | px[1] << 8
+            if fmt == 2: r, g, b = (v >> 11) << 3, ((v >> 5) & 63) << 2, (v & 31) << 3
+            else: r, g, b = ((v >> 11) & 31) << 3, ((v >> 6) & 31) << 3, ((v >> 1) & 31) << 3
+        row += bytes((b, g, r))
+    row += b'\0' * (-len(row) % 4)
+    rows.append(bytes(row))
+body = b''.join(reversed(rows))
+open(sys.argv[2], 'wb').write(b'BM' + struct.pack('<IHHI', 54 + len(body), 0, 0, 54) + struct.pack('<IiiHHIIiiII', 40, W, H, 1, 24, 0, len(body), 2835, 2835, 0, 0) + body)
+print('%s: %dx%d, format %d' % (sys.argv[2].rsplit('/', 1)[-1], W, H, fmt))
+PY
+done
 echo "--- game.log"; tail -40 "$out/game.log" 2>/dev/null || echo "(none: the program did not reach its start)"
 echo "--- stderr.txt"; tail -20 "$out/stderr.txt" 2>/dev/null || true
 ls -la "$out" | tail -n +2

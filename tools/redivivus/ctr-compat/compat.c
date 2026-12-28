@@ -437,6 +437,33 @@ static void red_at_exit(void) {
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));    printf("session: closed\n");
 }
+/* ---- the screens as the console has them (a test) ----
+ * A scripted run's frames are the game's own picture, before SDL puts it on a screen. With a
+ * file sdmc:/3ds/3ds-d2/red/screens.txt holding a number of seconds, the two screens' frame
+ * buffers are written beside it that long after the start (screens-top.raw, screens-bottom.raw:
+ * width, height and format as three 32-bit words, then the buffer as it is, which a 3DS keeps
+ * on its side). tools/redivivus/ctr-run.sh makes pictures of them. */
+static void red_screens(void* arg) {
+    svcSleepThread((s64)(intptr_t)arg * 1000000000LL);
+    static const char* name[2] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw" };
+    for (int i = 0; i < 2; i++) {
+        gfxScreen_t screen = i ? GFX_BOTTOM : GFX_TOP;
+        u16 w = 0, h = 0;
+        u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, &w, &h);
+        u32 head[3] = { w, h, (u32)gfxGetScreenFormat(screen) };
+        size_t bpp = head[2] == GSP_RGBA8_OES ? 4 : head[2] == GSP_BGR8_OES ? 3 : 2;
+        FILE* f = fopen(name[i], "wb");
+        if (!f || !fb) { if (f) fclose(f); continue; }
+        fwrite(head, 4, 3, f); fwrite(fb, 1, (size_t)w * h * bpp, f); fclose(f);
+    }
+}
+static void red_screens_start(void) {
+    FILE* f = fopen(RED_DIR "/screens.txt", "r");
+    int secs = 0;
+    if (!f) return;
+    if (fscanf(f, "%d", &secs) == 1 && secs > 0) threadCreate(red_screens, (void*)(intptr_t)secs, 0x4000, 0x31, -2, true);
+    fclose(f);
+}
 extern int __system_argc;
 extern char** __system_argv;
 static char* red_argv[] = { (char*)RED_DIR "/diablo2", NULL };
@@ -472,6 +499,7 @@ __attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     printf("session: start %lld build %s version %s\n", (long long)time(NULL), RED_BUILD_ID, RED_VERSION);
     printf("red: this is the RED build: the game compiled from Redivivus' source, not the AOT build's Game.exe\n");
     atexit(red_at_exit);
+    red_screens_start();
     { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
     vm_say();

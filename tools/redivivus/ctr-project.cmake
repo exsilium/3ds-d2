@@ -26,6 +26,7 @@ set(_port_units)
 foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick)
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
 endforeach()
+list(APPEND _port_units "${_port_root}/src/app/ctr_present.cpp")   # the app's presentation: the frame to the two screens
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
 list(FILTER _red_units EXCLUDE REGEX "/red_app\\.cpp$")   # (with the game itself, below: nothing else names it)
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})

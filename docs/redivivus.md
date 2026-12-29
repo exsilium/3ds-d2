@@ -12,7 +12,7 @@ All through `scripts/docker.sh`, in images of the repository's `Dockerfile` (`re
 
 | Step | What it does |
 |---|---|
-| `redivivus-bridge` | What this port changes in Game.exe, by Redivivus' function and file (#197; [aot.md](aot.md)) |
+| `redivivus-bridge` | What this port changes in Game.exe, by Redivivus' function and file (#197, #206; [aot.md](aot.md)). Four files in `build/redivivus/`: `bridge.tsv` and `bridge.md` (the code changes — sites and natives — by function and file, with 'unmapped' and the gap's bounds where no map function covers an address, and each function named where a site's bytes cross several), `data_writes.tsv` (the port's writes to the game's data at fixed addresses, found by scanning `src/`), `ledger.tsv` (every fixed 1.14d address in `src/game`, `src/app`, `src/plugy`, with Redivivus' name where the maps have one) |
 | `redivivus-arm32` | Redivivus' headless server (`d2host`) compiled and linked for ARMv6K, hard float, on Linux |
 | `WHAT=game redivivus-arm32` | The whole game (`d2_modern`: the client too, on SDL3 and the software renderer) |
 | `redivivus-arm32-run <game-dir>` | That build started under qemu with the game's files: the server for a while, or with `WHAT=game` the game by a script, its frames saved |

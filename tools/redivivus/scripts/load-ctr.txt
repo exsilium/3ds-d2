@@ -1,5 +1,7 @@
 # The red build with a character there already (issue #206): single player, the first
 # character of the list entered at Normal, a walk, and the game left by its menu, which saves.
+# (In play the frame is 640x480, the game's own smaller size, which the port seeds as the AOT
+# build's app does: the menu's "Save and exit game" is at 320,200 there.)
 # The card's save folder is the AOT build's (sdmc:/3ds/3ds-d2/save/Diablo II/Save).
 # (The two opening videos, which the port's player now plays, skipped by a right click each: on
 # the menu after them a right click does nothing.)
@@ -17,6 +19,6 @@
 83000 shot loaded-2.bmp
 85000 key Escape
 88000 shot menu.bmp
-89000 click 400 280
+89000 click 320 200
 100000 shot left.bmp
 102000 quit

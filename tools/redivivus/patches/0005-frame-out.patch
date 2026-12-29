@@ -1,0 +1,38 @@
+diff --git a/Source/D2Uni/Src/sdlCore.cpp b/Source/D2Uni/Src/sdlCore.cpp
+--- a/Source/D2Uni/Src/sdlCore.cpp
++++ b/Source/D2Uni/Src/sdlCore.cpp
+@@ -261,11 +261,34 @@
+     SDL_DestroySurface(pShot);
+ }
+ 
++#if defined(__3DS__)
++extern "C" int RedPresent(const unsigned char * pPixels, int nWidth, int nHeight, int nStride, int nDepth, const uint32_t * pPalette);
++#endif
+ // Uploads the frame and scales it into the client area, black around it.
+ static BOOL sSdlPresent() {
+     if (!gpSdlRenderer || !gpSdlTexture || !gpUniBackBuffer) {
+         return 0;
+     }
++#if defined(__3DS__)
++    // The 3DS port puts the frame on the console's screens itself, from the picture as the game
++    // drew it (8 bits and the palette): RedPresent, the port's own, beside the game. A frame a
++    // script asked to keep is still written from here.
++    {
++        char szShot3ds[1024];
++        if (Win32Posix_TakeShotRequest(szShot3ds, sizeof(szShot3ds))) {
++            sSdlConvertFrame();
++            SDL_Surface * pShot = SDL_CreateSurfaceFrom(gnUniScreenWidth, gnUniScreenHeight, SDL_PIXELFORMAT_ARGB8888,
++                                                        gpSdlFrame, gnUniScreenWidth * (int)sizeof(uint32_t));
++            if (!pShot || !SDL_SaveBMP(pShot, szShot3ds)) {
++                LogPrintf("SDLPresent: screenshot %s failed: %s", szShot3ds, SDL_GetError());
++            }
++            SDL_DestroySurface(pShot);
++        }
++        if (RedPresent(gpUniBackBuffer, gnUniScreenWidth, gnUniScreenHeight, gnUniBackBufferWidth, gnUniBackBufferDepth, gaSdlPalette)) {
++            return 1;
++        }
++    }
++#endif
+     sSdlConvertFrame();
+     SDL_UpdateTexture(gpSdlTexture, nullptr, gpSdlFrame, gnUniScreenWidth * (int)sizeof(uint32_t));
+     char szShot[1024];

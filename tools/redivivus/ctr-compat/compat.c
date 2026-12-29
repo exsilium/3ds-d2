@@ -437,6 +437,39 @@ static void red_at_exit(void) {
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));    printf("session: closed\n");
 }
+/* ---- the game's frame to the screen ----
+ * Redivivus' video driver hands its finished frame here (patches/0005): the picture as the game
+ * drew it, 8 bits a pixel with its palette (0xAARRGGBB), 800x600 in the menus and 640x480 in
+ * play, before SDL would make 32 bits of it, upload it, scale it and convert it again.
+ *
+ * FOR NOW this draws it on the top screen itself, 320x240 with a bar either side, a pixel taken
+ * for each one drawn: the seam where the port's own presentation takes the frame (the app's,
+ * with its stretch, zoom, 3D and bottom screen; issue #206, docs/red-parity.md rows B1 to B7).
+ * Other than 8 bits (a cinematic's 32) is left to SDL. */
+int RedPresent(const unsigned char* pixels, int width, int height, int stride, int depth, const u32* palette) {
+    if (depth != 8 || !pixels || !palette || width <= 0 || height <= 0) return 0;
+    u16 fw = 0, fh = 0;
+    u8* fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &fw, &fh);   /* on its side: fw is the screen's height (240), fh its width (400) */
+    if (!fb || gfxGetScreenFormat(GFX_TOP) != GSP_RGBA8_OES) return 0;
+    static int was_w, was_h; static u16 xs[400], ys[240];
+    const int out_h = fw, out_w = (int)((long)width * out_h / height) > fh ? fh : (int)((long)width * out_h / height), left = (fh - out_w) / 2;
+    if (width != was_w || height != was_h) {
+        for (int x = 0; x < out_w; x++) xs[x] = (u16)((long)x * width / out_w);
+        for (int y = 0; y < out_h; y++) ys[y] = (u16)((long)y * height / out_h);
+        was_w = width; was_h = height;
+        memset(fb, 0, (size_t)fw * fh * 4);
+    }
+    for (int x = 0; x < left; x++) memset(fb + (size_t)x * fw * 4, 0, (size_t)fw * 4);
+    for (int x = left + out_w; x < fh; x++) memset(fb + (size_t)x * fw * 4, 0, (size_t)fw * 4);
+    for (int x = 0; x < out_w; x++) {
+        u32* column = (u32*)(fb + (size_t)(left + x) * fw * 4);
+        const unsigned char* src = pixels + xs[x];
+        for (int y = 0; y < out_h; y++) column[out_h - 1 - y] = palette[src[(size_t)ys[y] * stride]] << 8;   /* 0xRRGGBB00: the screen's byte order */
+    }
+    gfxScreenSwapBuffers(GFX_TOP, false);
+    return 1;
+}
+
 /* ---- the screens as the console has them (a test) ----
  * A scripted run's frames are the game's own picture, before SDL puts it on a screen. With a
  * file sdmc:/3ds/3ds-d2/red/screens.txt holding a number of seconds, the two screens' frame

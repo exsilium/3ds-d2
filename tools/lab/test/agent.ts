@@ -585,7 +585,7 @@ try {
   const tjob = async (id: number, q = "") => (await j("GET", `/api/tests/${id}${q}`)).json;
   const tended = (id: number) => until(`tests job ${id} ends`, async () => { const t = (await tjob(id))?.job; return t && !["queued", "running"].includes(t.status) ? t : null; }, 30000);
   const lanes = (await j("GET", "/api/lanes")).json as { name: string; usual: boolean }[];
-  check("the lanes that can be asked for are listed", lanes.length >= 10 && lanes.some((l) => l.name === "aot") && lanes.some((l) => l.name === "tls" && !l.usual), lanes.map((l) => l.name));
+  check("the lanes that can be asked for are listed", lanes.length >= 10 && lanes.some((l) => l.name === "aot") && lanes.some((l) => l.name === "tls" && !l.usual) && lanes.some((l) => l.name === "m3" && !l.usual) && lanes.some((l) => l.name === "cpu" && !l.usual), lanes.map((l) => l.name));
   // (What a name runs is the agent's script's to say: each name the lab knows is one the script knows.)
   const script = fs.readFileSync(path.resolve(import.meta.dirname, "../scripts/tests-at.sh"), "utf8");
   const known = /^KNOWN=" (.*) "$/m.exec(script)?.[1].split(" ");
@@ -598,18 +598,18 @@ try {
   eq("no lanes", (await tests({ lanes: [] })).status, 400);
   eq("a command where a lane is", (await tests({ lanes: ["host; echo x"] })).status, 400);
 
-  const t1 = await tests({ lanes: ["m3", "host", "host", "x86"], label: "three lanes" });
+  const t1 = await tests({ lanes: ["governor", "host", "host", "x86"], label: "three lanes" });
   eq("a tests job is taken", t1.status, 200);
-  eq("its lanes once each, in the order they run", t1.json.lanes, ["host", "x86", "m3"]);
+  eq("its lanes once each, in the order they run", t1.json.lanes, ["host", "x86", "governor"]);
   eq("each waiting", t1.json.results.map((r: any) => r.state), ["waiting", "waiting", "waiting"]);
   const t1d = await tended(t1.json.id);
   eq("it is done: every lane was run", t1d?.status, "done");
-  eq("each lane's result", t1d?.results.map((r: any) => [r.lane, r.state, r.code]), [["host", "pass", 0], ["x86", "pass", 0], ["m3", "fail", 1]]);
+  eq("each lane's result", t1d?.results.map((r: any) => [r.lane, r.state, r.code]), [["host", "pass", 0], ["x86", "pass", 0], ["governor", "fail", 1]]);
   eq("counted", [t1d?.passed, t1d?.failed, t1d?.all_passed], [2, 1, false]);
-  eq("a lane's result line", t1d?.results[2].line, "RESULT m3 FAIL");
-  const laneLog = await tjob(t1.json.id, "?lane=m3&tail=5");
-  check("a lane's own output is the lab's", laneLog.log.join("\n").includes("the lane m3 of 0123abc") && laneLog.log.join("\n").includes("RESULT m3 FAIL"), laneLog.log);
-  check("and what the script said of the job", (await tjob(t1.json.id)).log.join("\n").includes("lane m3: fail"));
+  eq("a lane's result line", t1d?.results[2].line, "RESULT governor FAIL");
+  const laneLog = await tjob(t1.json.id, "?lane=governor&tail=5");
+  check("a lane's own output is the lab's", laneLog.log.join("\n").includes("the lane governor of 0123abc") && laneLog.log.join("\n").includes("RESULT governor FAIL"), laneLog.log);
+  check("and what the script said of the job", (await tjob(t1.json.id)).log.join("\n").includes("lane governor: fail"));
   eq("a lane the job has not", (await j("GET", `/api/tests/${t1.json.id}?lane=aot`)).status, 404);
   check("the job is listed", ((await j("GET", "/api/tests")).json as any[]).some((t) => t.id === t1.json.id && t.label === "three lanes"));
 
@@ -669,11 +669,11 @@ try {
   const a3 = (await autos())[1];
   const a3d = await tended(a3.id);
   check("set against the commit before it on the same machine: no lane came out otherwise", a3d?.since?.id === a1.id && a3d.since.commit === c1 && a3d.since.changed.length === 0, a3d?.since);
-  // (The lane that failed before passes now: the stand-in fails m3 unless the commit begins with 4.)
+  // (The lane that failed before passes now: the stand-in fails governor unless the commit begins with 4.)
   branchAt = "4".repeat(40);
   await dash.follow!.check();
   const a4d = await tended((await autos())[2].id);
-  eq("a lane that came out otherwise is named", a4d?.since?.changed, [{ lane: "m3", was: "fail", now: "pass" }]);
+  eq("a lane that came out otherwise is named", a4d?.since?.changed, [{ lane: "governor", was: "fail", now: "pass" }]);
   eq("a job asked for by hand is set against nothing", (await tjob(t1.json.id)).job.since, null);
 
   // ---- each commit of the branch is played in Azahar too, and set against the one before ----

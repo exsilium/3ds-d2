@@ -262,6 +262,7 @@ test)
         aot_prepare "$2"
         make_args=(-C tests/m4 run MS="${3:-20000}" ${AOT_MAKE[@]+"${AOT_MAKE[@]}"})
         [ -n "${M4_OUT:-}" ] && make_args+=(OUT="/work/$M4_OUT")   # e.g. build/m4-b: a lane of its own
+        [ -n "${M4_BIN_OUT:-}" ] && make_args+=(BIN_OUT="/work/$M4_BIN_OUT")   # e.g. build/m4-aot-bin: the binary and its AOT objects shared between lanes, built once
         [ -n "${4:-}" ] && make_args+=(CMD="$4")
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)"):/game:ro")
         for v in M4_LAYOUT M4_VIRTUAL_CLOCK M4_SCRIPT M4_AIM M4_AIM_SETTINGS M4_BOTTOM RT_MSGLOG M4_PHYS_MB M4_FAST M4_QEMU_FLAGS WX86_SON WX86_SONDUMP WX86_SONMAXS WX86_HOTPROF D2_NOLINK M4_FRAMEHASH M4_NATIVE D2_NATIVE_MASK M4_DUMPFRAME M4_VIDEO M4_VIDEO_WAV M4_PROF RT_FILETRACE M4_HASHMEM WX86_FAKETSC M4_ASYNCIO M4_SPRITE_MB M4_POOL_RESERVE_MB M4_POOL_SPARE_KB M4_SPRITE_TRACE M4_STORM_PRIO M4_STORM_DIRECT D2_NATIVE_CHECK M4_SPRITE_FRAMES M4_META_CAP_KB D2_JITEVICT D2_JITFAILAFTER D2_JITCHUNK_KB M4_POOL_PIECES M4_POOL_BALLAST_MB M4_POOL_LARGE_KB M4_POOL_LARGE_MIN_KB M4_BG_QUANTUM M4_CALLRET M4_NOPEND M4_BUDGETTAIL M4_FORWARD M4_HOTPROF_LEVEL M4_HOTPROF_TOP D2_DRAW_CENSUS D2_FLOOR_QUEUE D2_DCC D2_NET D2_NET_TRACE D2_ZONE_CEDE_TEST D2_DRAW_MISS D2_PLAY D2_PLAY_GOLD_OWN D2_ITEM_DEBUG D2_AOT D2_AOT_ONLY WX86_BLOCKLOG M4_STEREO; do [ -n "${!v:-}" ] && RUN_EXTRA+=(-e "$v=${!v}"); done
@@ -592,16 +593,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     saved_extra=("${RUN_EXTRA[@]}"); RUN_EXTRA=()
     run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
     # The one CIA (issue #205): 3ds-d2-aot-..., the game's code compiled ahead (CpuAot) and no Box86
-    # in it. It needs <game-dir>: the recompiler reads its Game.exe. The x86 CIA, the game's code
-    # run by Box86 on the console, was built beside it until 0.6.0 and is gone: it had fallen
-    # behind (no PlugY, no network play, none of what calls into the game from a native), and the
-    # AOT build is what is measured and released. Box86 stays the lanes' reference on the host.
-    # D2_CIA_CPU is still read, so that a command of before says what happened and builds nothing else.
-    case "${D2_CIA_CPU:-aot}" in
-    aot) ;;
-    x86|both) die "D2_CIA_CPU=${D2_CIA_CPU}: the x86 (Box86) CIA is no longer built (issue #205); package-cia <game-dir> builds the AOT one" ;;
-    *) die "D2_CIA_CPU is aot (or not set)" ;;
-    esac
+    # in it. It needs <game-dir>: the recompiler reads its Game.exe.
     cia_cpus=aot
     [ -n "$art" ] || die "package-cia <game-dir>: the recompiler reads its Game.exe"
     aot_build_asked="${D2_AOT_BUILD:-}"; aot_set_asked="${D2_AOT_SET:-}"

@@ -9,8 +9,8 @@
 #   or log.
 # cia: at a push to development, the AOT build's CIA (the game's files on the SD card, none inside)
 #   as the public pre-release "dev" (3ds-d2-dev.cia), replaced at each push: the tag and the name never
-#   change, so one QR code in FBI always installs the latest. Not the x86 build. By hand (workflow_dispatch with "cia") from another branch: the same
-#   as a draft, ci-<branch>, which nobody else sees, to try the job.
+#   change, so one QR code in FBI always installs the latest. By hand (workflow_dispatch with "cia")
+#   from another branch: the same as a draft, ci-<branch>, which nobody else sees, to try the job.
 name: CI
 
 on:
@@ -54,10 +54,8 @@ jobs:
         run: scripts/docker.sh test host
       - name: test x86
         run: scripts/docker.sh test x86
-      - name: test cpu
-        run: scripts/docker.sh test cpu
-      - name: test m3
-        run: scripts/docker.sh test m3
+      # cpu and m3 (the Box86 port's own lanes) are not run on every push: runnable by name,
+      # scripts/docker.sh test cpu|m3, for the day Box86 is touched (issue #206).
       - name: test report, governor, gameexe, frames, pad, pool, link, settings, aim, menu, controls
         run: |
           for t in report governor gameexe frames pad pool link settings aim menu controls; do
@@ -69,12 +67,26 @@ jobs:
         run: scripts/docker.sh build release
 
   game:
-    name: The game in the lane (Box86)
+    name: The game in the lane (the compiled code)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 330
     env:
       S3_BASE: ${{ vars.S3_BASE }}
+      # The lanes below run the game on the compiled code (CpuAot), as a player runs it, not on
+      # Box86 (issue #206): the whole game compiled (D2_AOT_SET=whole), the console's layout
+      # (M4_LAYOUT=ctr: the compiled code has the console's sites in it), the production mode
+      # (D2_AOT=1), one build of the generated C (AOT_VARIANTS=d), the binary shared in
+      # build/m4-aot-bin (M4_BIN_OUT) — built once by the first step (D2_AOT_BUILD=1 there;
+      # keep below: the C in build/aot/spike is shared). Each lane keeps its own OUT and its
+      # pass criterion.
+      AOT_CPU: aot
+      D2_AOT_SET: whole
+      D2_AOT_BUILD: keep
+      AOT_VARIANTS: d
+      M4_LAYOUT: ctr
+      D2_AOT: 1
+      M4_BIN_OUT: build/m4-aot-bin
     steps:
       - uses: actions/checkout@v4
       # The submodules a build reads. third_party/redivivus (a reference: its address maps, for the tools
@@ -86,6 +98,8 @@ jobs:
         env:
           S3_SECRET: ${{ secrets.S3_SECRET }}
         run: scripts/fetch-test-data.sh
+      - name: The lane's program (the whole game compiled, CpuAot, built once for the lanes below)
+        run: D2_AOT_BUILD=1 AOT_OUT=build/m4-aot-bin AOT_RUNS=none scripts/docker.sh test aot dist/game
       - name: test m4 (the menu, 60 s)
         run: scripts/docker.sh test m4 dist/game 60000
       - name: test m4 (the bottom screen by touch)
@@ -103,8 +117,8 @@ jobs:
             M4_SCRIPT="$(cat tests/m4/scripts/act4-river.txt)" scripts/docker.sh test m4 dist/game 110000
           grep -a "floor queue: [0-9]* frames" build/m4-act4-queue/err.txt | tail -1 | cut -c1-300
           ! grep -a "floor queue: frame [0-9]* drawn again differs" build/m4-act4-queue/err.txt
-      - name: test net (two games, one hosts and one joins)
-        run: scripts/docker.sh test net dist/game dist/save/BeforeCh1End/save
+      - name: test net (two games, one hosts and one joins, on the compiled code)
+        run: NET_BIN=build/m4-aot-bin scripts/docker.sh test net dist/game dist/save/BeforeCh1End/save
       - name: Logs
         if: always()
         run: |

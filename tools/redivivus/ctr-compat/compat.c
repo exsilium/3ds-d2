@@ -464,6 +464,48 @@ static void red_screens_start(void) {
     if (fscanf(f, "%d", &secs) == 1 && secs > 0) threadCreate(red_screens, (void*)(intptr_t)secs, 0x4000, 0x31, -2, true);
     fclose(f);
 }
+/* The game's own video settings, where the player has not chosen: the cheaper ones the AOT
+ * build's app gives its game (src/app/ctr_game.cpp's registry_dwords): 640x480 in play, the
+ * simple lights and shadows, no perspective. The game keeps its settings in the layer's
+ * registry, a file; a name that is not in it yet is put under the game's key before the layer
+ * reads it, and the game's own Options menu still changes and saves them. */
+static void red_registry_defaults(void) {
+    static const char* const path = RED_DIR "/Diablo II/Registry.ini";
+    static const char* const key = "[HKEY_CURRENT_USER\\Software\\Blizzard Entertainment\\Diablo II]";
+    static const char* const names[] = { "Resolution", "Light Quality", "Blended Shadows", "Perspective" };
+    char* text = NULL; long size = 0;
+    FILE* f = fopen(path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END); size = ftell(f); fseek(f, 0, SEEK_SET);
+        text = (char*)malloc((size_t)size + 1);
+        if (!text || fread(text, 1, (size_t)size, f) != (size_t)size) { fclose(f); free(text); return; }
+        fclose(f);
+    } else {
+        text = (char*)malloc(1);
+        if (!text) return;
+    }
+    text[size] = 0;
+    char add[256] = ""; int missing = 0;
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++) {
+        char line[64];
+        snprintf(line, sizeof line, "\n%s=", names[i]);
+        if (strstr(text, line)) continue;
+        snprintf(add + strlen(add), sizeof add - strlen(add), "%s=dword:00000000\n", names[i]);
+        missing++;
+    }
+    if (missing) {
+        mkdir(RED_DIR "/Diablo II", 0777);
+        const char* at = strstr(text, key);
+        const char* after = at ? strchr(at, '\n') : NULL;
+        f = fopen(path, "wb");
+        if (f) {
+            if (after) { fwrite(text, 1, (size_t)(after + 1 - text), f); fputs(add, f); fputs(after + 1, f); }
+            else { fputs(key, f); fputs("\n", f); fputs(add, f); fputs(text, f); }
+            fclose(f);
+        }
+    }
+    free(text);
+}
 extern int __system_argc;
 extern char** __system_argv;
 static char* red_argv[] = { (char*)RED_DIR "/diablo2", NULL };
@@ -479,6 +521,7 @@ __attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     mkdir(RED_DIR, 0777);
     setenv("D2_MPQ_DIR", "/3ds/3ds-d2/game", 0);
     setenv("D2_INSTALL_DIR", RED_DIR, 0);
+    red_registry_defaults();
     /* The characters are the AOT build's own folder's (patches/0003, FOG_GetSavePath): a
      * character made or played in either build is there for the other. */
     setenv("D2_SAVE_DIR", "/3ds/3ds-d2/save/Diablo II/Save", 0);

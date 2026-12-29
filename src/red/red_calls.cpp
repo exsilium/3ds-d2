@@ -74,6 +74,20 @@ namespace D2Game::ITEMS::ItemMode {
 BOOL PickToInventory(::SGAMEDATA *pGame, D2UnitStrc *pUnit, DWORD itemUID, uint32_t *pbResult);
 }   // namespace D2Game::ITEMS::ItemMode
 
+namespace D2Client::UI::Automap {
+// Source/D2Client/UI/Automap.cpp:360, __stdcall.
+void InitPosition();
+// Automap.cpp:2705, __stdcall.
+void DrawPlayersAndParty();
+// Automap.cpp:2749, __stdcall.
+void Draw();
+}   // namespace D2Client::UI::Automap
+
+namespace D2Client::UI::Path {
+// Source/D2Client/UI/Path.cpp:38, __stdcall.
+uint32_t DrawGetTypeOfBorder();
+}   // namespace D2Client::UI::Path
+
 namespace red {
 namespace {
 
@@ -179,11 +193,46 @@ uint32_t call_PickToInventory(uint32_t ecx, uint32_t edx, const uint32_t *args, 
         (D2UnitStrc *)(uintptr_t)edx, nargs > 0 ? (DWORD)args[0] : 0, &out);
 }
 
+// ---- round 3 (task 22): the automap stub's calls ------------------------------------------
+// All four are __stdcall with no parameters, so the wrappers are trivial: nothing arrives in
+// ECX/EDX or on the stack. They are called by the port's automap stub (automap.cpp's
+// install_automap_capture), which in the red build is replaced by hooks in Redivivus' source
+// (docs/red-accessors.md's round-3 section); the wrappers are here so the port's call sites
+// work unchanged until those hooks land.
+
+// 0x00457520, the map setup before the units pass. CONFIRMED: no arguments (Automap.cpp:360).
+uint32_t call_InitPosition(uint32_t, uint32_t, const uint32_t *, uint32_t)
+{
+    D2Client::UI::Automap::InitPosition();
+    return 0;
+}
+
+// 0x0045AC90, the units pass. CONFIRMED: no arguments (Automap.cpp:2705).
+uint32_t call_DrawPlayersAndParty(uint32_t, uint32_t, const uint32_t *, uint32_t)
+{
+    D2Client::UI::Automap::DrawPlayersAndParty();
+    return 0;
+}
+
+// 0x0045AD60, draws the game's own map (Tab). CONFIRMED: no arguments (Automap.cpp:2749).
+uint32_t call_AutomapDraw(uint32_t, uint32_t, const uint32_t *, uint32_t)
+{
+    D2Client::UI::Automap::Draw();
+    return 0;
+}
+
+// 0x0045AE90, the border type the stub compares to 3. CONFIRMED: no arguments, returns the
+// border type (Path.cpp:38).
+uint32_t call_DrawGetTypeOfBorder(uint32_t, uint32_t, const uint32_t *, uint32_t)
+{
+    return D2Client::UI::Path::DrawGetTypeOfBorder();
+}
+
 }   // namespace
 
-// The table guest_call looks up. Two of the map's thirteen functions are NOT here, because they
-// are static in their file and cannot be called from another — each needs a line in
-// tools/redivivus/patches, and neither is worked around here:
+// The table guest_call looks up. Two of the controls map's thirteen functions are NOT here,
+// because they are static in their file and cannot be called from another — each needs a line
+// in tools/redivivus/patches, and neither is worked around here:
 //
 // - 0x0049C760 sSetWaypointArea (Waypoint.cpp:218, `static void sSetWaypointArea(int32_t nAct)`).
 //   The port sets EAX to the act and pushes nothing (d2_walk.cpp:78-80) — Game.exe's original
@@ -208,6 +257,10 @@ const Call calls[] = {
     {0x00641530u, &call_GetDistanceBetweenUnits},
     {0x00622B50u, &call_TestCollisionBetweenInteractingUnits},
     {0x00563560u, &call_PickToInventory},
+    {0x00457520u, &call_InitPosition},
+    {0x0045AC90u, &call_DrawPlayersAndParty},
+    {0x0045AD60u, &call_AutomapDraw},
+    {0x0045AE90u, &call_DrawGetTypeOfBorder},
 };
 const size_t calls_count = sizeof calls / sizeof calls[0];
 }   // namespace red

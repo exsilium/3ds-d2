@@ -31,3 +31,169 @@
 007BC938 4 4 gnEscMenuSelectedIndex
 007BC93C 4 4 gpEscMenuItemCount
 007BC940 4 4 gpEscMenuCurrentTable
+
+# ---- round 2 (task 20): the rest of the map's rows ----------------------------------------
+# Name spellings, as nm -C prints them for the red ELF (derived from the source's declarations,
+# since nm cannot be run here; the rules were checked against the tree's own guard strings and a
+# compiler probe): a namespace-scope variable carries its namespaces (also when it is static in
+# its file: Redivivus declares those inside the namespace block, and the Itanium mangling keeps
+# the namespaces), a static at file scope outside any namespace keeps its bare name, a
+# function's static local is <namespace>::<function>(<args>)::<name>.
+
+# d2_units.cpp, the auto-target's reads.
+# The client's pet list (the mercenary, summons): the port walks nodes reading the unit id at
+# +0x08 and the next at +0x30. PROBABLE. Redivivus' D2RosterPetStrc (Source/D2Client/Game/
+# Roster.h) is packed with nRosterGUID at +0x08 and pNext at +0x30, 0x34 bytes (static_assert in
+# RosterPets.cpp:30) — the node layout matches field for field — and pRosterPet (RosterPets.cpp:
+# 34, inside namespace D2Client::GAME::RosterPets, so the name carries the namespaces) is the
+# only client-side pet list; GetRosterOwnerGUID is called with unit GUIDs (CUnit.cpp:1299), so
+# the roster GUID the port reads is the pet unit's id. The address pairing itself is not
+# provable from source alone.
+007BB5BC 4 4 D2Client::GAME::RosterPets::pRosterPet
+# How many item-name rectangles were drawn last (at most 32), read before the array above.
+# PROBABLE. gItemDrawFlags (ShowItems.cpp:145, a static at file scope, so the bare name) is
+# exactly that count: reset at the top of DrawAltItems (line 236), the index into
+# gaGroundItemLabels with the bound 0x20 (lines 240-244), incremented per placed label (370),
+# and the loop bound in DrawGroundItemTooltip (172-177). It is declared immediately before the
+# array and the port reads the count immediately before the array, but Game.exe leaves 4 bytes
+# between them (0x7C54A4) that the source does not explain.
+007C54A0 4 4 gItemDrawFlags
+# The loaded .txt tables: the port reads the pointer here, then monstats rows at +0xA78, their
+# count at +0xA80, monstats2 rows at +0xA90, their count at +0xA98. CONFIRMED. D2DataTableTxtStrc
+# (Source/D2Common/D2Common.h:650-658) declares pTxtMonStats at 0xA78, nTxtMonStatsSize at 0xA80,
+# pTxtMonStatsEx at 0xA90, nTxtMonStatsExSize at 0xA98 — all four offsets exact — and
+# sgptDataTable (Source/D2Common/Logging/ProfCore.cpp:2579, namespace D2Common::ITEMS::Items) is
+# that struct's pointer. The declaration order there (sgptDataTable, gbTxtAllocCountHeader,
+# gaCommonLanguageNames) reproduces Game.exe's 0x744304/0x744308/0x74430C, the last carrying the
+# source's own comment "1.14d: 0074430c"; d2spec independently names 0x744304 g_pDataTables.
+00744304 4 4 D2Common::ITEMS::Items::sgptDataTable
+# items.txt: the port reads the row count at 0x96CA58 and the rows pointer at 0x96CA5C. One row
+# answers both, because both are fields of one record: CONFIRMED — the source's own comment
+# (ItemTbls.cpp:387, ItemTbls.h:212) says the record is "the 32 bytes at 0096ca58 holding
+# {nSize, pItems, pWeapons, nWeaponsSize, pArmor, nArmorSize, pMisc, nMiscSize}", and
+# D2ItemsTableStrc (ItemTbls.h:119) declares nSize at +0x00 and pItems at +0x04, so the read at
+# 0x96CA58 lands on nSize and the read at 0x96CA5C (offset 4 in this row's span) on pItems.
+# gsItemsTable (ItemTbls.cpp:46, a static at file scope, so the bare name) is that record;
+# d2spec names the two addresses g_nItems and g_pItems. The port reads 8 bytes in span; the
+# source's variable has 32.
+0096CA58 8 32 gsItemsTable
+# LvlWarp.txt: the port reads the rows pointer at 0x96CA00 and the count at 0x96CA04. PROBABLE.
+# pTxtLvlWarp and nTxtLvlWarpSize (LvlTbls.cpp:78-79, namespace D2Common::DATATBLS::LvlTbls) are
+# the compiled lvlwarp.txt array and its row count, declared adjacent in the port's order
+# (pointer, then count); D2LvlWarpTxt (D2Common.h:2315) is 0x30 bytes with Id at +0x00 and
+# SelectX/SelectY/SelectDX/SelectDY at +0x04/+0x08/+0x0C/+0x10 — the port's row reads exactly.
+# d2spec names 0x96CA00 g_pLvlWarp (its own confidence: inferred). The address pairing is not
+# provable from source alone.
+0096CA00 4 4 D2Common::DATATBLS::LvlTbls::pTxtLvlWarp
+0096CA04 4 4 D2Common::DATATBLS::LvlTbls::nTxtLvlWarpSize
+
+# d2_menus.cpp, the menu reader's reads.
+# inventory.txt rows. PROBABLE. pTxtInventory (InvTbls.cpp:21, a static at file scope, so the
+# bare name) is the only global holding the compiled inventory.txt rows (CompileTxt stride 0xF0,
+# InvTbls.cpp:104), and D2InventoryTxt (D2Common.h, packed) matches the port's reads field for
+# field: invLeft/invRight/nTop/invBottom at +0x00..+0x0C (the panel rectangle), sGrid at +0x10
+# (nGridCols/nGridRows bytes at +0x10/+0x11, the grid's pixel rectangle at +0x14), pBody at
+# +0x28 (ten D2InventoryEntryStrc of 0x14 bytes — the port's ten slots at +0x28 step 0x14, row
+# size 0xF0). The address pairing rests on that match plus the table-record region (0x96Dxxx)
+# the other .txt roots live in; not provable from source alone.
+0096D4F4 4 4 pTxtInventory
+# belts.txt rows. PROBABLE. pTxtBelts (BeltTbls.cpp:13, namespace D2Common::DATATBLS::BeltsTbls)
+# is the only belts.txt rows global (CompileTxt stride 0x108, BeltTbls.cpp:90), and D2BeltsTxt
+# (Source/D2Client/UI/Panel.h, packed) matches the port's reads: nBoxes at +0x04 (the port reads
+# a dword there; the three pad bytes after the uint8 read as zero) and beltBoxes[16] at +0x08,
+# each D2BeltsEntryStrc 0x10 bytes of nLeft/nRight/nTop/nBottom — the port's boxes at +0x08 step
+# 0x10, row size 0x108. Address pairing as above: not provable from source alone.
+0096D4F8 4 4 D2Common::DATATBLS::BeltsTbls::pTxtBelts
+# The worn belt's belts.txt row (0-6, 2 with none). PROBABLE. gnBeltPanelState (Panel.cpp:45, a
+# static at file scope, so the bare name) is the row index every belt read goes through
+# (GetBeltsLine(gnBeltPanelState, ...) at Panel.cpp:773, 785, 1343, 1609), initialised to 2 —
+# the port's "2 with none" — set from the worn belt item (Panel.cpp:1714) and to 2 when there is
+# none (1721). Its initialised value puts it in Game.exe's .data, where the port's 0x722354 sits
+# beside the other initialised statics (gaNpcShopTabs, gnWaypointActCount). Not provable from
+# source alone.
+00722354 4 4 gnBeltPanelState
+# Non-zero while the belt's upper rows are shown. PROBABLE. gnPanelBeltRowsExpanded
+# (Panel.cpp:79, a static at file scope, so the bare name) is exactly that state: it gates the
+# upper rows' hit-testing and drawing (Panel.cpp:868, 1610, 1733, 1970, 2071), is set to 1
+# (1631, 2092) and cleared when the UI_BELTROWS flag is off (1725) or Escape opens (1729). Zero-
+# initialised, so BSS — where the port's 0x7BEFA0 sits. Not provable from source alone.
+007BEFA0 4 4 gnPanelBeltRowsExpanded
+# The gold dialog's mode (drop, trade, deposit, withdraw). PROBABLE, and the map's open question
+# (Mode or Type) is settled by usage: gnGoldDialogTransactionMode holds the gold AMOUNT typed in
+# the field (ui.cpp:4259, 4313 — the edit box's GetValue), while gnGoldDialogTransactionType
+# (ui.cpp:2819, namespace D2Client::UI::ui) is the transaction selector — its confirm switch
+# (ui.cpp:4356) sends the gold to the trade partner for type 2, matching the port's kTrade = 2,
+# and to the stash for 3 and 4. The port validates the value as 1..4, which only the type
+# satisfies. The address pairing is not provable from source alone.
+007A279C 4 4 D2Client::UI::ui::gnGoldDialogTransactionType
+# 1 while the gold dialog is open. UNCERTAIN — the one row here below probable. No global is
+# named for this flag; the best candidate is gbKeyConfigModeActiveInDialog (D2Client.cpp:585,
+# namespace D2Client::UI::ui), whose VALUE behavior matches exactly: set to 1 when the dialog
+# opens (ui.cpp:4418) and cleared at every close (CloseCurrentDialog ui.cpp:4256,
+# ClearDialogState 4505, the reset at 5957), so it reads 1 exactly while the dialog is open. The
+# name says key-config mode, not dialog-open, so the pairing rests on behavior alone.
+007A27B4 4 4 D2Client::UI::ui::gbKeyConfigModeActiveInDialog
+# The client's quest record: the port reads the pointer at 0x7C0D43, then the flags pointer at
+# the record's +0, then a byte at flags + quest*2 testing bit 0. CONFIRMED. The source's own
+# comment (npcmenu.data.h:63) places gNpcMenuState at 0x007C0C68, 0x160 bytes, and its packed
+# D2NpcMenuStateStrc declares pBitBuffer at +0xDB — 0x7C0C68 + 0xDB = 0x7C0D43 exactly, the
+# port's address. GetQuestInfo (npcmenu.cpp:4805) returns that field, commented "the NPC menu's
+# quest record"; D2BitBufferStrc (D2Common/D2BitBufferStrc.h:21) has pBuffer at +0x00 — the
+# flags pointer the port reads at the record's +0 — and GetQuestState (QuestRecord.cpp:36) tests
+# the bit at quest*0x10 + state, 16 bits a quest, which is the port's byte at flags + quest*2,
+# bit 0. The row starts at the struct's base (0x7C0C68) so the read at +0xDB lands on the field;
+# its span (223 = 0xDB + 4) covers just that read, and the source's variable has 0x160 = 352
+# bytes. gNpcMenuState is namespace-scope (D2Client::UI::npcmenu), so the name carries the
+# namespaces.
+007C0C68 223 352 D2Client::UI::npcmenu::gNpcMenuState
+
+# d2_walk.cpp, the shop and waypoint controls.
+# The shop's current tab; the port reads one byte. PROBABLE (usage: the active tab the shop
+# draws and SetShopPageFromNpc changes; the map's pairing). gnNpcShopActiveTab (D2Client.cpp:588,
+# namespace D2Client::UI::ui) is a uint32_t, so the source's variable has 4 bytes and the port's
+# 1-byte read takes its low byte.
+007BCC04 1 4 D2Client::UI::ui::gnNpcShopActiveTab
+# The "held" page the port zeroes before choosing a tab. PROBABLE (usage: the second active tab
+# the game keeps beside the current one). gnNpcShopSecondActiveTab (D2Client.cpp:533) — note the
+# namespace is D2Client itself, not D2Client::UI::ui as the round-1 map said; the guard string
+# and the namespace close at line 534 both say so.
+007BCC08 4 4 D2Client::gnNpcShopSecondActiveTab
+# The four shop tabs' has-items dwords: the port reads a dword at 0x72211E + tab*18. PROBABLE.
+# gaNpcShopTabs (Inv.cpp:82, a static at file scope, so the bare name) is D2NpcShopTabStrc[4],
+# and the struct (globals.h:845, packed) is exactly 18 bytes — the port's stride — with nHasItems
+# at +0x0E, the dword the port reads (Inv.cpp:3328 sets it from the page's item count, 3764 tests
+# it). The row therefore starts at the array's inferred Game.exe base, 0x72211E - 0x0E =
+# 0x722110, and spans the whole 72-byte array so each strided read lands on the source's
+# nHasItems field (offsets 0x0E, 0x20, 0x32, 0x44 = 18*k + 0x0E). The base is inferred from the
+# field offset, not provable from source alone; 0x722110 being 16-aligned supports it.
+00722110 72 72 gaNpcShopTabs
+# The waypoint panel's shown act. PROBABLE (usage: the selected act sSetWaypointArea and
+# PopulateList work from; zero-initialised, so BSS, where 0x7BF086 sits).
+# WaypointCurrentSelectedAct (Waypoint.cpp:72, a static at file scope, so the bare name).
+007BF086 4 4 WaypointCurrentSelectedAct
+# How many acts are shown (2-5). PROBABLE (usage: the act count; initialised to 5, which puts it
+# in .data, where 0x7224E4 sits). gnWaypointActCount (Waypoint.cpp:45, a static at file scope,
+# so the bare name).
+007224E4 4 4 gnWaypointActCount
+
+# Rows the map lists that get no line here, and why:
+# - 0x7A5204 (d2_state.cpp's kCheckWant): the port never reads it as data — it is the value the
+#   code check at 0x45B450 wants, and red_globals.cpp answers that check with its layout_check
+#   constant. Redivivus' name for the dword written there is the function-local static
+#   D2Client::UI::Path::DrawUpdateMouseWorldOffsets()::gnMouseWorldXBorder (Path.cpp:207), should
+#   a reader ever need it.
+# - 0x7A27A0 (the gold dialog's five parts): the port reads 20 contiguous bytes in one call, but
+#   Redivivus keeps the five pointers as separate globals (D2Client::UI::Dialog::gpDialog,
+#   D2Client::UI::ui::gpCurrentDialog, gpDialogDefaultActionCallback, gpUiGoldTransactionDialog,
+#   gpUiGoldDialogCancelButton) that no link order makes contiguous — no single source object
+#   answers the read, so no row. The red build needs the port's reader changed or the globals
+#   gathered into one object (a patch); not this task.
+# - 0x7C0E54 (the NPC menu record pointer): still unpaired. The record's shape matches
+#   D2DialogStrc exactly (pCoords2 at +0x2C, nBackgroundWidth +0x34, nBackgroundHeight +0x38,
+#   nClickableCount +0x4C — Dialog.cpp's own hit-testing reads the same fields), and the menu
+#   dialog is gNpcMenuState.pMainMenuDialog (ShowMainMenuDialog, npcmenu.cpp:5771) — but that
+#   field sits at 0x7C0C68 + 0x113 = 0x7C0D7B, not 0x7C0E54, which lies past the struct's end
+#   (0x7C0DC7). Either the port's address pairs with a global Redivivus did not isolate, or the
+#   address wants re-measuring on the lane. See docs/red-accessors.md's round-2 addendum.
+# - 0x6DA7CC / 0x6DA72C (vtable pointers) and 0x6CB5A8 (the pickup's scratch out-word): no red
+#   equivalent by design — a build from source has the compiler's vtables and its own locals.

@@ -1,5 +1,29 @@
 # The red build's speed, measured beside the AOT build's (issue #206, task 21)
 
+## Read this first: the 10 frames a second were the test's own doing (2026-12-29)
+
+The figures below were taken with a scripted run, and the script's own machinery was two thirds of the game's thread. Redivivus' layer reads its test script again every 200 ms, so that lines can be appended to it while the game runs; on a 3DS every look at the card is a wait, in Azahar a tenth of a second and more. Timed directly in a normal build (no function instrumentation: four seconds of the main thread, standing in a town):
+
+| Where | Time in 4 s |
+|---|---|
+| The script's re-read (`RunScript`) | 2,700 ms |
+| The world's draw (`ViewDraw2`), 40 to 45 frames | 600 to 750 ms |
+| The UI's draw | 65 to 100 ms |
+| The frame handed to the port (`EndScene`) | 50 to 150 ms |
+| The port's pump (pad, controls, bottom screen) | 85 to 120 ms |
+| SDL's events | 30 to 60 ms |
+| The client's loop, 58 ticks | 40 ms |
+| The server's ticks, 58 | 7 ms |
+
+With the re-read left out on a 3DS (`patches/0003`: a run there is given its whole script before it starts) the same scene draws **25 frames a second, the game's own limit, with the longest gap between frames about 47 ms**: the AOT build's figures. A console with no script on its card never paid this.
+
+Two things in the rest of this document are to be read with that:
+
+- **The comparison (0.42x to 0.48x of the AOT build) is of the red build with the script's cost in it.** Without it the two are level in Azahar, both at the game's limit of 25. Which has more to spare is not measured: at the limit both look the same.
+- **The profile's order is not the frame's.** Function instrumentation charges every call of a small function its two hooks, and the DCC decoder is millions of calls of a few small functions: its 55% is mostly the hooks. By the direct timing above the whole world's draw is about 16 ms a frame, and the game's work in all is under a quarter of the thread.
+
+What is still worth having from it: which of the costly functions the AOT build has natives for (the table below), for when a console says the red build needs them.
+
 The red build (the game compiled from Redivivus' source) against the AOT build (the game's code recompiled from Game.exe), in Azahar on the lab's machine, in the same scene with the same input. Where the red build's time goes, function by function, and which of the costly functions the AOT build replaces with a native.
 
 All figures are from Azahar on this machine (ForwardUntoDawn, Apple Silicon). Azahar is slower than the console per guest instruction, so the figures compare the two builds with each other, not with the console.

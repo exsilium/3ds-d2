@@ -217,3 +217,21 @@ diff --git a/Source/Fog/Source/SFile.cpp b/Source/Fog/Source/SFile.cpp
      if (FOG_GetInstallPath(szPath, nSize)) {
          Storm::Source::SSTR::SStrPack(szPath, "Save\\", nSize);
          if (FOG_AppendBackslash(szPath, nSize)) {
+diff --git a/Source/StormMac/Win32Posix/UserScript.cpp b/Source/StormMac/Win32Posix/UserScript.cpp
+--- a/Source/StormMac/Win32Posix/UserScript.cpp
++++ b/Source/StormMac/Win32Posix/UserScript.cpp
+@@ -255,7 +255,14 @@
+         Load(s);
+     }
+     uint64_t nNow = SDL_GetTicks() - s.nStartMs;
++#if defined(__3DS__)
++    // Not read again on a 3DS: every look at the card is a wait (in Azahar a tenth of a second
++    // and more, five times a second: two thirds of the game's thread), and a run there is given
++    // its whole script before it starts.
++    if (false) {
++#else
+     if (s.szPath[0] && nNow - s.nLastReadMs >= kRereadMs) {
++#endif
+         s.nLastReadMs = nNow;
+         ReadSteps(s, nNow);
+     }

@@ -8,4 +8,5 @@ namespace red {
 void frame_size(int width, int height);                               // each frame's, from RedPresent
 void stage_bottom(const rt::Frame &f);                                // the presentation's hooks
 present::BottomDraw draw_bottom_view(const present::BottomFrame &frame);
+void show_stats(float fps, float draw_ms, float worst_ms);            // the INFO tab's figures, once a second
 }   // namespace red

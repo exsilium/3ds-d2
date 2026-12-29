@@ -27,6 +27,7 @@ foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
 endforeach()
 list(APPEND _port_units "${_port_root}/src/app/ctr_present.cpp")   # the app's presentation: the frame to the two screens
+list(APPEND _port_units "${_port_root}/src/app/ctr_input.cpp")     # the app's input: the pad to the port's controls
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
 list(FILTER _red_units EXCLUDE REGEX "/red_app\\.cpp$")   # (with the game itself, below: nothing else names it)
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})
@@ -43,7 +44,7 @@ function(_redivivus_ctr_link)
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp")
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_app.cpp")
         set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_app.cpp" TARGET_DIRECTORY d2_modern
-            PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src;${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/include")
+            PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src;${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/include;${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/include")
         set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp" TARGET_DIRECTORY d2_modern
             PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/include;${CMAKE_SOURCE_DIR}"
                        # (as the layer's own sources are compiled: cmake/linux-modern.cmake)

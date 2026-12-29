@@ -200,3 +200,57 @@
 #   address wants re-measuring on the lane. See docs/red-accessors.md's round-2 addendum.
 # - 0x6DA7CC / 0x6DA72C (vtable pointers) and 0x6CB5A8 (the pickup's scratch out-word): no red
 #   equivalent by design — a build from source has the compiler's vtables and its own locals.
+
+# ---- round 3 (task 22): the automap's rows ------------------------------------------------
+# Name spellings as nm -C prints them, per the round-2 rules above. The derivations are in
+# docs/red-accessors.md's round-3 section.
+
+# automap.cpp, the map layer and cell files.
+# The level's current map layer (D2AutomapLayerStrc*). PROBABLE. sgpAutomapLayerEx
+# (Automap.cpp:301, file-static inside namespace D2Client::UI::Automap, so the name carries
+# the namespaces) is the current layer DrawMap and DrawCellTree work from; the port reads the
+# struct at the pointer (kind +0x04, tree roots +0x08/+0x0C/+0x10/+0x14), matching
+# D2AutomapLayerStrc field-for-field. The address pairing is not provable from source alone;
+# sgpAutomapLayer (Automap.cpp:298) is the list head, not the current layer.
+007A5164 4 4 D2Client::UI::Automap::sgpAutomapLayerEx
+# The map's cell files: pAutoMapDC6[4] (Automap.cpp:302, namespace D2Client::UI::Automap).
+# CONFIRMED by usage+order. The port reads element 0 at the array's base (kCellFile,
+# MaxiMap.dc6) and elements 1..3 at +4/+8/+0xC (kExtraCellFiles, the act-specific files
+# DrawMap selects by the layer's fSaved). One row spans the whole 16-byte array.
+007A5168 16 16 D2Client::UI::Automap::pAutoMapDC6
+# The map scroll offsets the units pass positions from. PROBABLE. nAutoMapScrollX
+# (Automap.cpp:306, namespace D2Client::UI::Automap) and nAutoMapScrollY (Automap.cpp:308,
+# file-static at file scope outside the namespace block, so the bare name): sDrawUnitMarker
+# computes nX = nScreenX / nAutoMapZoomDivisor - nAutoMapScrollX + 8 and nY = ... -
+# nAutoMapScrollY - 8 (Automap.cpp:2603-2604), and the port writes these before calling
+# DrawPlayersAndParty and restores them after. The address pairing is not provable from
+# source alone.
+007A5198 4 4 D2Client::UI::Automap::nAutoMapScrollX
+007A519C 4 4 D2Client::UI::Automap::nAutoMapScrollY
+# The player's cross colour. PROBABLE. nAutoMapColorSelf (Automap.cpp:316, file-static at
+# file scope, bare name) is the self colour among the eight nAutoMapColor* uint8_t bytes;
+# sGetUnitColor sets it for the player unit (Automap.cpp:1990). Which of the eight bytes
+# sits at 0x7A51B0 is not provable from source alone.
+007A51B0 1 1 nAutoMapColorSelf
+# The units' clip bounds. PROBABLE, with a caveat. gnAutomapClipLeft/Top/Right/Bottom
+# (Automap.cpp:326-329, namespace D2Client::UI::Automap) are the four ints sDrawUnitMarker
+# tests (nX < left || nX > right || nY < top || nY > bottom, Automap.cpp:2605-2606); the
+# port writes four contiguous dwords (x0, y0, x1, y1) before the units pass. The declaration
+# order left/top/right/bottom matches the port's x0/y0/x1/y1. CAVEAT: these are four separate
+# declarations and no link order guarantees they are contiguous in the red ELF; if they are
+# not, this row answers the wrong addresses and wants splitting into four one-dword rows.
+007A51C8 16 16 D2Client::UI::Automap::gnAutomapClipLeft
+
+# Rows the automap map lists that get no line here, and why:
+# - 0x7A27E8 (kAutomapOn, ui[0x0A] the map toggle): already covered — the GFX_bShowUIFlag row
+#   at 0x7A27C0 spans 160 bytes and 0x7A27E8 is at +0x28 (the Automap field of D2UIFlagStrc,
+#   D2Client.globals.h:88).
+# - 0x7A6A70 (kPlayerUnit): already a row — D2Client::UNIT::CUnit::pPlayerUnit.
+# - 0x7A0634 (kMapAvailable): not found. The best candidate is D2Client::GAME::Game::sgpDrlgAct
+#   (Source/globals/D2Client.cpp:511), which Automap::Draw() guards on (Automap.cpp:2751),
+#   but the address pairing is unverified and the address sits far from the automap globals.
+#   No row written; a wrong row would silently answer zeros. The port's map_ready() treats a
+#   failed read as "not in a game", the safe default.
+# - 0x6CB640 (kCapturing): no red equivalent by design — the port's own flag in Game.exe's
+#   .text slack; in the red build it is a variable in the port's own code, read by the
+#   sDrawUnitMarker hook.

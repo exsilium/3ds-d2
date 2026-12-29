@@ -292,3 +292,208 @@ and are listed in comments instead of the table, not worked around: `sSetWaypoin
 tools/redivivus/patches, and both also need the port's call site to pass its argument in a
 register the Call signature carries — the port puts the waypoint act in EAX and the sweep's game
 pointer in EDI, neither of which guest_call passes. That change is above this task.
+
+---
+
+# Round 3 (task 22): the automap — what automap.cpp reads and calls of the game, named in Redivivus
+
+Issue #206, row B4. The port's automap (`src/game/automap.cpp`) draws the bottom screen's map
+two ways: the tiles it draws itself from the game's map data (the layer's cell trees and the
+DC6 cell files), and the units it captures by letting the game draw them alone into its own
+frame, now and then, at a call site taken over in the UI pass. This section names every
+Game.exe address and function that automap.cpp touches, and says how each is answered in the
+red build. `dcc_decode.cpp` and `mpq.cpp` read no Game.exe address for the automap — they are
+pure file-format code (D9: reusable as they are).
+
+## Counts
+
+- **10 data addresses** cataloged in automap.cpp: **8 named** in Redivivus (2 already covered
+  by existing table rows — `kAutomapOn` by the `GFX_bShowUIFlag` row at `0x7A27C0`,
+  `kPlayerUnit` by the `pPlayerUnit` row at `0x7A6A70`), **6 new rows** added to
+  src/red/red_globals.txt; **1 not found** (`kMapAvailable` `0x7A0634`); **1 no red equivalent
+  by design** (`kCapturing` `0x6CB640`, the port's own flag in .text slack).
+- **6 code addresses**: **4 called by the stub** (all named through `.cpp.map`), **1 call site
+  replaced** (inside `DrawUI`), **1 function filtered** (`sDrawUnitMarker`). All 6 named.
+- **4 native sites** (native_sites_table.h's automap group): the stub at `0x6CB5B0`, the
+  filter at `0x6CB600`, the jump at `0x45A860`, the call site at `0x456F93`. All four are
+  patches to Game.exe's code — in a build from source they have no address to patch and each
+  becomes a hook in Redivivus' source (below).
+- **Struct layouts compared: 6** — `D2AutomapCellStrc`, `D2AutomapLayerStrc`, `DC6`,
+  `DC6Block`, `D2UnitStrc` (the path pointer), `D2DynamicPathStrc` (position and room). All
+  exact, field for field.
+
+## The table: code addresses
+
+| Address | Port file:line | What the port calls it / does | Redivivus name, file, declared type | Confidence |
+| --- | --- | --- | --- | --- |
+| `0x00457520` | automap.cpp stub `S+26` | call, the map setup before the units pass | `InitPosition`, `Source/D2Client/UI/Automap.cpp:360`, `void __stdcall InitPosition()`, `D2Client::UI::Automap` | confirmed (.map) |
+| `0x0045AC90` | automap.cpp stub `S+26` | call, the units pass (between capture_begin and capture_end) | `DrawPlayersAndParty`, `Source/D2Client/UI/Automap.cpp:2705`, `void __stdcall DrawPlayersAndParty()`, `D2Client::UI::Automap` | confirmed (.map) |
+| `0x0045AD60` | automap.cpp stub `S+52` | call, draws the game's own map (Tab) | `Draw`, `Source/D2Client/UI/Automap.cpp:2749`, `void __stdcall Draw()`, `D2Client::UI::Automap` | confirmed (.map) |
+| `0x0045AE90` | automap.cpp stub `S+10` | call, return compared to 3 (border type) | `DrawGetTypeOfBorder`, `Source/D2Client/UI/Path.cpp:38`, `uint32_t __stdcall DrawGetTypeOfBorder()`, `D2Client::UI::Path` | confirmed (.map) |
+| `0x0045A860` | automap.cpp `kDrawUnit`; native_sites_table.h:135 | one unit's cross and name (eax = unit); the filter goes in front | `sDrawUnitMarker`, `Source/D2Client/UI/Automap.cpp:2577`, `static void sDrawUnitMarker(D2UnitStrc *pUnit)`, `D2Client::UI::Automap` | confirmed (.map); **static** — needs a patch line to be callable |
+| `0x00456F93` | automap.cpp `kCallSite`; native_sites_table.h:136 | the UI pass's automap call (23 bytes replaced by a call to the stub) | inside `DrawUI`, `Source/D2Client/UI/ui.cpp:6174`, `void __fastcall DrawUI(D2GameViewStrc *pGameView)`, `D2Client::UI::Draw` (+0xB3); the source at ui.cpp:6238-6242: `if (GFX_bShowUIFlag.Automap) { eBorderType = Path::DrawGetTypeOfBorder(); if (eBorderType != 3) { Automap::Draw(); } }` | confirmed (.map, nearest start) |
+| `0x0045A866` | automap.cpp filter `F+18` | jump target past `sDrawUnitMarker`'s prologue | `sDrawUnitMarker` +0x06 (past `push ebp; mov ebp,esp; sub esp,0x14`) | confirmed (.map) |
+| `0x00459908` | automap.cpp comment (extras' cell file by layer's kind) | mid-function address in the extras DC6 selection | inside `DrawMap`, `Source/D2Client/UI/Automap.cpp:1796` (+0x208); the source's `switch (sgpAutomapLayerEx->fSaved)` selecting `pAutoMapDC6[1..3]` | confirmed (.map, nearest start) |
+
+## The table: data roots
+
+| Address | Port file:line | What the port reads/writes (size, type) | Redivivus name, file:line, declared type | Confidence |
+| --- | --- | --- | --- | --- |
+| `0x007A27E8` | automap.cpp:48 `kAutomapOn` | dword: ui[0x0A], the map toggle (Tab); read in `pass_decide` | `GFX_bShowUIFlag.Automap` — the field at +0x28 of `D2UIFlagStrc` (`Source/D2Client/D2Client.globals.h:88`); the root `GFX_bShowUIFlag` is already a table row at `0x7A27C0` (160 bytes read covers +0x28) | confirmed (offset exact); **no new row needed** |
+| `0x007A6A70` | automap.cpp:50 `kPlayerUnit` | dword: the player unit pointer; read in `player_point`, `map_ready`, `capture_due`, and the filter's compare | `pPlayerUnit` — already a table row at `0x7A6A70` (`D2Client::UNIT::CUnit::pPlayerUnit`) | confirmed; **no new row needed** |
+| `0x007A5164` | automap.cpp:53 `kLayer` | dword: pointer to the level's map layer (`D2AutomapLayerStrc`); read in `map_ready`, `automap_draw`, `automap_state`; port reads `+0x04` kind, `+0x08/+0x0C/+0x10/+0x14` tree roots | `sgpAutomapLayerEx`, `D2AutomapLayerStrc*`, `Source/D2Client/UI/Automap.cpp:301` (file-static inside `namespace D2Client::UI::Automap`, so the nm name carries the namespaces); the current layer `DrawMap` and `DrawCellTree` work from | confirmed (usage: the only current-layer pointer; struct offsets match field-for-field) |
+| `0x007A5168` | automap.cpp:54 `kCellFile` | dword: pointer to the map's cell file (`DC6`); read in `map_ready`, `automap_draw`; port reads `+0x10` directions, `+0x14` frames, `+0x18` frame pointers | `pAutoMapDC6[0]` — the first element of `DC6 *pAutoMapDC6[4]`, `Source/D2Client/UI/Automap.cpp:302`; the base MaxiMap.dc6 `DrawMap` draws floors/walls/objects with | confirmed (usage+order: array element 0 at the array's base) |
+| `0x007A516C` | automap.cpp:55 `kExtraCellFiles` | three dwords: the extras' cell files, selected by the layer's kind (1..3 → index kind−1); read in `automap_draw` | `pAutoMapDC6[1]`, `[2]`, `[3]` — elements 1..3 of the same array at `+0x04`, `+0x08`, `+0x0C`; the act-specific DC6 files `DrawMap` selects by `sgpAutomapLayerEx->fSaved` | confirmed (usage+order: contiguous array elements) |
+| `0x007A5198` | automap.cpp:56 `kOffsetX` | dword written before the units pass, restored after: the map pixel x at the view's left edge | `nAutoMapScrollX`, `int`, `Source/D2Client/UI/Automap.cpp:306`, `D2Client::UI::Automap`; `sDrawUnitMarker` computes `nX = nScreenX / nAutoMapZoomDivisor - nAutoMapScrollX + 8` (Automap.cpp:2603) | probable (usage exact: the scroll offset the units pass positions from; address pairing not provable from source alone) |
+| `0x007A519C` | automap.cpp:56 `kOffsetY` | dword written before the units pass, restored after: the map pixel y at the view's top edge | `nAutoMapScrollY`, `int`, `Source/D2Client/UI/Automap.cpp:308` (file-static at file scope outside the namespace block, so the bare name); `sDrawUnitMarker` computes `nY = nScreenY / nAutoMapZoomDivisor - nAutoMapScrollY - 8` (Automap.cpp:2604) | probable (usage exact; same caveat) |
+| `0x007A51B0` | automap.cpp:57 `kPlayerColour` | byte: the player's cross colour; read in `automap_draw` | `nAutoMapColorSelf`, `uint8_t`, `Source/D2Client/UI/Automap.cpp:316` (file-static at file scope, bare name); `sGetUnitColor` sets it for the player unit (Automap.cpp:1990) | probable (usage: the self colour among the eight `nAutoMapColor*` bytes; address pairing not provable) |
+| `0x007A51C8` | automap.cpp:58 `kUnitBounds` | four dwords written before the units pass, restored after: x0, y0, x1, y1 — the clip bounds units are drawn inside | `gnAutomapClipLeft`, `gnAutomapClipTop`, `gnAutomapClipRight`, `gnAutomapClipBottom`, `int`, `Source/D2Client/UI/Automap.cpp:326-329`, `D2Client::UI::Automap`; `sDrawUnitMarker` tests `nX < gnAutomapClipLeft \|\| nX > gnAutomapClipRight \|\| nY < gnAutomapClipTop \|\| nY > gnAutomapClipBottom` (Automap.cpp:2605-2606) | probable (usage exact: the four clip bounds the units pass tests; declaration order left/top/right/bottom matches the port's x0/y0/x1/y1; address pairing not provable) |
+| `0x007A0634` | automap.cpp:49 `kMapAvailable` | dword: non-zero when a map is available (the game's own check); read in `map_ready` | **not found** — no Redivivus global isolated for this. The game's own `Draw()` guards on `GAME::Game::sgpDrlgAct` (Automap.cpp:2751) and the player unit and room; `sgpDrlgAct` (`Source/globals/D2Client.cpp:511`) is the closest semantic match but its address pairing is unverified | — |
+| `0x006CB640` | automap.cpp:62 `kCapturing` | byte written 1 during the units capture, 0 after; read by the unit filter | **no red equivalent by design** — the port's own flag in Game.exe's .text slack (after `0x6CB5A1`); in a build from source it is the port's own variable | n/a (by design) |
+
+## Struct layouts: the port's offsets against Redivivus' declared fields
+
+All compared field by field; the 32-bit ARM red build keeps 1.14d's packed layouts, so the
+port's offsets stay valid and only the roots above must be re-pointed.
+
+| Struct (Redivivus file) | Port offset → Redivivus field | Match |
+| --- | --- | --- |
+| `D2AutomapCellStrc` (`Source/D2Client/D2AutomapCellStrc.h:20`) | node `+0x04` frame no (uint16) → `nCellNo` (short); `+0x06` x (int16) → `xPixel`; `+0x08` y (int16) → `yPixel`; `+0x0C` smaller-y child → `pLess`; `+0x10` larger-y child → `pMore` | **exact**, every offset the port uses; struct is 0x14 bytes |
+| `D2AutomapLayerStrc` (`Source/D2Client/D2AutomapLayerStrc.h:20`) | layer `+0x04` kind → `fSaved` (the port calls it "kind"; Redivivus calls it `fSaved` — `DrawMap` switches on it to pick `pAutoMapDC6[1..3]`, values 1..3, matching the port's `kind >= 1 && kind <= 3`); `+0x08` floors root → `pFloors`; `+0x0C` walls root → `pWalls`; `+0x10` objects root → `pObjects`; `+0x14` extras root → `pExtras` | **exact**; struct is 0x1C bytes (static_assert at Automap.cpp:220) |
+| `DC6` (`Source/D2Win/DC6.h:24`) | file `+0x10` directions → `nDirections`; `+0x14` frames → `nFrames`; `+0x18` frame pointers → `pBlocks[0]` | **exact** |
+| `DC6Block` (`Source/D2Win/DC6Block.h:20`) | cell `+0x04` width → `nWidth`; `+0x08` height → `nHeight`; `+0x0C` x offset → `nOffsetX`; `+0x10` y offset → `nOffsetY`; `+0x1C` data length → `nLength`; `+0x20` run-length data → `data[0]` | **exact** |
+| `D2UnitStrc` (`Source/D2Common/D2UnitStrc.h:130`) | unit `+0x2C` path → `pPath` (`D2PathUnion`, `pDynamicPath` for a player) | **exact** (already verified in round 1) |
+| `D2DynamicPathStrc` (`Source/D2Common/D2Common.h:1377`) | path `+0x00`/`+0x04` position (two dwords, 16.16 fixed-point subtiles) → `Coords` (`D2DynamicPathCoordsUnion`); `+0x1C` room → `pRoom` | **exact** (already verified in round 1) |
+
+## How automap.cpp runs in the red build with the least change
+
+### Reads the table answers as it is (rows added to src/red/red_globals.txt)
+
+Six new rows, in the file's format:
+
+```
+007A5164 4 4 D2Client::UI::Automap::sgpAutomapLayerEx
+007A5168 16 16 D2Client::UI::Automap::pAutoMapDC6
+007A5198 4 4 D2Client::UI::Automap::nAutoMapScrollX
+007A519C 4 4 nAutoMapScrollY
+007A51B0 1 1 nAutoMapColorSelf
+007A51C8 16 16 D2Client::UI::Automap::gnAutomapClipLeft
+```
+
+Notes on each:
+
+- `0x7A5164` (kLayer): one row for the `sgpAutomapLayerEx` pointer. The port follows it and
+  reads the `D2AutomapLayerStrc` at the pointer — those reads go through `guest_read`'s
+  pointer path (a pointer the game holds is a pointer of this program), not through the table.
+- `0x7A5168` (kCellFile + kExtraCellFiles): one row spanning the whole `pAutoMapDC6[4]`
+  array (16 bytes), because the port reads element 0 at the array's base and elements 1..3 at
+  +4/+8/+0xC. The row's span covers all four reads.
+- `0x7A5198`/`0x7A519C` (kOffsetX/Y): two rows, one per scroll global. The port writes these
+  in `capture_begin` and restores them in `capture_end`; `red_cpu_write` answers writes to
+  table rows the same way as reads.
+- `0x7A51B0` (kPlayerColour): one row, 1 byte (the port reads a single byte).
+- `0x7A51C8` (kUnitBounds): one row spanning all four clip globals (16 bytes), because the
+  port writes four contiguous dwords in one loop. The row starts at `gnAutomapClipLeft` —
+  but see the caveat below: the four `gnAutomapClip*` globals are separate declarations, and
+  no link order guarantees they are contiguous. If they are not contiguous in the red ELF,
+  this row needs splitting into four one-dword rows (or the port's writer changed to write
+  each by name).
+- `0x7A27E8` (kAutomapOn) and `0x7A6A70` (kPlayerUnit): already covered by existing rows; no
+  new row.
+- `0x7A0634` (kMapAvailable): **no row** — not found. The port's `map_ready()` treats a
+  failed read as "not in a game", which is the safe default; the red build's `automap_draw`
+  will simply return false until this root is named. The likely candidate is
+  `D2Client::GAME::Game::sgpDrlgAct` (`Source/globals/D2Client.cpp:511`), which `Draw()`
+  guards on — but the address pairing is unverified, and a wrong row would silently answer
+  zeros or wrong data.
+- `0x6CB640` (kCapturing): **no row, no red equivalent** — the port's own flag. In the red
+  build the capture flag lives in the port's own code (see the hooks below).
+
+### Calls src/red/red_calls.cpp can answer (added)
+
+Two of the stub's four calls are ordinary function calls the table can answer:
+
+- `0x00457520` `InitPosition` — `void __stdcall InitPosition()`, no arguments. Wrapper:
+  `call_InitPosition` calls `D2Client::UI::Automap::InitPosition()` and returns 0.
+- `0x0045AC90` `DrawPlayersAndParty` — `void __stdcall DrawPlayersAndParty()`, no arguments.
+  Wrapper: `call_DrawPlayersAndParty` calls it and returns 0.
+- `0x0045AD60` `Draw` — `void __stdcall Draw()`, no arguments. Wrapper: `call_Draw` calls it
+  and returns 0.
+- `0x0045AE90` `DrawGetTypeOfBorder` — `uint32_t __stdcall DrawGetTypeOfBorder()`, no
+  arguments. Wrapper: `call_DrawGetTypeOfBorder` calls it and returns the result (the stub
+  compares it to 3).
+
+All four are `__stdcall` with no parameters, so the wrappers are trivial — nothing is passed
+in ECX/EDX or on the stack. They are added to `red::calls[]` in src/red/red_calls.cpp.
+
+### What needs a hook in Redivivus' source instead (a small patch; not written here)
+
+The four native sites are patches to Game.exe's code. In a build from source there is no
+fixed address to patch; each becomes a hook at a named place in the source:
+
+1. **The UI pass call site** (`0x456F93`, inside `DrawUI`). The port replaces 23 bytes of
+   `DrawUI` — the `if (GFX_bShowUIFlag.Automap) { ... Automap::Draw(); }` block at
+   ui.cpp:6238-6242 — with a call to its stub. In the red build the hook goes at the top of
+   `D2Client::UI::Draw::DrawUI` (`Source/D2Client/UI/ui.cpp:6174`): a small patch that calls
+   out to the port's `pass_decide` (returning bit 0 = draw the game's map, bit 1 = capture
+   the units), and then either lets the original `Automap::Draw()` run (bit 0) or skips it,
+   and runs the capture sequence (bit 1): `InitPosition()`, then the port's `capture_begin`,
+   then `DrawPlayersAndParty()`, then the port's `capture_end`. The hook passes nothing —
+   `pass_decide` reads the game state through the accessors.
+
+2. **The unit filter** (`0x45A860`, in front of `sDrawUnitMarker`). The port's filter skips
+   the player's own unit while capturing. In the red build the hook goes at the top of
+   `D2Client::UI::Automap::sDrawUnitMarker` (`Source/D2Client/UI/Automap.cpp:2577`): a small
+   patch that checks the port's capturing flag and, if set and the unit is the player's,
+   returns early. The hook passes the `D2UnitStrc *pUnit` argument. Note: `sDrawUnitMarker`
+   is `static` in its file — the patch edits it in place, no un-static needed.
+
+3. **The stub** (`0x6CB5B0`) and **the filter trampoline** (`0x6CB600`): these are guest-code
+   stubs in .text slack that exist only because the AOT build patches Game.exe's code. In the
+   red build they have no place — the hooks above replace them entirely. The `kCapturing`
+   flag (`0x6CB640`) becomes a variable in the port's own code, read by the `sDrawUnitMarker`
+   hook.
+
+The tiles need no hook at all: `automap_draw` reads the layer and DC6 data through the
+accessor rows above and draws into the bottom screen's buffer itself, exactly as it does in
+the AOT build.
+
+### What stops automap.cpp compiling in the red build as it is
+
+| What | File:line | Why it stops |
+| --- | --- | --- |
+| `"runtime/cpu.h"` — `d2rt::Cpu` | automap.cpp:24, used at :172 (`pass_decide(Cpu &c)`), :197 (`capture_begin(Cpu &)`), :225 (`capture_end(Cpu &)`), :394 (`install_automap_capture(Cpu &c)`) | The AOT build's CPU emulation; the red build has no guest CPU — `src/red/include/runtime/cpu.h` provides a stand-in with `reg()`/`set_reg()` over the stand-in's own state |
+| `"runtime/rt_host.h"` — `rt::native_entry`, `rt::logf`, `rt::now_ms`, `rt::net_role` | automap.cpp:25, used at :157, :198, :288, :296, :403-405 | `rt::native_entry` registers a native the AOT recompiler calls; the red build has no natives — the hooks above replace them |
+| `"runtime/rt_layout.h"` — `rt::layout()` | automap.cpp:26, used at :397 | The AOT build's memory layout (guest span); the red build has no guest arena — `aot_guest_base()` returns nullptr (red_rt.cpp:136) |
+| `"runtime/guest_region.h"` — `rt::va_region()` | automap.cpp:28, used at :145-146 (`ensure_buffer`) | Guest virtual-memory allocation; the red build allocates with `new`/`malloc` |
+| `"game/native_sites.h"` — `apply_sites` | automap.cpp:22, used at :411 | Patches Game.exe's code at fixed addresses; the red build has no Game.exe to patch |
+| `"game/item_pick.h"` — `item_scan` | automap.cpp:23, used at :183 | The item helper's scan; pulls in the item_pick.cpp dependency chain |
+| `"plugy/stash.h"` — `plugy::stash_client_frame` | automap.cpp:23, used at :173 | PlugY integration; not in the red build yet (row H1) |
+| `g_base`/`g_span`/`U32`/`I16`/`W32`/`readable` | automap.cpp:65-71 | Direct guest-memory access via `host = guest + base`; the red build reads through `rt::guest_read`/`guest_write` (the accessor boundary) |
+| `rt::native_entry("AutomapDecide"/"AutomapBegin"/"AutomapEnd", ...)` | automap.cpp:403-405 | Native registration; replaced by the source hooks above |
+
+The drawing code itself (`sprite`, `draw_layer`, `draw_sprite`, `draw_cross`, `fill_dots`,
+`automap_draw`'s tile loop) is pure computation over the data the accessors provide — it
+compiles as it is once the reads go through `guest_read` instead of `U32(g_base + va)`.
+
+## The five things I am least sure of
+
+1. **`kOffsetX`/`kOffsetY` → `nAutoMapScrollX`/`nAutoMapScrollY`** (probable, not confirmed).
+   The usage match is exact — `sDrawUnitMarker` positions units from these scroll offsets and
+   the port writes them before the units pass — but the address pairing (0x7A5198/0x7A519C)
+   is not provable from source alone. If wrong, the capture region lands in the wrong place.
+2. **`kUnitBounds` → the four `gnAutomapClip*` globals as one contiguous row.** The usage
+   match is exact (the clip bounds `sDrawUnitMarker` tests), but they are four separate
+   declarations and no link order guarantees contiguity. If they are not contiguous in the
+   red ELF, the single 16-byte row at 0x7A51C8 answers the wrong addresses.
+3. **`kPlayerColour` → `nAutoMapColorSelf`** (probable). The usage match is strong (the self
+   colour among eight `nAutoMapColor*` bytes, used for the player's cross), but which of the
+   eight bytes sits at 0x7A51B0 is not provable from source alone.
+4. **`kMapAvailable` (0x7A0634) — not found.** The best candidate is `sgpDrlgAct` (the act
+   pointer `Draw()` guards on), but the address is far from the automap globals and the
+   pairing is unverified. No row was written; a wrong row would silently answer zeros.
+5. **`kLayer` → `sgpAutomapLayerEx` vs `sgpAutomapLayer`.** Both are `D2AutomapLayerStrc*`
+   globals; `sgpAutomapLayerEx` is the current layer `DrawMap` works from (file-static),
+   `sgpAutomapLayer` is the list head. The port reads tree roots at +8/+0xC/+0x10/+0x14,
+   which both structs have — but only `sgpAutomapLayerEx` is "the current layer" the drawing
+   code uses. The pairing is probable by usage, not confirmed by address.

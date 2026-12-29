@@ -10,13 +10,13 @@
 1600 wait bottom:keys
 2100 touchbtn tab:info
 2200 wait bottom:info
-2700 touchbtn tab:map
-2800 wait bottom:map
-3500 circle 120 60
-6500 circle 0 0
-7500 press START
-7700 release START
-9000 expect ui9
-9500 press START
-9700 release START
-11000 expect !ui9
+12500 touchbtn tab:map
+12600 wait bottom:map
+13500 circle 120 60
+16500 circle 0 0
+17500 press START
+17700 release START
+19000 expect ui9
+19500 press START
+19700 release START
+21000 expect !ui9

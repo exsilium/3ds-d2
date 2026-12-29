@@ -100,3 +100,29 @@ diff --git a/Source/D2Client/UI/Automap.cpp b/Source/D2Client/UI/Automap.cpp
      eD2UnitType eUnitType;
      if (!pUnit) {
        eUnitType = UNIT_COUNT;
+diff --git a/Source/D2Uni/Src/uniEngine.cpp b/Source/D2Uni/Src/uniEngine.cpp
+--- a/Source/D2Uni/Src/uniEngine.cpp
++++ b/Source/D2Uni/Src/uniEngine.cpp
+@@ -428,6 +428,9 @@
+ // Fog says so), pick the BinkOpen flags by resolution, centre on the screen, and decode until the
+ // movie ends or a mouse or key press (OSEventAvail) asks to quit. As on Windows, a quit request
+ // lets 500 ms of frames play out first.
++#if defined(__3DS__)
++extern "C" int RedPlayVideo(const char * szName);
++#endif
+ void UniPlayBinkFile(char * szFile, int nResolution, BYTE * pDest, int nDestPitch, uint32_t dwSurfaceType,
+                      fnBinkFrameCallback pfnFrame) {
+     HANDLE hFile;
+@@ -440,6 +443,12 @@
+     if (ghUniBink) {
+         return;
+     }
++#if defined(__3DS__)
++    // The 3DS port plays the video itself: its own Bink decoder, to its own screens (RedPlayVideo,
++    // beside the game). This build has no Bink.
++    RedPlayVideo(szFile);
++    return;
++#endif
+ 
+ #if D2_BACKEND_POSIX
+     // Win32Posix's DirectSound, as Windows D2DDraw's BinkPlayVideoFile opens it.

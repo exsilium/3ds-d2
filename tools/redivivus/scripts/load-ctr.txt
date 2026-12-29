@@ -1,6 +1,11 @@
 # The red build with a character there already (issue #206): single player, the first
 # character of the list entered at Normal, a walk, and the game left by its menu, which saves.
 # The card's save folder is the AOT build's (sdmc:/3ds/3ds-d2/save/Diablo II/Save).
+# (The two opening videos, which the port's player now plays, skipped by a right click each: on
+# the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
 20000 click 400 307
 30000 shot list.bmp
 31000 click 690 555

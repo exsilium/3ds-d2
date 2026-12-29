@@ -248,7 +248,7 @@ void *__wrap__sbrk_r(struct _reent *r, ptrdiff_t incr)
 
 namespace d2rt {
 namespace audio {
-rt::VideoAudio *video_sink();   // ctr_audio.cpp
+rt::VideoAudio *video_sink();   // ctr_video_audio.cpp
 }  // namespace audio
 }  // namespace d2rt
 

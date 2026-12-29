@@ -45,16 +45,26 @@ void start()
     std::printf("red: the port's presentation takes the game's frames; drawn on core %d\n", present::render_core());
 }
 
+bool g_started;
+
 }   // namespace
+
+namespace red {
+// A frame to the presentation (the game's, from RedPresent, or a cinematic's from the port's
+// player), which is started at the first one.
+void present(const rt::Frame &f)
+{
+    if (!g_started) {
+        g_started = true;
+        start();
+    }
+    present::present_frame(f);
+}
+}   // namespace red
 
 extern "C" int RedPresent(const unsigned char *pixels, int width, int height, int stride, int depth, const uint32_t *palette)
 {
     if (depth != 8 || !pixels || !palette) return 0;   // (a cinematic's 32 bits: SDL's, until the port's player has them)
-    static bool started;
-    if (!started) {
-        started = true;
-        start();
-    }
     red::frame_size(width, height);
     rt::Frame f{};
     f.pixels = pixels;
@@ -62,6 +72,6 @@ extern "C" int RedPresent(const unsigned char *pixels, int width, int height, in
     f.height = (uint32_t)height;
     f.stride = stride;
     f.palette = palette;
-    present::present_frame(f);
+    red::present(f);
     return 1;
 }

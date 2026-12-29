@@ -38,16 +38,12 @@
 // never sees it at all: one press skips one video.
 #include "game/cinematics.h"
 
-#include "game/native_sites.h"
 
 #include "game/bink/bink_audio.h"
 #include "game/bink/bink_file.h"
 #include "game/bink/bink_video.h"
 #include "game/mpq.h"
 
-#include "runtime/bridge.h"
-#include "runtime/cpu.h"
-#include "runtime/host_clock.h"
 #include "runtime/rt_host.h"
 
 #include <algorithm>
@@ -57,17 +53,8 @@
 #include <string>
 #include <vector>
 
-using namespace d2rt;
-
 namespace game {
 namespace {
-
-constexpr uint32_t kGdiRenderer = 0x0074c4a8;   // the GDI renderer's function table
-constexpr uint32_t kVideoSlots = kGdiRenderer + 0x34;
-// What 1.14d keeps there: "return 0", "ret 4", "return 0", each padded with
-// int3 to 16 bytes, one after the other from kLoopAt. The play loop goes
-// over them.
-constexpr uint32_t kLoopAt = 0x006c7cc0;
 
 constexpr uint32_t WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_CHAR = 0x0102, WM_SYSKEYDOWN = 0x0104,
                    WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205,
@@ -221,9 +208,9 @@ uint64_t Session::clock_us()
 bool Session::decode_next()
 {
     Queued &q = ring_[ring_head_];
-    const uint64_t t0 = wx86_now_us();   // host time: the guest clock may be virtual
+    const uint64_t t0 = cinematic_host_us();   // host time: the guest clock may be virtual
     const bool ok = video_.decode(q.data.data(), q.size);
-    const uint64_t us = wx86_now_us() - t0;
+    const uint64_t us = cinematic_host_us() - t0;
     decode_us_ += us;
     decode_worst_us_ = std::max(decode_worst_us_, us);
     ring_head_ = (ring_head_ + 1) % kAhead;
@@ -348,19 +335,23 @@ int Session::step()
 std::unique_ptr<Session> g_session;
 
 // VideoOpen(name, mode): 1 if the video plays (VideoStep follows), 0 to skip it.
-bool g_play = true;   // install_cinematics's: false, the stubs' answers (no video)
+}  // namespace
 
-uint32_t video_open(Cpu &c)
+bool cinematic_playing()
 {
-    if (!g_play)
-        return 0;   // as nothing to play: the loop returns 0, the stub's "ret 4"
-    const std::string name = rt::read_cstr(c, c.arg(0), 260);
-    rt::logf("cinematic: %s (mode %u)", name.c_str(), c.arg(1));
+    return __atomic_load_n(&g_playing, __ATOMIC_RELAXED);
+}
+
+// A video opened by the name the game asks for it by, and played a step at a time: the core's
+// own way from the game's video call comes here (cinematics.h).
+bool cinematic_open(const std::string &name, unsigned mode)
+{
+    rt::logf("cinematic: %s (mode %u)", name.c_str(), mode);
     std::string host;
     uint64_t offset = 0;
     if (!find_video(name, host, offset)) {
         rt::logf("cinematic: not found, skipped");
-        return 0;
+        return false;
     }
     if (rt::options().video_event)
         rt::options().video_event("open");
@@ -379,13 +370,13 @@ uint32_t video_open(Cpu &c)
         g_session.reset();
         if (rt::options().video_event)
             rt::options().video_event("close");
-        return 0;
+        return false;
     }
     g_playing = true;
-    return 1;
+    return true;
 }
 
-uint32_t video_step(Cpu &)
+int cinematic_step()
 {
     int ms = -1;
     try {
@@ -399,38 +390,7 @@ uint32_t video_step(Cpu &)
         if (rt::options().video_event)
             rt::options().video_event("close");
     }
-    return (uint32_t)ms;
-}
-
-}  // namespace
-
-bool cinematic_playing()
-{
-    return __atomic_load_n(&g_playing, __ATOMIC_RELAXED);
-}
-
-int install_cinematics(Cpu &c, bool play)
-{
-    g_play = play;
-    for (uint32_t i = 0; i < 3; i++)
-        if (c.read_u32(kVideoSlots + 4 * i) != kLoopAt + 16 * i) {
-            rt::logf("cinematics: the GDI renderer's video entries differ, not installed");
-            return 0;
-        }
-    const uint32_t begin = rt::native_entry("VideoBegin", 0, [](Cpu &) { return g_play ? 1u : 0u; });
-    const uint32_t playing = rt::native_entry("VideoPlaying", 0, [](Cpu &) { return g_playing ? 1u : 0u; });
-    const uint32_t open = rt::native_entry("VideoOpen", 2, video_open);
-    const uint32_t step = rt::native_entry("VideoStep", 0, video_step);
-    // The play loop over the three stubs: native_sites_table.h's cinematics
-    // row, which the AOT recompiler reads too (issue #138).
-    if (!begin || !playing || !open || !step ||
-        !apply_sites(c, "cinematics", {{"VideoOpen", open}, {"VideoStep", step}}))
-        return 0;
-    c.write_u32(kVideoSlots, begin);
-    c.write_u32(kVideoSlots + 4, kLoopAt);
-    c.write_u32(kVideoSlots + 8, playing);
-    rt::logf("cinematics: native player installed");
-    return 1;
+    return ms;
 }
 
 }  // namespace game

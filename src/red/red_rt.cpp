@@ -24,9 +24,15 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
+#include <string>
+#include <strings.h>
 
 #include "red/red_globals.h"
+#include "red/red_shell.h"
 #include "red_core.h"
+
+namespace d2rt { namespace audio { rt::VideoAudio *video_sink(); } }
 
 namespace rt {
 
@@ -46,6 +52,50 @@ void logf(const char *fmt, ...)
     std::vprintf(fmt, ap);   // the port's one log (compat.c opens it as stdout)
     va_end(ap);
     std::putchar('\n');
+}
+
+// What the port's units read of the run's options (the cinematics player: where its frames and
+// its sound go). The AOT build's app fills a RunOptions for its runtime; here it is this one.
+const RunOptions &options()
+{
+    static RunOptions o;
+    static bool made;
+    if (!made) {
+        made = true;
+        o.present = [](const Frame &f) { red::present(f); };
+        o.video_audio = d2rt::audio::video_sink();   // src/app/ctr_video_audio.cpp
+    }
+    return o;
+}
+
+bool exit_requested() { return red_quit_pending() != 0; }
+
+bool take_input_message(InputMessage &m) { return red_take_input_message(&m.message, &m.wparam, &m.lparam) != 0; }
+
+// A file of the game's, by the name the game has for it ("d2video.mpq", "data\\local\\video\\..."),
+// as a path on the card: in the game's folder, whatever the case of its letters there.
+bool host_path(const std::string &guest, bool write, std::string &host)
+{
+    if (write) return false;
+    std::string dir = "/3ds/3ds-d2/game";
+    size_t at = 0;
+    while (at < guest.size()) {
+        size_t end = guest.find_first_of("\\/", at);
+        if (end == std::string::npos) end = guest.size();
+        const std::string part = guest.substr(at, end - at);
+        at = end + 1;
+        if (part.empty()) continue;
+        DIR *d = opendir(dir.c_str());
+        if (!d) return false;
+        std::string found;
+        while (struct dirent *e = readdir(d))
+            if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
+        closedir(d);
+        if (found.empty()) return false;
+        dir += "/" + found;
+    }
+    host = dir;
+    return true;
 }
 
 // Whether [va, va + n) is memory of this program that may be read: the program itself, its
@@ -140,10 +190,8 @@ bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
     return true;
 }
 
-// What the red build has not yet: the port's cinematics player (E1), the frame trace (J3). And
-// no guest arena: a pointer is itself.
+// What the red build has not yet: the frame trace (J3). And no guest arena: a pointer is itself.
 namespace game {
 uint8_t *aot_guest_base() { return nullptr; }
-bool cinematic_playing() { return false; }
 void frame_trace_note(const char *) {}
 }   // namespace game

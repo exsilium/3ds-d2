@@ -11,6 +11,9 @@
 # The game's files are the ones on Azahar's emulated SD card (sdmc:/3ds/3ds-d2/game, where the
 # AOT build reads them: scripts/run-game-azahar.sh --install puts them there). The script is one
 # of tools/redivivus/scripts (Win32Posix's scripted run: frames kept as .bmp, clicks, quit).
+# AZAHAR=<binary> and AZAHAR_SDMC=<sdmc folder> override the portable copy and its card (a lane
+# that builds in a clone runs the main checkout's Azahar, where the game files are).
+# CTR_RUN_OUT=<dir> puts what comes back there instead of build/redivivus/ctr/run/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 secs="${1:-90}" script="${2:-title-ctr}"
@@ -21,11 +24,20 @@ if [ -n "$cia" ]; then
 else
     [ -f "$elf" ] || { echo "ctr-run.sh: no $elf (scripts/docker.sh redivivus-ctr)" >&2; exit 1; }
 fi
-AZ="$("$ROOT/scripts/fetch-azahar.sh")"
-SD="$(dirname "$(dirname "$AZ")")"; SD="${SD%/Azahar.app/Contents}"
-SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1)"
+if [ -n "${AZAHAR:-}" ]; then
+    AZ="$AZAHAR"
+    case "$AZ" in /*) ;; *) AZ="$PWD/$AZ" ;; esac
+else
+    AZ="$("$ROOT/scripts/fetch-azahar.sh")"
+fi
+if [ -n "${AZAHAR_SDMC:-}" ]; then
+    SD="$AZAHAR_SDMC"
+else
+    SD="$(dirname "$(dirname "$AZ")")"; SD="${SD%/Azahar.app/Contents}"
+    SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1)"
+fi
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
-red="$SD/3ds/3ds-d2/red" out="$ROOT/build/redivivus/ctr/run"
+red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)
 if [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; then

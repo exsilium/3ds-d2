@@ -19,6 +19,11 @@ export CC_SKIP_LIST="$PWD/tools/redivivus/skip-units-ctr.txt"
 # after the toolchain's own (a header it has is its own).
 compat="$PWD/tools/redivivus/ctr-compat/include"
 export CFLAGS="-DD2_OS_LINUX=1 -idirafter $compat" CXXFLAGS="-DD2_OS_LINUX=1 -fpermissive -idirafter $compat -include ctype.h -fkeep-inline-functions -ffunction-sections -fdata-sections"
+# RED_PROF=1 (issue #206, task 21): the function-profiling hooks in ctr-compat/compat.c, compiled
+# in behind -DRED_PROF. The units to instrument are chosen by RED_UNITS and RED_UNIT_FLAGS
+# (cc-skip.sh), which docker.sh passes through; compat.c itself is never instrumented (it is C,
+# and cc-skip.sh launches only the C++ compiler), so the hooks cannot recurse.
+[ "${RED_PROF:-}" = 1 ] && CFLAGS="$CFLAGS -DRED_PROF"
 # (-fkeep-inline-functions: the source defines some functions "inline" in one unit and calls them
 # from others, which GCC emits nowhere otherwise. Every inline function is then emitted, the
 # unused with the used, each in a section of its own; the link drops the sections nothing

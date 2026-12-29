@@ -174,7 +174,10 @@
 # How many acts are shown (2-5). PROBABLE (usage: the act count; initialised to 5, which puts it
 # in .data, where 0x7224E4 sits). gnWaypointActCount (Waypoint.cpp:45, a static at file scope,
 # so the bare name).
-007224E4 4 4 gnWaypointActCount
+# (Not in the linked game: the source's variable is a file's own static that nothing writes, and
+# the compiler made its 5 a constant. The port's waypoint step reads no count until this is
+# given a place of its own.)
+# 007224E4 4 4 gnWaypointActCount
 
 # Rows the map lists that get no line here, and why:
 # - 0x7A5204 (d2_state.cpp's kCheckWant): the port never reads it as data — it is the value the

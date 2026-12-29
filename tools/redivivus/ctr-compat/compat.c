@@ -273,12 +273,15 @@ ssize_t readv(int fd, const struct iovec* iov, int count) {
     return total;
 }
 
-/* The application's memory region, as the system counts it. */
+/* The memory the game is told the machine has: 64 MiB, as the AOT build's app tells its game
+ * (src/app/ctr_game.cpp: total_phys_mb). Diablo II sizes its sprite caches from it, and with 64
+ * takes its own smallest sizes (a 24 MiB cache of sprites), which the arena is sized for; told
+ * what a New 3DS has, it would plan for more than there is. */
 int sysinfo(struct sysinfo* info) {
     memset(info, 0, sizeof(*info));
     info->mem_unit = 1;
-    info->totalram = osGetMemRegionSize(MEMREGION_APPLICATION);
-    info->freeram = osGetMemRegionFree(MEMREGION_APPLICATION);
+    info->totalram = 64u << 20;
+    info->freeram = 32u << 20;
     return 0;
 }
 

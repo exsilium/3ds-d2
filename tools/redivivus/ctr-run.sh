@@ -47,6 +47,12 @@ fi
 rm -f "$red"/*.bmp "$red"/screens*
 [ -z "${RED_SCREENS:-}" ] || echo "$RED_SCREENS" > "$red/screens.txt"
 # (A script with input of the port's own kind beside it, <script>.input.txt: red_input.cpp reads it.)
+# (And one with the port's own autoplay beside it, <script>.autoplay.txt: the port's autoplay.txt,
+# where an AOT run's is put aside and put back.)
+ap="$SD/3ds/3ds-d2/autoplay.txt"
+[ ! -f "$ap" ] || [ -f "$ap.aside" ] || mv "$ap" "$ap.aside"
+rm -f "$ap"
+[ ! -f "$ROOT/tools/redivivus/scripts/$script.autoplay.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.autoplay.txt" "$ap"
 rm -f "$red/input.txt"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.input.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.input.txt" "$red/input.txt"
 # (The characters are the AOT build's folder's too, so nothing there is removed but the one the
@@ -105,6 +111,7 @@ for _ in $(seq 1 "$secs"); do
 done
 end_mine
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
+rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
 for f in "$red"/screens-*.raw; do
     [ -f "$f" ] || continue

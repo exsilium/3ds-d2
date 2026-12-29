@@ -13,6 +13,7 @@
 
 #include <cstdio>
 
+#include "red/red_shell.h"
 #include "red_core.h"
 
 namespace {
@@ -31,8 +32,8 @@ void start()
     h.arm_renderer_guard = [] { return false; };   // the frame is copied at once: the game draws the next into the same buffer
     h.lift_renderer_guard = [] {};
     h.copycheck_changed = [](uint32_t) {};
-    h.stage_bottom = [](const rt::Frame &) {};
-    h.draw_bottom_view = [](const present::BottomFrame &) { return present::BottomDraw{}; };
+    h.stage_bottom = red::stage_bottom;
+    h.draw_bottom_view = red::draw_bottom_view;
     h.take_shot_request = [] { return false; };
     h.save_shot = [](const present::StagedShot &) {};
     h.show_stats = [](float fps, float draw_ms, float worst_ms) {
@@ -57,6 +58,7 @@ extern "C" int RedPresent(const unsigned char *pixels, int width, int height, in
         started = true;
         start();
     }
+    red::frame_size(width, height);
     rt::Frame f{};
     f.pixels = pixels;
     f.width = (uint32_t)width;

@@ -35,6 +35,7 @@ void input_button(bool right, bool down) { red_input_button(right, down); }
 void input_key(uint8_t vk, bool down) { red_input_key(vk, down); }
 void input_char(uint32_t ch) { red_input_char(ch); }
 
+uint64_t now_us();
 uint64_t now_us() { return svcGetSystemTick() * 1000000ull / SYSCLOCK_ARM11; }
 
 void logf(const char *fmt, ...)

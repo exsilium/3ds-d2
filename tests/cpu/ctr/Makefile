@@ -85,7 +85,7 @@ RTFULL := $(filter-out sched_native.cpp win32_shims_wsock32.cpp,\
 
 M3SRC := $(notdir $(wildcard $(ROOT)/src/runtime/rt_*.cpp))
 
-# The game app (src/app/ctr_game.cpp): the same runtime plus the controls.
+# The game app (src/app/ctr_game.cpp, the presentation in src/app/ctr_present.cpp): the same runtime plus the controls.
 # Its host heap's growth goes through ctr_game.cpp's __wrap__sbrk_r (issue #24), and abort()
 # through its __wrap_abort (issue #66).
 GAMELDFLAGS := -Wl,--wrap=_sbrk_r -Wl,--wrap=abort
@@ -96,7 +96,7 @@ PLUGYSRC := $(notdir $(wildcard $(ROOT)/src/plugy/*.cpp))
 GAMECPUOBJ := $(OUT)/shim/mman_ctr.o $(OUT)/core/x87emu_private.o
 GAMERT := $(filter-out cpu_box86.cpp,$(RTFULL))
 GAMEOBJ := $(GAMECPUOBJ) $(addprefix $(OUT)/rt/,$(GAMERT:.cpp=.o)) $(addprefix $(OUT)/m3/,$(M3SRC:.cpp=.o)) \
-           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o $(OUT)/runner/ctr_stubs.o
+           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_present.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o $(OUT)/runner/ctr_stubs.o
 
 # AOT=<dir> (scripts/docker.sh package-cia with D2_AOT_BUILD=1): the AOT
 # spike's C, generated there from the user's Game.exe (issue #113,
@@ -208,6 +208,8 @@ $(OUT)/tls/tls_module.elf: $(OUT)/tls/tls_module.o $(OUT)/tls/tls_libc.o $(ROOT)
 $(OUT)/tls.bin: $(OUT)/tls/tls_module.elf $(ROOT)/src/tls/pack_module.py
 	python3 -I $(ROOT)/src/tls/pack_module.py $< $@
 $(OUT)/game/ctr_game_cia.o: $(ROOT)/src/app/ctr_game.cpp $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
+	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
+$(OUT)/game/ctr_present.o: $(ROOT)/src/app/ctr_present.cpp $(ROOT)/src/app/ctr_present.h $(ROOT)/src/game/stereo.h $(ROOT)/src/game/stereo_draw.h $(ROOT)/src/runtime/rt_host.h $(ROOT)/src/runtime/rt_layout.h
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
 $(OUT)/3ds-d2-game-cia.elf: $(GAMEOBJ) $(OUT)/aot.cfg
 	$(CXX) $(LDFLAGS) $(GAMELDFLAGS) $(filter %.o,$^) -L$(PORTLIBS)/lib -ljpeg -lz -lctru -lm -o $@

@@ -1,0 +1,33 @@
+# The game's variables the port reads at their addresses in Game.exe 1.14d, and the name each
+# has in the game compiled from Redivivus' source (issue #206; docs/red-accessors.md is where
+# each pairing comes from, with how sure it is). tools/redivivus/ctr-build.sh makes the table
+# src/red/red_rt.cpp reads of it, with the addresses the link gave those names.
+#
+#   <Game.exe address> <bytes the port may read> <bytes the source's variable has> <the name, as nm -C prints it>
+#
+# Where the port reads more than the source's variable has, the rest reads as zero.
+
+# (d2_state.cpp's cheap check that this is 1.14d, an operand in Game.exe's code at 0045B450, is
+# answered by src/red/red_globals.cpp itself.)
+# The player's unit, the panels' open flags (the port reads 40, the source has 38), the control
+# with the keyboard's focus, the screen's first control.
+007A6A70 4 4 D2Client::UNIT::CUnit::pPlayerUnit
+007A27C0 160 152 D2Client::UI::Draw::GFX_bShowUIFlag
+007D55C8 4 4 D2Win::Src::D2WinMain::pFormSecond
+007D55BC 4 4 D2Win::Src::D2WinMain::pFormsList
+# d2_units.cpp: the client's units by type and bucket, the camera, the frame's size, what the
+# cursor is over, the item names drawn last.
+007A5E70 3072 3072 D2Client::UNIT::CUnit::ClientSideUnitHashTables
+007A5208 4 4 D2Client::UI::Path::MouseYOffset
+007A520C 4 4 D2Client::UI::Path::MouseXOffset
+007A5214 4 4 MouseYRelatedB
+0071146C 4 4 D2Client::UI::ui::ScreenSizeX
+00711470 4 4 D2Client::UI::Inv::ScreenSizeY
+007A6A78 4 4 D2Client::_Selection::nSelectedUnitGUID
+007A6A8C 4 4 D2Client::_Selection::eSelectedUnitType
+007A6A94 4 4 D2Client::_Selection::bHasSelectedUnit
+007C54A8 9216 9216 gaGroundItemLabels
+# d2_menus.cpp: the game's own menu (Escape).
+007BC938 4 4 gnEscMenuSelectedIndex
+007BC93C 4 4 gpEscMenuItemCount
+007BC940 4 4 gpEscMenuCurrentTable

@@ -1,0 +1,19 @@
+# <ms> move <x> <y> | button <right> <down> | key <vk> <down> | char <code>
+# Single player; OK on the first character; Normal; a walk; Escape; the menu's save and exit.
+20000 move 400 307
+20200 button 0 1
+20400 button 0 0
+31000 move 690 555
+31200 button 0 1
+31400 button 0 0
+37000 move 400 285
+37200 button 0 1
+37400 button 0 0
+77000 move 560 380
+77200 button 0 1
+81000 button 0 0
+85000 key 27 1
+85200 key 27 0
+89000 move 400 280
+89200 button 0 1
+89400 button 0 0

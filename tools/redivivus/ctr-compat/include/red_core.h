@@ -1,0 +1,42 @@
+/* The seam between the red build's game (Redivivus, compiled from source) and the 3DS port
+ * around it (issue #206; docs/red-parity.md): what the port's own code calls of the game, and
+ * what the game calls of the port. In C, for both sides.
+ *
+ * It is the red build's side of what the AOT build has between its app and its runtime
+ * (src/runtime/rt_host.h: RunOptions' present, poll_input and service, and rt::input_*), so
+ * that the app's controls and presentation can drive either. */
+#ifndef RED_CORE_H
+#define RED_CORE_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- the game to the port ---- */
+
+/* The game's finished frame, from its video driver (patches/0005): 8 bits a pixel with a
+ * palette of 256 0xAARRGGBB words, `stride` bytes a row. Not zero: the port showed it. */
+int RedPresent(const unsigned char* pixels, int width, int height, int stride, int depth, const uint32_t* palette);
+
+/* From the game's message pump, on the game's own thread, each time it looks for messages
+ * (patches/0005): where the port samples its controls and does its housekeeping. */
+void RedPump(void);
+
+/* ---- the port to the game ----
+ * Input, as rt::input_* gives it to the AOT build: each call queues the window messages Windows
+ * would send to the game's main window and updates the key and cursor state at once.
+ * Coordinates are the game's own pixels. To be called on the game's thread (from the pump). */
+int  red_input_ready(void);                       /* the game's main window exists */
+void red_input_mouse_move(int x, int y);
+void red_input_button(int right, int down);       /* at the cursor */
+void red_input_key(uint8_t vk, int down);         /* WM_KEYDOWN/UP (Alt: WM_SYSKEY*); Enter, Esc and Backspace add WM_CHAR */
+void red_input_char(uint32_t ch);                 /* WM_CHAR */
+void red_set_key(uint8_t vk, int down);           /* key state only, no message */
+
+/* What the port has run from the pump (one function; NULL for none). */
+void red_set_pump(void (*pump)(void));
+
+#ifdef __cplusplus
+}
+#endif
+#endif

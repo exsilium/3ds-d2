@@ -1,0 +1,140 @@
+// The red build's side of what the port's controls, bottom screen and game readers ask of the
+// runtime (issue #206; docs/red-parity.md, rows B1, C1 to C7). In the AOT build those units
+// (src/game/controls.cpp, osk.cpp, menu_nav.cpp, second_screen.cpp, auto_target.cpp,
+// autoplay.cpp, d2_state.cpp, d2_units.cpp, d2_menus.cpp, d2_walk.cpp, item_pick.cpp) reach the
+// game through thirteen functions of src/runtime and src/game; here the same thirteen are
+// answered by the game compiled from source, so the units are compiled into the red build as
+// they are.
+//
+//   rt::input_*    the port's input into the game's message queue (ctr-compat/red_input.cpp)
+//   rt::guest_read the game's memory. The port reads the game's variables at their addresses
+//                  in Game.exe 1.14d and follows the pointers it finds. In the red build a
+//                  pointer the game holds is a pointer of this program and is read as it is;
+//                  a variable's Game.exe address is looked up in a table that says where the
+//                  source's own variable of that name is (red_globals: below), and what is
+//                  not in the table is not readable, which the readers take as "not in a game".
+//   rt::guest_call a game function called by its Game.exe address: by a table too.
+//   the rest       time, the log, and what the red build has not yet (the automap's tab, the
+//                  port's cinematics player).
+#include "runtime/rt_host.h"
+#include "runtime/cpu.h"
+
+#include <3ds.h>
+
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+
+#include "red/red_globals.h"
+#include "red_core.h"
+
+namespace rt {
+
+void input_mouse_move(int x, int y) { red_input_mouse_move(x, y); }
+void input_button(bool right, bool down) { red_input_button(right, down); }
+void input_key(uint8_t vk, bool down) { red_input_key(vk, down); }
+void input_char(uint32_t ch) { red_input_char(ch); }
+
+uint64_t now_us() { return svcGetSystemTick() * 1000000ull / SYSCLOCK_ARM11; }
+
+void logf(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    std::vprintf(fmt, ap);   // the port's one log (compat.c opens it as stdout)
+    va_end(ap);
+    std::putchar('\n');
+}
+
+// Whether [va, va + n) is memory of this program that may be read: the program itself, its
+// heap (the game's arena is in it), its stacks. (A wild pointer in the game's data is then a
+// refused read, as it is for the AOT build's readers, and not a fault.)
+bool readable_for_red(uint32_t va, uint32_t n);
+static bool readable(uint32_t va, uint32_t n) { return readable_for_red(va, n); }
+bool readable_for_red(uint32_t va, uint32_t n)
+{
+    if (!n || va + n < va) return false;
+    MemInfo m;
+    PageInfo p;
+    uint32_t at = va & ~0xFFFu;
+    while (at < va + n) {
+        if (R_FAILED(svcQueryMemory(&m, &p, at)) || m.state == MEMSTATE_FREE || !(m.perm & MEMPERM_READ)) return false;
+        const uint32_t next = m.base_addr + m.size;
+        if (next <= at) return false;
+        at = next;
+    }
+    return true;
+}
+
+bool guest_read(uint32_t va, void *out, uint32_t n)
+{
+    // A variable of the game's, by its address in Game.exe.
+    for (size_t i = 0; i < red::globals_count; i++) {
+        const red::Global &g = red::globals[i];
+        if (va >= g.exe && va - g.exe < g.size) {
+            const uint32_t off = va - g.exe;
+            if (off + n > g.size || !g.at) return false;
+            const uint32_t there = off < g.have ? (g.have - off < n ? g.have - off : n) : 0;
+            std::memcpy(out, (const uint8_t *)g.at + off, there);
+            std::memset((uint8_t *)out + there, 0, n - there);
+            return true;
+        }
+    }
+    // Game.exe's own image (0x400000 to 0x8a0000): an address there that the table has not is
+    // a variable the red build has not named yet. It is not read as this program's memory at
+    // the same number, which holds something else.
+    if (va >= red::kExeImageBegin && va < red::kExeImageEnd) {
+        static uint32_t said[16];
+        static unsigned nsaid;
+        bool seen = false;
+        for (unsigned i = 0; i < nsaid; i++) seen = seen || said[i] == va;
+        if (!seen && nsaid < 16) { said[nsaid++] = va; logf("red: a read of Game.exe's %08lx (%lu bytes): not named in the red build yet", (unsigned long)va, (unsigned long)n); }
+        return false;
+    }
+    if (!readable(va, n)) return false;
+    std::memcpy(out, (const void *)(uintptr_t)va, n);
+    return true;
+}
+
+uint32_t guest_call(d2rt::Cpu &c, uint32_t va, std::initializer_list<uint32_t> args)
+{
+    for (size_t i = 0; i < red::calls_count; i++)
+        if (red::calls[i].exe == va) return red::calls[i].call(c.reg(d2rt::R_ECX), c.reg(d2rt::R_EDX), args.begin(), (uint32_t)args.size());
+    logf("red: a call of Game.exe's %08lx: not named in the red build yet", (unsigned long)va);
+    return 0;
+}
+
+}   // namespace rt
+
+namespace rt { bool readable_for_red(uint32_t va, uint32_t n); }
+// The stand-in CPU's memory (src/red/include/runtime/cpu.h).
+bool red_cpu_read(uint32_t va, void *out, uint32_t n)
+{
+    if (rt::guest_read(va, out, n)) return true;
+    std::memset(out, 0, n);
+    return false;
+}
+bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
+{
+    for (size_t i = 0; i < red::globals_count; i++) {
+        const red::Global &g = red::globals[i];
+        if (va >= g.exe && va - g.exe < g.size) {
+            if (va - g.exe + n > g.have || !g.at) return false;
+            std::memcpy((uint8_t *)g.at + (va - g.exe), in, n);
+            return true;
+        }
+    }
+    if ((va >= red::kExeImageBegin && va < red::kExeImageEnd) || !rt::readable_for_red(va, n)) return false;
+    std::memcpy((void *)(uintptr_t)va, in, n);
+    return true;
+}
+
+// What the red build has not yet: the automap on the bottom screen (row B4), the port's
+// cinematics player (E1), the frame trace (J3). And no guest arena: a pointer is itself.
+namespace game {
+uint8_t *aot_guest_base() { return nullptr; }
+bool automap_draw(uint8_t *, int, int, int) { return false; }
+uint64_t automap_state(int) { return 0; }
+bool cinematic_playing() { return false; }
+void frame_trace_note(const char *) {}
+}   // namespace game

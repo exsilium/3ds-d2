@@ -685,8 +685,15 @@ redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, w
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     docker build -q --target redivivus-ctr -t "$REDIVIVUS_CTR_IMAGE" "$(host_path "$ROOT")" >/dev/null
     "$ROOT/tools/redivivus/source.sh"
-    RUN_EXTRA=(-e "JOBS=${JOBS:-}")
+    red_id="$(build_id)"
+    RUN_EXTRA=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}"   # (a test: tools/redivivus/cc-skip.sh)
+               -e "D2_BUILD_ID=$red_id" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
     run_in "$REDIVIVUS_CTR_IMAGE" sh -c 'JOBS=${JOBS:-6} tools/redivivus/ctr-build.sh' ;;
+redivivus-ctr-cia)   # (issue #206): that ELF as a CIA of its own title (0xD2D3E, "(RED)"): dist/cia/3ds-d2-red-*.cia
+    ensure_image toolchain "$TOOLCHAIN_IMAGE"
+    ensure_image ctrtools "$CTRTOOLS_IMAGE"
+    RUN_EXTRA=(-e "D2_BUILD_ID=$(build_id)" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
+    run_in "$CTRTOOLS_IMAGE" sh tools/redivivus/ctr-cia.sh ;;
 redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu's user emulation with the game's
                # files, for SECONDS_RUN (60): build/redivivus/arm32<OPT>/run.txt. WHAT=game: the whole game,
                # with no screen and no sound, by a script of tools/redivivus/scripts (SCRIPT=title) whose

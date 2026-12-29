@@ -14,26 +14,210 @@
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
 #include <stdio.h>
+#include <pwd.h>
+#include <spawn.h>
+#include <time.h>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/lock.h>
 #include <3ds.h>
+#include "red-build.h"   /* RED_BUILD_ID, RED_VERSION: written by ctr-build.sh */
 
 #define PAGE 0x1000u
 
-/* Anonymous memory alone: a page's alignment, zeroed, from the heap. An address asked for is a
- * hint the heap cannot follow; with MAP_FIXED it is refused. */
-void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
-    (void)prot; (void)offset;
-    if (!(flags & MAP_ANON) || fd != -1 || !length || (addr && (flags & MAP_FIXED))) { errno = EINVAL; return MAP_FAILED; }
-    size_t n = (length + PAGE - 1) & ~(size_t)(PAGE - 1);
-    void* p = memalign(PAGE, n);
-    if (!p) { errno = ENOMEM; return MAP_FAILED; }
-    memset(p, 0, n);
-    return p;
+/* ---- the game's VirtualAlloc ----
+ * The layer reserves address space with mmap(PROT_NONE), commits pages of it with mprotect,
+ * decommits a page with mmap(MAP_FIXED, PROT_NONE) and releases with munmap. The game makes
+ * hundreds of 64 KiB reservations and commits little of each.
+ *
+ * All of it is one piece of memory here, the arena, taken whole from the C library's heap when
+ * the first reservation is made: a reservation is a run of its pages, begun on a 64 KiB boundary
+ * as Windows' are, and committing and decommitting change what is noted of a page and nothing
+ * else (a page comes to the game zeroed when it is committed). So what the game reserves has to
+ * fit in the arena, and a reservation costs its whole size.
+ *
+ * The dearer way is the one that works. Giving each page memory as it was committed (the
+ * kernel's own call at the page's address, svcControlMemory) kept reservations free, and broke
+ * the game in Azahar: the emulator reads and writes a word that lies across two pages in the
+ * memory under the first one and whatever follows it there, and pages given memory by calls of
+ * their own are neighbours in the game's addresses and not in memory. The game unpacks its
+ * archives through pointers at any byte (Storm's Decrypt takes whole words from an odd
+ * address), so the bytes of such a word that belonged to the next page were written into some
+ * other page instead and read back from it: a heap's first word changed with no write to its
+ * address, and what was unpacked was wrong. One piece of memory has no such borders (checked
+ * below, when the arena is taken). The AOT build keeps the game's memory the same way, where
+ * the reason given is the console's kernel, which maps nothing at an address a program names. */
+/* The main thread's stack: libctru gives a program 32 KiB unless it says otherwise, and the game
+ * was written for Windows' megabyte (its path buffers alone are a quarter of a kilobyte each, a
+ * few to a call). Past its end a 3DS has nothing mapped: what is written there is lost and what
+ * is read back is not what was written, which showed as pointers that were nothing. */
+u32 __stacksize__ = 1u << 20;
+/* The application's memory: the linear heap (the screens' frame buffers and the sound's), a
+ * little left with the system, and all the rest the C library's heap, which the arena is taken
+ * from. libctru's own start does this, in halves or to sizes said at the build; this one, in its
+ * place, sizes the heap to what the program was given, which is the console's mode's to say
+ * (an ELF in Azahar has 124 MiB, of which the system's own count says 96).
+ * What is left with the system is for what it takes on the program's account after the start
+ * (a page for the threads' own storage at every few threads made, among others). */
+u32 __ctru_heap_size = 0;
+u32 __ctru_linear_heap_size = 8u << 20;
+#define RED_LEFT (2u << 20)
+extern u32 __ctru_heap, __ctru_linear_heap;
+extern char* fake_heap_start; extern char* fake_heap_end;
+void __system_allocateHeaps(void) {
+    Handle limit = 0; s64 most = 0, now = 0; ResourceLimitType what = RESLIMIT_COMMIT; u32 got = 0;
+    svcGetResourceLimit(&limit, CUR_PROCESS_HANDLE);
+    svcGetResourceLimitLimitValues(&most, limit, &what, 1);
+    svcGetResourceLimitCurrentValues(&now, limit, &what, 1);
+    svcCloseHandle(limit);
+    u32 left = (u32)(most - now) & ~0xFFFu;
+    if (left < __ctru_linear_heap_size + RED_LEFT + (16u << 20)) svcBreak(USERBREAK_PANIC);
+    __ctru_heap_size = (left - __ctru_linear_heap_size - RED_LEFT) & ~0xFFFu;
+    __ctru_heap = OS_HEAP_AREA_BEGIN;
+    if (R_FAILED(svcControlMemory(&got, __ctru_heap, 0, __ctru_heap_size, MEMOP_ALLOC, MEMPERM_READ | MEMPERM_WRITE))) svcBreak(USERBREAK_PANIC);
+    if (R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, __ctru_linear_heap_size, MEMOP_ALLOC_LINEAR, MEMPERM_READ | MEMPERM_WRITE))) svcBreak(USERBREAK_PANIC);
+    mappableInit(OS_MAP_AREA_BEGIN, OS_MAP_AREA_END);
+    fake_heap_start = (char*)__ctru_heap;
+    fake_heap_end = fake_heap_start + __ctru_heap_size;
 }
-/* The layer gives back the ends of a reservation it over-asked for, to align it: a part of a
- * block cannot be given back to the heap, and is kept. A whole block is freed by its start
- * (munmap of a start that malloc did not give is the caller's mistake, as with mmap's). */
-int munmap(void* addr, size_t length) { (void)length; if (!addr) { errno = EINVAL; return -1; } return 0; }
-int mprotect(void* addr, size_t length, int prot) { (void)addr; (void)length; (void)prot; return 0; }
+/* Of the heap, what is left to malloc: the C++ library's, SDL's, the layer's own, the threads'
+ * megabyte stacks. (Measured to the character screen: 22 MiB of it in use at the most, beside
+ * 20 MiB the game reserved in the arena, of which it committed 18.) */
+#define VM_KEEP (48u << 20)
+#define VM_MOST (160u << 20)                /* the largest arena there are notes for */
+enum { VM_FREE = 0, VM_RESERVED = 1, VM_COMMITTED = 2 };
+static unsigned char vm_page[VM_MOST / PAGE];   /* what the game has of a page */
+static uintptr_t vm_at;                         /* the arena */
+static size_t vm_pages;
+static size_t vm_reserved, vm_committed, vm_reserved_most, vm_committed_most, vm_said;
+static size_t vm_apart; static uintptr_t vm_first_apart;
+static LightLock vm_lock;
+static int vm_ready;
+static void vm_start(void) {
+    size_t heap = (size_t)(fake_heap_end - fake_heap_start), want = heap > VM_KEEP + (8u << 20) ? heap - VM_KEEP : heap / 2;
+    if (want > VM_MOST) want = VM_MOST;
+    want &= ~(size_t)0xFFFF;
+    void* p = memalign(0x10000, want);
+    if (!p) return;
+    vm_at = (uintptr_t)p; vm_pages = want / PAGE;
+    /* One piece of memory: a word stored across every border between two pages is read back
+     * a byte at a time from both sides of it. */
+    size_t apart = 0; uintptr_t first_apart = 0;
+    for (size_t i = 1; i < vm_pages; i++) {
+        volatile unsigned char* b = (volatile unsigned char*)(vm_at + i * PAGE);
+        *(volatile unsigned*)(b - 2) = 0xAABBCCDDu;
+        if (b[-2] != 0xDD || b[-1] != 0xCC || b[0] != 0xBB || b[1] != 0xAA) { if (!apart++) first_apart = (uintptr_t)b; }
+        b[-2] = 0; b[-1] = 0; b[0] = 0; b[1] = 0;
+    }
+    vm_apart = apart; vm_first_apart = first_apart;
+}
+/* (Said when the log is open: the first reservation is made before that.) */
+static void vm_say(void) {
+    if (!vm_at) { printf("red: the game's memory: no arena yet, of a heap of %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10)); return; }
+    printf("red: the game's memory: an arena of %lu KiB at %08lx, of a heap of %lu KiB\n", (unsigned long)(vm_pages * 4), (unsigned long)vm_at, (unsigned long)(__ctru_heap_size >> 10));
+    if (vm_apart) printf("red: the arena is not one piece of memory: a word across a border between pages is not read back as written at %lu of them, the first at %08lx\n", (unsigned long)vm_apart, (unsigned long)vm_first_apart);
+}
+static void vm_enter(void) {
+    if (!vm_ready) { LightLock_Init(&vm_lock); vm_ready = 1; LightLock_Lock(&vm_lock); vm_start(); return; }
+    LightLock_Lock(&vm_lock);
+}
+static int vm_mine(const void* addr, size_t length) {
+    uintptr_t a = (uintptr_t)addr;
+    return vm_at && a >= vm_at && a + length <= vm_at + vm_pages * PAGE && a + length >= a && !(a & (PAGE - 1));
+}
+/* What a run of pages becomes. A page newly committed is zeroed, as on any system. */
+static void vm_set(size_t first, size_t n, unsigned char to) {
+    for (size_t i = first; i < first + n; i++) {
+        unsigned char was = vm_page[i];
+        if (was == to) continue;
+        if (to == VM_COMMITTED) memset((void*)(vm_at + i * PAGE), 0, PAGE);
+        vm_reserved += (to != VM_FREE) - (was != VM_FREE);
+        vm_committed += (to == VM_COMMITTED) - (was == VM_COMMITTED);
+        vm_page[i] = to;
+    }
+    if (vm_reserved > vm_reserved_most) vm_reserved_most = vm_reserved;
+    if (vm_committed > vm_committed_most) vm_committed_most = vm_committed;
+}
+/* Said at each 8 MiB more reserved than ever before: what the game asks of the arena. Called
+ * with the lock given back: printing takes the C library's locks, which another thread may
+ * hold while it waits for this one. */
+static void vm_leave(void) {
+    size_t mark = vm_reserved_most / 2048, reserved = vm_reserved, committed = vm_committed;
+    int say = mark > vm_said;
+    if (say) vm_said = mark;
+    LightLock_Unlock(&vm_lock);
+    if (say) {
+        struct mallinfo m = mallinfo();
+        printf("red: the game's memory: %lu KiB reserved, %lu KiB of it committed, of an arena of %lu KiB; malloc has %lu KiB in use\n",
+               (unsigned long)(reserved * 4), (unsigned long)(committed * 4), (unsigned long)(vm_pages * 4), (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10));
+    }
+}
+void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
+    (void)offset;
+    if (!(flags & MAP_ANON) || fd != -1 || !length) { errno = EINVAL; return MAP_FAILED; }
+    size_t n = (length + PAGE - 1) / PAGE, first = (size_t)-1;
+    vm_enter();
+    if (addr && vm_mine(addr, n * PAGE)) {
+        size_t at = ((uintptr_t)addr - vm_at) / PAGE, k = 0;
+        if (flags & MAP_FIXED) first = at;   /* over what is there: the layer decommits a page so */
+        else { while (k < n && vm_page[at + k] == VM_FREE) k++; if (k == n) first = at; }
+    } else if (addr && (flags & MAP_FIXED)) { LightLock_Unlock(&vm_lock); errno = EINVAL; return MAP_FAILED; }
+    if (first == (size_t)-1) {
+        /* The first free run, begun on a 64 KiB boundary (Windows' granularity, which the layer
+         * aligns every reservation to by asking for that much more and giving the ends back). */
+        for (size_t at = 0; at + n <= vm_pages; at += 16) {
+            size_t k = 0;
+            while (k < n && vm_page[at + k] == VM_FREE) k++;
+            if (k == n) { first = at; break; }
+        }
+        if (first == (size_t)-1) {
+            static int said;
+            size_t reserved = vm_reserved, committed = vm_committed;
+            LightLock_Unlock(&vm_lock);
+            if (said++ < 8) printf("red: no room in the arena for %lu KiB: %lu KiB of its %lu KiB are reserved (%lu KiB committed)\n", (unsigned long)((n * PAGE) >> 10),
+                                   (unsigned long)(reserved * 4), (unsigned long)(vm_pages * 4), (unsigned long)(committed * 4));
+            errno = ENOMEM; return MAP_FAILED;
+        }
+    }
+    vm_set(first, n, prot == PROT_NONE ? VM_RESERVED : VM_COMMITTED);
+    vm_leave();
+    return (void*)(vm_at + first * PAGE);
+}
+int munmap(void* addr, size_t length) {
+    size_t n = (length + PAGE - 1) / PAGE;
+    if (!vm_mine(addr, n * PAGE)) { errno = EINVAL; return -1; }
+    vm_enter();
+    vm_set(((uintptr_t)addr - vm_at) / PAGE, n, VM_FREE);
+    vm_leave();
+    return 0;
+}
+/* A page made readable or writable is committed (the layer's VirtualAlloc(MEM_COMMIT)); one made
+ * inaccessible keeps what it holds, as Windows' does. A 3DS program cannot refuse itself a page. */
+int mprotect(void* addr, size_t length, int prot) {
+    size_t n = (length + PAGE - 1) / PAGE;
+    if (!vm_mine(addr, n * PAGE)) return 0;
+    if (prot == PROT_NONE) return 0;
+    vm_enter();
+    vm_set(((uintptr_t)addr - vm_at) / PAGE, n, VM_COMMITTED);
+    vm_leave();
+    return 0;
+}
+
+/* The memory at an address or after it, for the layer's VirtualQuery and IsBadCodePtr (which
+ * read /proc/self/maps on Linux; patches/0003): where it begins and ends and what may be done
+ * with it (1 read, 2 write, 4 execute). Nothing when there is none from there on. */
+int RedHostRegion(uintptr_t address, uintptr_t* start, uintptr_t* end, int* prot) {
+    u32 at = (u32)address & ~(PAGE - 1);
+    while (at < 0x40000000u) {
+        MemInfo m; PageInfo p;
+        if (R_FAILED(svcQueryMemory(&m, &p, at))) return 0;
+        if (m.state != MEMSTATE_FREE) { *start = m.base_addr; *end = m.base_addr + m.size; *prot = (int)(m.perm & 7); return 1; }
+        u32 next = m.base_addr + m.size;
+        if (next <= at) return 0;
+        at = next;
+    }
+    return 0;
+}
 
 void* dlopen(const char* path, int mode) { (void)path; (void)mode; return NULL; }
 int dlclose(void* handle) { (void)handle; return 0; }
@@ -47,6 +231,15 @@ int statfs(const char* path, struct statfs* out) {
     memset(out, 0, sizeof(*out));
     out->f_bsize = (long)v.f_bsize; out->f_frsize = (long)v.f_frsize;
     out->f_blocks = v.f_blocks; out->f_bfree = v.f_bfree; out->f_bavail = v.f_bavail;
+    /* The free space is said as no more than just under 4 GiB. The game multiplies the free
+     * clusters by their size in 32 bits before it makes a character, so free space of a whole
+     * number of 4 GiB reads as none ("not enough room on your Hard Disk"); Azahar's card has
+     * 8 GiB free exactly. The game wants 5000 bytes. */
+    if (out->f_bsize > 0) {
+        unsigned long long most = (0xFFFFFFFFull - 0xFFFF) / (unsigned long long)out->f_bsize;
+        if (out->f_bfree > most) out->f_bfree = most;
+        if (out->f_bavail > most) out->f_bavail = most;
+    }
     out->f_files = v.f_files; out->f_ffree = v.f_ffree; out->f_namelen = (long)v.f_namemax;
     return 0;
 }
@@ -93,4 +286,253 @@ int uname(struct utsname* out) {
              (unsigned long)GET_VERSION_MINOR(osGetKernelVersion()), (unsigned long)GET_VERSION_REVISION(osGetKernelVersion()));
     strcpy(out->machine, "armv6k");
     return 0;
+}
+
+/* ---- what the layer calls of a POSIX process and its files, and newlib declares but libctru
+ * does not have: a 3DS program is one process, with no users and no children. ---- */
+int pause(void) { for (;;) svcSleepThread(1000000000LL); }
+uid_t getuid(void) { return 0; }
+struct passwd* getpwuid(uid_t uid) { (void)uid; return NULL; }   /* no home folder by a user's name: the layer falls back */
+pid_t waitpid(pid_t pid, int* status, int options) { (void)pid; (void)status; (void)options; errno = ECHILD; return -1; }
+int posix_spawn_file_actions_init(posix_spawn_file_actions_t* a) { (void)a; return 0; }
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* a) { (void)a; return 0; }
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t* a, const char* path) { (void)a; (void)path; return 0; }
+int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* a, const posix_spawnattr_t* attr, char* const argv[], char* const envp[]) {
+    (void)pid; (void)file; (void)a; (void)attr; (void)argv; (void)envp;
+    return ENOSYS;   /* (the game's CreateProcess: no other program is started) */
+}
+int getpagesize(void) { return (int)PAGE; }
+/* A read or a write at a place, the file's own place put back after it. newlib has neither
+ * call, so each is a seek, the read or the write, and a seek back: three steps another thread
+ * must not come between. The game reads its archives from two threads at once through one
+ * file (its own place by read and lseek on the one, a place named each time by pread on the
+ * other), and a 3DS changes threads at any call into the system: a read begun at one thread's
+ * place and ended at the other's gives the wrong bytes, which the game then unpacks. So one
+ * lock is held over these and over the layer's own read, write and lseek (wrapped at the link). */
+/* ---- condition variables ----
+ * The C and C++ libraries' (pthread_cond_*, std::condition_variable) come down to four calls of
+ * libctru's, which keeps in the variable a count of the threads waiting on it: a waiter takes
+ * one off before it sleeps, a wake-up clears the count and wakes the sleepers only where the
+ * count says there are some, and a waiter whose time runs out puts one back. That last step
+ * can put back another thread's: a waiter not yet asleep when a wake-up clears the count sleeps
+ * all the same (the count is below zero again by the next waiter's doing), and when its time
+ * runs out the one it puts back is that next waiter's. The count then says nobody waits, the
+ * next wake-up wakes nobody, and a thread waiting with no limit of time waits for ever.
+ * The layer under the game waits for everything on one variable, the game's archive thread
+ * looks at it four times a second with a limit of time, and the main thread waits on it for
+ * each read with none: the game stopped so while it loaded its fonts.
+ *
+ * Here the variable is a count of the wake-ups there have been. A waiter reads it while it
+ * still holds the lock and sleeps only while it is what it read (the kernel's own compare,
+ * made as it puts the thread to sleep), so a wake-up between the two is never lost; a waiter
+ * may wake with no cause, which a condition variable's user has to allow for anyway.
+ * (The count is 31 bits: at a thousand wake-ups a second, 24 days of one run.) */
+int __wrap___syscall_cond_signal(_COND_T* cond) {
+    __atomic_add_fetch((s32*)cond, 1, __ATOMIC_SEQ_CST);
+    syncArbitrateAddress((s32*)cond, ARBITRATION_SIGNAL, 1);
+    return 0;
+}
+int __wrap___syscall_cond_broadcast(_COND_T* cond) {
+    __atomic_add_fetch((s32*)cond, 1, __ATOMIC_SEQ_CST);
+    syncArbitrateAddress((s32*)cond, ARBITRATION_SIGNAL, -1);
+    return 0;
+}
+int __wrap___syscall_cond_wait(_COND_T* cond, _LOCK_T* lock, uint64_t timeout_ns) {
+    s32 seen = __atomic_load_n((s32*)cond, __ATOMIC_SEQ_CST);
+    Result rc;
+    LightLock_Unlock((LightLock*)lock);
+    if (timeout_ns == UINT64_MAX) rc = syncArbitrateAddress((s32*)cond, ARBITRATION_WAIT_IF_LESS_THAN, seen + 1);
+    else rc = syncArbitrateAddressWithTimeout((s32*)cond, ARBITRATION_WAIT_IF_LESS_THAN_TIMEOUT, seen + 1, (s64)timeout_ns);
+    LightLock_Lock((LightLock*)lock);
+    return R_DESCRIPTION(rc) == RD_TIMEOUT ? ETIMEDOUT : 0;
+}
+int __wrap___syscall_cond_wait_recursive(_COND_T* cond, _LOCK_RECURSIVE_T* lock, uint64_t timeout_ns) {
+    if (lock->counter != 1) return EBADF;
+    uint32_t tag = lock->thread_tag;
+    lock->thread_tag = 0;
+    lock->counter = 0;
+    int err = __wrap___syscall_cond_wait(cond, &lock->lock, timeout_ns);
+    lock->thread_tag = tag;
+    lock->counter = 1;
+    return err;
+}
+
+/* ---- threads ----
+ * libctru makes the C and C++ libraries' threads (pthread_create, std::thread) at the lowest
+ * priority there is, and a 3DS runs a thread of a lower priority only while every higher one
+ * sleeps or waits. The game's main thread, in places, looks again and again for what another
+ * thread is to do, giving its turn away between looks (Sleep(0)) and never waiting: on Windows
+ * the other thread runs all the same, here it never did, and the game stood still, some runs
+ * and not others. A turn given away goes to threads of the same priority, so the game's
+ * threads are made at the priority of the thread that makes them. */
+/* A turn given away (sched_yield, the layer's Sleep(0)) is a tenth of a millisecond asleep.
+ * The game fades its sounds and then loops "while one is playing, Sleep(0)", and a 3DS gives a
+ * yielded turn to threads of the same priority alone: SDL's sound thread, of a lower one, never
+ * ran, the sound never ended, and the game stood in that loop for ever after a click in its
+ * menus, some runs and not others. Asleep, the thread lets every other one run. */
+int __wrap_sched_yield(void) { svcSleepThread(100000); return 0; }
+
+int __wrap___syscall_thread_create(struct __pthread_t** thread, void* (*func)(void*), void* arg, void* stack_addr, size_t stack_size) {
+    if (stack_addr) return EINVAL;
+    if (!stack_size) stack_size = 32 * 1024;
+    s32 priority = 0x30;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    Thread t = threadCreate((ThreadFunc)func, arg, stack_size, priority, 0, false);
+    if (!t) return ENOMEM;
+    *thread = (struct __pthread_t*)t;
+    return 0;
+}
+
+static RecursiveLock io_lock;
+static int io_ready;
+static void io_enter(void) { if (!io_ready) { RecursiveLock_Init(&io_lock); io_ready = 1; } RecursiveLock_Lock(&io_lock); }
+ssize_t __real_read(int fd, void* buf, size_t n);
+ssize_t __real_write(int fd, const void* buf, size_t n);
+off_t __real_lseek(int fd, off_t at, int whence);
+ssize_t __wrap_read(int fd, void* buf, size_t n) { io_enter(); ssize_t r = __real_read(fd, buf, n); RecursiveLock_Unlock(&io_lock); return r; }
+ssize_t __wrap_write(int fd, const void* buf, size_t n) { io_enter(); ssize_t r = __real_write(fd, buf, n); RecursiveLock_Unlock(&io_lock); return r; }
+off_t __wrap_lseek(int fd, off_t at, int whence) { io_enter(); off_t r = __real_lseek(fd, at, whence); RecursiveLock_Unlock(&io_lock); return r; }
+ssize_t pread(int fd, void* buf, size_t n, off_t at) {
+    io_enter();
+    ssize_t got = -1;
+    off_t was = __real_lseek(fd, 0, SEEK_CUR);
+    if (was >= 0 && __real_lseek(fd, at, SEEK_SET) >= 0) {
+        got = __real_read(fd, buf, n);
+        int e = errno;
+        __real_lseek(fd, was, SEEK_SET);
+        errno = e;
+    }
+    RecursiveLock_Unlock(&io_lock);
+    return got;
+}
+ssize_t pwrite(int fd, const void* buf, size_t n, off_t at) {
+    io_enter();
+    ssize_t put = -1;
+    off_t was = __real_lseek(fd, 0, SEEK_CUR);
+    if (was >= 0 && __real_lseek(fd, at, SEEK_SET) >= 0) {
+        put = __real_write(fd, buf, n);
+        int e = errno;
+        __real_lseek(fd, was, SEEK_SET);
+        errno = e;
+    }
+    RecursiveLock_Unlock(&io_lock);
+    return put;
+}
+/* A file's times: the SD card's driver keeps its own, and has no call to set them. */
+int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; return 0; }
+
+/* ---- the start ----
+ * Before the game's main: where it finds the game's files and keeps its own, said as the
+ * variables its layer reads on any other system (a 3DS program is started with none), and what
+ * it prints kept in a file, a line at a time, since there is no terminal to print to.
+ * The folders are the port's own on the SD card (/3ds/3ds-d2): the game's files where the
+ * AOT build reads them, the red build's own beside them. */
+/* (Said from the card's root, with no "sdmc:" before them: the layer takes a colon in a path
+ * for a Windows drive's, and newlib has no device of that name. The card is made the place a
+ * path without a device is read from.) */
+#define RED_DIR "/3ds/3ds-d2/red"
+/* What the run used, said at its end: the C library's heap and the game's arena. */
+static void red_at_exit(void) {
+    struct mallinfo m = mallinfo();
+    printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
+           (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));    printf("session: closed\n");
+}
+/* ---- the screens as the console has them (a test) ----
+ * A scripted run's frames are the game's own picture, before SDL puts it on a screen. With a
+ * file sdmc:/3ds/3ds-d2/red/screens.txt holding a number of seconds, the two screens' frame
+ * buffers are written beside it that long after the start (screens-top.raw, screens-bottom.raw:
+ * width, height and format as three 32-bit words, then the buffer as it is, which a 3DS keeps
+ * on its side). tools/redivivus/ctr-run.sh makes pictures of them. */
+static void red_screens(void* arg) {
+    svcSleepThread((s64)(intptr_t)arg * 1000000000LL);
+    static const char* name[2] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw" };
+    for (int i = 0; i < 2; i++) {
+        gfxScreen_t screen = i ? GFX_BOTTOM : GFX_TOP;
+        u16 w = 0, h = 0;
+        u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, &w, &h);
+        u32 head[3] = { w, h, (u32)gfxGetScreenFormat(screen) };
+        size_t bpp = head[2] == GSP_RGBA8_OES ? 4 : head[2] == GSP_BGR8_OES ? 3 : 2;
+        FILE* f = fopen(name[i], "wb");
+        if (!f || !fb) { if (f) fclose(f); continue; }
+        fwrite(head, 4, 3, f); fwrite(fb, 1, (size_t)w * h * bpp, f); fclose(f);
+    }
+}
+static void red_screens_start(void) {
+    FILE* f = fopen(RED_DIR "/screens.txt", "r");
+    int secs = 0;
+    if (!f) return;
+    if (fscanf(f, "%d", &secs) == 1 && secs > 0) threadCreate(red_screens, (void*)(intptr_t)secs, 0x4000, 0x31, -2, true);
+    fclose(f);
+}
+extern int __system_argc;
+extern char** __system_argv;
+static char* red_argv[] = { (char*)RED_DIR "/diablo2", NULL };
+/* (Before every other constructor: the game's own, of its C++ objects, read these variables.
+ * Run after them, the layer had already put its registry under /tmp.) */
+__attribute__((constructor(101))) static void redivivus_ctr_start(void) {
+    /* A program started with no arguments at all (an ELF given to an emulator, a CIA) has not
+     * even its own name: the game reads argv[0]. */
+    if (__system_argc < 1 || !__system_argv || !__system_argv[0]) { __system_argc = 1; __system_argv = red_argv; }
+    chdir("sdmc:/");
+    mkdir("/3ds", 0777);
+    mkdir("/3ds/3ds-d2", 0777);
+    mkdir(RED_DIR, 0777);
+    setenv("D2_MPQ_DIR", "/3ds/3ds-d2/game", 0);
+    setenv("D2_INSTALL_DIR", RED_DIR, 0);
+    /* The characters are the AOT build's own folder's (patches/0003, FOG_GetSavePath): a
+     * character made or played in either build is there for the other. */
+    setenv("D2_SAVE_DIR", "/3ds/3ds-d2/save/Diablo II/Save", 0);
+    setenv("HOME", RED_DIR, 0);
+    setenv("XDG_DATA_HOME", RED_DIR, 0);
+    chdir(RED_DIR);
+    /* (A scripted run, where a script is there: Win32Posix's own, D2_POSIX_SCRIPT.) */
+    if (access(RED_DIR "/script.txt", F_OK) == 0) setenv("D2_POSIX_SCRIPT", RED_DIR "/script.txt", 0);
+    /* The port's one log, whichever of its builds is run (sdmc:/3ds/3ds-d2/logs/game.log, with
+     * what goes to stderr beside it), begun and ended by the lines the AOT build's own has
+     * (src/game/report.h): a session of this build that does not end in order is found by the
+     * AOT build at its next start and offered as a report, like one of its own. The build's
+     * name ends in "-red". */
+    mkdir("/3ds/3ds-d2/logs", 0777);
+    if (freopen("/3ds/3ds-d2/logs/game.log", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
+    if (freopen("/3ds/3ds-d2/logs/stderr.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    printf("3ds-d2: Diablo II on the 3DS\n");
+    printf("session: start %lld build %s version %s\n", (long long)time(NULL), RED_BUILD_ID, RED_VERSION);
+    printf("red: this is the RED build: the game compiled from Redivivus' source, not the AOT build's Game.exe\n");
+    atexit(red_at_exit);
+    red_screens_start();
+    { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
+    printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
+    vm_say();
+}
+
+/* ---- a path with a device newlib does not know ----
+ * newlib's mkdir (and its kin) index their table of devices with what the lookup returns, and
+ * the lookup returns -1 for a name before a colon that is no device's: a read far outside the
+ * table, not an error. The layer makes such paths where it takes a Windows one for its own. The
+ * calls are wrapped at the link (-Wl,--wrap): a path whose device is unknown is refused as one
+ * that is not there, and said once in the log. */
+#include <sys/iosupport.h>
+static int red_known(const char* what, const char* path) {
+    if (!path) { errno = EFAULT; return 0; }
+    const char* colon = strchr(path, ':');
+    if (!colon || FindDevice(path) >= 0) return 1;
+    static int said;
+    if (said++ < 20) printf("red: %s of \"%s\": no such device\n", what, path);
+    errno = ENODEV;
+    return 0;
+}
+int __real_mkdir(const char* path, mode_t mode);
+int __wrap_mkdir(const char* path, mode_t mode) { return red_known("mkdir", path) ? __real_mkdir(path, mode) : -1; }
+
+/* The folder the program is in, as the layer can use it: newlib says it with its device
+ * ("sdmc:/3ds/..."), and the layer, which knows no devices, puts a "/" before that and takes the
+ * colon for a drive's. Said from the card's root instead, which newlib reads the same way while
+ * the card is the device a path without one is read from. */
+char* __real_getcwd(char* buf, size_t size);
+char* __wrap_getcwd(char* buf, size_t size) {
+    char* got = __real_getcwd(buf, size);
+    if (!got) return NULL;
+    char* colon = strchr(got, ':');
+    if (colon && colon[1] == '/' && !memchr(got, '/', (size_t)(colon - got))) memmove(got, colon + 1, strlen(colon + 1) + 1);
+    return got;
 }

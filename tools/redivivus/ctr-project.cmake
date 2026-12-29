@@ -8,3 +8,27 @@ foreach(_t OpenGL::GL OpenGL::GLU)
         add_library(${_t} INTERFACE IMPORTED GLOBAL)
     endif()
 endforeach()
+
+# What the layer asks of a POSIX system that newlib with libctru has not (ctr-compat: the headers
+# are on every unit's path, ctr-build.sh): the code behind them, linked into the game. The game's
+# own target is defined after this file is read, so the link is said once its directory is done.
+enable_language(C)
+add_library(redivivus_ctr_compat STATIC "${CMAKE_CURRENT_LIST_DIR}/ctr-compat/compat.c")
+target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ctr-compat/include")
+# (red-build.h, the build's name and version: ctr-build.sh writes it there.)
+target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../build/redivivus/ctr/gen")
+function(_redivivus_ctr_link)
+    if(TARGET d2_modern)
+        target_link_libraries(d2_modern PRIVATE redivivus_ctr_compat)
+        # The calls ctr-compat stands in front of (compat.c says why for each): wrapped at the
+        # game's own link, not in the flags every link has (CMake's test programs have no compat).
+        foreach(_w mkdir getcwd read write lseek __syscall_cond_signal __syscall_cond_broadcast __syscall_cond_wait __syscall_cond_wait_recursive __syscall_thread_create sched_yield)
+            target_link_options(d2_modern PRIVATE "LINKER:--wrap=${_w}")
+        endforeach()
+    endif()
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _redivivus_ctr_link)
+
+# (A 3DS program opens no library at run time: there is no libdl to link. dlopen and the rest
+# are ctr-compat's, which answer that nothing was found.)
+set(CMAKE_DL_LIBS "")

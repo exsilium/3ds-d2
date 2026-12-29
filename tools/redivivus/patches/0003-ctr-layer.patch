@@ -145,3 +145,75 @@ index 6e5b0f6c1..4bc1a2234 100644
  }
  
  int Shutdown(int nFd, int nHow) {
+diff --git a/Source/StormMac/Win32Posix/UserTouch.cpp b/Source/StormMac/Win32Posix/UserTouch.cpp
+index 401089c61..4f3da12a6 100644
+--- a/Source/StormMac/Win32Posix/UserTouch.cpp
++++ b/Source/StormMac/Win32Posix/UserTouch.cpp
+@@ -346,6 +346,13 @@ void SetTouchHints() {
+ }
+ 
+ void StartTextInput(SDL_Window* pWindow) {
++#if defined(__3DS__)
++    // A 3DS's text input is the system's keyboard, which takes the whole console until it is
++    // answered: starting it when the window is shown stops the game before its first frame.
++    // Text is asked for where the game wants a name typed, not kept on.
++    (void)pWindow;
++    return;
++#endif
+     if (!TouchOn()) {
+         SDL_StartTextInput(pWindow);
+     }
+diff --git a/Source/StormMac/Win32Posix/KernelMemory.cpp b/Source/StormMac/Win32Posix/KernelMemory.cpp
+--- a/Source/StormMac/Win32Posix/KernelMemory.cpp
++++ b/Source/StormMac/Win32Posix/KernelMemory.cpp
+@@ -181,6 +181,14 @@
+     return true;
+ }
+ 
++#if defined(__3DS__)
++// A 3DS has no /proc: its kernel is asked, by the port's own code beside the game
++// (svcQueryMemory; libctru's header and this layer's have names in common).
++extern "C" int RedHostRegion(uintptr_t nAddress, uintptr_t* pnStart, uintptr_t* pnEnd, int* pnProt);
++bool HostRegion(uintptr_t nAddress, uintptr_t* pnStart, uintptr_t* pnEnd, int* pnProt) {
++    return RedHostRegion(nAddress, pnStart, pnEnd, pnProt) != 0;
++}
++#else
+ // The process's map at an address: the region at or after it. False past the last region. Read
+ // with the system's calls into a buffer on the stack: nothing here allocates.
+ bool HostRegion(uintptr_t nAddress, uintptr_t* pnStart, uintptr_t* pnEnd, int* pnProt) {
+@@ -222,6 +230,7 @@
+     close(fd);
+     return bFound;
+ }
++#endif
+ 
+ uintptr_t PageZeroEnd() {
+     return kGranularity;
+diff --git a/Source/Fog/Source/SFile.cpp b/Source/Fog/Source/SFile.cpp
+--- a/Source/Fog/Source/SFile.cpp
++++ b/Source/Fog/Source/SFile.cpp
+@@ -453,6 +453,24 @@
+ 
+ // 1.14d mac: 002ef76c
+ int FOG_GetSavePath(char * szPath, size_t nSize) {
++#if defined(__3DS__)
++    // The 3DS port's characters are in one folder whichever of its builds is run: D2_SAVE_DIR,
++    // a path from the card's root, said by the port's own start (ctr-compat).
++    if (const char* szSaveDir = getenv("D2_SAVE_DIR")) {
++        if (*szSaveDir && strlen(szSaveDir) + 4 < nSize) {
++            Storm::Source::SSTR::SStrCopy(szPath, "C:", nSize);
++            Storm::Source::SSTR::SStrPack(szPath, szSaveDir, nSize);
++            for (char* p = szPath; *p; ++p) {
++                if (*p == '/') {
++                    *p = '\\';
++                }
++            }
++            if (FOG_AppendBackslash(szPath, nSize)) {
++                return SafeCreateDirectoryTree(szPath);
++            }
++        }
++    }
++#endif
+     if (FOG_GetInstallPath(szPath, nSize)) {
+         Storm::Source::SSTR::SStrPack(szPath, "Save\\", nSize);
+         if (FOG_AppendBackslash(szPath, nSize)) {

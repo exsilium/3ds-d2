@@ -1,0 +1,4 @@
+# The red build left alone at its main menu (issue #206): a frame of it, and time for
+# RED_SCREENS to take the two screens as the console has them.
+25000 shot idle.bmp
+90000 quit

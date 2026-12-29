@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# The red build's ELF (scripts/docker.sh redivivus-ctr: build/redivivus/ctr/b/diablo2.elf)
+# started in Azahar for a while (issue #206), on the host. What it printed and the frames its
+# scripted run kept come back to build/redivivus/ctr/run/.
+#   tools/redivivus/ctr-run.sh [seconds] [script] [cia]
+# RED_SCREENS=<seconds>: the console's two screens as they are that long after the start
+# (screens-top.png, screens-bottom.png; the frames a script keeps are the game's own picture,
+# before it is put on a screen).
+# With a CIA (scripts/docker.sh redivivus-ctr-cia: dist/cia/3ds-d2-red-*.cia) it is that,
+# installed in Azahar and started as a console starts it, and not the ELF.
+# The game's files are the ones on Azahar's emulated SD card (sdmc:/3ds/3ds-d2/game, where the
+# AOT build reads them: scripts/run-game-azahar.sh --install puts them there). The script is one
+# of tools/redivivus/scripts (Win32Posix's scripted run: frames kept as .bmp, clicks, quit).
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+secs="${1:-90}" script="${2:-title-ctr}"
+elf="$ROOT/build/redivivus/ctr/b/diablo2.elf" cia="${3:-}"
+if [ -n "$cia" ]; then
+    [ -f "$cia" ] || { echo "ctr-run.sh: no $cia" >&2; exit 1; }
+    case "$cia" in /*) ;; *) cia="$PWD/$cia" ;; esac
+else
+    [ -f "$elf" ] || { echo "ctr-run.sh: no $elf (scripts/docker.sh redivivus-ctr)" >&2; exit 1; }
+fi
+AZ="$("$ROOT/scripts/fetch-azahar.sh")"
+SD="$(dirname "$(dirname "$AZ")")"; SD="${SD%/Azahar.app/Contents}"
+SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1)"
+[ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
+red="$SD/3ds/3ds-d2/red" out="$ROOT/build/redivivus/ctr/run"
+rm -rf "$out"; mkdir -p "$out" "$red"
+logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)
+if [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; then
+    old="$ROOT/build/azahar-old/$(date +%Y%m%d-%H%M%S)-red"; mkdir -p "$old"
+    mv "$logs/game.log" "$logs/stderr.txt" "$old"/ 2>/dev/null || true
+fi
+rm -f "$red"/*.bmp "$red"/screens*
+[ -z "${RED_SCREENS:-}" ] || echo "$RED_SCREENS" > "$red/screens.txt"
+# (The characters are the AOT build's folder's too, so nothing there is removed but the one the
+# scripts make: a script that makes "Tester" finds no other of that name.)
+rm -rf "$red/Save"; rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*
+cp "$ROOT/tools/redivivus/scripts/$script.txt" "$red/script.txt"
+# (A copy under a name of this run's own: the instance started for it is found by that name, and
+# no other Azahar on this machine is touched.)
+run="$ROOT/build/redivivus/ctr/run-$$.elf"; [ -n "$cia" ] || cp "$elf" "$run"
+# The instance this run starts is this run's to end, however the run ends: found by the copy's
+# name in its command line (no other Azahar on this machine is touched), told to end, and killed
+# if it has not: an Azahar whose program hangs or faults does not end when asked.
+mine() {
+    if [ -n "${keep_run:-}" ]; then pgrep -f "[Aa]zahar.*0d2d3e00/content" 2>/dev/null || true
+    else pgrep -f "[Aa]zahar.* $run\$" 2>/dev/null || pgrep -f "[Aa]zahar.*$run" 2>/dev/null || true; fi
+}
+end_mine() {
+    local pids; pids="$(mine)"
+    [ -n "$pids" ] || { [ -n "${keep_run:-}" ] || rm -f "$run"; return 0; }
+    kill $pids 2>/dev/null || true
+    for _ in 1 2 3 4 5; do sleep 1; [ -z "$(mine)" ] && break; done
+    pids="$(mine)"; [ -z "$pids" ] || kill -9 $pids 2>/dev/null || true
+    sleep 1
+    [ -z "$(mine)" ] || echo "ctr-run.sh: an Azahar of this run is still there: $(mine | tr '\n' ' ')" >&2
+    [ -n "${keep_run:-}" ] || rm -f "$run"
+}
+trap end_mine EXIT
+trap 'exit 130' INT TERM HUP
+if [ -n "$cia" ]; then
+    # The CIA installed (azahar -i stays open after: ended once the title's content is there), and
+    # its content is what is started. The red build's title is 0xD2D3E (tools/redivivus/ctr-cia.sh).
+    content="$(dirname "$SD")/sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/0d2d3e00/content"
+    rm -rf "$content"
+    "$AZ" -i "$cia" > "$out/install.txt" 2>&1 &
+    ipid=$!
+    for _ in $(seq 1 120); do
+        ls "$content"/*.app >/dev/null 2>&1 && grep -q "Installed CIA successfully" "$out/install.txt" && break
+        kill -0 "$ipid" 2>/dev/null || break
+        sleep 0.5
+    done
+    sleep 1
+    kill "$ipid" 2>/dev/null || true; sleep 2; kill -9 "$ipid" 2>/dev/null || true; wait "$ipid" 2>/dev/null || true
+    run="$(ls -t "$content"/*.app 2>/dev/null | head -1)"
+    [ -n "$run" ] || { echo "ctr-run.sh: $cia was not installed:" >&2; tail -5 "$out/install.txt" >&2; run=/nonexistent; exit 1; }
+    echo "installed: ${run#$(dirname "$SD")/}"
+    keep_run=1
+fi
+case "$AZ" in
+*/Azahar.app/Contents/MacOS/*) open -n "${AZ%/Contents/MacOS/*}" --args "$run" ;;
+*) "$AZ" "$run" & ;;
+esac
+echo "the red build in Azahar for $secs s (script $script)"
+for _ in $(seq 1 "$secs"); do
+    sleep 1
+    [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null && break
+done
+end_mine
+cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
+cp "$red"/*.bmp "$out"/ 2>/dev/null || true
+for f in "$red"/screens-*.raw; do
+    [ -f "$f" ] || continue
+    python3 -I - "$f" "$out/$(basename "${f%.raw}").bmp" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+w, h, fmt = struct.unpack('<III', d[:12]); d = d[12:]
+bpp = {0: 4, 1: 3}.get(fmt, 2)
+# The buffer is the screen on its side: w is the screen's height, h its width, columns first.
+W, H = h, w
+rows = []
+for y in range(H):
+    row = bytearray()
+    for x in range(W):
+        o = (x * w + (w - 1 - y)) * bpp
+        px = d[o:o + bpp]
+        if fmt == 0: b, g, r = px[1], px[2], px[3]
+        elif fmt == 1: b, g, r = px[0], px[1], px[2]
+        else:
+            v = px[0] | px[1] << 8
+            if fmt == 2: r, g, b = (v >> 11) << 3, ((v >> 5) & 63) << 2, (v & 31) << 3
+            else: r, g, b = ((v >> 11) & 31) << 3, ((v >> 6) & 31) << 3, ((v >> 1) & 31) << 3
+        row += bytes((b, g, r))
+    row += b'\0' * (-len(row) % 4)
+    rows.append(bytes(row))
+body = b''.join(reversed(rows))
+open(sys.argv[2], 'wb').write(b'BM' + struct.pack('<IHHI', 54 + len(body), 0, 0, 54) + struct.pack('<IiiHHIIiiII', 40, W, H, 1, 24, 0, len(body), 2835, 2835, 0, 0) + body)
+print('%s: %dx%d, format %d' % (sys.argv[2].rsplit('/', 1)[-1], W, H, fmt))
+PY
+done
+echo "--- game.log"; tail -40 "$out/game.log" 2>/dev/null || echo "(none: the program did not reach its start)"
+echo "--- stderr.txt"; tail -20 "$out/stderr.txt" 2>/dev/null || true
+ls -la "$out" | tail -n +2
+echo "Azahar instances of this run left: $(mine | wc -l | tr -d ' ')"

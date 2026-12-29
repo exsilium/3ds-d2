@@ -117,6 +117,16 @@ If the app shows "Game.exe not found", check the folder name and that `Game.exe`
 
 If the app shows "Game.exe ... is not Diablo II 1.14d" or "... is from a Diablo II before 1.14", the `Game.exe` on the SD card is another version: patch the game to 1.14d ([requirements](#requirements)) and copy its `Game.exe` and `patch_d2.mpq` again.
 
+### Troubleshooting
+
+#### Black screens at startup, no log written
+
+The app starts, both screens stay black, and nothing new appears in `/3ds/3ds-d2/logs/`.
+
+On a **region-changed** console, check that the region change was finished. If [Section VI](https://3ds.hacks.guide/region-changing.html#section-vi-fixing-locale-related-issues) of the 3ds.hacks.guide region-changing guide (*Fixing locale-related issues*) was skipped, the console's locale settings don't match its new region. Older releases may still run, but v0.6.0 and later freeze on black screens.
+
+To fix it, follow [Section VI](https://3ds.hacks.guide/region-changing.html#section-vi-fixing-locale-related-issues). If you bought the console second-hand, it may have been region-changed before you got it. If you're not sure, read the guide and check.
+
 ### Problem reports
 
 If 3ds-d2 crashes (Luma3DS shows its exception screen), the next start keeps that session's `game.log`, `stderr.txt` and the Luma3DS crash dump in `/3ds/3ds-d2/reports/<time>-<build>/` before anything is overwritten. The top screen then shows the report and asks whether to send it. It does the same after a session that ended on a fatal error, after a session in which you tapped **report** at the bottom of the INFO tab, and after a session with a **profiler run** (INFO's other button: a checklist of measurements to run, see [docs/controls.md](docs/controls.md#bottom-screen)). The report is made only after the game has ended, never while you play.

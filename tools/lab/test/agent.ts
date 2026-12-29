@@ -335,10 +335,13 @@ try {
     check("and is in its thread", (await one(t2.json.id)).messages.at(-1).text.includes("Which of the two ways is wanted?"));
     eq("a task that waits is not offered again by itself", (await one(t2.json.id)).task.status, "waiting");
     eq("the owner answers in the thread", (await j("POST", "/api/board", { thread: `task-${t2.json.id}`, text: "take the second way" })).json.author, "owner");
-    eq("and the task is offered again", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).json.status, "offered");
+    const r2 = await j("POST", `/api/tasks/${t2.json.id}/resume`, { turns: 77, note: "More turns, and mind the build's wait.", as: "chief" });
+    eq("and the task is offered again, with the turns a resume names", [r2.json.status, r2.json.turns], ["offered", 77]);
+    check("and a resume's note is in the task's thread, as the chief's", (await one(t2.json.id)).messages.some((m: { author: string; text: string }) => m.author === "chief" && m.text === "More turns, and mind the build's wait."));
     const d2 = await ends(t2.json.id, "done", "failed", "waiting");
     eq("the worker reads the answer and ends it, in its second round", [d2.status, d2.round], ["done", 2]);
     eq("resume of a task that is done", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 409);
+    eq("a resume with turns outside the limits", (await j("POST", `/api/tasks/${t2.json.id}/resume`, { turns: 9999 })).status, 400);
 
     // A worker that leaves nothing, and one that is cancelled.
     const t3 = await task({ branch: "task/silent", goal: "be silent" });

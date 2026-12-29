@@ -367,7 +367,17 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         if (!Number.isInteger(m) || m < MINUTES.least || m > MINUTES.most) throw new Refused(400, `minutes: the most time a round takes, ${MINUTES.least} to ${MINUTES.most}`);
         db.prepare("UPDATE tasks SET minutes = ? WHERE id = ?").run(m, id);
       }
+      // More turns for the rounds to come (a task that ended on its turns), and a word for the
+      // worker, said in the task's thread, where it reads what was said since its last round.
+      let turns: number | null = null;
+      if (b.turns != null && b.turns !== "") {
+        turns = Number(b.turns);
+        if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
+      }
+      const note = words(b.note, "note", 16000, false);
       if (r.status !== "waiting" && r.status !== "failed") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, or that failed, is offered again`);
+      if (turns != null) db.prepare("UPDATE tasks SET turns = ? WHERE id = ?").run(turns, id);
+      if (note) add(`task-${id}`, b.as === "owner" ? "owner" : "chief", note);
       set(id, { status: "offered", ended: null, error: null, exit_status: null });
       return shown(row(id)!);
     },

@@ -438,7 +438,7 @@ static void red_at_exit(void) {
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));    printf("session: closed\n");
 }
 /* ---- the game's frame to the screen ----
- * Redivivus' video driver hands its finished frame here (patches/0005): the picture as the game
+ * Redivivus' video driver hands its finished frame here (patches/0005-port-seams.patch): the picture as the game
  * drew it, 8 bits a pixel with its palette (0xAARRGGBB), 800x600 in the menus and 640x480 in
  * play, before SDL would make 32 bits of it, upload it, scale it and convert it again.
  *

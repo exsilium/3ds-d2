@@ -36,3 +36,26 @@ diff --git a/Source/D2Uni/Src/sdlCore.cpp b/Source/D2Uni/Src/sdlCore.cpp
      sSdlConvertFrame();
      SDL_UpdateTexture(gpSdlTexture, nullptr, gpSdlFrame, gnUniScreenWidth * (int)sizeof(uint32_t));
      char szShot[1024];
+diff --git a/Source/StormMac/Win32Posix/UserMessages.cpp b/Source/StormMac/Win32Posix/UserMessages.cpp
+--- a/Source/StormMac/Win32Posix/UserMessages.cpp
++++ b/Source/StormMac/Win32Posix/UserMessages.cpp
+@@ -226,6 +226,9 @@
+     }
+ }
+ 
++#if defined(__3DS__)
++extern "C" void RedPump(void);
++#endif
+ void PumpSdl() {
+     State& g = G();
+     if (!g.bSdlReady || !OnPumpThread()) {
+@@ -236,6 +239,9 @@
+         TranslateSdlEvent(tEvent);
+     }
+     TouchTick(SDL_GetTicks());
++#if defined(__3DS__)
++    RedPump();  // the 3DS port's controls and housekeeping, beside the game
++#endif
+     RunScript();
+     HoldWhileAway();
+ }

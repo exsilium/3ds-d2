@@ -34,6 +34,9 @@ if [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; then
 fi
 rm -f "$red"/*.bmp "$red"/screens*
 [ -z "${RED_SCREENS:-}" ] || echo "$RED_SCREENS" > "$red/screens.txt"
+# (A script with input of the port's own kind beside it, <script>.input.txt: red_input.cpp reads it.)
+rm -f "$red/input.txt"
+[ ! -f "$ROOT/tools/redivivus/scripts/$script.input.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.input.txt" "$red/input.txt"
 # (The characters are the AOT build's folder's too, so nothing there is removed but the one the
 # scripts make: a script that makes "Tester" finds no other of that name.)
 rm -rf "$red/Save"; rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*

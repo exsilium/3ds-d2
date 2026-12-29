@@ -1,0 +1,9 @@
+# As load-ctr, with the input given through the port's own calls (red_input_*; the file beside
+# this one, load-input-ctr.input.txt, which ctr-run.sh puts on the card as input.txt): this
+# script only keeps the frames and quits.
+30000 shot list.bmp
+75000 shot loaded-1.bmp
+83000 shot loaded-2.bmp
+88000 shot menu.bmp
+100000 shot left.bmp
+102000 quit

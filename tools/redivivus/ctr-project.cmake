@@ -20,6 +20,14 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 function(_redivivus_ctr_link)
     if(TARGET d2_modern)
         target_link_libraries(d2_modern PRIVATE redivivus_ctr_compat)
+        # The port's input into the game: it reads the layer's own header, so it is compiled
+        # with the game.
+        target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp")
+        set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp" TARGET_DIRECTORY d2_modern
+            PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/include;${CMAKE_SOURCE_DIR}"
+                       # (as the layer's own sources are compiled: cmake/linux-modern.cmake)
+                       COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/Source/D2Headers/d2_platform.h;-fwrapv"
+                       COMPILE_DEFINITIONS "D2_TARGET_CLIENT=1")
         # The calls ctr-compat stands in front of (compat.c says why for each): wrapped at the
         # game's own link, not in the flags every link has (CMake's test programs have no compat).
         foreach(_w mkdir getcwd read write lseek __syscall_cond_signal __syscall_cond_broadcast __syscall_cond_wait __syscall_cond_wait_recursive __syscall_thread_create sched_yield)

@@ -217,6 +217,10 @@ node tools/lab/src/dash/agent-token.ts <its name>
 scp build/lab/agent-tokens/<its name> <it>:<its checkout>/build/lab/agent-token
 # on the other machine
 node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name>
+# on the other machine, with OpenAI Codex as its coding agent instead of Mistral Vibe:
+npm install -g @openai/codex     # or: brew install codex
+codex login                      # an account of its own; the model is its own configuration's
+LAB_WORKER=codex node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name>
 ```
 
 - **A token a machine, a session a start** (#224). A machine's token is made on the lab's machine
@@ -227,9 +231,10 @@ node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name
   another is asked for by itself when one ends (after twelve hours, or when the lab starts
   again). Nothing is done by hand for a session.
   - *From the page:* the dashboard's **Agents** page shows each machine (whether it is heard
-    from, its session, its checkout, what it can run, the coding agent it has, its token's
-    fingerprint) and has the steps for a new one, with **Make its token**, **New token**,
-    **Rename** and **Put it out**: from the lab's own machine alone, and never showing a token.
+    from, its session, its checkout, what it can run, the coding agent it has with its kind and
+    version, its token's fingerprint) and has the steps for a new one, with **Make its token**,
+    **New token**, **Rename** and **Put it out**: from the lab's own machine alone, and never
+    showing a token.
   - *Who calls is what the token says.* A name in a call that is not the token's own is refused:
     one machine cannot take another's work, write in its threads or end its tasks.
   - *What a session did says so:* a message in a thread, a task and an experiment each record the
@@ -266,7 +271,13 @@ node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name
   of a machine that has a token is given them, and they are in no log, thread, cache or folder
   of the lab's. The calls are plain HTTP: the lab is reached over a private network (Tailscale)
   or not at all. `--no-give-game` on the server: the lab gives none; `LAB_FETCH_GAME=0` for an
-  agent: it asks for none. An agent sends the game's files nowhere.
+  agent: it asks for none. An agent sends the game's files nowhere. With a hosted-model coding
+  agent (Codex), reading a file sends its contents to the vendor as part of the request: the
+  coding agent is not to open the game's files or the saves at all — it gives their paths to a
+  lane that asks for them and copies nothing out. Codex's own settings cannot forbid reads
+  outside the task's clone where it runs with full access (Docker needs it), so the package's
+  rule is what keeps them out; a machine that wants a hard boundary can use Codex's permission
+  profiles in its own configuration.
 - **Figures belong to the machine they were measured on:** the comparison says better or worse
   only between runs of one machine.
 
@@ -333,8 +344,35 @@ The lab is to give development work to a coding agent on a registered machine (#
 
 A task is a goal, its scope, what done means, a branch of its own and the branch it is cut from, for one agent. It is given on the dashboard's **Tasks** page or with `POST /api/tasks`, from the lab's own machine only.
 
-- **Who works on it:** an agent that has a coding agent says so when it registers (Mistral Vibe, `vibe`, unless `LAB_WORKER` names another). It is given a task when it has no experiment and no lanes to run.
-- **How:** the lab's agent on that machine puts the task's words and its thread into a folder with the package, and runs `tools/lab/scripts/work.sh` with words alone: the folder, the task's number, the two branches, the most turns. The script makes a clone on the task's branch beside the checkout (`build/lab/agent/work/task-<n>`, kept between a task's rounds) and starts the coding agent there in its programmatic mode, one task and out. `LAB_WORKER_ARGS` adds to its arguments (its approval switch, a price limit); `LAB_WORKER_SH` names a script to run in its place.
+- **Who works on it:** an agent that has a coding agent says so when it registers, with its kind
+  and version: Mistral Vibe (`vibe`) or OpenAI Codex (`codex`), by `LAB_WORKER` (default `vibe`;
+  `LAB_WORKER_SH` names a script of its own, and a command that is no known kind keeps Vibe's
+  form, as before kinds were known). It is given a task when it has no experiment and no lanes
+  to run.
+- **How:** the lab's agent on that machine puts the task's words and its thread into a folder
+  with the package, and runs `tools/lab/scripts/work.sh` with words alone: the folder, the
+  task's number, the two branches, the most turns, the most minutes. The script makes a clone on
+  the task's branch beside the checkout (`build/lab/agent/work/task-<n>`, kept between a task's
+  rounds) and starts the coding agent there, one task and out. `tools/lab/src/kinds.ts` is the
+  one place that knows a kind: how it is found and its version read, the run script it is
+  started with, how its limits are kept, how what it says reaches the log, how the round's cost
+  is read from what it leaves, and how it is stopped. `LAB_WORKER_ARGS` adds to its arguments;
+  `LAB_WORKER_SH` names a script to run in its place. The round's folder keeps `worker.json`
+  (the kind, the command and its version, the run's start and end), written around the run.
+  - *Vibe:* its headless mode — the prompt from its file, in the clone, `--max-turns` and
+    `--time-limit` as the task's turns and minutes, its tool calls approved without asking
+    (`LAB_WORKER_APPROVAL`, auto-approve unless said), its stream kept in `stream.jsonl` and its
+    export in `vibe/export.json`.
+  - *Codex:* `codex exec`, non-interactive — the prompt on stdin, the clone as its working root
+    (`-C`), its events as JSON lines (`--json`), running with full access (`-s
+    danger-full-access`) and approvals never asked (`-c approval_policy=never`; `exec` refuses
+    `-a/--ask-for-approval` in codex-cli 0.180.0, the version the flags were read from), so that
+    `scripts/docker.sh` runs without stopping to ask — nobody is there. Its model is the
+    machine's own configuration's (`LAB_WORKER_ARGS` can name one). Codex has no time-limit
+    flag: a watchdog in its run script ends the run at the task's minutes; and no turn limit:
+    the task's turns stand as the steps counted from its events when the round's cost is read,
+    which the task's page shows. A cancel or the limit ends its whole process group (the traps
+    in its run script), so nothing of it is left running.
 - **A commit the lanes do not test:** a followed branch's new commit is given no test lanes when every file that differs from the last commit tested is the lab's own (`tools/lab/`), a document (`docs/`, a top-level `.md` or `.txt`, the licence) or an issue template; the Tests page says so. The next commit that changes more is set against the same last tested one, so nothing is passed over, and where what changed cannot be said the lanes are run.
 - **Updates:** an agent with no work that is not at the lab's commit pulls its checkout and starts again by itself, told once for each commit of the lab's (**updates by itself** on its card on the Agents page: on unless turned off; **Update it** asks at once). The lab's own server is started again from the Agents page, on its own machine: **Start it again** on the code its checkout has, or **Pull, and start it again** (`POST /api/lab/update`); it closes, starts a new process of its own command line and ends when that one ends, and its agents ask for new sessions by themselves. If a commit breaks the agents so that they cannot update, they are pulled and started by hand.
 - **The chief's wait:** `node tools/lab/src/chief.ts wait [--timeout <seconds>]` ends as soon as the lab has something for its chief (a task that ended or waits for a decision, an agent's proposal, the owner's decision on one, the owner's word in a thread), printing it, and remembers where it got to (`build/lab/chief-cursor`). `GET /api/chief/wait?since=<n>&timeout=<s>` is what it asks.
@@ -343,11 +381,19 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
 - **A message into a task or a proposal:** a message on the Board or in a task's thread has **→ a task** and **→ a proposal**, which begin one with its words, for its thread's issue.
 - **The owner, from another machine:** tasks, the board, proposals, the package, tokens and the lab's own restart are written from the lab's own machine, or from a browser signed in as its owner. The lab makes an owner key at its first start (`build/lab/owner-key` in its checkout, the owner's alone, never shown by the lab); **Sign in** at the top of a page that is read-only takes it once, and the browser then holds a cookie of its own for a year (**Owner ✓** signs it out). Five wrong keys from one address stop sign-ins from it for five minutes. The calls are plain HTTP, as an agent's are: over a private network. To put every signed-in browser out, remove `build/lab/owner-browsers.json`; to change the key, remove the key's file, and the lab makes another when it starts.
 - **Proposals:** what an agent sees that the lab or the port should have, and that is not its task, it proposes and does not build: a heading and a few sentences in `PROPOSALS.md` in the task's folder (`About: lab` or `About: 3ds-d2`), which its lab agent hands in at the task's end. The chief accepts or declines each with a reason, or passes it to the owner, whose word is the last; the owner and the chief propose too. Each proposal has a thread on the board (`proposal-<n>`), and the **Proposals** page shows them by state, the ones that wait for the owner first, with **Accept**, **Decline** and, for an accepted one, **Make a task of it**. `GET/POST /api/proposals`, `POST /api/proposals/<n>/decide` (the lab's own machine alone), `POST /api/agent/<name>/proposals`.
-- **What a task cost:** each round's tokens (read, of which read again from the coding agent's cache, and written), its steps, and its time split into the agent's own and the time its commands ran, read from what the coding agent leaves in the round's folder (Vibe's `vibe/export.json` and its stream). On a task's card and page, a round at a time where there are several.
+- **What a task cost:** each round's tokens (read, of which read again from the coding agent's
+  cache, and written), its steps, and its time split into the agent's own and the time its
+  commands ran, read from what the coding agent leaves in the round's folder — Vibe's
+  `vibe/export.json` and its stream, Codex's JSON events in `stream.jsonl` (the tokens of each
+  `turn.completed`; its steps as the items it completed, but its messages and reasoning) with
+  `worker.json`'s start and end for its whole time (Codex's events carry no timestamps, so its
+  commands' time is not separated and the whole time shows as the agent's own) — beside the
+  kind and the command's version from `worker.json`. On a task's card and page, a round at a
+  time where there are several, with which coding agent ran each round.
 - **What becomes of an accepted proposal:** nothing by itself. The chief gives a task for it when an agent is free and the work is ready to be given (a task names the proposals it is for: `proposals` in `POST /api/tasks`), or builds it itself and says so (`POST /api/proposals/<n>/follow` with `built`, or `task` to tie one given already); the owner can do either from the Proposals page (**Make a task of it**, **It is built**). The page sorts the accepted ones by where they stand: not yet given to anyone, in work, their task ended, built.
 - **A thread's issue:** every thread of the board says which issue it adds to, where it adds to one. A task's thread has its task's; an issue's thread is about that issue; any other (general, a commit's, an experiment's) is tied to one from the Board, from the lab's own machine, and untied the same way. The Board and the Tasks page show the issues with how many threads or tasks each has, and one chosen shows its own alone.
 - **Its issue:** a task may name the issue it is for. The issue is then its guidance: its title, its address and its text are asked for with `gh` when the task is given, kept with the task, shown on the Tasks page, and given to the worker at the end of its `TASK.md`, as the whole that the task is a part of.
-- **Watching it:** where the machine has tmux the coding agent runs in a session named `lab-task-<n>`, which can be attached to while it works: `tmux attach -r -t lab-task-<n>` on that machine (`-r`: to look, without a hand on it). What it shows is the agent's own account as it goes, made readable (`tools/lab/scripts/watch.mjs`): what it thinks, each command it runs with its output, what it says. The same is the task's `worker.log` in the lab, and the session ends with the task. `LAB_WORKER_TMUX=0`: no session.
+- **Watching it:** where the machine has tmux the coding agent runs in a session named `lab-task-<n>`, which can be attached to while it works: `tmux attach -r -t lab-task-<n>` on that machine (`-r`: to look, without a hand on it). What it shows is the agent's own account as it goes, made readable (`tools/lab/scripts/watch.mjs`, which reads Vibe's streamed messages and Codex's JSON events alike): what it thinks, each command it runs with its output, what it says. The same is the task's `worker.log` in the lab, and the session ends with the task. `LAB_WORKER_TMUX=0`: no session.
 - **Its notes:** what it appends to `NOTES.md` in the task's folder is put in the task's thread while it works, a note a message.
 - **What comes back:** the coding agent writes `REPORT.md`, or `QUESTION.md` where a decision is not its to take, and the script writes `result.json` (the branch, its last commit, how many commits past the base, whether the remote has it). A report ends the task and is its thread's last message. A question leaves it **waiting for a decision**: the answer is written in the thread, and "Offer it again" starts the worker again with the thread in front of it.
 - **Its states:** offered, working, waiting for a decision, done, failed, cancelled. One agent to a branch: no second task on a branch whose first is not over. A branch is `feature/…`, `fix/…`, `docs/…` or `task/…`, never one the project is released from.

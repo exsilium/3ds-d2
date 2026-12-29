@@ -69,7 +69,36 @@ head -70 "$out/summary.txt"
 # The game linked (d2_modern, as an ELF: a .3dsx is made of it once it links). What the link
 # does not find says what a 3DS has not that the game's code or the layer calls.
 [ $code = 0 ] || exit 0
+# The port's table of the game's variables (src/red/red_globals.txt: a Game.exe address and the
+# source's name for what is there). The names are looked up in the linked game and the game is
+# linked again with their addresses in the table; the table's size does not change with what
+# is in it, so the second link puts everything where the first did, which is checked.
+red_table() {   # <nm's output, or nothing> -> gen/red_globals_table.inc; says how many names were not found
+    awk -v nmfile="$1" '
+        BEGIN { if (nmfile != "") while ((getline line < nmfile) > 0) { a = substr(line, 1, 8); n = substr(line, 12); if (n in at) twice[n] = 1; at[n] = a } }
+        /^[ \t]*(#|$)/ { next }
+        { name = $4; for (i = 5; i <= NF; i++) name = name " " $i
+          addr = (name in at) && !(name in twice) ? at[name] : "0"
+          if (nmfile != "" && addr == "0") { missing++; print "red_globals.txt: " name ((name in twice) ? ": more than one of that name" : ": not in the linked game") > "/dev/stderr" }
+          printf "    {0x%su, %s, %s, 0x%su},   // %s\n", $1, $2, $3, addr, name }
+        END { exit missing > 0 ? 3 : 0 }' "$PWD/src/red/red_globals.txt" > "$out/gen/red_globals_table.inc.new"
+    local rc=$?
+    cmp -s "$out/gen/red_globals_table.inc.new" "$out/gen/red_globals_table.inc" 2>/dev/null && rm "$out/gen/red_globals_table.inc.new" || mv "$out/gen/red_globals_table.inc.new" "$out/gen/red_globals_table.inc"
+    return $rc
+}
+[ -f "$out/gen/red_globals_table.inc" ] || red_table ""
 ninja -C "$out/b" -j "${JOBS:-6}" d2_modern > "$out/link.txt" 2>&1
+if [ -f "$out/b/diablo2.elf" ]; then
+    for pass in 1 2 3; do
+        arm-none-eabi-nm -C "$out/b/diablo2.elf" > "$out/gen/nm.txt"
+        cp "$out/gen/red_globals_table.inc" "$out/gen/red_globals_table.before" 2>/dev/null || true
+        red_table "$out/gen/nm.txt" 2> "$out/red-globals.txt" || true
+        cmp -s "$out/gen/red_globals_table.inc" "$out/gen/red_globals_table.before" && break
+        [ $pass -lt 3 ] || { echo "redivivus-ctr: the table of the game's variables does not settle: a link moves what it names" >> "$out/red-globals.txt"; break; }
+        ninja -C "$out/b" -j "${JOBS:-6}" d2_modern >> "$out/link.txt" 2>&1
+    done
+    echo "the port's table of the game's variables: $(grep -c '^    {' "$out/gen/red_globals_table.inc") named, $(grep -c ', 0x0u},' "$out/gen/red_globals_table.inc") not found (pass $pass)"; cat "$out/red-globals.txt"
+fi
 lcode=$?
 {
     echo

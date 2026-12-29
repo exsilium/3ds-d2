@@ -37,6 +37,7 @@ export const LANES: Lane[] = [
   { name: "net", about: "two games on the lane, on the compiled code: one joins the other", game: true, usual: true },
   { name: "aot", about: "the compiled code checked against Box86: town walk, fight, Act II, Act IV", game: true, usual: true },
   { name: "cia", about: "the console's package built", game: true, usual: true },
+  { name: "red", about: "the red build: ELF and CIA built, run in Azahar by its scripts (title-ctr, world, load-ctr)", game: true, usual: false },
 ];
 export const LANE_NAMES = LANES.map((l) => l.name);
 

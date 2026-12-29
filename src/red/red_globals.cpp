@@ -15,6 +15,6 @@ const Global globals[] = {
 #include "red_globals_table.inc"
     {0, 0, 0, 0}};
 const size_t globals_count = sizeof globals / sizeof globals[0] - 1;
-const Call calls[] = {{0, nullptr}};
-const size_t calls_count = 0;
+// The calls table lives in red_calls.cpp (task 20): this file's empty placeholder is gone, or
+// the two definitions would not link — ctr-project.cmake compiles every src/red/*.cpp.
 }   // namespace red

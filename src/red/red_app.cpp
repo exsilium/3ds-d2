@@ -8,21 +8,28 @@
 // bottom screen's tabs. A script, where there is one (sdmc:/3ds/3ds-d2/autoplay.txt, the AOT
 // build's own autoplay), stands in for the pad until a button is pressed.
 //
-// THIS IS THE SHORT FORM of what src/app/ctr_game.cpp's poll() and apply_pad() do for the AOT
-// build, written here until that code stands in a unit of its own that both builds use (the
-// pad's history at 4 ms, the on-screen keyboard's pump, the item picker, the map's places, the
-// settings file, the auto-target's world are not here yet).
+// The pad's sampling, the controls' turn, the on-screen keyboard's pump and autoplay's stepping
+// are the app's own unit (src/app/ctr_input.cpp, the one the AOT build uses); this file hands it
+// the red build's objects and answers what it asks of the app around it. What is answered with
+// nothing yet: HOME and the settings' save (service), screenshots, the item's description for
+// PANEL and ZOOM, the map's places, the notices, the profiler's rows.
+#include "app/ctr_input.h"
+#include "game/aim_settings.h"
 #include "game/autoplay.h"
 #include "game/controls.h"
+#include "game/d2_menus.h"
 #include "game/d2_state.h"
+#include "game/d2_units.h"
+#include "game/item_pick.h"
+#include "game/osk.h"
 #include "game/second_screen.h"
 #include "red/red_shell.h"
 #include "runtime/rt_host.h"
 
 #include <3ds.h>
 
+#include <atomic>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 
 #include "red_core.h"
@@ -33,40 +40,24 @@ namespace {
 
 game::Controls g_controls;
 game::SecondScreen g_ss;
+game::Osk g_osk;
 game::Autoplay g_autoplay;
+game::ItemPicker g_item_picker;
+game::AimSettings g_aim_settings;
+std::atomic<uint32_t> g_play_now{0};
 bool g_autoplay_on;
 game::BottomView g_bottom_staged;
 bool g_bottom_draw, g_bottom_double;
-uint64_t g_now_ms;   // the port's clock, as the pump last had it
+uint64_t g_base_us;   // the port's clock: from the first pump with the game's window there
 
-game::Pad read_pad()
+uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us) / 1000 : 0; }
+
+// The controls' options as they are now, given to the controls (ctr_game.cpp's apply_controls).
+void apply_controls()
 {
-    hidScanInput();
-    const u32 k = hidKeysHeld();
-    game::Pad pad;
-    static const struct { u32 key; uint32_t bit; } map[] = {
-        {KEY_A, game::kA}, {KEY_B, game::kB}, {KEY_X, game::kX}, {KEY_Y, game::kY},
-        {KEY_L, game::kL}, {KEY_R, game::kR}, {KEY_ZL, game::kZL}, {KEY_ZR, game::kZR},
-        {KEY_START, game::kStart}, {KEY_SELECT, game::kSelect}, {KEY_DUP, game::kUp},
-        {KEY_DDOWN, game::kDown}, {KEY_DLEFT, game::kLeft}, {KEY_DRIGHT, game::kRight},
-    };
-    for (const auto &m : map)
-        if (k & m.key) pad.held |= m.bit;
-    circlePosition cp, cs;
-    hidCircleRead(&cp);
-    hidCstickRead(&cs);
-    pad.circle_x = cp.dx;
-    pad.circle_y = cp.dy;
-    pad.cstick_x = cs.dx;
-    pad.cstick_y = cs.dy;
-    if (k & KEY_TOUCH) {
-        touchPosition t;
-        hidTouchRead(&t);
-        pad.touching = true;
-        pad.touch_x = t.px;
-        pad.touch_y = t.py;
-    }
-    return pad;
+    game::AimSettings s = game::pad_effective(g_aim_settings);
+    g_controls.set_auto_target(s, &game::game_aim_world());
+    g_controls.set_menu_nav(s.menu_nav ? &game::game_menu_world() : nullptr);
 }
 
 void load_autoplay()
@@ -78,52 +69,57 @@ void load_autoplay()
     size_t n;
     while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) script.append(buf, n);
     std::fclose(f);
-    g_autoplay.set_bottom(&g_ss);
     g_autoplay.load(script);
     g_autoplay_on = true;
     std::printf("autoplay.txt loaded (any input stops it)\n");
 }
 
+void setup()
+{
+    g_ss.set_keyboard(&g_osk);
+    g_autoplay.set_bottom(&g_ss);
+    input::Shell shell;
+    shell.controls = &g_controls;
+    shell.screen = &g_ss;
+    shell.osk = &g_osk;
+    shell.autoplay = &g_autoplay;
+    shell.picker = &g_item_picker;
+    shell.settings = &g_aim_settings;
+    shell.play_now = &g_play_now;
+    shell.autoplay_on = &g_autoplay_on;
+    input::Hooks h;
+    h.service = [] { return true; };
+    h.bot_port_pump = [] {};
+    h.now_ms = now_ms;
+    h.log = [](const char *line) { std::printf("%s\n", line); };
+    h.show_status = [](const char *line) { std::printf("%s\n", line); };
+    h.autoplay_profile = [](const std::string &) {};
+    h.item_tip = [](uint64_t) {};
+    h.map_places = [](game::Pad &, bool, bool, uint64_t) {};
+    h.apply_controls = apply_controls;
+    h.settings_changed = [] {};
+    h.notices = [] {};
+    h.request_shot = [] {};
+    h.shot_result = [] {};
+    h.controls_cost = [](uint64_t, size_t) {};
+    input::setup(shell, h);
+    apply_controls();
+    load_autoplay();
+    input::start_input_sampler();   // the pad every 4 ms on another core: a press shorter than a pump is kept
+}
+
 void pump()
 {
-    static bool first = true;
-    static uint64_t last_ms;
-    if (first) {
-        first = false;
-        load_autoplay();
-    }
     if (!red_input_ready()) return;
-    // The port's clock for its controls and its scripts: from the first pump with the game's
-    // window there, as the AOT build's is from its game's start (an autoplay script's times
-    // are on it).
-    static uint64_t base_us;
-    if (!base_us) base_us = rt::now_us();
-    const uint64_t now = (rt::now_us() - base_us) / 1000;
-    if (now - last_ms < 8 && last_ms) return;   // the pump is asked many times a frame
-    last_ms = now;
-    g_now_ms = now;
-    g_controls.begin_pump();   // (a button down and up within one pump is let go at the next)
-    const game::GameState gs = game::read_game_state();
-    game::Pad pad = read_pad();
-    if (g_autoplay_on) {
-        if (pad.held || pad.touching || std::abs(pad.circle_x) > 40 || std::abs(pad.circle_y) > 40 ||
-            std::abs(pad.cstick_x) > 40 || std::abs(pad.cstick_y) > 40) {
-            g_autoplay_on = false;
-            rt::logf("autoplay stopped: physical input");
-        } else if (g_autoplay.active()) {
-            bool shot = false;
-            pad = g_autoplay.step(now, g_controls, shot, gs);
-        }
+    if (!g_base_us) {
+        g_base_us = rt::now_us();
+        setup();
     }
-    g_autoplay.take_finished();   // a script's verdict in the log, once
-    g_ss.update(pad, gs, g_controls.cursor_x(), g_controls.cursor_y(), now);
-    g_controls.set_context(gs.in_game, gs.panel_open, gs.ui, false);
-    present::options().lock_in_game.store(gs.in_game, std::memory_order_relaxed);
-    g_controls.update(pad, now);
-    if (g_controls.take_zoom_toggle()) present::options().zoom = !present::options().zoom;
-    present::options().cursor_x = g_controls.cursor_x();
-    present::options().cursor_y = g_controls.cursor_y();
-    g_ss.request(g_controls.take_bottom_request());   // Select + D-pad
+    static uint64_t last_ms;
+    const uint64_t now = now_ms();
+    if (now - last_ms < 8 && last_ms) return;   // the pump is asked many times a frame
+    last_ms = now ? now : 1;
+    input::poll();
 }
 
 struct Start {
@@ -140,11 +136,13 @@ void frame_size(int width, int height)
     // click until the game has drawn one with the button down.)
     g_controls.set_frame(width, height);
     g_ss.set_frame(width, height);
+    g_item_picker.set_frame(width, height);
 }
 
 void stage_bottom(const rt::Frame &)
 {
-    g_bottom_draw = g_ss.stage(g_bottom_staged, g_now_ms);
+    g_bottom_draw = g_ss.stage(g_bottom_staged, now_ms());
+    if (g_bottom_staged.kind == game::BottomView::kKeyboard) g_osk.clear_dirty();
 }
 
 present::BottomDraw draw_bottom_view(const present::BottomFrame &frame)

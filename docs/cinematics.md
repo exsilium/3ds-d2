@@ -7,7 +7,7 @@ Diablo II's videos (the Blizzard logos, the intro, the act transitions, the Lord
 | Bink 1 container, video and audio decoders (platform-neutral) | `src/game/bink/` |
 | The player: the game's video entry points, timing, skipping | `src/game/cinematics.cpp` |
 | Finding a stored file inside an MPQ | `src/game/mpq.cpp` |
-| 3DS drawing (YUV to RGB565, scaled) and sound (ndsp channel 1) | `src/app/ctr_game.cpp`, `src/app/ctr_audio.cpp` |
+| 3DS drawing (YUV to RGB565, scaled) and sound (ndsp channel 1) | `src/app/ctr_present.cpp`, `src/app/ctr_audio.cpp` |
 | Test against FFmpeg | `tests/bink/compare.sh` |
 | Soundtracks of both variants (RDFT, DCT) against FFmpeg | `tests/bink/audio_compare.sh` |
 

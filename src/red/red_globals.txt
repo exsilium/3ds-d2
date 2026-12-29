@@ -226,7 +226,7 @@
 # DrawPlayersAndParty and restores them after. The address pairing is not provable from
 # source alone.
 007A5198 4 4 D2Client::UI::Automap::nAutoMapScrollX
-007A519C 4 4 nAutoMapScrollY
+007A519C 4 4 D2Client::UI::Automap::nAutoMapScrollY
 # The player's cross colour. PROBABLE. nAutoMapColorSelf (Automap.cpp:316, file-static at
 # file scope, bare name) is the self colour among the eight nAutoMapColor* uint8_t bytes;
 # sGetUnitColor sets it for the player unit (Automap.cpp:1990). Which of the eight bytes

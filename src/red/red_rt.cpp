@@ -37,6 +37,7 @@ void input_char(uint32_t ch) { red_input_char(ch); }
 
 uint64_t now_us();
 uint64_t now_us() { return svcGetSystemTick() * 1000000ull / SYSCLOCK_ARM11; }
+uint64_t now_ms() { return now_us() / 1000; }
 
 void logf(const char *fmt, ...)
 {
@@ -115,6 +116,15 @@ bool red_cpu_read(uint32_t va, void *out, uint32_t n)
     std::memset(out, 0, n);
     return false;
 }
+// Whether a read there would be answered (the port's automap asks before it follows a pointer).
+bool red_cpu_readable(uint32_t va, uint32_t n)
+{
+    for (size_t i = 0; i < red::globals_count; i++) {
+        const red::Global &g = red::globals[i];
+        if (va >= g.exe && va - g.exe < g.size) return va - g.exe + n <= g.size && g.at;
+    }
+    return !(va >= red::kExeImageBegin && va < red::kExeImageEnd) && rt::readable_for_red(va, n);
+}
 bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
 {
     for (size_t i = 0; i < red::globals_count; i++) {
@@ -130,12 +140,10 @@ bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
     return true;
 }
 
-// What the red build has not yet: the automap on the bottom screen (row B4), the port's
-// cinematics player (E1), the frame trace (J3). And no guest arena: a pointer is itself.
+// What the red build has not yet: the port's cinematics player (E1), the frame trace (J3). And
+// no guest arena: a pointer is itself.
 namespace game {
 uint8_t *aot_guest_base() { return nullptr; }
-bool automap_draw(uint8_t *, int, int, int) { return false; }
-uint64_t automap_state(int) { return 0; }
 bool cinematic_playing() { return false; }
 void frame_trace_note(const char *) {}
 }   // namespace game

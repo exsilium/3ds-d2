@@ -27,7 +27,7 @@ void start()
     gfxSetDoubleBuffering(GFX_TOP, true);
     present::Hooks h;
     h.guest_frame = [](const rt::Frame &) {};
-    h.before_stage = [](const rt::Frame &, uint64_t, present::PhaseMarks &) {};
+    h.before_stage = [](const rt::Frame &f, uint64_t, present::PhaseMarks &) { red::before_stage(f); };
     h.take_depth_tags = [](game::StereoTags &, bool) { return false; };
     h.arm_renderer_guard = [] { return false; };   // the frame is copied at once: the game draws the next into the same buffer
     h.lift_renderer_guard = [] {};

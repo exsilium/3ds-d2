@@ -15,6 +15,7 @@
 // PANEL and ZOOM, the map's places, the notices, the profiler's rows.
 #include "app/ctr_input.h"
 #include "game/aim_settings.h"
+#include "game/automap.h"
 #include "game/autoplay.h"
 #include "game/controls.h"
 #include "game/d2_menus.h"
@@ -138,6 +139,14 @@ void frame_size(int width, int height)
     g_controls.set_frame(width, height);
     g_ss.set_frame(width, height);
     g_item_picker.set_frame(width, height);
+}
+
+void before_stage(const rt::Frame &f)
+{
+    // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
+    // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
+    game::automap_frame(f.pixels, f.width, f.height, f.stride);
+    game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
 }
 
 void stage_bottom(const rt::Frame &)

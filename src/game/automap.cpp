@@ -27,16 +27,16 @@
 // (The sprite and line drawers do not take their target from the tile
 // renderer's frame base, 0x7d5448: pointing that elsewhere left the map in
 // the frame, hence the copy aside.)
+//
+// One file for both of the port's game cores (issue #206). What differs between them is beside
+// it: how the game's memory is read ("game/automap_mem.h": the AOT build's is in src/game, the
+// red build's in src/red/include, found first by its build), and how the game's UI pass comes
+// here (src/game/automap_aot.cpp: a stub and a unit filter written into Game.exe;
+// src/red/red_automap.cpp: two calls from the game's source).
 #include "game/automap.h"
-#include "game/native_sites.h"
-#include "game/item_pick.h"
-#include "plugy/stash.h"
+#include "game/automap_mem.h"
 
-#include "runtime/cpu.h"
 #include "runtime/rt_host.h"
-#include "runtime/rt_layout.h"
-
-#include "runtime/guest_region.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -44,19 +44,9 @@
 #include <unordered_map>
 #include <vector>
 
-using namespace d2rt;
-
 namespace game {
 namespace {
 
-constexpr uint32_t kCallSite = 0x00456f93;
-// (cmp [0x7a27e8], ebx; je +0f; call 0x45ae90; cmp eax, 3; je +05; call 0x45ad60:
-// native_sites_table.h's automap rows have the bytes.)
-constexpr uint32_t kAutomapOn = 0x007a27e8;     // ui[0x0A], the map toggle (Tab)
-// 0x45a860(eax = unit): one unit's cross and name. Its first instructions
-// (push ebp; mov ebp, esp; sub esp, 0x14), moved into the unit filter.
-constexpr uint32_t kDrawUnit = 0x0045a860;
-constexpr uint32_t kMapAvailable = 0x007a0634;  // 0: no map (the game's own check)
 constexpr uint32_t kPlayerUnit = 0x007a6a70;    // the player's unit, or 0
 
 // The map's state (D2Client's automap globals).
@@ -67,18 +57,7 @@ constexpr uint32_t kOffsetX = 0x007a5198, kOffsetY = 0x007a519c;   // map pixel 
 constexpr uint32_t kUnitBounds = 0x007a51c8;    // x0, y0, x1, y1: units drawn inside
 constexpr uint32_t kPlayerColour = 0x007a51b0;  // the player's cross
 
-// The stub and the unit filter, in the zero slack after .text's last byte
-// (0x6cb5a1), in its last mapped page; the flag the filter reads after them.
-constexpr uint32_t kStub = 0x006cb5b0;
-constexpr uint32_t kFilter = 0x006cb600;
-constexpr uint32_t kCapturing = 0x006cb640;
-
-uint8_t *g_base = nullptr;   // host = guest + base (WinVita's single arena)
-uint32_t g_span = 0;         // guest addresses below this are readable
-inline bool readable(uint32_t va, uint32_t n) { return va >= 0x10000 && (uint64_t)va + n <= g_span; }
-inline uint32_t U32(uint32_t va) { uint32_t v; std::memcpy(&v, g_base + va, 4); return v; }
-inline int16_t I16(uint32_t va) { int16_t v; std::memcpy(&v, g_base + va, 2); return v; }
-inline void W32(uint32_t va, uint32_t v) { std::memcpy(g_base + va, &v, 4); }
+using namespace automap_mem;
 
 // ---- where the player is ----------------------------------------------------------------
 
@@ -105,7 +84,7 @@ bool player_point(int32_t &x, int32_t &y)
 // The game's checks before it draws the map: a map, a player, the player in a room.
 bool map_ready()
 {
-    if (!U32(kMapAvailable) || !U32(kLayer) || !U32(kCellFile))
+    if (!map_available() || !U32(kLayer) || !U32(kCellFile))
         return false;
     const uint32_t player = U32(kPlayerUnit);
     if (!player || !readable(player + 0x2c, 4))
@@ -123,7 +102,6 @@ int g_scale = 1;
 uint8_t *g_frame = nullptr;
 uint32_t g_fw = 0, g_fh = 0;
 int32_t g_fstride = 0;
-uint32_t g_buf = 0, g_buf_size = 0;   // the frame's part copied aside (guest)
 uint32_t g_seq = 0;                   // captures since the frame or the scale changed
 bool g_force = false;
 uint32_t g_last_x = 0, g_last_y = 0;  // the path's position at the last capture
@@ -145,17 +123,7 @@ struct UnitPixel {
 std::vector<UnitPixel> g_units;
 uint32_t g_saved[6];                  // the game's offsets and unit bounds
 
-bool ensure_buffer(uint32_t size)
-{
-    if (g_buf && size <= g_buf_size)
-        return true;
-    if (g_buf)
-        rt::va_region().free(g_buf);
-    g_buf = rt::va_region().alloc(size);
-    g_buf_size = g_buf ? size : 0;
-    rt::logf("automap: capture buffer %u KiB %s", size >> 10, g_buf ? "allocated" : "refused");
-    return g_buf != 0;
-}
+uint8_t *g_copy = nullptr;   // the frame's part copied aside (the core's memory: automap_mem.h)
 
 // Captures are rationed by time: one every g_move_ms while the player moves,
 // one every kStillMs standing still (attacking in place too: the units move,
@@ -180,7 +148,8 @@ bool capture_due()
     g_rh = std::min<int>((int)g_fh, (kViewH + 2 * kMargin) * g_scale);
     g_aw = std::min<int>((int)g_fw, g_rw + 96);
     g_ah = std::min<int>((int)g_fh, g_rh + 16);
-    if (!ensure_buffer((uint32_t)(g_aw * g_ah)))
+    g_copy = capture_buffer((uint32_t)(g_aw * g_ah));
+    if (!g_copy)
         return false;
     g_force = false;
     g_last_x = x;
@@ -189,32 +158,8 @@ bool capture_due()
     return true;
 }
 
-// The UI pass's call goes to a stub of guest code (below) that runs the
-// game's functions as ordinary guest code: the map's first draw in a level
-// waits for the game's other threads, which a guest_call from native code
-// cannot do (it hung the game on the loading screen). The native parts only
-// decide, copy and compare.
-//
-// Returns bit 0: draw the game's own map (Tab); bit 1: capture the units.
-uint32_t pass_decide(Cpu &c)
-{
-    plugy::stash_client_frame(c);   // a network game: PlugY's commands of this console, to the server (issue #178)
-    if (rt::net_role()) {           // and the item helper's list, made here: there is no server under this client
-        static unsigned pass = 0;
-        if (++pass % 5 == 0) {
-            const uint32_t r[8] = {c.reg(0), c.reg(1), c.reg(2), c.reg(3), c.reg(4), c.reg(5), c.reg(6), c.reg(7)};
-            item_scan(c, 0);
-            for (int i = 0; i < 8; i++)
-                c.set_reg(i, r[i]);
-        }
-    }
-    const bool top = U32(kAutomapOn) != 0;
-    const bool capture = capture_due();
-    return (top ? 1u : 0u) | (capture ? 2u : 0u);
-}
-
 // After the game's map setup (kMapSetup), before its units pass.
-uint32_t capture_begin(Cpu &)
+void capture_begin()
 {
     player_point(g_cap_x, g_cap_y);
     for (int i = 0; i < 2; i++)
@@ -226,25 +171,24 @@ uint32_t capture_begin(Cpu &)
     const int32_t bounds[4] = {-8, -8, g_rw + 8, g_rh + 8};
     for (int i = 0; i < 4; i++)
         W32(kUnitBounds + 4 * i, (uint32_t)bounds[i]);
-    uint8_t *copy = g_base + g_buf;
+    uint8_t *copy = g_copy;
     for (int y = 0; y < g_ah; y++) {
         uint8_t *f = g_frame + (ptrdiff_t)y * g_fstride;
         std::memcpy(copy + (size_t)y * g_aw, f, (size_t)g_aw);
         std::memset(f, 0, (size_t)g_aw);
     }
-    g_base[kCapturing] = 1;
-    return 0;
+    set_capturing(true);
 }
 
-uint32_t capture_end(Cpu &)
+void capture_end()
 {
-    g_base[kCapturing] = 0;
+    set_capturing(false);
     for (int i = 0; i < 2; i++)
         W32(kOffsetX + 4 * i, g_saved[i]);
     for (int i = 0; i < 4; i++)
         W32(kUnitBounds + 4 * i, g_saved[2 + i]);
     g_units.clear();
-    const uint8_t *copy = g_base + g_buf;
+    const uint8_t *copy = g_copy;
     for (int y = 0; y < g_ah; y++) {
         uint8_t *f = g_frame + (ptrdiff_t)y * g_fstride;
         for (int x = 0; x < g_aw; x++)
@@ -253,7 +197,6 @@ uint32_t capture_end(Cpu &)
         std::memcpy(f, copy + (size_t)y * g_aw, (size_t)g_aw);
     }
     g_seq++;
-    return 0;
 }
 
 // ---- the tiles, drawn here --------------------------------------------------------------
@@ -316,7 +259,7 @@ const Sprite *sprite(uint32_t cell)
     s.xo = (int32_t)U32(cell + 0x0c);
     s.yo = (int32_t)U32(cell + 0x10);
     s.px.assign((size_t)w * h, 0);
-    const uint8_t *d = g_base + cell + 0x20, *end = d + len;
+    const uint8_t *d = host(cell + 0x20), *end = d + len;
     int x = 0, row = s.h - 1;
     while (d < end && row >= 0) {
         const uint8_t b = *d++;
@@ -471,50 +414,14 @@ void draw_cross(const View &v, uint8_t colour)
 
 }  // namespace
 
-bool install_automap_capture(Cpu &c)
-{
-    uint8_t *p = (uint8_t *)c.hostptr(0x00400000, 1);
-    if (!p)
-        return false;
-    g_base = p - 0x00400000;
-    g_span = rt::layout().span;
-    const uint32_t decide = rt::native_entry("AutomapDecide", 0, pass_decide);
-    const uint32_t begin = rt::native_entry("AutomapBegin", 0, capture_begin);
-    const uint32_t end = rt::native_entry("AutomapEnd", 0, capture_end);
-    // The stub, the unit filter, 0x45a860's jump to it and the call site:
-    // native_sites_table.h's automap rows, which the AOT recompiler reads too
-    // (issue #138).
-    //
-    // The stub:
-    // S+0  call decide          eax: bit 0 the game's map, bit 1 the units
-    // S+5  test eax, eax; jz S+58
-    // S+9  push eax
-    // S+10 call 0x45ae90; cmp eax, 3; je S+57
-    // S+20 test byte [esp], 2; jz S+46
-    // S+26 call 0x457520; call begin; call 0x45ac90; call end
-    // S+46 test byte [esp], 1; jz S+57
-    // S+52 call 0x45ad60
-    // S+57 pop eax
-    // S+58 ret
-    //
-    // The unit filter, in front of 0x45a860: while capturing, the player's
-    // own unit is skipped (its cross is drawn by automap_draw).
-    // F+0  cmp byte [kCapturing], 0; je F+18
-    // F+9  cmp eax, [0x7a6a70]; jne F+18
-    // F+17 ret
-    // F+18 push ebp; mov ebp, esp; sub esp, 0x14; jmp 0x45a866
-    if (!decide || !begin || !end ||
-        !apply_sites(c, "automap", {{"AutomapDecide", decide}, {"AutomapBegin", begin}, {"AutomapEnd", end}})) {
-        rt::logf("automap: not installed");
-        return false;
-    }
-    rt::logf("automap: UI pass call site at %08x, stub at %08x, unit filter at %08x", kCallSite, kStub, kFilter);
-    return true;
-}
+// The capture's three steps, for the core's own way into the game's UI pass (automap_mem.h).
+bool automap_capture_due() { return capture_due(); }
+void automap_capture_begin() { capture_begin(); }
+void automap_capture_end() { capture_end(); }
 
 void automap_frame(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t stride)
 {
-    if (!g_base || (g_frame == pixels && g_fw == width && g_fh == height && g_fstride == stride))
+    if (!installed() || (g_frame == pixels && g_fw == width && g_fh == height && g_fstride == stride))
         return;
     g_frame = const_cast<uint8_t *>(pixels);
     g_fw = width;
@@ -537,7 +444,7 @@ void set_automap_capture(bool on, uint32_t move_ms, int scale)
 uint64_t automap_state(int scale)
 {
     int32_t x = 0, y = 0;
-    if (!g_base || !map_ready() || !player_point(x, y))
+    if (!installed() || !map_ready() || !player_point(x, y))
         return 0;
     if (scale == 2) {
         x >>= 1;
@@ -549,7 +456,7 @@ uint64_t automap_state(int scale)
 
 bool automap_draw(uint8_t *out, int w, int h, int scale)
 {
-    if (!g_base || !map_ready())
+    if (!installed() || !map_ready())
         return false;
     View v{out, w, h, scale == 2 ? 2 : 1, 0, 0};
     if (!player_point(v.cx, v.cy))
@@ -581,8 +488,9 @@ bool automap_draw(uint8_t *out, int w, int h, int scale)
     if (g_seq)
         for (const UnitPixel &u : g_units)
             v.put(g_cap_x + u.x, g_cap_y + u.y, u.p);
-    draw_cross(v, g_base[kPlayerColour]);
+    draw_cross(v, U8(kPlayerColour));
     return true;
 }
 
 }  // namespace game
+

@@ -17,9 +17,23 @@ add_library(redivivus_ctr_compat STATIC "${CMAKE_CURRENT_LIST_DIR}/ctr-compat/co
 target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ctr-compat/include")
 # (red-build.h, the build's name and version: ctr-build.sh writes it there.)
 target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../build/redivivus/ctr/gen")
+# The port's own units in the red build (issue #206, docs/red-parity.md): its controls, bottom
+# screen, auto-target, autoplay and game readers, compiled as they are for the AOT build, and
+# src/red, which answers for the game compiled from source what they ask of the runtime
+# (src/red/red_rt.cpp says which calls). Nothing of them reads Redivivus' headers.
+set(_port_root "${CMAKE_CURRENT_LIST_DIR}/../..")
+set(_port_units)
+foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick)
+    list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
+endforeach()
+file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
+add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})
+set_target_properties(redivivus_ctr_port PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
+target_include_directories(redivivus_ctr_port PRIVATE "${_port_root}/src" "${_port_root}/src/red/include" "${CMAKE_CURRENT_LIST_DIR}/ctr-compat/include")
+target_compile_options(redivivus_ctr_port PRIVATE -w)
 function(_redivivus_ctr_link)
     if(TARGET d2_modern)
-        target_link_libraries(d2_modern PRIVATE redivivus_ctr_compat)
+        target_link_libraries(d2_modern PRIVATE redivivus_ctr_port redivivus_ctr_compat)
         # The port's input into the game: it reads the layer's own header, so it is compiled
         # with the game.
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp")

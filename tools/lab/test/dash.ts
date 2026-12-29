@@ -8,13 +8,15 @@ import fs from "node:fs";
 import os from "node:os";
 import http from "node:http";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { stripTypeScriptTypes } from "node:module";
 import { REPO_ROOT, SCHEMA_VERSION, getEvents, getSession, getWindows, openDb } from "../src/dash/db.ts";
 import { ingestFile, ingestPath } from "../src/dash/ingest.ts";
 import { parseLog, splitBuildId } from "../src/dash/parse.ts";
 import { METRICS, PLAY_NOISE_PCT, judge, played, stats, summarize } from "../src/dash/metrics.ts";
 import { startServer } from "../src/dash/server.ts";
+import { roundUsage } from "../src/dash/work.ts";
+import { kindOf, runScript } from "../src/kinds.ts";
 
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
@@ -575,6 +577,98 @@ try {
       } finally {
         await far.close();
       }
+    }
+  }
+
+  // ---- the kinds of coding agent (#224): a round's cost read from what each kind leaves ----
+  {
+    // A Codex round's folder: worker.json (the kind, the command and its version, the run's start
+    // and end) and its JSON events. The tokens are summed over its turns; its steps are the items
+    // it completed but its messages and reasoning; its whole time is worker.json's start to end.
+    const cdir = path.join(tmp, "round-codex");
+    fs.mkdirSync(cdir, { recursive: true });
+    fs.writeFileSync(path.join(cdir, "worker.json"), JSON.stringify({ kind: "codex", command: "codex", version: "codex-cli 0.180.0", started: 1000000, ended: 1000000 + 305000 }));
+    fs.writeFileSync(path.join(cdir, "stream.jsonl"), [
+      '{"type":"thread.started","thread_id":"t1"}',
+      '{"type":"turn.started"}',
+      '{"type":"item.started","item":{"id":"i0","type":"command_execution","command":"bash -lc ls","status":"in_progress"}}',
+      '{"type":"item.completed","item":{"id":"i0","type":"command_execution","command":"bash -lc ls","aggregated_output":"x","exit_code":0,"status":"completed"}}',
+      '{"type":"item.completed","item":{"id":"i1","type":"reasoning","text":"hmm"}}',
+      '{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"done"}}',
+      '{"type":"item.completed","item":{"id":"i3","type":"file_change","status":"completed"}}',
+      '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":900,"output_tokens":50}}',
+      '{"type":"turn.completed","usage":{"input_tokens":2000,"cached_input_tokens":1800,"output_tokens":70}}',
+      "a line that is not JSON",
+      "",
+    ].join("\n"));
+    eq("a Codex round's cost: tokens over its turns, steps its actions, its kind and worker, its whole time",
+      roundUsage(cdir, 3), { round: 3, input: 3000, cached: 2700, output: 120, steps: 2, wall_s: 305, tools_s: 0, model: null, kind: "codex", worker: "codex codex-cli 0.180.0" });
+
+    // A Vibe round's folder as it was before kinds: no worker.json, its export and its stream.
+    const vdir = path.join(tmp, "round-vibe");
+    fs.mkdirSync(path.join(vdir, "vibe"), { recursive: true });
+    fs.writeFileSync(path.join(vdir, "vibe/export.json"), JSON.stringify({ usage: { input_tokens: 10, cached_input_tokens: 5, output_tokens: 2 }, steps: 3,
+      started_at: "2026-12-27T10:00:00.000Z", ended_at: "2026-12-27T10:01:40.000Z", config: { active_model: "m" } }));
+    fs.writeFileSync(path.join(vdir, "stream.jsonl"), '{"type":"effect","createdAt":1000,"updatedAt":61000}\n');
+    eq("a Vibe round from before kinds is read as it was, and says vibe",
+      roundUsage(vdir, 1), { round: 1, input: 10, cached: 5, output: 2, steps: 3, wall_s: 100, tools_s: 60, model: "m", kind: "vibe", worker: null });
+    eq("a folder with nothing of a coding agent's has no cost", roundUsage(path.join(tmp, "round-none"), 1), null);
+    eq("the kind of a command is known by its name", [kindOf("vibe"), kindOf("/usr/local/bin/codex"), kindOf("other")], ["vibe", "codex", null]);
+
+    // The run script each kind is started with (tools/lab/src/kinds.ts writes it for work.sh).
+    const vsh = runScript({ kind: "vibe", dir: "/d", clone: "/c", prompt: "/p", turns: 60, seconds: 3600, root: "/r", worker: "vibe" });
+    check("Vibe's run script is its headless mode with the task's turns and time limit",
+      vsh.includes("--prompt-file '/p'") && vsh.includes("--workdir '/c'") && vsh.includes("--max-turns 60") && vsh.includes("--time-limit 3600") && vsh.includes("--output streaming"), vsh);
+    const csh = runScript({ kind: "codex", dir: "/d", clone: "/c", prompt: "/p", turns: 60, seconds: 3600, root: "/r", worker: "codex" });
+    check("Codex's run script is codex exec: the prompt on stdin, the clone as its root, JSON events, full access, approvals never asked",
+      csh.includes("exec --json") && csh.includes("-C '/c'") && csh.includes("-s danger-full-access") && csh.includes("approval_policy=never") && csh.includes("< '/p'"), csh);
+    check("Codex's run script keeps the time limit itself (it has no flag) and ends the whole group with the session",
+      csh.includes("sleep 3600") && csh.includes("kill -TERM") && csh.includes("trap '"), csh);
+
+    // The Codex run script, run for real against a fake codex on the PATH: the watchdog ends a
+    // run at its seconds, a cancel (TERM to the script) ends it, a clean run leaves its status,
+    // and nothing of it is left running in any case.
+    {
+      const mech = path.join(tmp, "mech");
+      fs.mkdirSync(path.join(mech, "bin"), { recursive: true });
+      fs.mkdirSync(path.join(mech, "clone"), { recursive: true });
+      fs.writeFileSync(path.join(mech, "PROMPT.md"), "words\n");
+      const fakeCodex = (body: string) => { fs.writeFileSync(path.join(mech, "bin/codex"), `#!/bin/bash\n${body}\n`); fs.chmodSync(path.join(mech, "bin/codex"), 0o755); };
+      const env = { ...process.env, PATH: `${path.join(mech, "bin")}:${process.env.PATH ?? ""}` };
+      const gen = (seconds: number) => spawnSync(process.execPath, [path.join(REPO_ROOT, "tools/lab/src/kinds.ts"), "run-sh", "codex", mech, path.join(mech, "clone"), path.join(mech, "PROMPT.md"), "60", String(seconds), REPO_ROOT, "codex"], { env, encoding: "utf8" });
+      const leftovers = () => spawnSync("ps", ["axo", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.includes(mech) && !l.includes("ps axo"));
+      const clean = () => { for (const f of ["status", "status.codex", "stream.jsonl", "session.log", "run.sh"]) fs.rmSync(path.join(mech, f), { force: true }); };
+
+      // The time limit: a fake codex that sleeps a minute is ended at two seconds.
+      fakeCodex('echo \'{"type":"turn.started"}\'\nsleep 60 &\nwait $!');
+      clean();
+      eq("the run script is written", gen(2).status, 0);
+      const t0 = Date.now();
+      const limited = spawnSync("bash", [path.join(mech, "run.sh")], { env, encoding: "utf8", timeout: 40000 });
+      const took = (Date.now() - t0) / 1000;
+      check("the watchdog ends the run at its seconds, not the fake's minute", took < 30 && fs.readFileSync(path.join(mech, "status"), "utf8").trim() === "143", [took, limited.status, limited.stderr?.slice(0, 200)]);
+      check("its events are kept, and the log says the limit was reached", fs.readFileSync(path.join(mech, "stream.jsonl"), "utf8").includes('"turn.started"') && fs.readFileSync(path.join(mech, "session.log"), "utf8").includes("the time limit"), fs.readFileSync(path.join(mech, "session.log"), "utf8").slice(0, 200));
+      await new Promise((r) => setTimeout(r, 500));
+      eq("and nothing of it is left running", leftovers(), []);
+
+      // A cancel: TERM to the run script ends the run and its watchdog with it.
+      clean();
+      eq("the run script is written again", gen(120).status, 0);
+      const child = spawn("bash", [path.join(mech, "run.sh")], { env, stdio: "ignore" });
+      await new Promise((r) => setTimeout(r, 1500));
+      child.kill("SIGTERM");
+      await new Promise<void>((r) => child.on("exit", () => r()));
+      await new Promise((r) => setTimeout(r, 500));
+      eq("a cancel leaves nothing of it running either", leftovers(), []);
+
+      // A clean run: the fake exits 0 at once, and the status says so.
+      fakeCodex('echo \'{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":4,"output_tokens":2}}\'\nexit 0');
+      clean();
+      eq("the run script is written a third time", gen(120).status, 0);
+      const done = spawnSync("bash", [path.join(mech, "run.sh")], { env, encoding: "utf8", timeout: 40000 });
+      eq("a clean run leaves its own status", [done.status, fs.readFileSync(path.join(mech, "status"), "utf8").trim()], [0, "0"]);
+      await new Promise((r) => setTimeout(r, 500));
+      eq("and nothing is left running", leftovers(), []);
     }
   }
 } catch (e) {

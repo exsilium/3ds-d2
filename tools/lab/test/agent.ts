@@ -324,7 +324,7 @@ try {
     check("the report is the thread's last message, and the worker was started with the package", o1.messages[2].text.includes("Done on task/one-thing") && o1.messages[2].text.includes("the package began: # The package") && o1.report?.includes("ran: nothing"), o1.messages[2]);
     check("and its text is read with the task", o1.issue_text === "The whole of what is being built." && (await one(t1.json.id)).task.issue_text === undefined);
     eq("a task's time limit: an hour unless said, said in minutes, and not outside what is allowed", [o1.task.minutes, (await task({ branch: "task/long", minutes: 240 })).json.minutes, (await task({ branch: "task/too-long", minutes: 6000 })).status], [60, 240, 400]);
-    eq("what the round cost its coding agent is kept with the task: tokens, steps, its whole time and its commands'", o1.task.usage, [{ round: 1, input: 120000, cached: 100000, output: 3000, steps: 7, wall_s: 300, tools_s: 90, model: "a-model" }]);
+    eq("what the round cost its coding agent is kept with the task: tokens, steps, its whole time and its commands', and the kind that ran it", o1.task.usage, [{ round: 1, input: 120000, cached: 100000, output: 3000, steps: 7, wall_s: 300, tools_s: 90, model: "a-model", kind: "vibe", worker: "vibe 3.0.0-fake" }]);
     check("a long report reaches the thread whole", o1.messages.at(-1).text.length > 30000 && o1.messages.at(-1).text.endsWith("The report's last line."), o1.messages.at(-1).text.length);
     check("what the worker said is kept", o1.log.some((l: string) => l.includes("fake worker: task") && l.includes("60 turns")), o1.log);
 
@@ -357,6 +357,34 @@ try {
     await ends(t5.json.id, "done", "failed");
     eq("its notes, each a message of its own, between its taking the task and its report", (await one(t5.json.id)).messages.map((m: any) => m.text.split("\n")[0].slice(0, 34)),
       [`Task ${t5.json.id} for far, on task/with-notes`.slice(0, 34), "Taken.", "Read the task: one file to change.", "Changed it; about to run its lane.", "Done on task/with-notes."]);
+
+    // A worker of the Codex kind (#224): the fake leaves a Codex round's folder (worker.json and
+    // its JSON events, no Vibe export), and the lab reads its cost from them, with the kind kept.
+    const t6 = await task({ branch: "task/codex-done", goal: "do the one thing with codex." });
+    const d6 = await ends(t6.json.id, "done", "failed");
+    eq("a Codex-kind round ends done", d6.status, "done");
+    const o6 = await one(t6.json.id);
+    const u6 = o6.task.usage?.[0];
+    check("its cost is read from its JSON events: tokens, its steps, its kind and worker", !!u6 && u6.kind === "codex" && u6.worker === "codex 0.180.0-fake" && u6.input === 45000 && u6.cached === 40000 && u6.output === 1200 && u6.steps === 1 && u6.model === null && typeof u6.wall_s === "number" && u6.tools_s === 0, u6);
+    check("the round's folder on the lab has worker.json and its events", fs.existsSync(path.join(labRoot, "build/lab/tasks", String(t6.json.id), "round-1/worker.json")) && fs.readFileSync(path.join(labRoot, "build/lab/tasks", String(t6.json.id), "round-1/stream.jsonl"), "utf8").includes('"turn.completed"') && !fs.existsSync(path.join(labRoot, "build/lab/tasks", String(t6.json.id), "round-1/vibe/export.json")));
+
+    // A Codex-kind worker that asks for a decision, and one that is cancelled.
+    const t7 = await task({ branch: "task/codex-ask", goal: "ask with codex which way, then do it." });
+    const w7 = await ends(t7.json.id, "waiting", "done", "failed");
+    eq("a Codex-kind question leaves the task waiting", w7.status, "waiting");
+    check("and is in its thread", (await one(t7.json.id)).messages.at(-1).text.includes("Which of the two ways is wanted?"));
+    eq("the owner answers in the thread", (await j("POST", "/api/board", { thread: `task-${t7.json.id}`, text: "take the second way" })).json.author, "owner");
+    await j("POST", `/api/tasks/${t7.json.id}/resume`, {});
+    const d7 = await ends(t7.json.id, "done", "failed", "waiting");
+    eq("the Codex-kind worker reads the answer and ends it, in its second round", [d7.status, d7.round], ["done", 2]);
+    const u7 = (await one(t7.json.id)).task.usage?.find((x: any) => x.round === 2);
+    check("its second round's cost is read too, with the kind", !!u7 && u7.kind === "codex" && u7.input === 45000, u7);
+
+    const t8 = await task({ branch: "task/codex-slow", goal: "be slow with codex" });
+    await until("the slow Codex-kind one is taken", async () => (await one(t8.json.id)).task.status === "working", 30000);
+    eq("a Codex-kind task that is worked on, cancelled", (await j("POST", `/api/tasks/${t8.json.id}/cancel`, {})).json.task.status, "cancelled");
+    await until("the agent stops its worker and is free again", async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "far")?.online && agent.idle(), 40000);
+    eq("and it stays cancelled", (await one(t8.json.id)).task.status, "cancelled");
 
     // What a second worker's review of this found (task 2 of the lab's own), each as a case. A
     // machine of the test's own, "near", spoken for by hand: no agent runs for it.

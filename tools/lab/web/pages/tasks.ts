@@ -21,7 +21,7 @@ interface Task {
   messages: number; last: { author: string; text: string; created: number } | null;
   clone: { bytes: number; pushed: boolean } | null; drop_clone: number | null;
   minutes?: number;
-  usage?: { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null }[];
+  usage?: { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null; kind?: string; worker?: string | null }[];
 }
 /** A count of tokens as it is read: 4.3M, 71k. */
 const tok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
@@ -193,12 +193,17 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           const c = cost(t);
           if (!c) return null;
           const fresh = Math.max(0, c.input - c.cached);
+          // Which coding agent ran each round (vibe, codex), with its command and version where
+          // the round's folder said them; a round from before kinds were known was Vibe's.
+          const rounds = t.usage ?? [];
+          const agents = rounds.map((x) => `${x.round}: ${x.worker ?? (x.kind === "codex" ? "codex" : "vibe")}`);
           return h("div", { class: "task-facts task-cost" },
             fact("Tokens read", h("span", null, tok(c.input), h("span", { class: "dim" }, ` · ${tok(fresh)} new, ${tok(c.cached)} read again from its cache`))),
             fact("Tokens written", tok(c.output)), fact("Steps", String(c.steps || "–")),
             fact("The agent's own time", h("span", null, mss(Math.max(0, c.wall - c.tools)), h("span", { class: "dim" }, ` of ${mss(c.wall)}`))),
             fact("Its commands' time", h("span", null, mss(c.tools), h("span", { class: "dim" }, " builds, tests, reads"))),
-            (t.usage ?? []).length > 1 ? fact("By round", (t.usage ?? []).map((x) => `${x.round}: ${tok(x.input)} in, ${tok(x.output)} out, ${mss(x.wall_s)}`).join(" · ")) : null);
+            fact("Coding agent, by round", agents.join(" · ")),
+            rounds.length > 1 ? fact("By round", rounds.map((x) => `${x.round}${x.kind ? ` (${x.kind})` : ""}: ${tok(x.input)} in, ${tok(x.output)} out, ${mss(x.wall_s)}`).join(" · ")) : null);
         })(),
         t.status === "offered" ? h("p", { class: "dim" }, `Offered to ${t.agent}, which takes it when it has nothing before it: a machine does one thing at a time, experiments first, then a commit's test lanes, then tasks. `,
           h("a", { href: "#/agents" }, "What it is at now →")) : null,

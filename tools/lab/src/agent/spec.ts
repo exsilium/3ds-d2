@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { found, kindOf, versionOf } from "../kinds.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 
@@ -20,8 +21,8 @@ export interface Spec {
   node: string;
   docker: { version: string; cpus: number | null; memory_mb: number | null } | null;
   azahar: { path: string; version: string | null } | null;
-  /** The coding agent a task is worked on with (#224): its command, and what it says its version is. */
-  worker: { command: string; version: string | null } | null;
+  /** The coding agent a task is worked on with (#224): its kind (vibe, codex, or script for LAB_WORKER_SH; none for a command that is no known kind), its command, and what it says its version is. */
+  worker: { kind: string | null; command: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
   game_files: boolean;              // dist/game is there (an agent sends it nowhere: only that it is)
   dspfirm: boolean;                 // dist/dspfirm.cdc is there: the emulated console has sound
@@ -149,10 +150,11 @@ export function spec(): Spec {
     dspfirm: fs.existsSync(path.join(REPO_ROOT, "dist/dspfirm.cdc")),
     worker: (() => {
       const command = process.env.LAB_WORKER || "vibe";
-      // (A script given in its place is taken at its word: scripts/work.sh says how it is run.)
-      if (process.env.LAB_WORKER_SH) return { command: process.env.LAB_WORKER_SH, version: null };
-      if (!/^[A-Za-z0-9._-]{1,64}$/.test(command) || say("sh", ["-c", `command -v ${command}`]) == null) return null;
-      return { command, version: (say(command, ["--version"]) ?? "").split("\n")[0].slice(0, 80) || null };
+      // (A script given in its place is taken at its word: scripts/work.sh says how it is run.
+      // The kind of a command is known by tools/lab/src/kinds.ts, the one place that knows them.)
+      if (process.env.LAB_WORKER_SH) return { kind: "script", command: process.env.LAB_WORKER_SH, version: null };
+      if (!found(command)) return null;
+      return { kind: kindOf(command), command, version: versionOf(command) };
     })(),
     gnu_sed: process.platform === "darwin" ? say("sh", ["-c", "command -v gsed"]) != null : true,
     soloplay: hasSoloPlay(),
@@ -180,7 +182,7 @@ export function capabilities(s: Spec): Capabilities {
   // play the game say for themselves when its files or a save are not here.
   if (!s.docker) why_not.tests = "Docker is not running";
   // A task for a coding agent (#224): this machine has one (scripts/work.sh says which it starts).
-  if (!s.worker) why_not.work = `no coding agent on this machine ("${process.env.LAB_WORKER || "vibe"}" is not a command here; LAB_WORKER names another)`;
+  if (!s.worker) why_not.work = `no coding agent on this machine ("${process.env.LAB_WORKER || "vibe"}" is not a command here; LAB_WORKER names vibe or codex, LAB_WORKER_SH a script)`;
   return { targets: ["lane", "azahar"].filter((t) => !why_not[t]), why_not, tests: !why_not.tests, work: !why_not.work };
 }
 

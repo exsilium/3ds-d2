@@ -10,20 +10,35 @@
 # remote), on the task's branch: the one
 # at the remote where there is one, else cut from the base at the remote.
 #
-# The coding agent: Mistral Vibe ("vibe", 3.x) in its headless mode, one task and out, with the
-# most turns the task gives and its minutes at most (an hour unless the task says; LAB_WORKER_SECONDS says otherwise for all). Its tool calls are approved
-# without asking (LAB_WORKER_APPROVAL=auto-approve unless said): nobody is there to ask.
-# LAB_WORKER names another command of the same form, LAB_WORKER_ARGS adds to its arguments
-# (--max-price 2, --model …), and LAB_WORKER_SH names a script run in its place as
-# "<script> <task-dir> <clone> <prompt-file> <turns>".
+# The coding agent: the machine's kind of it, LAB_WORKER (default vibe): Mistral Vibe ("vibe",
+# 3.x) in its headless mode, or OpenAI Codex ("codex") in its non-interactive mode, `codex exec`.
+# tools/lab/src/kinds.ts is the one place that knows a kind: how it is found and its version
+# read, the run script it is started with (written here per kind), how its limits are kept, how
+# what it says reaches this folder's log, how the round's cost is read from what it leaves, and
+# how it is stopped. A command that is no known kind is started in Vibe's form, as before kinds
+# were known (LAB_WORKER_SH names a script run in its place, below). Each kind takes the most
+# turns the task gives and its minutes at most (an hour unless the task says; LAB_WORKER_SECONDS
+# says otherwise for all): Vibe by its own flags, Codex by a watchdog in its run script (it has
+# no time-limit flag; its turns are kept as the steps counted from its events when the round's
+# cost is read). Its tool calls are approved without asking (Vibe: LAB_WORKER_APPROVAL=
+# auto-approve unless said; Codex: approval_policy=never with -s danger-full-access, so that
+# scripts/docker.sh runs): nobody is there to ask. LAB_WORKER_ARGS adds to its arguments
+# (--max-price 2, --model …); Codex's model is otherwise the machine's own configuration's.
+# LAB_WORKER_SH names a script run in its place as "<script> <task-dir> <clone> <prompt-file>
+# <turns>".
+#
+# The round's folder keeps worker.json (the kind, the command and its version, the run's start
+# and end), written by kinds.ts around the run; src/dash/work.ts reads a round's cost from it
+# and from what the coding agent left (Vibe: vibe/export.json and its stream; Codex: its JSON
+# events in stream.jsonl).
 #
 # The coding agent runs in a tmux session named lab-task-<n> where the machine has tmux, to be
 # attached to and watched: tmux attach -r -t lab-task-<n>.
 #
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
-# what the coding agent wrote there (REPORT.md, or QUESTION.md where it needs a decision), and
-# result.json: the branch, its last commit, how many commits it is past the base, and whether
-# the remote has it.
+# worker.json (the kind, the command and its version, the run's start and end), what the coding
+# agent wrote there (REPORT.md, or QUESTION.md where it needs a decision), and result.json: the
+# branch, its last commit, how many commits it is past the base, and whether the remote has it.
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
 ROOT="$PWD"
@@ -104,22 +119,22 @@ if [ -n "${LAB_WORKER_SH:-}" ]; then
   "$LAB_WORKER_SH" "$dir" "$clone" "$prompt" "$turns"; code=$?
 else
   worker="${LAB_WORKER:-vibe}"
-  command -v "$worker" >/dev/null || { echo "work.sh: no coding agent \"$worker\" on this machine (LAB_WORKER names another)"; exit 4; }
-  # Its headless mode: the prompt from its file, in the clone, with the task's turns and a time
-  # limit as the most it takes, and what the run cost left in the folder (vibe/export.json).
-  # Nobody is there to be asked, so its tool calls are approved as LAB_WORKER_APPROVAL says:
-  # auto-approve unless said (ask, accept-edits and smart-approve are its other policies: a call
-  # they would ask about is one the run cannot make).
-  # What it says is streamed as it goes (a line of JSON a message, kept in stream.jsonl) and made
-  # readable by watch.mjs: that is what the session shows and what worker.log has.
-  cat > "$dir/run.sh" <<EOF
-#!/bin/bash
-"$worker" --prompt-file "$prompt" --workdir "$clone" --max-turns "$turns" --time-limit "${LAB_WORKER_SECONDS:-$((minutes * 60))}" \\
-  --approval-policy "${LAB_WORKER_APPROVAL:-auto-approve}" --output streaming --output-dir "$dir/vibe" ${LAB_WORKER_ARGS:-} 2>&1 \\
-  | tee "$dir/stream.jsonl" | node "$ROOT/tools/lab/scripts/watch.mjs" 2>&1 | tee -a "$dir/session.log"
-echo "\${PIPESTATUS[0]}" > "$dir/status"
-EOF
+  command -v "$worker" >/dev/null || { echo "work.sh: no coding agent \"$worker\" on this machine (LAB_WORKER names vibe or codex, LAB_WORKER_SH a script)"; exit 4; }
+  # The kind: tools/lab/src/kinds.ts knows it (one place). A command that is no known kind keeps
+  # the form it had before kinds were known: Vibe's.
+  kind="$(node "$ROOT/tools/lab/src/kinds.ts" kind "$worker" 2>/dev/null)"
+  if [ -z "$kind" ]; then
+    kind=vibe
+    echo "work.sh: \"$worker\" is no known kind of coding agent (vibe, codex): started in Vibe's form (LAB_WORKER_SH names a script for another form)"
+  fi
+  seconds="${LAB_WORKER_SECONDS:-$((minutes * 60))}"
+  [[ "$seconds" =~ ^[1-9][0-9]*$ ]] || seconds=$((minutes * 60))
+  # The run script is the kind's own, written by kinds.ts; what it leaves in the folder (the
+  # stream, the session's log, the status, worker.json around the run) is read as before.
+  node "$ROOT/tools/lab/src/kinds.ts" run-sh "$kind" "$dir" "$clone" "$prompt" "$turns" "$seconds" "$ROOT" "$worker" \
+    || { echo "work.sh: the run script was not written"; exit 4; }
   chmod +x "$dir/run.sh"
+  node "$ROOT/tools/lab/src/kinds.ts" begin "$dir" "$kind" "$worker" || { echo "work.sh: the round was not marked"; exit 4; }
   rm -f "$dir/status"; : > "$dir/session.log"
   # The session: in tmux where this machine has it (LAB_WORKER_TMUX=0: not), under the task's
   # name, so that it can be attached to and watched while it runs:
@@ -139,6 +154,7 @@ EOF
     "$dir/run.sh"
   fi
   code="$(cat "$dir/status" 2>/dev/null || echo 1)"
+  node "$ROOT/tools/lab/src/kinds.ts" end "$dir" 2>/dev/null || true
 fi
 echo "work.sh: the coding agent ended with status $code"
 # What the task started and left running. An emulator whose command line names the task's own

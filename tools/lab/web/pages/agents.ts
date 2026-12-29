@@ -100,6 +100,10 @@ export async function agentsPage(): Promise<HTMLElement> {
       if (token) buttons.push(h("button", { type: "button", class: "chip danger", title: "Its token's file removed: its sessions are refused at its next call",
         onclick: () => { if (window.confirm(`Put ${a.name} out? Its token is removed and its sessions end.`)) void act(() => api(`/api/agents/${a.name}/token`, undefined, "DELETE")); } }, "Put it out"));
     }
+    // The coding agent's name, by its kind (vibe, codex); a spec from before kinds, or a command
+    // that is no known kind, is shown by its name (Vibe's, where the command says so).
+    const w = s.worker;
+    const wname = w ? (w.kind === "codex" ? "OpenAI Codex" : w.kind === "vibe" || (w.kind == null && /vibe/i.test(w.command ?? "")) ? "Mistral Vibe" : w.command ?? "a coding agent") : "";
     return h("section", { class: `card agent-card is-${state}` },
       h("header", null, h("span", { class: `dot is-${state}` }), h("h3", null, a.name), h("span", { class: "dim" }, word), h("span", { class: "spacer" }),
         a.session ? h("span", { class: "chip session", title: "Its session at the lab: each start of an agent has one, and what it writes and takes says which" }, a.session) : null),
@@ -111,9 +115,9 @@ export async function agentsPage(): Promise<HTMLElement> {
         waits ? h("span", { class: "task-badge is-offered", title: "Given to it and not begun: a machine does one thing at a time, experiments first, then test lanes, then tasks" }, `${waits} waiting for it`) : null),
       // The coding agent, where it has one: what a task is worked on with.
       s.worker ? h("div", { class: "agent-ai" }, h("span", { class: "agent-ai-mark" }, "AI"),
-        h("div", null, h("b", null, /vibe/i.test(s.worker.command ?? "") ? "Mistral Vibe" : s.worker.command ?? "a coding agent"), h("span", { class: "mono dim" }, ` ${s.worker.version ?? ""}`),
+        h("div", null, h("b", null, wname), h("span", { class: "mono dim" }, ` ${s.worker.version ?? ""}`),
           h("div", { class: "dim" }, a.local ? "On this machine; tasks are given to an agent beside the lab, not to the lab itself." : "Takes tasks: works on a branch of its own and reports in the task's thread.")))
-        : h("div", { class: "agent-ai none" }, h("span", { class: "agent-ai-mark" }, "AI"), h("div", { class: "dim" }, can.why_not?.work ?? "No coding agent found on it (vibe): it takes experiments and tests, not tasks.")),
+        : h("div", { class: "agent-ai none" }, h("span", { class: "agent-ai-mark" }, "AI"), h("div", { class: "dim" }, can.why_not?.work ?? "No coding agent found on it (LAB_WORKER names vibe or codex): it takes experiments and tests, not tasks.")),
       h("div", { class: "ables" },
         able(targets.includes("lane"), "lanes", can.why_not?.lane), able(targets.includes("azahar"), "Azahar", can.why_not?.azahar),
         able(targets.includes("console"), "console", can.why_not?.console ?? "the console is the lab's own machine's"), able(!!can.tests || a.local, "tests"), able(!!can.work && !a.local, "tasks", a.local ? "given to an agent beside the lab" : can.why_not?.work)),
@@ -186,11 +190,12 @@ export async function agentsPage(): Promise<HTMLElement> {
           need("Anything", "Node 24; its token (the next steps)."),
           need("Tests, and experiments in the lane", "Docker, running, and 3 GB free for the game's files, which the lab gives it (see below). The bot's submodules: ", h("code", null, "git submodule update --init --checkout third_party/kolbot third_party/d2bs"), "."),
           need("Experiments in Azahar", "The above, and Azahar installed (", h("code", null, "AZAHAR=<its path>"), " if it is not where the scripts look). On a Mac, GNU sed: ", h("code", null, "brew install gnu-sed"), ". A package in ", h("code", null, "dist/cia"), ", or Docker to build one."),
-          need("Tasks", "A coding agent: Mistral Vibe, ", h("code", null, "vibe"), " on the PATH and signed in. Git set up to push to this repository (it works on a branch of its own and pushes it). ", h("code", null, "tmux"), ", if its sessions are to be watched.")))),
+          need("Tasks", "A coding agent: Mistral Vibe (", h("code", null, "vibe"), ") or OpenAI Codex (", h("code", null, "codex"), "), on the PATH and signed in (", h("code", null, "codex login"), " for Codex; its model is its own configuration's). A Codex machine starts its agent with ", h("code", null, "LAB_WORKER=codex"), " (default ", h("code", null, "vibe"), "). Git set up to push to this repository (it works on a branch of its own and pushes it). ", h("code", null, "tmux"), ", if its sessions are to be watched.")))),
       h("div", { class: "guide-flow" },
         h("div", null, h("b", null, "The lab gives it"), h("p", null, "At its start, what it lacks: the game's files (", h("code", null, "dist/game"), ", 1.9 GB, each file checked as it comes; a copy broken off goes on), the test save folders (", h("code", null, "dist/save"), ") and ", h("code", null, "dist/dspfirm.cdc"), ". Then the package, and a lab character's save for an experiment that goes on with one.")),
         h("div", null, h("b", null, "The game's files, with care"), h("p", null, "Only a machine with a token is given them, and an agent sends them nowhere. The calls are plain HTTP: reach the lab over your private network (Tailscale), not an open one. Not at all: start the lab with ", h("code", null, "--no-give-game"), ", or the agent with ", h("code", null, "LAB_FETCH_GAME=0"), ", and copy ", h("code", null, "dist/game"), " by hand.")),
-        h("div", null, h("b", null, "It sends the lab"), h("p", null, "What its work leaves: an experiment's record, pictures and logs, a tests job's results, a task's report and notes, and a lab character's save back."))),
+        h("div", null, h("b", null, "It sends the lab"), h("p", null, "What its work leaves: an experiment's record, pictures and logs, a tests job's results, a task's report and notes, and a lab character's save back.")),
+        h("div", null, h("b", null, "A machine with Codex"), h("p", null, "Install it (", h("code", null, "npm install -g @openai/codex"), ", or ", h("code", null, "brew install codex"), "), sign it in (", h("code", null, "codex login"), ": an account of its own), and start the agent with ", h("code", null, "LAB_WORKER=codex"), ". Its model is its own configuration's. A task runs as ", h("code", null, "codex exec"), " with the task's clone as its working root and its events as JSON lines; it has no time-limit flag, so the lab's script ends the run at the task's minutes, and no turn limit, so the round's steps are counted from its events. It runs with full access and never asks (", h("code", null, "scripts/docker.sh"), " needs Docker): what it reads — the task's files and its commands' output — goes to OpenAI for inference, as any hosted model's agent does. The game's files in ", h("code", null, "dist/game"), " and the saves are not to be read by it at all (the package says so); its settings cannot forbid reads outside the clone where it runs with full access, so that rule is what keeps them out."))),
       h("p", { class: "dim" }, "What a machine has and can take, before it connects:"),
       command("node tools/lab/src/agent/spec.ts")),
     step(2, "Its token, made here",
@@ -204,7 +209,7 @@ export async function agentsPage(): Promise<HTMLElement> {
       beside ? null : command(`scp ${tk.dir}/${name} ${name}:<its checkout>/build/lab/agent-token`)),
     step(4, "Start the agent there",
       command(`node tools/lab/src/agent/main.ts --server ${labUrl} --name ${name}`),
-      h("p", { class: "dim" }, "It opens a session by itself (and another when one ends), registers with what the machine has, and asks for work. Where the token is refused it prints its fingerprint, to set beside the one above. To watch a task's coding agent on it: ", h("code", null, "tmux attach -r -t lab-task-<n>"), ".")),
+      h("p", { class: "dim" }, "It opens a session by itself (and another when one ends), registers with what the machine has, and asks for work. Where the token is refused it prints its fingerprint, to set beside the one above. To watch a task's coding agent on it: ", h("code", null, "tmux attach -r -t lab-task-<n>"), ". A machine whose coding agent is Codex starts it with ", h("code", null, "LAB_WORKER=codex"), " in front (Vibe is the default); its kind and version are shown on its card above.")),
     step(5, "It appears above",
       h("p", null, "With what it can run and, if it has a coding agent, as one that takes tasks. It is given the ", h("a", { href: "#/package" }, "package"), " at its first call. From then on: ",
         h("b", null, "Update it"), " pulls its checkout and starts it again; ", h("b", null, "New token"), " replaces its token; ", h("b", null, "Rename"), " gives it another name, and everything the lab keeps under the old one moves with it; ", h("b", null, "Put it out"), " removes it.")));

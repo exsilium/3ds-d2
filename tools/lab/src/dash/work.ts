@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import { Refused } from "./refused.ts";
 import { putFile, SILENT_S } from "./agents.ts";
+import { readCost } from "../kinds.ts";
 import type { Core } from "./experiments.ts";
 
 export const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
@@ -72,27 +73,14 @@ export interface Proposal {
   tasks: { id: number; status: string; title: string; agent: string }[]; built: number | null; built_note: string | null;
 }
 /** What a round of a task cost its coding agent: tokens as its own count has them, and its time apart from the time its commands ran. */
-export interface RoundUsage { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null }
-/** Read from what the round left in its folder (the coding agent's export and its stream); nothing where it left none. */
+export interface RoundUsage { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null;
+  /** The kind of coding agent that ran the round (vibe, codex), and its command with its version, as the round's folder says. */
+  kind: string; worker: string | null }
+/** Read from what the round left in its folder (the coding agent's export or its JSON events, and worker.json); nothing where it left none. tools/lab/src/kinds.ts knows each kind's reading. */
 export function roundUsage(dir: string, round: number): RoundUsage | null {
-  let e: Record<string, unknown>;
-  try { e = JSON.parse(fs.readFileSync(path.join(dir, "vibe/export.json"), "utf8")); } catch { return null; }
-  const u = (e.usage ?? {}) as Record<string, unknown>;
-  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
-  const at = (v: unknown) => (typeof v === "string" ? Date.parse(v) : NaN);
-  const wall = at(e.ended_at) - at(e.started_at);
-  // (The time its commands took: each one's from its start to its end, as the stream stamps them.)
-  let tools = 0;
-  try {
-    for (const line of fs.readFileSync(path.join(dir, "stream.jsonl"), "utf8").split("\n")) {
-      if (!line.includes('"type":"effect"')) continue;
-      try { const m = JSON.parse(line) as { createdAt?: number; updatedAt?: number }; if (m.createdAt && m.updatedAt && m.updatedAt > m.createdAt) tools += m.updatedAt - m.createdAt; } catch { /* a line cut short */ }
-    }
-  } catch { /* no stream kept */ }
-  const model = ((e.config ?? {}) as Record<string, unknown>).active_model;
-  const w = Number.isFinite(wall) && wall > 0 ? Math.round(wall / 1000) : 0;
-  return { round, input: n(u.input_tokens), cached: n(u.cached_input_tokens), output: n(u.output_tokens), steps: typeof e.steps === "number" ? e.steps : null,
-    wall_s: w, tools_s: Math.min(w || Infinity, Math.round(tools / 1000)), model: typeof model === "string" && model ? model.slice(0, 60) : null };
+  const c = readCost(dir);
+  if (!c) return null;
+  return { round, input: c.input, cached: c.cached, output: c.output, steps: c.steps, wall_s: c.wall_s, tools_s: c.tools_s, model: c.model, kind: c.kind, worker: c.worker };
 }
 export interface Work {
   proposals(): Proposal[];

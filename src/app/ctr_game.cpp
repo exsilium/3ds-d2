@@ -27,9 +27,13 @@
 // The presentation — the frame to the screens, the render thread on core 2,
 // the screen's refresh and the frame lock — is src/app/ctr_present.cpp; this
 // file is the shell and the guest's account of each frame, handed over as
-// hooks and options (issue #206).
+// hooks and options (issue #206). The input — the pad read every 4 ms and the
+// pump's readings applied to the controls — is src/app/ctr_input.cpp, handed
+// the shell's objects and what a poll does on the guest's account, as hooks
+// (issue #206).
 #include "app/ctr_writer.h"
 #include "app/ctr_present.h"
+#include "app/ctr_input.h"
 #include "game/autoplay.h"
 #include "game/bot_port.h"
 #include "game/automap.h"
@@ -1656,7 +1660,6 @@ void open_storage()
 // the game's thread inside aptMainLoop, where no guest code runs (a sleep
 // may be announced on libctru's own APT thread while the game runs on).
 aptHookCookie g_apt_cookie;
-game::PadHistory g_pad_history;   // issue #118: the pad's readings between two pumps (poll)
 
 void apt_hook(APT_HookType type, void *)
 {
@@ -1669,7 +1672,7 @@ void apt_hook(APT_HookType type, void *)
         present::screen_hz_set(false);  // the console's own rate for the HOME menu, sleep and the end
     if (type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP) {
         g_ss.invalidate();   // the HOME menu or sleep drew over the bottom screen
-        g_pad_history.reset();   // presses made in the HOME menu aren't the game's
+        input::reset_pad_history();   // presses made in the HOME menu aren't the game's
         present::reset_present_clock();   // the time away is not a frame (worst gap, hitches)
     }
     if (type == APTHOOK_ONRESTORE && game_thread) {
@@ -1695,191 +1698,148 @@ void apt_hook(APT_HookType type, void *)
     }
 }
 
-// The pad as HID has it now. Called by the input sampler alone while it
-// runs (hidScanInput isn't for two threads), else by poll().
-game::Pad read_pad()
+// ---- the input's hooks (src/app/ctr_input.h) ----------------------------------------
+//
+// The input (ctr_input.cpp) takes the console's controls to the port's
+// controls: the pad read every 4 ms on its own thread, the pump's readings
+// applied to the controls, the keyboard's pump, autoplay's stepping. What a
+// poll does on the guest's account, and the shell's own parts of it, stay
+// here and reach the unit as these hooks, set once in setup_input (called
+// from main before the first poll); the objects the unit works on are handed
+// over with them.
+
+// The bot port's pump (issue #189): the guest's account, with the shell.
+void bot_port_pump_hook()
 {
-    hidScanInput();
-    const u32 k = hidKeysHeld();
-    game::Pad pad;
-    static const struct { u32 key; uint32_t bit; } map[] = {
-        {KEY_A, game::kA}, {KEY_B, game::kB}, {KEY_X, game::kX}, {KEY_Y, game::kY},
-        {KEY_L, game::kL}, {KEY_R, game::kR}, {KEY_ZL, game::kZL}, {KEY_ZR, game::kZR},
-        {KEY_START, game::kStart}, {KEY_SELECT, game::kSelect}, {KEY_DUP, game::kUp},
-        {KEY_DDOWN, game::kDown}, {KEY_DLEFT, game::kLeft}, {KEY_DRIGHT, game::kRight},
-    };
-    for (const auto &m : map)
-        if (k & m.key)
-            pad.held |= m.bit;
-    circlePosition cp, cs;
-    hidCircleRead(&cp);
-    hidCstickRead(&cs);
-    pad.circle_x = cp.dx;
-    pad.circle_y = cp.dy;
-    pad.cstick_x = cs.dx;
-    pad.cstick_y = cs.dy;
-    if (k & KEY_TOUCH) {
-        touchPosition t;
-        hidTouchRead(&t);
-        pad.touching = true;
-        pad.touch_x = t.px;
-        pad.touch_y = t.py;
-    }
-    return pad;
+    if (g_guest_cpu && game::bot_port_listening())
+        game::bot_port_pump(*g_guest_cpu);   // issue #189
 }
 
-// Issue #118: the pad read every 4 ms on the second core, each reading into
-// g_pad_history, so that a press shorter than a frame reaches the game (its
-// message pump reads input once a frame). Without a second core, poll()
-// reads the pad itself, as before; the history then never replays.
-Thread g_input_thread = nullptr;
-volatile bool g_input_stop = false;
-uint32_t g_input_replays = 0;
-
-void input_main(void *)
+// A profiler run from the script: started or stopped at the next heartbeat,
+// as by its button.
+void autoplay_profile_hook(const std::string &prof)
 {
-    while (!g_input_stop) {
-        g_pad_history.push(read_pad(), osGetTime());   // the host's clock: the game's is the game thread's
-        svcSleepThread(4000000);
+    if (prof != "off")
+        g_ss.set_profile_choice(game::profile_bits(prof.c_str()));
+    g_ss.set_profiling(prof != "off");
+    rt::logf("autoplay: profile %s", prof.c_str());
+}
+
+// An item's description for PANEL and ZOOM: asked of the game only while
+// they would show it. depth_tags.h's tip_rect stays here: its header is
+// outside the units the red build compiles.
+void item_tip_hook(uint64_t now)
+{
+    int x0, y0, x1, y1;
+    const bool has = game::tip_rect(x0, y0, x1, y1);
+    g_ss.set_tip(has, x0, y0, x1, y1, now);
+    game::tip_rect_want(g_ss.wants_tip());
+}
+
+// CONTROLS' "Map places" (issue #208): the MAP page's list, and the pad held
+// for a walk to one. journey.h's MapPlaces stays here: its header is outside
+// the units the red build compiles.
+void map_places_hook(game::Pad &pad, bool in_game, bool panel_open, uint64_t now)
+{
+    static game::MapPlaces places;
+    const game::AimSettings s = game::pad_effective(g_aim_settings);
+    places.step(g_ss, pad, s.map_places, in_game, panel_open, now, &g_controls, s.walk_native);
+}
+
+// A change on the bottom screen: written by apt_service once the taps stop.
+void settings_changed_hook()
+{
+    g_settings_save_delay.note_change(osGetTime());
+}
+
+// PlugY (issue #175): the open panel's row of buttons, its pages of text, a
+// notice; and the shell's own notices.
+void notices_hook()
+{
+    g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
+    g_ss.set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
+    if (const int row = g_ss.take_choice(); row != -1)
+        uds::choose(row);
+    if (g_net_rows_off.exchange(false, std::memory_order_relaxed))
+        g_ss.set_notice({"Network game: PlugY's shared stash is", "off until you leave it.", "",
+                         "Its pages are single player's. Your", "own pages, points, gold pickup and", "the rest follow the host's rows."});
+    if (rt::net_take_refusal())
+        g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
+                         "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
+    if (g_home_refused.exchange(false, std::memory_order_relaxed))
+        g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
+                         "Leave the game first (Save and Exit", "Game), then press HOME."});
+}
+
+// The screenshot's result, shown once it is saved (the request and its
+// result stay here: the presentation's take_shot_request reads them).
+void shot_result_hook()
+{
+    if (__atomic_load_n(&g_shot_done, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&g_shot_done, false, __ATOMIC_RELAXED);
+        status("%s", g_shot_msg.c_str());
     }
 }
 
-void start_input_sampler()
+// What the pad's part costs the game's thread (the bottom screen's taps, the
+// controls, the auto-target's reading of the game), with the controls' trace
+// on: a line every ten seconds. `pad_t0` was taken before the readings were
+// applied; `readings_now` is how many there were.
+void controls_cost_hook(uint64_t pad_t0, size_t readings_now)
 {
-    if (g_input_thread || present::render_core() < 0)   // a core of its own only: PadHistory's lock spins
+    if (!game::controls_trace())
         return;
-    s32 prio = 0x30;
-    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    g_input_stop = false;
-    g_input_thread = threadCreate(input_main, nullptr, 4 * 1024, prio - 3, present::render_core(), false);
-    status("input: %s", g_input_thread ? "the pad read every 4 ms on its own thread" : "read at the message pump");
+    static uint64_t since = 0, total = 0, longest = 0, pumps = 0, readings = 0;
+    static game::AimReadCost before;
+    const uint64_t t = host_us(), took = t - pad_t0;
+    total += took;
+    longest = took > longest ? took : longest;
+    pumps++;
+    readings += readings_now;
+    if (!since)
+        since = t;
+    if (t - since >= 10000000) {
+        const game::AimReadCost c = game::game_aim_world().read_cost();
+        rt::logf("controls: cost: %u pumps (%u pad readings) in %u ms: %u us in all, %u us a pump, %u us the longest, "
+                 "%.2f%% of the time; of it the game read for targets: %u scans of %u units, %u us",
+                 (unsigned)pumps, (unsigned)readings, (unsigned)((t - since) / 1000), (unsigned)total,
+                 (unsigned)(total / (pumps ? pumps : 1)), (unsigned)longest, 100.0 * (double)total / (double)(t - since),
+                 (unsigned)(c.scans - before.scans), (unsigned)(c.units - before.units),
+                 (unsigned)(c.total_us - before.total_us));
+        before = c;
+        since = t;
+        total = longest = pumps = readings = 0;
+    }
 }
 
-void stop_input_sampler()
+// The input's hooks and objects, set once before the first poll (main).
+void setup_input()
 {
-    if (!g_input_thread)
-        return;
-    g_input_stop = true;
-    threadJoin(g_input_thread, U64_MAX);
-    threadFree(g_input_thread);
-    g_input_thread = nullptr;
-}
-
-// One reading of the pad, applied as poll() applied its one reading before
-// issue #118; `now` is when it was read, `last` whether it is the pump's
-// latest.
-void apply_pad(game::Pad pad, uint64_t now, bool last)
-{
-    const game::GameState gs = game::read_game_state();
-    // Autoplay drives the pad until the player touches anything.
-    if (g_autoplay_on) {
-        if (pad.held || pad.touching || std::abs(pad.circle_x) > 40 || std::abs(pad.circle_y) > 40 ||
-            std::abs(pad.cstick_x) > 40 || std::abs(pad.cstick_y) > 40) {
-            g_autoplay_on = false;
-            rt::logf("autoplay stopped: physical input");
-        } else if (last && g_autoplay.active()) {   // the script steps once a pump
-            bool shot = false;
-            pad = g_autoplay.step(now, g_controls, shot, gs);
-            g_shot_request |= shot;
-            // A profiler run from the script: started or stopped at the next
-            // heartbeat, as by its button.
-            std::string prof;
-            if (g_autoplay.take_profile(prof)) {
-                if (prof != "off")
-                    g_ss.set_profile_choice(game::profile_bits(prof.c_str()));
-                g_ss.set_profiling(prof != "off");
-                rt::logf("autoplay: profile %s", prof.c_str());
-            }
-        }
-    }
-    g_autoplay.take_finished();   // a script's verdict in the log, once (issue #67)
-    // The keyboard's part (osk.h's OskPump, the lane's too): opened by a newly focused text field,
-    // and while open it has the touch screen and the buttons.
-    static game::OskPump osk_pump;
-    osk_pump.step(g_osk, pad, gs.edit_focus, now, game::SecondScreen::kOskY);
-    {   // An item's description for PANEL and ZOOM: asked of the game only while they would show it.
-        int x0, y0, x1, y1;
-        const bool has = game::tip_rect(x0, y0, x1, y1);
-        g_ss.set_tip(has, x0, y0, x1, y1, now);
-        game::tip_rect_want(g_ss.wants_tip());
-    }
-    g_ss.update(pad, gs, g_controls.cursor_x(), g_controls.cursor_y(), now);
-    if (g_ss.take_aim_changed()) {
-        // AIM > SETTINGS: the auto-target runs with the new value at once.
-        g_aim_settings = g_ss.aim_settings();
-        apply_controls();
-    }
-    if (g_ss.take_settings_changed())
-        g_settings_save_delay.note_change(osGetTime());   // written by apt_service once the taps stop
-    g_controls.set_context(gs.in_game, gs.panel_open, gs.ui, gs.in_game && game::holding_item());
-    present::options().lock_in_game.store(gs.in_game, std::memory_order_relaxed);
-    present::options().stereo_world.store(gs.in_game && !gs.panel_open, std::memory_order_relaxed);   // the 3D experiment: depth only there
-    {   // CONTROLS' "Map places" (issue #208): the MAP page's list, and the pad held for a walk to one
-        static game::MapPlaces places;
-        const game::AimSettings s = game::pad_effective(g_aim_settings);
-        places.step(g_ss, pad, s.map_places, gs.in_game, gs.panel_open, now, &g_controls, s.walk_native);
-    }
-    g_controls.update(pad, now);
-    if (g_controls.take_zoom_toggle())
-        present::options().zoom = !present::options().zoom;
-    g_ss.request(g_controls.take_bottom_request());   // Select + D-pad
-    {   // the item pickup helper (issue #174, item_pick.h): the GAMEPLAY page's two rows
-        game::ItemPicker &picker = g_item_picker;
-        const uint32_t play = g_play_now.load(std::memory_order_relaxed);
-        // (With skills on the buttons the helper's buttons are ZR's: on with them, issue #208.)
-        const bool buttons = (play & game::kPlayItemButtons) != 0 || game::pad_effective(g_aim_settings).skill_buttons,
-                   list = (play & game::kPlayItemList) != 0;
-        picker.set_options(buttons, list);
-        g_controls.set_item_buttons(buttons);
-        const int script_row = g_autoplay.take_pick_item(), tapped = g_ss.take_item_tap();
-        if (script_row >= 0 || tapped >= 0)
-            picker.pick_row(script_row >= 0 ? script_row : tapped);
-        picker.step(g_controls, gs, now);
-        std::vector<game::BottomView::ItemRow> rows;
-        if (list) {
-            const std::vector<game::GroundItem> items = picker.rows();
-            const bool no_gold = (play & game::kPlayGoldPickup) != 0;   // gold picks itself up
-            for (size_t i = 0; i < items.size(); i++) {
-                if (items[i].gold && no_gold)
-                    continue;
-                game::BottomView::ItemRow r;
-                r.name = items[i].name;
-                r.quality = items[i].quality;
-                r.grey = items[i].grey;
-                r.chosen = (int)i == picker.chosen();
-                r.steps = (int)(items[i].distance + 0.5f);
-                r.row = (int)i;
-                rows.push_back(r);
-            }
-        }
-        g_ss.set_item_rows(rows);
-    }
-    {   // PlugY (issue #175): the open panel's row of buttons, its pages of text, a notice
-        g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
-        g_ss.set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
-        if (const int row = g_ss.take_choice(); row != -1)
-            uds::choose(row);
-        if (g_net_rows_off.exchange(false, std::memory_order_relaxed))
-            g_ss.set_notice({"Network game: PlugY's shared stash is", "off until you leave it.", "",
-                             "Its pages are single player's. Your", "own pages, points, gold pickup and", "the rest follow the host's rows."});
-        if (rt::net_take_refusal())
-            g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
-                             "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
-        if (g_home_refused.exchange(false, std::memory_order_relaxed))
-            g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
-                             "Leave the game first (Save and Exit", "Game), then press HOME."});
-    }
-    if (g_controls.take_keyboard_request()) {   // R+Select
-        // In the game world with no chat line open (the game's panel 5), the chat line first: one
-        // shortcut writes a line of chat or a command (issue #175). OK sends it.
-        if (gs.in_game && !(gs.ui >> 5 & 1) && !g_osk.is_open()) {
-            rt::input_key(0x0D, true);
-            rt::input_key(0x0D, false);
-        }
-        g_osk.open();
-    }
-    if (g_controls.take_screenshot_request())   // L+R+Select
-        g_shot_request = true;
+    input::Shell shell;
+    shell.controls = &g_controls;
+    shell.screen = &g_ss;
+    shell.osk = &g_osk;
+    shell.autoplay = &g_autoplay;
+    shell.picker = &g_item_picker;
+    shell.settings = &g_aim_settings;
+    shell.play_now = &g_play_now;
+    shell.autoplay_on = &g_autoplay_on;
+    input::Hooks h;
+    h.service = apt_service;
+    h.bot_port_pump = bot_port_pump_hook;
+    h.now_ms = [] { return rt::now_ms(); };
+    h.log = [](const char *line) { rt::logf("%s", line); };
+    h.show_status = [](const char *line) { status("%s", line); };
+    h.autoplay_profile = autoplay_profile_hook;
+    h.item_tip = item_tip_hook;
+    h.map_places = map_places_hook;
+    h.apply_controls = apply_controls;
+    h.settings_changed = settings_changed_hook;
+    h.notices = notices_hook;
+    h.request_shot = [] { g_shot_request = true; };
+    h.shot_result = shot_result_hook;
+    h.controls_cost = controls_cost_hook;
+    input::setup(shell, h);
 }
 
 // The OPTIONS page's bot port row (port_options.h, kPortBotPort): the port listens while the row is
@@ -1922,59 +1882,6 @@ void bot_port_follow(bool want)
                   (unsigned)(ip >> 16 & 255), (unsigned)(ip >> 24), (unsigned)port);
     g_ss.set_port_note(game::kPortBotPort, note);
     logline((std::string("bot port: ") + note + " (the OPTIONS page's row; this session only)").c_str());
-}
-
-void poll()
-{
-    if (!apt_service())
-        return;
-    if (g_guest_cpu && game::bot_port_listening())
-        game::bot_port_pump(*g_guest_cpu);   // issue #189
-    if (!g_input_thread)
-        g_pad_history.push(read_pad(), osGetTime());
-    static std::vector<game::PadSample> samples;
-    const size_t replayed = g_pad_history.take(samples);
-    // The readings' times on the game's clock: the latest at now, as when
-    // the pump read the pad itself, the earlier ones as much before it.
-    const uint64_t now = rt::now_ms(), latest = samples.empty() ? 0 : samples.back().ms;
-    for (game::PadSample &s : samples)
-        s.ms = now - std::min<uint64_t>(now, latest - s.ms);
-    if (replayed && ++g_input_replays <= 10)
-        rt::logf("input: a press shorter than a pump replayed (%u changes since the last)%s", (unsigned)replayed,
-                 g_input_replays == 10 ? "; the next ones not logged" : "");
-    g_controls.begin_pump();
-    const uint64_t pad_t0 = host_us();
-    for (size_t i = 0; i < samples.size(); i++)
-        apply_pad(samples[i].pad, samples[i].ms, i + 1 == samples.size());
-    // What the pad's part costs the game's thread (the bottom screen's taps, the controls, the
-    // auto-target's reading of the game), with the controls' trace on: a line every ten seconds.
-    if (game::controls_trace()) {
-        static uint64_t since = 0, total = 0, longest = 0, pumps = 0, readings = 0;
-        static game::AimReadCost before;
-        const uint64_t t = host_us(), took = t - pad_t0;
-        total += took;
-        longest = took > longest ? took : longest;
-        pumps++;
-        readings += samples.size();
-        if (!since)
-            since = t;
-        if (t - since >= 10000000) {
-            const game::AimReadCost c = game::game_aim_world().read_cost();
-            rt::logf("controls: cost: %u pumps (%u pad readings) in %u ms: %u us in all, %u us a pump, %u us the longest, "
-                     "%.2f%% of the time; of it the game read for targets: %u scans of %u units, %u us",
-                     (unsigned)pumps, (unsigned)readings, (unsigned)((t - since) / 1000), (unsigned)total,
-                     (unsigned)(total / (pumps ? pumps : 1)), (unsigned)longest, 100.0 * (double)total / (double)(t - since),
-                     (unsigned)(c.scans - before.scans), (unsigned)(c.units - before.units),
-                     (unsigned)(c.total_us - before.total_us));
-            before = c;
-            since = t;
-            total = longest = pumps = readings = 0;
-        }
-    }
-    if (__atomic_load_n(&g_shot_done, __ATOMIC_ACQUIRE)) {
-        __atomic_store_n(&g_shot_done, false, __ATOMIC_RELAXED);
-        status("%s", g_shot_msg.c_str());
-    }
 }
 
 bool read_file(const std::string &path, std::vector<uint8_t> &out)
@@ -2917,7 +2824,7 @@ int main()
             screen_message(s);
     };
     opt.present = present::present_frame;
-    opt.poll_input = poll;
+    opt.poll_input = input::poll;
     opt.service = [] {
         apt_service();
         report_heap_refusals();
@@ -2929,11 +2836,12 @@ int main()
     opt.io_idle_wait = [](uint32_t ms) { LightEvent_WaitTimeout(&g_io_done_event, (s64)ms * 1000000); };
 
     setup_present();
+    setup_input();
     present::start_render_thread();
     start_writer_thread();
     game::sprite_trace_set_wrap([](FILE *f, char *buf, size_t n) { return app::writer_wrap(f, buf, n, "sprites.trc"); });
     aptHook(&g_apt_cookie, apt_hook, nullptr);
-    start_input_sampler();
+    input::start_input_sampler();
 #ifdef AOT_SAMPLE_ON
     start_aot_sampler();
 #endif
@@ -2957,7 +2865,7 @@ int main()
     uds::shutdown();
     aptSetSleepAllowed(true);   // a network game's hold (net_hold_service), should the game have ended in one
     aptSetHomeAllowed(true);
-    stop_input_sampler();
+    input::stop_input_sampler();
     join_io_thread();
     join_floor_thread();
     if (g_prof_on)

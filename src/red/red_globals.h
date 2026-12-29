@@ -11,8 +11,9 @@ constexpr uint32_t kExeImageBegin = 0x00400000, kExeImageEnd = 0x008a0000;
 
 struct Global {
     uint32_t exe;    // the variable's address in Game.exe
-    uint32_t size;   // its size there, in bytes
-    void *at;        // the source's own variable (the layouts are 1.14d's on a 32-bit build)
+    uint32_t size;   // how much of it the port may read, in bytes
+    uint32_t have;   // how much the source's own variable has: past it reads as zero
+    uintptr_t at;    // the source's own variable, where the link put it (0: not in this build)
 };
 struct Call {
     uint32_t exe;                                              // the function's address in Game.exe

@@ -72,8 +72,11 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
     for (size_t i = 0; i < red::globals_count; i++) {
         const red::Global &g = red::globals[i];
         if (va >= g.exe && va - g.exe < g.size) {
-            if (va - g.exe + n > g.size || !g.at) return false;
-            std::memcpy(out, (const uint8_t *)g.at + (va - g.exe), n);
+            const uint32_t off = va - g.exe;
+            if (off + n > g.size || !g.at) return false;
+            const uint32_t there = off < g.have ? (g.have - off < n ? g.have - off : n) : 0;
+            std::memcpy(out, (const uint8_t *)g.at + off, there);
+            std::memset((uint8_t *)out + there, 0, n - there);
             return true;
         }
     }
@@ -116,7 +119,7 @@ bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
     for (size_t i = 0; i < red::globals_count; i++) {
         const red::Global &g = red::globals[i];
         if (va >= g.exe && va - g.exe < g.size) {
-            if (va - g.exe + n > g.size || !g.at) return false;
+            if (va - g.exe + n > g.have || !g.at) return false;
             std::memcpy((uint8_t *)g.at + (va - g.exe), in, n);
             return true;
         }

@@ -1,0 +1,11 @@
+// What the red build's own pieces of the port's shell say to each other (issue #206):
+// src/red/red_app.cpp (the controls' turn in the game's pump, the bottom screen's state) and
+// src/red/red_present.cpp (the frames to the presentation).
+#pragma once
+#include "app/ctr_present.h"
+
+namespace red {
+void frame_size(int width, int height);                               // each frame's, from RedPresent
+void stage_bottom(const rt::Frame &f);                                // the presentation's hooks
+present::BottomDraw draw_bottom_view(const present::BottomFrame &frame);
+}   // namespace red

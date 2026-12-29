@@ -32,6 +32,10 @@ not a game address.
   `0x6DA72C`, the gold dialog's vtable pointers; `0x6CB5A8`, the pickup's scratch word) have **no
   Redivivus equivalent by design**, not by gap: in a build from source a vtable is the compiler's and
   a scratch word is a local variable.
+- **Round 2 (task 20) update:** 18 rows added to src/red/red_globals.txt (35 data rows total),
+  naming 11 of the 14 not-found roots and settling the gold mode's which-of-two; the calls are
+  written in src/red/red_calls.cpp (11 wrappers in the table, 2 static listed). See the round-2
+  addendum at the end; the counts above are round 1's.
 - **Layout differs or could not be compared: 6 rows** (marked in the table): the UI table's length
   (40 dwords read vs 38 declared) and its id `0x0E` (port: "add-socket"; Redivivus: `Cash`), the
   dynamic path's `+0x08` (port: world pixel; Redivivus: `ScreenPos`), the animated-image form type
@@ -91,7 +95,7 @@ address d2spec names `g_UnitHashOffsets` — not resolved in Redivivus.
 
 | Address | Port file:line | What the port reads/writes (size, type) | Redivivus name, file:line, declared type | Confidence |
 | --- | --- | --- | --- | --- |
-| `0x007A5204` | d2_state.cpp:18 `kCheckWant` | the value the check wants; a dword written by `DrawUpdateMouseWorldOffsets` | probable `gnMouseWorldXBorder`, static local in `DrawUpdateMouseWorldOffsets`, `Source/D2Client/UI/Path.cpp:207` (the function's first store) | probable |
+| `0x007A5204` | d2_state.cpp:18 `kCheckWant` | the value the check wants; a dword written by `DrawUpdateMouseWorldOffsets` | probable `gnMouseWorldXBorder`, static local in `DrawUpdateMouseWorldOffsets`, `Source/D2Client/UI/Path.cpp:207` (the function's first store) | probable; **round 2: no table row** — the port never reads this address as data (red_globals.cpp's `layout_check` answers the check); the nm -C name would be `D2Client::UI::Path::DrawUpdateMouseWorldOffsets()::gnMouseWorldXBorder` (addendum) |
 | `0x007A6A70` | d2_state.cpp:19, d2_units.cpp:15, item_pick.cpp:20, gold_pickup.cpp:30 `kPlayerUnitVa` | dword: the player unit pointer; non-null while a game runs | `pPlayerUnit`, `D2UnitStrc*`, `D2Client::UNIT::CUnit` — `Source/globals/D2Client.cpp:1630`, extern `Source/D2Client/D2Client.globals.h:132` (d2spec: `g_ClientPlayer`) | confirmed (usage+order) |
 | `0x007A27C0` | d2_state.cpp:20, d2_menus.cpp:32 `kUiTableVa` | 0x28 dwords: UI state table, one per panel id, non-zero = open | `GFX_bShowUIFlag`, `D2UIFlagStrc` (38 `BOOL`s), `D2Client::UI::Draw` — `Source/globals/D2Client.cpp:112`, extern `D2Client.globals.h:262`; used indexed as `(&GFX_bShowUIFlag.Game)[eUI]` in `Source/D2Client/UI/ui.cpp:3940` | confirmed (layout+usage); **layout differs**: port reads 40 dwords, struct declares 38; port's id `0x0E` "add-socket" vs Redivivus field `Cash` at `+0x38` |
 | `0x007A27F4` | d2_units.cpp:385 `kItemsShownVa` | dword: UI flag `0x0D`, item names shown (Alt) | `GFX_bShowUIFlag.AltShowItems` — the same root `+0x34`; gates the item labels in `ui.cpp:4867,6370` | confirmed (it is the table row above, not a separate root) |
@@ -105,34 +109,34 @@ address d2spec names `g_UnitHashOffsets` — not resolved in Redivivus.
 | `0x007A6A78` | d2_units.cpp:378 `kHoverIdVa` | dword: the hovered unit's id | `nSelectedUnitGUID`, `int`, `D2Client::_Selection` — `Source/D2Client/Game/Select.cpp:190`, extern `Select.data.h:21` | confirmed (order: declaration order reproduces 0x7A6A78/8C/94 exactly; usage: `GetSelectedUnit` is what the cursor shows) |
 | `0x007A6A8C` | d2_units.cpp:378 `kHoverTypeVa` | dword: the hovered unit's type | `eSelectedUnitType`, `eD2UnitType` — `Select.cpp:197` | confirmed (order+usage) |
 | `0x007A6A94` | d2_units.cpp:378 `kHoverFlagVa` | dword: non-zero while something is hovered | `bHasSelectedUnit`, `BOOL` — `Select.cpp:203` | confirmed (order+usage) |
-| `0x007BB5BC` | d2_units.cpp:379 `kPetListVa` | dword: head of the client's pet list; node `+0x08` unit id, `+0x30` next | **not found** (see below) | — |
-| `0x007C54A0` | d2_units.cpp:385 `kLabelCountVa` | dword: how many item-name rectangles were drawn last (≤32) | a `ShowItems.cpp` file-static count beside the array (filled in `DrawAltItems`, read in `DrawGroundItemTooltip`) | probable (usage); exact name not found |
+| `0x007BB5BC` | d2_units.cpp:379 `kPetListVa` | dword: head of the client's pet list; node `+0x08` unit id, `+0x30` next | `pRosterPet`, `D2RosterPetStrc*` — `Source/D2Client/Game/RosterPets.cpp:34`, namespace `D2Client::GAME::RosterPets`; node `D2RosterPetStrc` (`Roster.h`, packed): `nRosterGUID` +0x08, `pNext` +0x30, 0x34 bytes | probable (round 2: node layout and usage exact; address pairing not provable from source) |
+| `0x007C54A0` | d2_units.cpp:385 `kLabelCountVa` | dword: how many item-name rectangles were drawn last (≤32) | `gItemDrawFlags`, `int` — `Source/D2Client/UI/ShowItems.cpp:145` (file-scope static): the `gaGroundItemLabels` index, bound 0x20, reset per `DrawAltItems`, loop bound in `DrawGroundItemTooltip` | probable (round 2: usage exact; a 4-byte gap at 0x7C54A4 unexplained) |
 | `0x007C54A8` | d2_units.cpp:385 `kLabelsVa` | 0x120-byte entries: left, top, right, bottom (screen px), `+0x10` the item unit | `gaGroundItemLabels[32]`, `D2GroundItemLabelStrc`, `D2Client::UI::ShowItems` — `Source/D2Client/UI/ShowItems.cpp:146`; struct `ShowItems.h:23`: `+0x00 nLeft, +0x04 nTop, +0x08 nRight, +0x0C nBottom, +0x10 pItem, +0x14 wszName[128], +0x114 nColorKey, +0x118 nDrawPosition, +0x11C nTextColor` (0x120 total) | confirmed (layout+usage) |
-| `0x00744304` | d2_units.cpp:387 `kDataTablesVa` | dword: pointer to the loaded .txt tables; port reads `+0xA78` monstats rows, `+0xA80` count, `+0xA90` monstats2 rows, `+0xA98` count | **not found by name** (d2spec: `g_pDataTables`); the offsets live in Redivivus' data-tables struct (not located in this pass) | — |
-| `0x0096CA58` | d2_units.cpp:393 `kItemCountVa` | dword: items.txt row count | the items.txt table record — Redivivus' own comment (`Source/D2Common/DataTbls/ItemTbls.cpp:387`, `ItemTbls.h:212`, `D2Common.h:4421`): "the 32 bytes at 0096ca58 holding {nSize, pItems, pWeapons, nWeaponsSize, pArmor, nArmorSize, pMisc, nMiscSize}"; `nSize` at `+0` matches the port's count | confirmed layout (Redivivus comment); the record's global name not isolated |
-| `0x0096CA5C` | d2_units.cpp:393 `kItemRowsVa` | dword: items.txt rows pointer (0x1A8 a row, code at `+0x80`) | same record, `pItems` at `+4` (the comment above); row struct `D2ItemsTxt` (`Source/D2Common/D2Common.h`, last field `0x1A6` → 0x1A8 rows) | confirmed layout; name as above |
-| `0x0096CA00` | d2_units.cpp:397 `kLvlWarpRowsVa` | dword: LvlWarp.txt rows (0x30 a row) | **not found by name** (d2spec: `g_pLvlWarp`); row struct `D2LvlWarpTxt` `Source/D2Common/D2Common.h:2315`: `+0x00 Id, +0x04 SelectX, +0x08 SelectY, +0x0C SelectDX, +0x10 SelectDY` — matches the port's reads exactly | row layout confirmed; root name not found |
-| `0x0096CA04` | d2_units.cpp:397 `kLvlWarpCountVa` | dword: LvlWarp.txt row count (88) | **not found** | — |
-| `0x0096D4F4` | d2_menus.cpp:22 `kInventoryTxtVa` | dword: inventory.txt rows (0xF0 a row) | **not found** (row struct `D2InventoryTxt` declared in `Source/D2Common/D2Common.h`, fields not compared in this pass) | — |
-| `0x0096D4F8` | d2_menus.cpp:24 `kBeltsTxtVa` | dword: belts.txt rows (0x108 a row) | **not found** (row struct `D2BeltsTxt` in `Source/D2Client/UI/Panel.h`, fields not compared in this pass) | — |
-| `0x00722354` | d2_menus.cpp:29 `kWornBeltVa` | dword: the worn belt's belts.txt row (0–6) | **not found** | — |
-| `0x007BEFA0` | d2_menus.cpp:30 `kBeltOpenVa` | dword: non-zero while the belt's upper rows are shown | **not found** (Redivivus has `UI::ToggleBeltRows()`, `Source/D2Client/UI/ui.h:209`; the state global behind it not isolated) | — |
-| `0x007C0E54` | d2_menus.cpp:31 `kNpcMenuVa` | dword: pointer to the NPC menu record while its box is shown; `+0x2C` left, `+0x30` top, `+0x34` width, `+0x38` height, `+0x4C` options | **not found** (the menu is drawn from `Source/D2Client/UI/npcmenu.cpp` / `NpcMenu.cpp`; the record pointer not isolated) | — |
-| `0x007A279C` | d2_menus.cpp:35 `kGoldModeVa` | dword: the gold dialog's mode (drop…withdraw) | probable `gnGoldDialogTransactionMode` (`uint32_t`, `Source/D2Client/UI/ui.cpp:2835`) or `gnGoldDialogTransactionType` (`int`, `ui.cpp:2819`), `D2Client::UI::ui` | probable (usage); which of the two, unverified |
-| `0x007A27A0` | d2_menus.cpp:36 `kGoldPartsVa` | five dwords: the gold dialog's parts (field, OK, Cancel…) | **not found as an array**; Redivivus has `gpUiGoldTransactionDialog` and `gpUiGoldDialogCancelButton` (`::ButtonWrapper*`, `Source/globals/D2Client.cpp:583-584`, `D2Client::UI::ui`) | partial |
-| `0x007A27B4` | d2_menus.cpp:37 `kGoldOpenVa` | dword: 1 while the gold dialog is open | **not found** | — |
+| `0x00744304` | d2_units.cpp:387 `kDataTablesVa` | dword: pointer to the loaded .txt tables; port reads `+0xA78` monstats rows, `+0xA80` count, `+0xA90` monstats2 rows, `+0xA98` count | `sgptDataTable`, `D2DataTableTxtStrc*` — `Source/D2Common/Logging/ProfCore.cpp:2579`, namespace `D2Common::ITEMS::Items`; `D2DataTableTxtStrc` (`D2Common.h:650-658`) has `pTxtMonStats` +0xA78, `nTxtMonStatsSize` +0xA80, `pTxtMonStatsEx` +0xA90, `nTxtMonStatsExSize` +0xA98 | confirmed (round 2: all four offsets exact; declaration order in ProfCore.cpp reproduces 0x744304/08/0C with the source's own `1.14d: 0074430c` comment; d2spec: `g_pDataTables`) |
+| `0x0096CA58` | d2_units.cpp:393 `kItemCountVa` | dword: items.txt row count | `gsItemsTable.nSize` — the record `gsItemsTable`, `D2ItemsTableStrc`, `Source/D2Common/DataTbls/ItemTbls.cpp:46` (file-scope static); the source's own comment (ItemTbls.cpp:387) places the record at 0096ca58 | confirmed (round 2); one table row at 0x96CA58 answers this and 0x96CA5C |
+| `0x0096CA5C` | d2_units.cpp:393 `kItemRowsVa` | dword: items.txt rows pointer (0x1A8 a row, code at `+0x80`) | `gsItemsTable.pItems` — the same record, `+0x04`; row `D2ItemsTxt` with `dwCode` at `+0x80` (`D2Common.h:1798`) | confirmed (round 2); answered by the 0x96CA58 row |
+| `0x0096CA00` | d2_units.cpp:397 `kLvlWarpRowsVa` | dword: LvlWarp.txt rows (0x30 a row) | `pTxtLvlWarp`, `D2LvlWarpTxt*` — `Source/D2Common/DataTbls/LvlTbls.cpp:78`, namespace `D2Common::DATATBLS::LvlTbls`; row `D2LvlWarpTxt` `D2Common.h:2315`: `+0x00` Id, `+0x04` SelectX, `+0x08` SelectY, `+0x0C` SelectDX, `+0x10` SelectDY — matches the port's reads exactly | probable (round 2; d2spec: `g_pLvlWarp`, its confidence inferred) |
+| `0x0096CA04` | d2_units.cpp:397 `kLvlWarpCountVa` | dword: LvlWarp.txt row count (88) | `nTxtLvlWarpSize`, `int` — `LvlTbls.cpp:79`, declared immediately after `pTxtLvlWarp` (the port reads count at rows+4) | probable (round 2) |
+| `0x0096D4F4` | d2_menus.cpp:22 `kInventoryTxtVa` | dword: inventory.txt rows (0xF0 a row) | `pTxtInventory`, `D2InventoryTxt*` — `Source/D2Common/DataTbls/InvTbls.cpp:21` (file-scope static); `D2InventoryTxt` (packed) matches the port's reads field-for-field: panel rect +0x00..0x0C, `sGrid` +0x10 (cols/rows bytes, pixel rect +0x14), `pBody` +0x28 (ten 0x14 entries) | probable (round 2: row layout exact; address pairing by elimination in the 0x96Dxxx table-record region) |
+| `0x0096D4F8` | d2_menus.cpp:24 `kBeltsTxtVa` | dword: belts.txt rows (0x108 a row) | `pTxtBelts`, `D2BeltsTxt*` — `Source/D2Common/DataTbls/BeltTbls.cpp:13`, namespace `D2Common::DATATBLS::BeltsTbls`; `D2BeltsTxt` (Panel.h, packed): `nBoxes` +0x04, `beltBoxes[16]` +0x08 step 0x10 — matches the port's reads | probable (round 2: row layout exact) |
+| `0x00722354` | d2_menus.cpp:29 `kWornBeltVa` | dword: the worn belt's belts.txt row (0–6) | `gnBeltPanelState`, `int` = 2 — `Source/D2Client/UI/Panel.cpp:45` (file-scope static); the row index every belt read goes through (`GetBeltsLine(gnBeltPanelState, ...)`), set from the worn belt item (Panel.cpp:1714), 2 when none (1721) | probable (round 2: usage exact, init 2 matches "none") |
+| `0x007BEFA0` | d2_menus.cpp:30 `kBeltOpenVa` | dword: non-zero while the belt's upper rows are shown | `gnPanelBeltRowsExpanded`, `uint32_t` — `Panel.cpp:79` (file-scope static); gates the upper rows' hit-testing and drawing (Panel.cpp:868, 1610, 1733, 1970, 2071), set 1 (1631, 2092), cleared when `UI_BELTROWS` is off (1725) or Escape opens (1729) | probable (round 2) |
+| `0x007C0E54` | d2_menus.cpp:31 `kNpcMenuVa` | dword: pointer to the NPC menu record while its box is shown; `+0x2C` left, `+0x30` top, `+0x34` width, `+0x38` height, `+0x4C` options | **still not found** (round 2): the record matches `D2DialogStrc` exactly (`pCoords2` +0x2C, `nBackgroundWidth` +0x34, `nBackgroundHeight` +0x38, `nClickableCount` +0x4C — Dialog.cpp's own hit-testing reads the same fields), and the menu dialog is `gNpcMenuState.pMainMenuDialog` (`ShowMainMenuDialog`, npcmenu.cpp:5771) — but that field sits at 0x7C0C68+0x113 = 0x7C0D7B, not 0x7C0E54, which lies past the struct's end (0x7C0DC7). See the round-2 addendum | — |
+| `0x007A279C` | d2_menus.cpp:35 `kGoldModeVa` | dword: the gold dialog's mode (drop…withdraw) | `gnGoldDialogTransactionType`, `int` — `Source/D2Client/UI/ui.cpp:2819`, namespace `D2Client::UI::ui`. Round 2 settles the open question: `gnGoldDialogTransactionMode` holds the gold AMOUNT (ui.cpp:4259, 4313), while the Type is the drop/trade/deposit/withdraw selector (confirm switch ui.cpp:4356; type 2 = trade, matching the port's kTrade = 2) | probable (round 2: usage decisive between the two candidates) |
+| `0x007A27A0` | d2_menus.cpp:36 `kGoldPartsVa` | five dwords: the gold dialog's parts (field, OK, Cancel…) | **no table row** (round 2): Redivivus keeps the five pointers as separate globals — `D2Client::UI::Dialog::gpDialog` (D2Client.cpp:1589), `D2Client::UI::ui::gpCurrentDialog`, `gpDialogDefaultActionCallback` (the field), `gpUiGoldTransactionDialog` (OK), `gpUiGoldDialogCancelButton` (Cancel) (D2Client.cpp:581-584) — and the port's one 20-byte read has no single source object to map. The red build needs the reader changed or the globals gathered (a patch); see the addendum | — |
+| `0x007A27B4` | d2_menus.cpp:37 `kGoldOpenVa` | dword: 1 while the gold dialog is open | `gbKeyConfigModeActiveInDialog`, `uint32_t` — `Source/globals/D2Client.cpp:585`, namespace `D2Client::UI::ui`: set to 1 when the dialog opens (ui.cpp:4418), cleared at every close (CloseCurrentDialog 4256, ClearDialogState 4505, reset 5957) — the value behavior matches exactly, the name does not | uncertain (round 2: best candidate, behavior exact, semantics loose) |
 | `0x006DA7CC` | d2_menus.cpp:38 `kGoldFieldVtable` | dword compared against a part's first dword (the field's vtable) | **no red equivalent by design** — a C++ vtable in a build from source is the compiler's, at no fixed address; compare by type instead | n/a (by design) |
 | `0x006DA72C` | d2_menus.cpp:38 `kGoldButtonVtable` | dword compared against a button part's first dword | **no red equivalent by design** (as above) | n/a (by design) |
 | `0x007D55BC` | d2_menus.cpp:239 `kD2WinFirstVa` | dword: the screen's first control; walked by `+0x3C` next | `pFormsList`, `D2ControlStrc*`, `D2Win::Src::D2WinMain` — `Source/globals/D2Win.cpp:611` | probable (usage: the forms list head; `D2ControlStrc.pNext` is at `+0x3C`) |
 | `0x007BC938` | d2_menus.cpp:329 `kGameMenuLitVa` | dword: the open game menu's lit row | `gnEscMenuSelectedIndex`, `static int`, `Source/D2Client/UI/EscMenu.cpp` (statics block at ~58627) | confirmed (order: the three statics are declared in exactly the port's address order 938/93C/940) |
 | `0x007BC93C` | d2_menus.cpp:330 `kGameMenuHeadVa` | dword: pointer to the open menu's header (count `+0`, step `+4`) | `gpEscMenuItemCount`, `static D2EscMenuHeaderStrc*`, `EscMenu.cpp` (same block) | confirmed (order) |
 | `0x007BC940` | d2_menus.cpp:331 `kGameMenuRowsVa` | dword: pointer to the menu's rows (0x550 each; kind `+0`, name `+0x0C`) | `gpEscMenuCurrentTable`, `static D2EscMenuItemStrc*`, `EscMenu.cpp:58635` | confirmed (order) |
-| `0x007C0D43` | d2_menus.cpp:374 `kQuestRecordVa` | dword: pointer to the client's quest record; its `+0` dword the quest flags (a bit a flag, 16 a quest) | **not found** (quest UI in `Source/D2Client/UI/QuestLog.cpp`; the record pointer not isolated) | — |
-| `0x007BCC04` | d2_walk.cpp:41 `kShopPage` | byte: the shop's current tab (0–3) | probable `gnNpcShopActiveTab`, `uint32_t`, `D2Client::UI::ui` — `Source/globals/D2Client.cpp:588` | probable (usage) |
-| `0x007BCC08` | d2_walk.cpp:41 `kShopPageHeld` | dword written 0 before choosing a tab ("held" page) | probable `gnNpcShopSecondActiveTab`, `int`, `D2Client::UI::ui` — `Source/globals/D2Client.cpp:533` | probable (usage) |
-| `0x0072211E` | d2_walk.cpp:42 `kTabHasItems` | dwords at `+tab*18`: whether each of the 4 shop tabs has items | probable `gaNpcShopTabs[4]`, `D2NpcShopTabStrc`, `Source/D2Client/UI/Inv.cpp:82` (18-byte stride not verified against the struct) | probable (usage) |
-| `0x007BF086` | d2_walk.cpp:66 `kActShown` | dword: the waypoint panel's shown act | probable `WaypointCurrentSelectedAct`, `static uint32_t`, `Source/D2Client/UI/Waypoint.cpp:72` | probable (usage; BSS-range address matches a zero-init static) |
-| `0x007224E4` | d2_walk.cpp:66 `kActCount` | dword: how many acts are shown (2–5) | probable `gnWaypointActCount`, `static int = 5`, `Waypoint.cpp:45` | probable (usage; initialized 5 matches a .data-range address) |
+| `0x007C0D43` | d2_menus.cpp:374 `kQuestRecordVa` | dword: pointer to the client's quest record; its `+0` dword the quest flags (a bit a flag, 16 a quest) | `gNpcMenuState.pBitBuffer` — the field at +0xDB of `gNpcMenuState` (`Source/D2Client/UI/npcmenu.cpp:3604`, namespace `D2Client::UI::npcmenu`); the source's own comment (npcmenu.data.h:63) places the struct at 0x007C0C68, and 0x7C0C68+0xDB = 0x7C0D43 exactly. `GetQuestInfo` (npcmenu.cpp:4805) returns it, "the NPC menu's quest record"; `D2BitBufferStrc.pBuffer` at +0x00 (D2BitBufferStrc.h:21) is the flags pointer; `GetQuestState` (QuestRecord.cpp:36) tests bit quest*0x10+state — 16 bits a quest, the port's byte at flags+quest*2 bit 0 | confirmed (round 2: base from the source's comment, field offset, record layout and bit mechanics all exact; one table row at the struct's base answers it) |
+| `0x007BCC04` | d2_walk.cpp:41 `kShopPage` | byte: the shop's current tab (0–3) | probable `gnNpcShopActiveTab`, `uint32_t`, `D2Client::UI::ui` — `Source/globals/D2Client.cpp:588` | probable (usage); round 2: row added, the port reads 1 byte of the uint32_t |
+| `0x007BCC08` | d2_walk.cpp:41 `kShopPageHeld` | dword written 0 before choosing a tab ("held" page) | probable `gnNpcShopSecondActiveTab`, `int`, **`D2Client`** — `Source/globals/D2Client.cpp:533` (round 2 corrects the namespace: the guard string and the namespace close at line 534 both say `D2Client`, not `D2Client::UI::ui`) | probable (usage); round 2: row added, namespace corrected |
+| `0x0072211E` | d2_walk.cpp:42 `kTabHasItems` | dwords at `+tab*18`: whether each of the 4 shop tabs has items | probable `gaNpcShopTabs[4]`, `D2NpcShopTabStrc` — `Source/D2Client/UI/Inv.cpp:82` (file-scope static). Round 2 verifies the stride: the struct (globals.h:845, packed) is exactly 18 bytes with `nHasItems` at +0x0E — the dword the port reads (Inv.cpp:3328 sets it, 3764 tests it) — so the table row starts at the inferred array base 0x72211E−0x0E = 0x722110 and spans the 72-byte array | probable (round 2: stride and field verified against the declaration; base inferred) |
+| `0x007BF086` | d2_walk.cpp:66 `kActShown` | dword: the waypoint panel's shown act | probable `WaypointCurrentSelectedAct`, `static uint32_t`, `Source/D2Client/UI/Waypoint.cpp:72` (file-scope static) | probable (usage; BSS-range address matches a zero-init static); round 2: row added |
+| `0x007224E4` | d2_walk.cpp:66 `kActCount` | dword: how many acts are shown (2–5) | probable `gnWaypointActCount`, `static int = 5`, `Waypoint.cpp:45` (file-scope static) | probable (usage; initialized 5 matches a .data-range address); round 2: row added |
 | `0x006CB5A8` | gold_pickup.cpp:33 `kOutVa` | dword written 0, passed to the pickup call as its out word; a scratch dword in .text slack | **no red equivalent by design** — in a build from source it is a local variable | n/a (by design) |
 | Game `+0x1120` / `+0x1720` | gold_pickup.cpp:121 `kGamePlayers`/`kGameItems` | offsets in the server's Game struct: the players' and items' 128-bucket unit lists (from `0x6E10E0`'s offsets) | **not found** — the Game struct's layout in `Source/D2Game` not compared in this pass (d2spec names the offsets' source `g_UnitHashOffsets`) | — |
 
@@ -163,6 +167,12 @@ field:
 ## Not found by name, and what was tried
 
 14 data roots could not be named in Redivivus' source in this pass. For each: what was tried.
+
+(**Round 2, task 20, superseded most of this list** — the re-look by the port's struct offsets
+against Redivivus' globals named the pet list, the quest record, the data tables, the items.txt
+record, the LvlWarp/inventory/belts roots, the worn belt, the belt-open flag, the label count and
+the gold dialog's mode and open flag; see the round-2 addendum at the end of this file. What
+follows is round 1's record, kept as history.)
 
 - **`0x7BB5BC` the pet list** (node `+0x08` id, `+0x30` next). Tried: `pet`/`PetList` across
   `Source/globals/*.cpp`, all D2Client headers and sources; found only the server-side
@@ -213,3 +223,72 @@ field:
 - The first accessor drafted from this map is `src/red/red_state.cpp` (game::read_game_state), using
   `pPlayerUnit`, `GFX_bShowUIFlag` and `pFormSecond`; its header notes mark every line not yet
   verified against a compile.
+
+## Round-2 addendum (task 20): the re-look by the port's offsets, and the calls
+
+Round 1 named roots by layout, usage and order; round 2 re-looked the not-found rows by what the
+port reads at each (the struct offsets in its file) against Redivivus' globals of the matching
+type, and wrote the results into src/red/red_globals.txt (18 new rows, 35 data rows total) and
+src/red/red_calls.cpp. The table cells above are updated; this section records the derivations
+and what is still open. Name spellings are as `nm -C` prints them for the red ELF, derived from
+the source's declarations (nm cannot be run here): a namespace-scope variable carries its
+namespaces — also when it is `static` in its file, because Redivivus declares those inside the
+namespace block and the Itanium mangling keeps the namespaces — a static at file scope outside
+any namespace keeps its bare name, and a function's static local is
+`<namespace>::<function>(<args>)::<name>`. The rules were checked against the tree's own
+`D2_*_GUARD` strings and a compiler probe.
+
+**Named this round** (confidence in the table above; the reasoning is in red_globals.txt's
+comments): the pet list `0x7BB5BC` → `D2Client::GAME::RosterPets::pRosterPet` (node layout
+exact); the label count `0x7C54A0` → `gItemDrawFlags`; the data tables `0x744304` →
+`D2Common::ITEMS::Items::sgptDataTable` (all four struct offsets exact, plus declaration order
+reproducing 0x744304/08/0C against the source's own `1.14d: 0074430c` comment); the items.txt
+record `0x96CA58`/`0x96CA5C` → `gsItemsTable` (one row answers both addresses; the source's
+comment places the record at 0096ca58); LvlWarp `0x96CA00`/`0x96CA04` →
+`D2Common::DATATBLS::LvlTbls::pTxtLvlWarp`/`nTxtLvlWarpSize`; inventory.txt `0x96D4F4` →
+`pTxtInventory`; belts.txt `0x96D4F8` → `D2Common::DATATBLS::BeltsTbls::pTxtBelts`; the worn belt
+`0x722354` → `gnBeltPanelState`; the belt-open flag `0x7BEFA0` → `gnPanelBeltRowsExpanded`; the
+quest record `0x7C0D43` → `gNpcMenuState.pBitBuffer` (the source's comment gives the struct's
+base 0x007C0C68; +0xDB is the port's address exactly); the gold mode `0x7A279C` →
+`D2Client::UI::ui::gnGoldDialogTransactionType` (round 1's open question settled: Mode holds the
+gold amount, Type is the selector); the gold open flag `0x7A27B4` →
+`D2Client::UI::ui::gbKeyConfigModeActiveInDialog` (uncertain: value behavior exact, name loose);
+the shop/waypoint state `0x7BCC04`, `0x7BCC08` (namespace corrected to `D2Client`), `0x72211E`
+(row at the inferred array base 0x722110; the 18-byte stride verified against the packed struct),
+`0x7BF086`, `0x7224E4`.
+
+**Still without a row**:
+
+- `0x7C0E54` the NPC menu record pointer. The record's shape matches `D2DialogStrc` exactly
+  (`pCoords2` +0x2C, `nBackgroundWidth` +0x34, `nBackgroundHeight` +0x38, `nClickableCount`
+  +0x4C — Dialog.cpp's own hit-testing reads the same fields), and the menu dialog is
+  `gNpcMenuState.pMainMenuDialog` (`ShowMainMenuDialog`, npcmenu.cpp:5771) — but that field sits
+  at 0x7C0C68+0x113 = 0x7C0D7B, not 0x7C0E54, which lies past the struct's end (0x7C0DC7).
+  Either the port's address pairs with a global Redivivus did not isolate, or the address wants
+  re-measuring on the lane. No row was written; a wrong row would silently answer zeros.
+- `0x7A27A0` the gold dialog's five parts. The port reads 20 contiguous bytes in one call;
+  Redivivus keeps the five pointers as separate globals (`D2Client::UI::Dialog::gpDialog`,
+  `D2Client::UI::ui::gpCurrentDialog`, `gpDialogDefaultActionCallback`, `gpUiGoldTransactionDialog`,
+  `gpUiGoldDialogCancelButton`), which no link order makes contiguous. No single source object
+  answers the read, so no row; the red build needs the port's reader changed or the globals
+  gathered into one object (a patch) — and the port's vtable comparisons against 0x6DA7CC /
+  0x6DA72C have no red equivalent by design anyway.
+- `0x7A5204` (kCheckWant) needs no row: the port never reads it as data — it is the value the
+  code check at 0x45B450 wants, and red_globals.cpp answers that check with its `layout_check`
+  constant. Redivivus' name for the dword is the function-local static
+  `D2Client::UI::Path::DrawUpdateMouseWorldOffsets()::gnMouseWorldXBorder` (Path.cpp:207).
+- The Game struct's `+0x1120`/`+0x1720` unit lists (gold_pickup.cpp's network scan): the Game
+  struct's layout in `Source/D2Game` was not compared this round either; gold_pickup.cpp is not
+  among the red build's units yet (ctr-project.cmake's list).
+
+**The calls** (src/red/red_calls.cpp): eleven wrappers in `red::calls[]`, each declaring the
+Redivivus function exactly as its source declares it, in its namespace, structs only declared, no
+Redivivus header included; `__fastcall`/`__stdcall` are empty macros on this build
+(Source/D2Headers/d2_platform.h:44-48 — GCC off Windows, not i386; the red build is devkitARM
+GCC), so plain declarations mangle the same. The argument mapping per wrapper is commented in the
+file and confirmed against the port's call sites. Two of the thirteen are `static` in their files
+and are listed in comments instead of the table, not worked around: `sSetWaypointArea`
+(Waypoint.cpp:218) and `sFreeUnusedItemsPeriodic` (Server.cpp:1246). Each needs a line in
+tools/redivivus/patches, and both also need the port's call site to pass its argument in a
+register the Call signature carries — the port puts the waypoint act in EAX and the sweep's game
+pointer in EDI, neither of which guest_call passes. That change is above this task.

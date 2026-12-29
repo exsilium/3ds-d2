@@ -18,7 +18,7 @@ ROOT="$PWD"
 commit="${1:-}" out="${2:-}"
 [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && [ -n "$out" ] && [ $# -ge 3 ] || { echo "tests-at.sh <commit's hash> <out-dir> <lane> [<lane> ...]" >&2; exit 2; }
 shift 2
-KNOWN=" fresh host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu controls tls m4-touch m4-act4 m4-act4-queue net aot cia "
+KNOWN=" fresh host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu controls tls m4-touch m4-act4 m4-act4-queue net aot cia red "
 for lane in "$@"; do
   case "$KNOWN" in *" $lane "*) ;; *) echo "tests-at.sh: no lane $lane (one of:$KNOWN)" >&2; exit 2 ;; esac
 done
@@ -121,6 +121,9 @@ for lane in $KNOWN; do
       rm -f "$wt"/dist/cia/.commit-*
       [ -z "$built" ] || basename "$built" > "$wt/dist/cia/.commit-$full"
     fi ;;
+  red)
+    if needs BeforeCh1End > "$log" 2>&1; then ( cd "$wt" && tools/redivivus/ctr-lane.sh "$ROOT" "$game" "$saves" ) >> "$log" 2>&1; code=$?; else code=2; fi
+    line="$(result_of '^RESULT red' "$log")"; want="RESULT red PASS" ;;
   esac
   [ -n "$line" ] || line="$(tail -1 "$log" 2>/dev/null)"
   state=pass

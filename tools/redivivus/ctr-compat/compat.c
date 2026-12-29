@@ -25,6 +25,12 @@
 
 #define PAGE 0x1000u
 
+#ifdef RED_PROF
+/* The profiling hooks' init and dump, defined at the end of this file. */
+static void red_prof_init(void);
+static void red_prof_dump(void);
+#endif
+
 /* ---- the game's VirtualAlloc ----
  * The layer reserves address space with mmap(PROT_NONE), commits pages of it with mprotect,
  * decommits a page with mmap(MAP_FIXED, PROT_NONE) and releases with munmap. The game makes
@@ -446,7 +452,11 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
 static void red_at_exit(void) {
     struct mallinfo m = mallinfo();
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
-           (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));    printf("session: closed\n");
+           (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
+#ifdef RED_PROF
+    red_prof_dump();
+#endif
+    printf("session: closed\n");
 }
 /* ---- the screens as the console has them (a test) ----
  * A scripted run's frames are the game's own picture, before SDL puts it on a screen. With a
@@ -562,6 +572,10 @@ __attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
     vm_say();
+#ifdef RED_PROF
+    red_prof_init();
+    printf("red: prof: function profiling on (the main thread alone)\n");
+#endif
 }
 
 /* ---- a path with a device newlib does not know ----
@@ -595,3 +609,141 @@ char* __wrap_getcwd(char* buf, size_t size) {
     if (colon && colon[1] == '/' && !memchr(got, '/', (size_t)(colon - got))) memmove(got, colon + 1, strlen(colon + 1) + 1);
     return got;
 }
+
+#ifdef RED_PROF
+/* ---- function profiling (-finstrument-functions), issue #206 task 21 ----
+ * When chosen units of the game are compiled with -finstrument-functions (RED_UNITS and
+ * RED_UNIT_FLAGS in tools/redivivus/cc-skip.sh), every function's entry and exit in them calls
+ * the two hooks below. They keep, per function, the calls and the time (svcGetSystemTick),
+ * inclusive and exclusive, for the game's main thread alone, and write the fifty costliest to
+ * sdmc:/3ds/3ds-d2/red/prof.txt when the session closes (red_at_exit).
+ *
+ * The hooks run on every call, so they allocate nothing and take no lock: a fixed-size
+ * open-addressing hash table maps the function's address to its entry, and a fixed-size stack
+ * tracks the call chain for the inclusive/exclusive split. The main thread is the one that was
+ * current when red_prof_init ran (from redivivus_ctr_start, before the game's own constructors);
+ * every other thread's calls are ignored. The hooks themselves are not instrumented (compat.c is
+ * compiled without -finstrument-functions), so they cannot recurse.
+ *
+ * The switch is compile-time: RED_PROF is set only for a profiling build (ctr-build.sh reads
+ * RED_PROF=1 and adds -DRED_PROF to CFLAGS); a normal build has none of this code.
+ */
+
+#define RED_PROF_TICKS_PER_SEC 268123480ULL   /* the ARM11's system tick, svcGetSystemTick */
+#define RED_PROF_MAX_FUNCS 4096               /* the most functions tracked */
+#define RED_PROF_HASH_SIZE 8192               /* the hash table (a power of two, twice the entries) */
+#define RED_PROF_MAX_DEPTH 256                /* the deepest call chain tracked */
+#define RED_PROF_TOP 50                       /* how many of the costliest are written */
+
+typedef struct {
+    uintptr_t addr;         /* the function's address (0: a free entry) */
+    uint64_t calls;
+    uint64_t inclusive;     /* ticks from entry to exit, the calls it made included */
+    uint64_t exclusive;     /* inclusive minus what the calls it made took */
+} RedProfEntry;
+
+typedef struct {
+    uintptr_t addr;
+    uint64_t start;         /* the tick at this call's entry */
+    uint64_t child;         /* the ticks this call's own callees took */
+} RedProfFrame;
+
+static RedProfEntry red_prof_entries[RED_PROF_MAX_FUNCS];
+static uint16_t red_prof_hash[RED_PROF_HASH_SIZE];   /* entry index + 1, 0: empty */
+static uint32_t red_prof_next;                        /* the next free entry */
+static RedProfFrame red_prof_stack[RED_PROF_MAX_DEPTH];
+static int red_prof_depth;
+static Thread red_prof_main_thread;
+static int red_prof_ready;
+
+static uint32_t red_prof_hash_fn(uintptr_t addr) {
+    uint32_t h = (uint32_t)(addr >> 4);
+    h ^= h >> 16; h *= 0x45d9f3bu; h ^= h >> 16;
+    return h & (RED_PROF_HASH_SIZE - 1);
+}
+
+static RedProfEntry* red_prof_entry(uintptr_t addr) {
+    uint32_t h = red_prof_hash_fn(addr);
+    for (uint32_t i = 0; i < RED_PROF_HASH_SIZE; i++) {
+        uint32_t slot = (h + i) & (RED_PROF_HASH_SIZE - 1);
+        uint16_t idx = red_prof_hash[slot];
+        if (idx == 0) {
+            if (red_prof_next >= RED_PROF_MAX_FUNCS) return NULL;
+            uint32_t e = red_prof_next++;
+            red_prof_entries[e].addr = addr;
+            red_prof_hash[slot] = (uint16_t)(e + 1);
+            return &red_prof_entries[e];
+        }
+        if (red_prof_entries[idx - 1].addr == addr) return &red_prof_entries[idx - 1];
+    }
+    return NULL;
+}
+
+void __cyg_profile_func_enter(void* this_fn, void* call_site) {
+    (void)call_site;
+    if (!red_prof_ready || threadGetCurrent() != red_prof_main_thread) return;
+    if (red_prof_depth >= RED_PROF_MAX_DEPTH) return;
+    RedProfFrame* f = &red_prof_stack[red_prof_depth++];
+    f->addr = (uintptr_t)this_fn;
+    f->start = svcGetSystemTick();
+    f->child = 0;
+}
+
+void __cyg_profile_func_exit(void* this_fn, void* call_site) {
+    (void)call_site;
+    if (!red_prof_ready || threadGetCurrent() != red_prof_main_thread) return;
+    if (red_prof_depth <= 0) return;
+    uint64_t now = svcGetSystemTick();
+    /* The exit may not match the top of the stack (a call chain left by a longjmp, say): find
+     * the frame this address began, and drop the ones above it. */
+    int at = red_prof_depth - 1;
+    while (at >= 0 && red_prof_stack[at].addr != (uintptr_t)this_fn) at--;
+    if (at < 0) { red_prof_depth = 0; return; }
+    red_prof_depth = at;
+    RedProfFrame* f = &red_prof_stack[at];
+    uint64_t inclusive = now - f->start;
+    uint64_t exclusive = inclusive - f->child;
+    RedProfEntry* e = red_prof_entry(f->addr);
+    if (e) { e->calls++; e->inclusive += inclusive; e->exclusive += exclusive; }
+    if (at > 0) red_prof_stack[at - 1].child += inclusive;
+}
+
+static void red_prof_init(void) {
+    red_prof_main_thread = threadGetCurrent();
+    red_prof_ready = 1;
+}
+
+static int red_prof_cmp(const void* a, const void* b) {
+    const RedProfEntry* ea = (const RedProfEntry*)a;
+    const RedProfEntry* eb = (const RedProfEntry*)b;
+    if (ea->inclusive != eb->inclusive) return ea->inclusive < eb->inclusive ? 1 : -1;
+    return ea->exclusive < eb->exclusive ? 1 : -1;
+}
+
+static void red_prof_dump(void) {
+    if (!red_prof_ready) return;
+    static RedProfEntry sorted[RED_PROF_MAX_FUNCS];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < red_prof_next; i++)
+        if (red_prof_entries[i].addr != 0) sorted[n++] = red_prof_entries[i];
+    qsort(sorted, n, sizeof(RedProfEntry), red_prof_cmp);
+    FILE* f = fopen(RED_DIR "/prof.txt", "w");
+    if (!f) { printf("red: prof: cannot write %s/prof.txt\n", RED_DIR); return; }
+    uint32_t top = n < RED_PROF_TOP ? n : RED_PROF_TOP;
+    fprintf(f, "red prof: %u functions tracked on the main thread, the %u costliest by inclusive time\n", n, top);
+    fprintf(f, "ticks at %llu a second; inclusive has the calls a function made, exclusive not\n\n",
+            (unsigned long long)RED_PROF_TICKS_PER_SEC);
+    fprintf(f, "%10s %12s %12s %14s  %s\n", "calls", "incl ms", "excl ms", "incl/call us", "address");
+    for (uint32_t i = 0; i < top; i++) {
+        double incl_ms = (double)sorted[i].inclusive * 1000.0 / (double)RED_PROF_TICKS_PER_SEC;
+        double excl_ms = (double)sorted[i].exclusive * 1000.0 / (double)RED_PROF_TICKS_PER_SEC;
+        double per_call_us = sorted[i].calls
+            ? (double)sorted[i].inclusive * 1000000.0 / (double)RED_PROF_TICKS_PER_SEC / (double)sorted[i].calls : 0.0;
+        fprintf(f, "%10llu %12.3f %12.3f %14.1f  0x%08lx\n",
+                (unsigned long long)sorted[i].calls, incl_ms, excl_ms, per_call_us,
+                (unsigned long)sorted[i].addr);
+    }
+    fclose(f);
+    printf("red: prof: %u functions tracked, the top %u written to %s/prof.txt\n", n, top, RED_DIR);
+}
+#endif

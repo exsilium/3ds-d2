@@ -31,6 +31,7 @@
 #include <atomic>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "red_core.h"
 
@@ -145,6 +146,36 @@ void stage_bottom(const rt::Frame &)
     if (g_bottom_staged.kind == game::BottomView::kKeyboard) g_osk.clear_dirty();
 }
 
+// The INFO tab's figures, as the AOT build's app writes its own (ctr_game.cpp's show_stats), for
+// what the red build has: the game's time, the frames, the game's arena and malloc beside it.
+// Every tenth second they go to the log too.
+void show_stats(float fps, float draw_ms, float worst_ms)
+{
+    unsigned reserved, committed, most, arena, used, heap;
+    red_memory(&reserved, &committed, &most, &arena, &used, &heap);
+    const uint64_t t = now_ms() / 1000;
+    char line[8][48];
+    std::snprintf(line[0], 48, "3ds-d2 (RED)  game time %02u:%02u:%02u", (unsigned)(t / 3600), (unsigned)(t / 60 % 60), (unsigned)(t % 60));
+    std::snprintf(line[1], 48, "fps %5.1f   worst frame gap %6.1f ms", fps, worst_ms);
+    std::snprintf(line[2], 48, "draw %5.2f ms c%d skip %u frames %u", draw_ms, present::render_core() < 0 ? 0 : present::render_core(),
+                  (unsigned)present::frames_skipped(), (unsigned)present::total_frames());
+    std::snprintf(line[3], 48, "arena reserved %6u pk %6u KiB", reserved, most);
+    std::snprintf(line[4], 48, "arena committed %5u of %6u KiB", committed, arena);
+    std::snprintf(line[5], 48, "malloc     %6u/%6u KiB", used, heap - arena);
+    // (Not the system's count of the application's free memory, as the AOT build's line has: with
+    // the heap sized to all the program was given, Azahar's count goes below zero.)
+    std::snprintf(line[6], 48, "linear free %5u KiB", (unsigned)(linearSpaceFree() >> 10));
+    std::vector<game::BottomView::Line> lines;
+    for (int i = 0; i < 7; i++) {
+        lines.push_back({line[i], 0xFFFF});
+    }
+    g_ss.set_stats(std::move(lines));
+    static unsigned n;
+    if (n++ % 10 == 0)
+        std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms; arena %u KiB reserved, malloc %u KiB\n", fps, draw_ms,
+                    worst_ms, reserved, used);
+}
+
 present::BottomDraw draw_bottom_view(const present::BottomFrame &frame)
 {
     present::BottomDraw r;
@@ -165,6 +196,7 @@ present::BottomDraw draw_bottom_view(const present::BottomFrame &frame)
     uint16_t *bottom = (uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr);
     if (!bottom) return r;
     game::draw_bottom(bottom, g_bottom_staged, frame.pixels, frame.width, frame.height, frame.pal565, default_font_bin);
+    red_bottom_shown(bottom);
     r.drawn = true;
     return r;
 }

@@ -36,10 +36,7 @@ void start()
     h.draw_bottom_view = red::draw_bottom_view;
     h.take_shot_request = [] { return false; };
     h.save_shot = [](const present::StagedShot &) {};
-    h.show_stats = [](float fps, float draw_ms, float worst_ms) {
-        static unsigned n;
-        if (n++ % 10 == 0) std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms\n", fps, draw_ms, worst_ms);
-    };
+    h.show_stats = red::show_stats;
     h.after_stage = [](const rt::Frame &, uint64_t, uint64_t, uint64_t, uint64_t) {};
     h.advance_guest_clock = [](uint32_t) {};
     h.show_status = [](const char *line) { std::printf("%s\n", line); };

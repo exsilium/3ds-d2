@@ -33,6 +33,13 @@ void red_input_key(uint8_t vk, int down);         /* WM_KEYDOWN/UP (Alt: WM_SYSK
 void red_input_char(uint32_t ch);                 /* WM_CHAR */
 void red_set_key(uint8_t vk, int down);           /* key state only, no message */
 
+/* The game's memory, in KiB: of its arena what it has reserved and committed now and reserved at
+ * the most, the arena's size, what malloc has in use beside the arena, and the heap both are in. */
+void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most, unsigned* arena, unsigned* malloc_used, unsigned* heap);
+
+/* The bottom screen's buffer the port drew last (for the screens' test picture). */
+void red_bottom_shown(const void* buffer);
+
 /* What the port has run from the pump (one function; NULL for none). */
 void red_set_pump(void (*pump)(void));
 

@@ -152,6 +152,14 @@ static void vm_leave(void) {
                (unsigned long)(reserved * 4), (unsigned long)(committed * 4), (unsigned long)(vm_pages * 4), (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10));
     }
 }
+/* The arena's figures, in KiB, for the port's INFO tab (include/red_core.h). */
+void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most, unsigned* arena, unsigned* malloc_used, unsigned* heap) {
+    struct mallinfo m = mallinfo();
+    *reserved = (unsigned)(vm_reserved * 4); *committed = (unsigned)(vm_committed * 4); *reserved_most = (unsigned)(vm_reserved_most * 4);
+    *arena = (unsigned)(vm_pages * 4);
+    *malloc_used = (unsigned)((m.uordblks - vm_pages * PAGE) >> 10);
+    *heap = (unsigned)(__ctru_heap_size >> 10);
+}
 void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
     (void)offset;
     if (!(flags & MAP_ANON) || fd != -1 || !length) { errno = EINVAL; return MAP_FAILED; }
@@ -443,6 +451,10 @@ static void red_at_exit(void) {
  * buffers are written beside it that long after the start (screens-top.raw, screens-bottom.raw:
  * width, height and format as three 32-bit words, then the buffer as it is, which a 3DS keeps
  * on its side). tools/redivivus/ctr-run.sh makes pictures of them. */
+/* (The bottom screen is drawn in the buffer not shown, where it has two: the port says which it
+ * drew last, and that one is written.) */
+static const void* red_bottom_last;
+void red_bottom_shown(const void* buffer) { red_bottom_last = buffer; }
 static void red_screens(void* arg) {
     svcSleepThread((s64)(intptr_t)arg * 1000000000LL);
     static const char* name[2] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw" };
@@ -450,6 +462,7 @@ static void red_screens(void* arg) {
         gfxScreen_t screen = i ? GFX_BOTTOM : GFX_TOP;
         u16 w = 0, h = 0;
         u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, &w, &h);
+        if (i && red_bottom_last) fb = (u8*)red_bottom_last;
         u32 head[3] = { w, h, (u32)gfxGetScreenFormat(screen) };
         size_t bpp = head[2] == GSP_RGBA8_OES ? 4 : head[2] == GSP_BGR8_OES ? 3 : 2;
         FILE* f = fopen(name[i], "wb");

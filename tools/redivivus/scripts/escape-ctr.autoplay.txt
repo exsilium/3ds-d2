@@ -1,0 +1,18 @@
+# On an empty card escape-ctr creates Tester, then opens Escape.
+# D-pad down from Return to Game to Options, A, then up from Previous.
+37000 wait ingame
+# The layer typed the character name, leaving the port keyboard open.
+47000 press SELECT
+47300 release SELECT
+54000 expect ui9
+56000 press DOWN
+56200 release DOWN
+59000 press A
+59300 release A
+61000 expect ui9
+64000 press UP
+64200 release UP
+67000 press DOWN
+67200 release DOWN
+69000 press START
+69300 release START

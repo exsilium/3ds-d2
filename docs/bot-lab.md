@@ -369,7 +369,11 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
     danger-full-access`) and approvals never asked (`-c approval_policy=never`; `exec` refuses
     `-a/--ask-for-approval` in codex-cli 0.180.0, the version the flags were read from), so that
     `scripts/docker.sh` runs without stopping to ask — nobody is there. Its model is the
-    machine's own configuration's (`LAB_WORKER_ARGS` can name one). Codex has no time-limit
+    machine's own configuration's (`LAB_WORKER_ARGS` can name one; it is passed to `codex exec`
+    as it stands). What Codex keeps on the disk, beside what it sends: its session rollouts in
+    `CODEX_HOME` (default `~/.codex`) — the prompt, the files it read, its commands' output.
+    `codex exec --ephemeral` runs without persisting them, so `LAB_WORKER_ARGS=--ephemeral`
+    keeps less, where the owner chooses it. Codex has no time-limit
     flag: a watchdog in its run script ends the run at the task's minutes; and no turn limit:
     the task's turns stand as the steps counted from its events when the round's cost is read,
     which the task's page shows. A cancel or the limit ends its whole process group (the traps

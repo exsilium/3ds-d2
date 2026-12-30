@@ -440,7 +440,7 @@ The dashboard's **Floor** page, first in the menu (#224), shows the state of the
 - **Today's work:** the tasks ended in the last 24 hours with their result, their branch, how long each took, and what each cost in tokens in and out where the rounds' cost is known; and the day's sum by machine.
 - **A line of time for the last 24 hours,** a row a registered machine (the host marked), drawn with plain HTML and CSS, no library: spans at a task, a tests job or an experiment, and the idle stretches between them — the point of the drawing.
 
-What is kept is what is shown: a task's started and ended are its last round's (earlier rounds are not kept apart), so its span in the timeline is its last round's, and how long it took is ended minus started (minus created, where it never started).
+What is kept is what is shown: a task's started and ended are its last round's (earlier rounds are not kept apart), so its span in the timeline is its last round's, and how long it took is ended minus started (minus created, where it never started). A task offered again has neither: a resume clears its last round's started with its ended (the round's times are kept in its folder), and the Tasks page counts a clock only while a task is working — a row that a resume before this left with its started keeps it in the data and shows no clock all the same.
 
 ## What a bot's session is good for
 

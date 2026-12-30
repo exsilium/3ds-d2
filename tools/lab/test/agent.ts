@@ -438,7 +438,7 @@ try {
     eq("a task that waits is not offered again by itself", (await one(t2.json.id)).task.status, "waiting");
     eq("the owner answers in the thread", (await j("POST", "/api/board", { thread: `task-${t2.json.id}`, text: "take the second way" })).json.author, "owner");
     const r2 = await j("POST", `/api/tasks/${t2.json.id}/resume`, { turns: 77, note: "More turns, and mind the build's wait.", as: "chief" });
-    eq("and the task is offered again, with the turns a resume names", [r2.json.status, r2.json.turns], ["offered", 77]);
+    eq("and the task is offered again, with the turns a resume names and its last round's started cleared", [r2.json.status, r2.json.turns, r2.json.started, r2.json.ended], ["offered", 77, null, null]);
     check("and a resume's note is in the task's thread, as the chief's", (await one(t2.json.id)).messages.some((m: { author: string; text: string }) => m.author === "chief" && m.text === "More turns, and mind the build's wait."));
     const d2 = await ends(t2.json.id, "done", "failed", "waiting");
     eq("the worker reads the answer and ends it, in its second round", [d2.status, d2.round], ["done", 2]);
@@ -446,7 +446,7 @@ try {
     // branch, a new round, the note in its thread; without one, refused.
     eq("a done task is not sent back without a note", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 400);
     const rb = await j("POST", `/api/tasks/${t2.json.id}/resume`, { note: "The report says the lanes ran; none did. Run them before you report done.", as: "chief" });
-    eq("sent back with a note: offered again on the same branch", [rb.status, rb.json.status, rb.json.branch, rb.json.round], [200, "offered", "task/two-ways", 2]);
+    eq("sent back with a note: offered again on the same branch, its last round's started cleared", [rb.status, rb.json.status, rb.json.branch, rb.json.round, rb.json.started, rb.json.ended], [200, "offered", "task/two-ways", 2, null, null]);
     check("the note is in its thread, as the chief's", (await one(t2.json.id)).messages.some((m: { author: string; text: string }) => m.author === "chief" && m.text === "The report says the lanes ran; none did. Run them before you report done."));
     const d2b = await ends(t2.json.id, "done", "failed", "waiting");
     eq("the worker takes it back: a new round on the same branch", [d2b.status, d2b.round], ["done", 3]);

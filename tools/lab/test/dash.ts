@@ -804,8 +804,9 @@ await dash.close();
   task(3, "far", "done", { created: t0 - 10000, started: t0 - 9000, ended: t0 - 3600, round: 1, title: "Done task",
     usage: JSON.stringify([{ round: 1, input: 1500000, cached: 0, output: 42000, steps: 10, wall_s: 5400, tools_s: 600, model: null, kind: "vibe", worker: null }]) });
   task(4, "off-one", "failed", { created: t0 - 20000, started: t0 - 19000, ended: t0 - 7200, title: "Failed task" });
-  // (A resumed task: offered again with its last round's started kept and ended cleared — no span
-  // of it in the timeline, for a machine is not at a task that waits for it.)
+  // (A task offered again as a resume before it cleared the last round's started left it — rows
+  // in the lab's own data still are — no span of it in the timeline: a machine is not at a task
+  // that waits for it.)
   task(5, "far", "offered", { created: t0 - 30000, started: t0 - 25000, round: 1, title: "Queued again" });
   fx.prepare("INSERT INTO messages (thread, author, text, created) VALUES ('task-1', 'far', ?, ?)").run("Took the task again (round 2).\nWorking on it.", t0 - 300);
   fx.prepare("INSERT INTO proposals (id, created, author, about, title, text, status) VALUES (1, ?, 'far', 'lab', 'A proposal waiting', 'words', 'proposed')").run(t0 - 5000);

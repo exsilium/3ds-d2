@@ -57,8 +57,15 @@ function badge(t: Task): HTMLElement {
 /** How long it has taken, counted on while it is worked on (the element is kept up by tick()). */
 function clock(t: Task): HTMLElement {
   const el = h("span", { class: "task-clock" });
-  if (t.started) { el.dataset.from = String(t.started); if (t.ended) el.dataset.to = String(t.ended); }
-  el.textContent = t.started ? mss((t.ended ?? nowS()) - t.started) : "–";
+  // (Counted on only while it is worked on: an offered task is not, and shows no live clock — one
+  // resumed before a resume cleared its last round's started still has it in the data, and must
+  // not count up from then as if it were being worked on now.)
+  const counting = t.status === "working" && t.started != null;
+  if (t.started != null && (counting || t.ended != null)) {
+    el.dataset.from = String(t.started);
+    if (t.ended != null) el.dataset.to = String(t.ended);
+    el.textContent = mss((t.ended ?? nowS()) - t.started);
+  } else el.textContent = "–";
   return el;
 }
 function tick(root: HTMLElement): void {

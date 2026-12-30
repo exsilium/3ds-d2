@@ -369,7 +369,9 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (r.status === "done" && !note) throw new Refused(400, "a done task is sent back with a note: what was wrong or unverified, in its thread");
       if (turns != null) db.prepare("UPDATE tasks SET turns = ? WHERE id = ?").run(turns, id);
       if (note) add(`task-${id}`, b.as === "owner" ? "owner" : "chief", note);
-      set(id, { status: "offered", ended: null, error: null, exit_status: null });
+      // (The last round's started is cleared with its ended: a task offered again is not being
+      // worked on and must not look like it is — the round's times live in its folder.)
+      set(id, { status: "offered", started: null, ended: null, error: null, exit_status: null });
       return shown(row(id)!);
     },
 

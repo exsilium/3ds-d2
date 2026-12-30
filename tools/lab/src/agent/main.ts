@@ -9,7 +9,8 @@
 // a commit): never a command. The profile is one of this checkout's own. The game's files are this
 // machine's own: where it has none it is given the lab's at its start, over the same calls as the
 // save folders (LAB_FETCH_GAME=0: not), and it sends them nowhere. The bot's submodules are
-// fetched where they are missing, as on the lab's own machine (LAB_FETCH_SUBMODULES=0: not).
+// fetched where they are missing, as on the lab's own machine (LAB_FETCH_SUBMODULES=0: not). On a
+// Mac, GNU sed is installed where it is missing (LAB_INSTALL_GNU_SED=0: not).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
@@ -54,6 +55,8 @@ export interface AgentOpts {
   fetchGame?: boolean;
   /** Whether the bot's submodules are fetched where they are missing (false: LAB_FETCH_SUBMODULES=0). */
   fetchSubmodules?: boolean;
+  /** Whether GNU sed is installed on a Mac where it is missing (false: LAB_INSTALL_GNU_SED=0). */
+  installGnuSed?: boolean;
   pollMs?: number; syncMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
@@ -85,6 +88,10 @@ export function startAgent(o: AgentOpts): Running {
   // to: LAB_FETCH_SUBMODULES=0, for a test that starts this entry in a clone where work.sh leaves
   // them out — a fetch its timeout kills mid-way would leave them half-initialized (proposal 69).
   const fetchSubmodules = o.fetchSubmodules ?? (process.env.LAB_FETCH_SUBMODULES !== "0");
+  // GNU sed is installed on a Mac where it is missing (register, below), unless said not to:
+  // LAB_INSTALL_GNU_SED=0, for a test that starts this entry — a test must not install a package
+  // on the machine it runs on (proposal 76).
+  const installGnuSed = o.installGnuSed ?? (process.env.LAB_INSTALL_GNU_SED !== "0");
   const base = o.server.replace(/\/+$/, "");
   // The Docker images this agent's work builds and runs are tagged with its own name
   // (scripts/docker.sh, D2_IMAGE_TAG): a machine may run two agents, each in a checkout of its
@@ -233,11 +240,13 @@ export function startAgent(o: AgentOpts): Running {
     // GNU sed on a Mac, which the emulator's script needs (a Mac's own sed is another): where
     // Homebrew is there it is asked for it, as the submodules are fetched above. No more than
     // that is installed for a machine: Homebrew itself, Node and Docker are the owner's to put
-    // there, and Homebrew asks for no password for a package.
+    // there, and Homebrew asks for no password for a package. LAB_INSTALL_GNU_SED=0 leaves it
+    // uninstalled, as a test's spawned entry says: a test must not install a package (proposal 76).
     if (!o.described && process.platform === "darwin") {
       const has = (cmd: string) => { try { execFileSync("sh", ["-c", `command -v ${cmd}`], { stdio: "ignore" }); return true; } catch { return false; } };
       if (!has("gsed")) {
-        if (!has("brew")) log("GNU sed is not installed and neither is Homebrew: the emulator's script will not run here (brew install gnu-sed, once Homebrew is there)");
+        if (!installGnuSed) log("GNU sed is not installed: left uninstalled (LAB_INSTALL_GNU_SED=0), and the emulator's script will not run here");
+        else if (!has("brew")) log("GNU sed is not installed and neither is Homebrew: the emulator's script will not run here (brew install gnu-sed, once Homebrew is there)");
         else {
           log("GNU sed is not installed: asking Homebrew for it (brew install gnu-sed)");
           try {

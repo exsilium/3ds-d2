@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
@@ -1044,18 +1044,47 @@ try {
 }
 // The agent's own command line, as a machine starts it (not the tests' stand-in): with a token and
 // a lab that is not there it must get as far as asking the lab, and not end on an error of its own.
-// (LAB_FETCH_GAME=0 and LAB_FETCH_SUBMODULES=0: it fetches nothing into this clone — a worker
-// clone's submodules are left out on purpose, and a fetch the check's timeout kills mid-way leaves
-// them half-initialized, proposal 69.)
+// (LAB_FETCH_GAME=0, LAB_FETCH_SUBMODULES=0 and LAB_INSTALL_GNU_SED=0: it fetches nothing into this
+// clone and installs nothing on this machine — a worker clone's submodules are left out on purpose,
+// a fetch the check's timeout kills mid-way leaves them half-initialized (proposal 69), and a test
+// must not install a package either (proposal 76).)
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-"));
   fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
   const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/agent/main.ts");
   const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", "Entry-Check", "--token-file", path.join(dir, "token")],
-    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0" } });
+    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
   const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   check("the agent's command line starts without an error of its own", !/ReferenceError|SyntaxError|TypeError|is not defined/.test(said), said.slice(0, 400));
   check("and it fetches no submodules into the clone", !/submodules are not checked out|kolbot-SoloPlay is not checked out/.test(said), said.slice(0, 400));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+// The same entry on a Mac with no GNU sed (proposal 76): a PATH of its own, holding sh and git
+// (which the entry asks for at its start) and a brew that only marks itself called — so the entry
+// sees no gsed, would ask Homebrew for it, and nothing real is installed either way.
+if (process.platform === "darwin") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-nosed-"));
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  const where = (cmd: string) => execFileSync("sh", ["-c", `command -v ${cmd}`], { encoding: "utf8" }).trim();
+  for (const cmd of ["sh", "git"]) fs.symlinkSync(where(cmd), path.join(bin, cmd));
+  const marker = path.join(dir, "brew-called");
+  fs.writeFileSync(path.join(bin, "brew"), `#!/bin/sh\n: > "${marker}"\n`);
+  fs.chmodSync(path.join(bin, "brew"), 0o755);
+  fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
+  const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/agent/main.ts");
+  const run = (skip: boolean) => spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", "Entry-Check-NoSed", "--token-file", path.join(dir, "token")],
+    { encoding: "utf8", timeout: 8000, env: { ...process.env, PATH: bin, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: skip ? "0" : "1" } });
+  // (First without the skip: the stub is called, so the doctored PATH really reaches the install
+  // and the checks below cannot pass just because the entry never got there.)
+  const free = run(false);
+  const freeSaid = `${free.stdout ?? ""}${free.stderr ?? ""}`;
+  check("on a Mac without GNU sed the entry would ask Homebrew for it", fs.existsSync(marker) && /asking Homebrew for it/.test(freeSaid), freeSaid.slice(0, 400));
+  fs.rmSync(marker, { force: true });
+  const kept = run(true);
+  const said = `${kept.stdout ?? ""}${kept.stderr ?? ""}`;
+  check("and with LAB_INSTALL_GNU_SED=0 it says the sed is left uninstalled", /GNU sed is not installed: left uninstalled \(LAB_INSTALL_GNU_SED=0\)/.test(said), said.slice(0, 400));
+  check("and it asks Homebrew for nothing", !fs.existsSync(marker) && !/asking Homebrew/.test(said), said.slice(0, 400));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

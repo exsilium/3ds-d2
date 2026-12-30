@@ -23,6 +23,8 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
 #include <cstring>
 #include <dirent.h>
 #include <string>
@@ -33,12 +35,23 @@
 #include "red/red_shell.h"
 #include "red_core.h"
 
+extern "C" bool RedGoldParts(uint32_t *parts, uint32_t *field, uint32_t *ok, uint32_t *cancel);
+
 namespace d2rt { namespace audio { rt::VideoAudio *video_sink(); } }
 
 namespace rt {
 
 void input_mouse_move(int x, int y) { red_input_mouse_move(x, y); }
-void input_button(bool right, bool down) { red_input_button(right, down); }
+void input_button(bool right, bool down)
+{
+    // Controls reports both buttons every pump. Post only transitions, as rt_shims_user32
+    // does: a held click picks up an item once, and a second release on the stat pages'
+    // Previous would hit the close button of the sheet the first release just restored.
+    static bool held[2] = {};
+    if (held[right] == down) return;
+    held[right] = down;
+    red_input_button(right, down);
+}
 void input_key(uint8_t vk, bool down) { red_input_key(vk, down); }
 void input_char(uint32_t ch) { red_input_char(ch); }
 
@@ -94,9 +107,33 @@ bool take_input_message(InputMessage &m) { return red_take_input_message(&m.mess
 
 // A file of the game's, by the name the game has for it ("d2video.mpq", "data\\local\\video\\..."),
 // as a path on the card: in the game's folder, whatever the case of its letters there.
+// (Video and archive lookups are logged: docs/red-parity.md row D9 — which path a
+// cinematic's file took, loose or from an archive by the port's own MPQ reader.)
 bool host_path(const std::string &guest, bool write, std::string &host)
 {
+    // Fog returns a Windows path rooted at the card. Only accept files directly
+    // under the configured save directory, and the port's own loose pictures.
+    std::string path = guest;
+    for (char &ch : path) if (ch == '\\') ch = '/';
+    if (path.compare(0, 3, "C:/") == 0) path.erase(0, 2);
+    const char *save = std::getenv("D2_SAVE_DIR");
+    if (save && *save) {
+        const std::string base = std::string(save) + "/";
+        if (path.compare(0, base.size(), base) == 0 && path.find('/', base.size()) == std::string::npos) {
+            host = path;
+            return true;
+        }
+        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6" ||
+            path == "PlugY/UnassignStatsBtns.dc6" || path == "PlugY/UnassignSkillsBtns.dc6" ||
+            path == "PlugY/EmptyPage.dc6" || path == "PlugY/StatsBackground.dc6") {
+            host = base + path;
+            return write || access(host.c_str(), F_OK) == 0;
+        }
+    }
     if (write) return false;
+    const bool trace = guest.size() > 4 && (strcasecmp(guest.c_str() + guest.size() - 4, ".mpq") == 0 ||
+                                             guest.find("video") != std::string::npos ||
+                                             guest.find("Video") != std::string::npos);
     std::string dir = "/3ds/3ds-d2/game";
     size_t at = 0;
     while (at < guest.size()) {
@@ -106,15 +143,16 @@ bool host_path(const std::string &guest, bool write, std::string &host)
         at = end + 1;
         if (part.empty()) continue;
         DIR *d = opendir(dir.c_str());
-        if (!d) return false;
+        if (!d) { if (trace) logf("red: host_path %s: no %s", guest.c_str(), dir.c_str()); return false; }
         std::string found;
         while (struct dirent *e = readdir(d))
             if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
         closedir(d);
-        if (found.empty()) return false;
+        if (found.empty()) { if (trace) logf("red: host_path %s: no %s in %s", guest.c_str(), part.c_str(), dir.c_str()); return false; }
         dir += "/" + found;
     }
     host = dir;
+    if (trace) logf("red: host_path %s -> %s", guest.c_str(), host.c_str());
     return true;
 }
 
@@ -140,6 +178,15 @@ bool readable_for_red(uint32_t va, uint32_t n)
 
 bool guest_read(uint32_t va, void *out, uint32_t n)
 {
+    // Keep the snapshot on the heap, outside the reserved Game.exe address
+    // range. The menu reader follows the pointers until its next parts read.
+    if (va == 0x007A27A0 && n == 20) {
+        struct Dialog { uint32_t parts[5], field[21], ok[14], cancel[14]; };
+        static Dialog *dialog = new Dialog{};
+        if (!RedGoldParts(dialog->parts, dialog->field, dialog->ok, dialog->cancel)) return false;
+        std::memcpy(out, dialog->parts, sizeof dialog->parts);
+        return true;
+    }
     // A variable of the game's, by its address in Game.exe.
     for (size_t i = 0; i < red::globals_count; i++) {
         const red::Global &g = red::globals[i];
@@ -172,6 +219,8 @@ uint32_t guest_call(d2rt::Cpu &c, uint32_t va, std::initializer_list<uint32_t> a
 {
     for (size_t i = 0; i < red::calls_count; i++)
         if (red::calls[i].exe == va) return red::calls[i].call(c.reg(d2rt::R_ECX), c.reg(d2rt::R_EDX), args.begin(), (uint32_t)args.size());
+    uint32_t result;
+    if (red::stash_call(c, va, args.begin(), result)) return result;
     logf("red: a call of Game.exe's %08lx: not named in the red build yet", (unsigned long)va);
     return 0;
 }

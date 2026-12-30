@@ -1,0 +1,11 @@
+# C4: menu navigation by the pad (issue #206, docs/red-parity.md row C4).
+# The autoplay beside this one (menunav-ctr.autoplay.txt) enters the game,
+# opens the inventory with X, and flicks the circle pad: the menu
+# navigation moves the cursor a cell (game.log's "menu:" lines say so).
+# This script only skips the opening videos, keeps frames and quits.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+55000 shot menunav-inv.bmp
+68000 shot menunav-flick.bmp
+82000 quit

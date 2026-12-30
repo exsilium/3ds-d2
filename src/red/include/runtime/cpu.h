@@ -19,6 +19,11 @@ public:
     uint32_t read_u32(uint32_t va) const { uint32_t v = 0; red_cpu_read(va, &v, 4); return v; }
     void read(uint32_t va, void *out, uint32_t n) const { red_cpu_read(va, out, n); }
     void write_u32(uint32_t va, uint32_t v) { red_cpu_write(va, &v, 4); }
+    void regs_gp(uint32_t *out) const {
+        for (int i = 0; i < 8; ++i) out[i] = regs_[i];
+    }
+    uint32_t arg(unsigned i) const { return read_u32(reg(R_ESP) + 4 * (i + 1)); }
+    void write(uint32_t va, const void *in, uint32_t n) { red_cpu_write(va, in, n); }
 private:
     uint32_t regs_[R_COUNT] = {};
 };

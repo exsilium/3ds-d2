@@ -1,0 +1,35 @@
+# B6: the on-screen keyboard (issue #206, docs/red-parity.md row B6).
+# Into the game with the first character, the chat line opened with
+# R+Select (ctr_input.cpp: in the game world with no panel open, R+Select
+# sends Enter, which focuses the chat edit box; OskPump sees the edit focus
+# and opens the OSK on the bottom screen). A line typed through the OSK's
+# own keys (the autoplay's "type" taps them where second_screen.cpp's
+# target() says they are), backspace with B, and OK with START.
+# The times are from the first pump with the game's window there.
+# (skillpad=0 in the settings: with skill buttons on, R is a skill layer and
+# ZR+Select would be the keyboard shortcut instead.)
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+31000 wait ingame
+# (R+Select opens the chat line: the OSK comes up on the bottom screen.)
+35000 press R
+35100 press SELECT
+35300 release SELECT
+35400 release R
+36000 wait bottom:keyboard
+# (Type a line through the OSK's keys: each is a tap on the bottom screen.
+# "Hello" is shift + 5 letter keys = 6 presses the keyboard counts.)
+38000 type Hello
+39000 expect bottom:typed:6
+# (B on the OSK is backspace: one more press counted, one character deleted.)
+41000 press B
+41200 release B
+42000 expect bottom:typed:7
+# (One more character with shift: two more presses.)
+44000 type X
+45000 expect bottom:typed:9
+# (OK with START sends the line and closes the OSK.)
+47000 press START
+47200 release START
+48000 wait bottom:!keyboard

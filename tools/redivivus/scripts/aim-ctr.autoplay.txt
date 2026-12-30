@@ -1,0 +1,26 @@
+# C3: the auto-target on A and B (issue #206, docs/red-parity.md row C3).
+# Into the game with the first character (in town: no monsters, so A aims
+# at NPCs and objects). The cursor moved into the game world (away from the
+# control panel at the bottom), then A pressed with the circle pad centred:
+# the auto-target reads the units through game_aim_world() (d2_units.cpp,
+# the red build's red_globals.txt table), picks the nearest NPC or object,
+# puts the cursor on it, waits for the game to show it under the cursor,
+# and clicks. Its "aim:" lines in game.log say what it chose and why.
+# The times are from the first pump with the game's window there.
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+31000 wait ingame
+# (Move the cursor into the game world, away from the control panel.)
+40000 hover 320 200
+42000 circle 0 0
+# (A pressed: the auto-target takes over and picks a target.)
+44000 press A
+50000 release A
+52000 shot
+# (B also aims: press B and the auto-target picks a target for the right
+# button too.)
+56000 hover 320 200
+58000 press B
+64000 release B
+66000 shot

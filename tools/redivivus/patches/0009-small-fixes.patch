@@ -1,0 +1,56 @@
+--- a/Source/D2Client/UI/Waypoint.cpp
++++ b/Source/D2Client/UI/Waypoint.cpp
+@@ -216,5 +216,5 @@
+ 
+ // 1.14d mac: 000fc417
+-static void sSetWaypointArea(int32_t nAct) {
++void sSetWaypointArea(int32_t nAct) {
+     BOOL bQuestComplete;
+     eD2Quests eQuestId;
+--- a/Source/D2Game/Game/Server.cpp
++++ b/Source/D2Game/Game/Server.cpp
+@@ -1244,5 +1244,5 @@
+ 
+ // Frees unused dropped items every 1500 frames (60 seconds at 25 FPS). When dwGameFrame is exact multiple of 0x5dc (1500), iterates all 5 acts and calls FreeUnusedItems + FreeUnusedItems for each. Removes items that have been on ground too long or in inactive state. Prevents memory leaks from abandoned loot in long-running games. Returns frame counter / 1500.
+-static void sFreeUnusedItemsPeriodic(::SGAMEDATA * pGamee) {
++void sFreeUnusedItemsPeriodic(::SGAMEDATA * pGamee) {
+     if (pGamee->dwGameFrame % 0x5dc) {
+       return;
+--- a/Source/D2Client/UI/ui.cpp
++++ b/Source/D2Client/UI/ui.cpp
+@@ -4392,4 +4392,35 @@
+ // @sourcefile .\UI\ui.cpp
+ // 1.14d mac: 000f9167
++#if defined(__3DS__)
++// d2_menus reads a snapshot in the 1.14d layout. The source's wrappers
++// keep the field and the button geometry in separate implementations.
++extern "C" bool RedGoldParts(uint32_t *parts, uint32_t *field, uint32_t *ok, uint32_t *cancel) {
++    if (!Dialog::gpDialog || !gpCurrentDialog || !gpDialogDefaultActionCallback ||
++        !gpUiGoldTransactionDialog || !gpUiGoldDialogCancelButton) return false;
++    auto *edit = gpDialogDefaultActionCallback->pImplementation;
++    if (!edit || !gpUiGoldTransactionDialog->pImplementation || !gpUiGoldDialogCancelButton->pImplementation)
++        return false;
++    parts[0] = (uintptr_t)Dialog::gpDialog;
++    parts[1] = (uintptr_t)gpCurrentDialog;
++    parts[2] = (uintptr_t)field;
++    parts[3] = (uintptr_t)ok;
++    parts[4] = (uintptr_t)cancel;
++    field[0] = 0x006DA7CC;
++    field[0x40 / 4] = (uintptr_t)edit->wszString;
++    field[0x48 / 4] = edit->nMaxValue;
++    field[0x50 / 4] = ((uint32_t)edit->nTextLength << 16) | edit->nMaxLength;
++    auto button = [](uint32_t *out, const ::ButtonImplementation *b) {
++        out[0] = 0x006DA72C;
++        out[0x20 / 4] = b->nPosX;
++        out[0x24 / 4] = b->nPosY;
++        out[0x30 / 4] = b->nWidth;
++        out[0x34 / 4] = b->nHeight;
++    };
++    button(ok, gpUiGoldTransactionDialog->pImplementation);
++    button(cancel, gpUiGoldDialogCancelButton->pImplementation);
++    return true;
++}
++#endif
++
+ void __fastcall ShowGoldTransactionDialog(int32_t nTransactionType) {
+     uint16_t* pwszPrompt;

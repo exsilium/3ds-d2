@@ -9,6 +9,112 @@ logic staying where it is, once, for both cores. This document is the map, made 
 `docs/red-accessors.md` was for the controls and the automap. It is a separate file, not a section
 of `red-accessors.md`: at this size a section would double that file.
 
+## Single-player stash on red
+
+Patch `0006-plugy-seams.patch` attaches S1–S25 and B1–B6. The stub rows have no
+separate address on red. The network transfer at S26–S40 remains unattached.
+`src/red/red_app.cpp` installs the two shared native groups after loading settings.
+`red_stash.cpp` reads the page options again at character load. The build also
+links `extras.cpp` for the buttons' embedded pictures and leaves its installer off.
+
+`red_native.cpp` registers callbacks by name and checks their argument counts.
+`game::apply_sites` succeeds without writing code. Each hook declared in `red_core.h`
+builds a private `red::Frame` with scratch space for `Below`, stack arguments above
+the return slot and, for S6/S7, the character at EBP−8 or EBP−4. The callback
+returns through EAX. This keeps both stash files and the guest helpers unchanged.
+
+- S3, S4 and S5 run before the original save, destruction and pool free. The
+  corresponding calls back from the native are acknowledged in `red_calls.cpp`
+  so the source performs each operation once with its own arguments.
+- Both S8 and S9 exist. The second lookup is for a socketed item.
+- S19 belongs at the inventory transfer in `sRemoveItemsFromCube`. The nearest
+  symbol in the map is a halt routine. A refused transfer follows the existing
+  drop path. S25 returns a valid detached item during cleanup.
+- `ServerGameLoop` drains button requests through `stash_frame`. The two
+  file-local functions for packet queuing and duplicate checks have C wrappers.
+  Network gold pickup remains inactive. Patch 0007 adds point refunds and chat.
+- The client's table at `0x7A5E70` is `ServerSideUnitHashTables` for the units
+  sent by the server. With `ClientSideUnitHashTables`, autoplay could see one
+  nearby unit and missed the stash. With the server-created units it found
+  the bank (object class 267) on the same save.
+
+## Panels and chat on red
+
+Patch `0007-plugy-panels.patch` and `src/red/red_panels.cpp` attach the
+shared panel and chat installers after the stash. The point and command
+handlers use the same server queue as stash buttons. The adapters read
+the gameplay settings again when drawing the panels and processing chat.
+
+- P1/P2 draw at the end of `DrawStatWindowI`. P3/P4 replace the player
+  lookup in the two stat mouse handlers. Both use stack word six for the
+  message, with EBP set four words above ESP so EBP+8 reaches it on release.
+  A zero result consumes the click. While an extra page is visible,
+  its Previous button overlaps the original close button, so the two
+  handlers bypass the original close test. The four packed records of
+  `gaStatScreenButtons` supply the positions and stat IDs.
+- P5/P6 draw immediately after the call to `SkilltreeDrawSkillTree`, so
+  its early tooltip returns also reach the button. P7/P8 suppress only
+  the first three header lines in `DrawSkillsWindowII` while refunds are on.
+  P9 handles the unclaimed press in `InputSkillTreeLeftClick`. P10 replaces
+  the handler-chain break on release without a selected skill in
+  `ClickOnScreenSkillWindow`. The native performs that break once.
+- C1/C2 offer the narrow line to PlugY after the /fps check in
+  `ChatCommandProcessor`. A consumed command closes the chat box.
+- `red_calls.cpp` forwards the calls for points, pages and saving.
+  `red_rt.cpp` accepts the four panel picture paths beside the stash pictures.
+  `RedCharStats` accesses the inline class lookup and `RedPrintStat`
+  forwards ESI to the file-local stat formatter's last argument.
+
+### Checking panels and chat
+
+Use a disposable portable card with BeforeCh1End and software rendering.
+The test settings select the R layer for the keyboard and Y for Alt.
+
+```sh
+RED_SCREENS=145 CTR_RUN_OUT="$PWD/build/redivivus/ctr/panels" tools/redivivus/ctr-run.sh 345 panels-ctr
+```
+
+Check the pictures as well as the nine autoplay checks. Times vary with
+loading. Look for Strength 97 with the refund arrows, 96 with one point
+remaining, then 97. Next should show the first extra page and Previous
+should restore the character sheet. The centre of Previous is over Close.
+`red_rt.cpp` posts only button transitions as the AOT runtime does. Repeating
+a release every pump would close the sheet just restored by Previous.
+
+The skills button should ask for confirmation on one click. The script
+leaves it there. It then types `/page 2` on the keyboard and opens the
+character sheet again. The extra page should appear directly.
+
+### Checking the stash
+
+Run only on a disposable portable card. Start with the same BeforeCh1End
+fixture as the AOT stash lane. Keep that card between the two runs. Give
+`CTR_RUN_OUT` a different directory under `build/` each time. The runner
+replaces that directory. The times below are for the software renderer.
+
+```sh
+RED_SCREENS=110 CTR_RUN_OUT="$PWD/build/redivivus/ctr/move" tools/redivivus/ctr-run.sh 235 stash-move-ctr
+RED_SCREENS=134 CTR_RUN_OUT="$PWD/build/redivivus/ctr/reload" tools/redivivus/ctr-run.sh 235 stash-load-ctr
+```
+
+The move run takes the ring at (147,240), puts it at (90,97) on personal
+page 2, returns to page 1 and saves through the menu. Check the pictures
+as well as the autoplay checks. UI 25 only establishes that the stash opened.
+
+The optional `stash-shared-ctr` run enables both page settings and taps
+(127,400) to show Shared Page 1 and again to return to the personal stash.
+Use RED_SCREENS=134 for the shared view.
+
+For `stash-reject-ctr` use a separate test copy with a synthetic 14-byte
+extension, ASCII `CSTM01`, four zero bytes and a little-endian page count
+of one. It has no ST record. The shared reader returns 7 before marking
+the personal pages open. This is separate from the unplaced-item guard
+which returns 9. In Azahar the log reported no ST at byte 14 of 14 and
+the main menu returned. Check that log line as well as the menu result.
+
+The remaining sections describe the original map and proposed division.
+The source hooks above supersede the corresponding estimates.
+
 ## Counts
 
 - **98 native sites** in the seven `plugy_*` groups: **plugy_stash 40, plugy_extras 30,

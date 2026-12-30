@@ -1,0 +1,234 @@
+diff --git a/Source/StormMac/Win32Posix/SocketsBsd.cpp b/Source/StormMac/Win32Posix/SocketsBsd.cpp
+--- a/Source/StormMac/Win32Posix/SocketsBsd.cpp
++++ b/Source/StormMac/Win32Posix/SocketsBsd.cpp
+@@ -401,7 +401,35 @@
+     return tl_nLastError;
+ }
+ 
++#ifdef __3DS__
++// On the 3DS the sockets are the port's own (3ds-d2: src/runtime/rt_net_core.cpp, which the port's
++// other build of the game uses too): the host's own client joined inside the process, local
++// wireless as a carrier, the socket service brought up at the first socket. Each call below is
++// handed over as it comes, Winsock's values and all, and what comes back is a value and
++// Winsock's error.
++extern "C" {
++struct RedNetResult { unsigned value, error; };
++RedNetResult RedNetSocket(int nAf, int nType);
++RedNetResult RedNetClose(int nSock);
++RedNetResult RedNetConnect(int nSock, const void* pWinAddr, int nLen);
++RedNetResult RedNetBind(int nSock, const void* pWinAddr, int nLen);
++RedNetResult RedNetListen(int nSock, int nBacklog);
++RedNetResult RedNetAccept(int nSock, void* pWinAddr, int* pnLen);
++RedNetResult RedNetSend(int nSock, const char* pBuf, int nLen);
++RedNetResult RedNetRecv(int nSock, char* pBuf, int nLen, int nFlags);
++RedNetResult RedNetSetOption(int nSock, int nLevel, int nName, int nValue);
++RedNetResult RedNetIoctl(int nSock, uint32_t nCmd, uint32_t* pArg);
++RedNetResult RedNetName(int nSock, int bPeer, void* pWinAddr, int* pnLen);
++RedNetResult RedNetSelect(void* pEntries, int nCount, int nTimeoutMs);
++uint32_t RedNetHostAddress(const char* szName);
++}
++static int RedNetDone(RedNetResult r) { return r.error ? Fail((int)r.error) : Succeed((int)r.value); }
++#endif
++
+ int Socket(int nAf, int nType, int nProtocol) {
++#ifdef __3DS__
++    return RedNetDone(RedNetSocket(nAf, nType));
++#endif
+     int nFamily = MapFamily(nAf);
+     if (nFamily < 0) {
+         return Fail(WSA_EAFNOSUPPORT);
+@@ -430,6 +458,9 @@
+ }
+ 
+ int Close(int nFd) {
++#ifdef __3DS__
++    return RedNetDone(RedNetClose(nFd));
++#endif
+     ForgetConnect(nFd);
+     if (::close(nFd) != 0 && errno != EINTR) {
+         return FailErrno();
+@@ -438,6 +469,9 @@
+ }
+ 
+ int Connect(int nFd, const void* pWinAddr, int nLen) {
++#ifdef __3DS__
++    return RedNetDone(RedNetConnect(nFd, pWinAddr, nLen));
++#endif
+     sockaddr_in tAddr;
+     if (!ToBsdAddr(pWinAddr, nLen, &tAddr)) {
+         return -1;
+@@ -474,6 +508,9 @@
+ }
+ 
+ int Bind(int nFd, const void* pWinAddr, int nLen) {
++#ifdef __3DS__
++    return RedNetDone(RedNetBind(nFd, pWinAddr, nLen));
++#endif
+     sockaddr_in tAddr;
+     if (!ToBsdAddr(pWinAddr, nLen, &tAddr)) {
+         return -1;
+@@ -485,6 +522,9 @@
+ }
+ 
+ int Listen(int nFd, int nBacklog) {
++#ifdef __3DS__
++    return RedNetDone(RedNetListen(nFd, nBacklog));
++#endif
+     if (::listen(nFd, nBacklog) != 0) {
+         return FailErrno();
+     }
+@@ -492,6 +532,9 @@
+ }
+ 
+ int Accept(int nFd, void* pWinAddr, int* pnLen) {
++#ifdef __3DS__
++    return RedNetDone(RedNetAccept(nFd, pWinAddr, pnLen));
++#endif
+     if (pWinAddr && (!pnLen || *pnLen < WIN_SOCKADDR_IN_SIZE)) {
+         return Fail(WSA_EFAULT);
+     }
+@@ -518,6 +561,9 @@
+ }
+ 
+ int Send(int nFd, const char* pBuf, int nLen, int nFlags) {
++#ifdef __3DS__
++    return RedNetDone(RedNetSend(nFd, pBuf, nLen));
++#endif
+     if (nLen < 0) {
+         return Fail(WSA_EFAULT);
+     }
+@@ -532,10 +578,17 @@
+ }
+ 
+ int Recv(int nFd, char* pBuf, int nLen, int nFlags) {
++#ifdef __3DS__
++    return RedNetDone(RedNetRecv(nFd, pBuf, nLen, nFlags));
++#endif
+     return RecvFrom(nFd, pBuf, nLen, nFlags, nullptr, nullptr);
+ }
+ 
+ int SendTo(int nFd, const char* pBuf, int nLen, int nFlags, const void* pWinAddr, int nAddrLen) {
++#ifdef __3DS__
++    // (The game's own sockets are streams: one sent to an address is not the port's.)
++    return pWinAddr ? Fail(WSA_EOPNOTSUPP) : RedNetDone(RedNetSend(nFd, pBuf, nLen));
++#endif
+     if (!pWinAddr) {
+         return Send(nFd, pBuf, nLen, nFlags);
+     }
+@@ -557,6 +610,10 @@
+ }
+ 
+ int RecvFrom(int nFd, char* pBuf, int nLen, int nFlags, void* pWinAddr, int* pnAddrLen) {
++#ifdef __3DS__
++    if (pnAddrLen) *pnAddrLen = 0;
++    return RedNetDone(RedNetRecv(nFd, pBuf, nLen, nFlags));
++#endif
+     if (nLen < 0 || (pWinAddr && (!pnAddrLen || *pnAddrLen < WIN_SOCKADDR_IN_SIZE))) {
+         return Fail(WSA_EFAULT);
+     }
+@@ -601,6 +658,9 @@
+ }
+ 
+ int Shutdown(int nFd, int nHow) {
++#ifdef __3DS__
++    return Succeed(0);
++#endif
+     int nBsdHow;
+     switch (nHow) {
+     case WIN_SD_RECEIVE: nBsdHow = SHUT_RD; break;
+@@ -615,6 +675,13 @@
+ }
+ 
+ int SetSockOpt(int nFd, int nLevel, int nOptName, const char* pOptVal, int nOptLen) {
++#ifdef __3DS__
++    {
++        int nValue = 0;
++        if (pOptVal && nOptLen >= (int)sizeof(nValue)) memcpy(&nValue, pOptVal, sizeof(nValue));
++        return RedNetDone(RedNetSetOption(nFd, nLevel, nOptName, nValue));
++    }
++#endif
+     int nBsdLevel, nBsdOpt;
+     if (!MapOption(nLevel, nOptName, &nBsdLevel, &nBsdOpt)) {
+         return Fail(WSA_ENOPROTOOPT);
+@@ -663,6 +730,13 @@
+ }
+ 
+ int GetSockOpt(int nFd, int nLevel, int nOptName, char* pOptVal, int* pnOptLen) {
++#ifdef __3DS__
++    // (Nothing the port's sockets keep is asked for by the game but the error, which is none.)
++    if (!pOptVal || !pnOptLen || *pnOptLen < (int)sizeof(int)) return Fail(WSA_EFAULT);
++    memset(pOptVal, 0, sizeof(int));
++    *pnOptLen = sizeof(int);
++    return Succeed(0);
++#endif
+     int nBsdLevel, nBsdOpt;
+     if (!pOptVal || !pnOptLen) {
+         return Fail(WSA_EFAULT);
+@@ -742,6 +816,9 @@
+ }
+ 
+ int IoctlSocket(int nFd, uint32_t nCmd, uint32_t* pArg) {
++#ifdef __3DS__
++    return RedNetDone(RedNetIoctl(nFd, nCmd, pArg));
++#endif
+     if (!pArg) {
+         return Fail(WSA_EFAULT);
+     }
+@@ -777,6 +854,9 @@
+ }
+ 
+ int GetSockName(int nFd, void* pWinAddr, int* pnLen) {
++#ifdef __3DS__
++    return RedNetDone(RedNetName(nFd, 0, pWinAddr, pnLen));
++#endif
+     if (!pWinAddr || !pnLen) {
+         return Fail(WSA_EFAULT);
+     }
+@@ -792,6 +872,9 @@
+ }
+ 
+ int GetPeerName(int nFd, void* pWinAddr, int* pnLen) {
++#ifdef __3DS__
++    return RedNetDone(RedNetName(nFd, 1, pWinAddr, pnLen));
++#endif
+     if (!pWinAddr || !pnLen) {
+         return Fail(WSA_EFAULT);
+     }
+@@ -807,6 +890,9 @@
+ }
+ 
+ int Select(PollEntry* pEntries, int nCount, int nTimeoutMs) {
++#ifdef __3DS__
++    return RedNetDone(RedNetSelect(pEntries, nCount, nTimeoutMs));
++#endif
+     if (nCount <= 0) {
+         return Fail(WSA_EINVAL);
+     }
+@@ -889,6 +975,14 @@
+ }
+ 
+ int GetHostByName(const char* szName, char* szCanonName, int nCanonSize, uint32_t* pAddrs, int nMaxAddrs) {
++#ifdef __3DS__
++    // This machine's name gives its address; a dotted address gives itself. No name is looked up
++    // (the game's TCP/IP games are joined by address).
++    if (!szName || !pAddrs || nMaxAddrs < 1) return Fail(WSA_EFAULT);
++    if (szCanonName && nCanonSize > 0) { strncpy(szCanonName, szName, (size_t)nCanonSize - 1); szCanonName[nCanonSize - 1] = 0; }
++    pAddrs[0] = RedNetHostAddress(szName);
++    return Succeed(1);
++#endif
+     if (!szName) {
+         return Fail(WSA_EFAULT);
+     }
+@@ -937,6 +1031,12 @@
+ }
+ 
+ int GetHostName(char* szName, int nNameLen) {
++#ifdef __3DS__
++    if (!szName || nNameLen < 10) return Fail(WSA_EFAULT);
++    RedNetHostAddress(nullptr);   // (the name asked for: the network is brought up, as the address will be wanted)
++    strcpy(szName, "localhost");
++    return Succeed(0);
++#endif
+     if (!szName || nNameLen <= 0) {
+         return Fail(WSA_EFAULT);
+     }

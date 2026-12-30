@@ -1,0 +1,33 @@
+# B5: the PANEL and ZOOM 1:1 views (issue #206, docs/red-parity.md row B5).
+# Into the game with the first character, the inventory opened from the
+# bottom screen's KEYS tab (touchbtn keys:inventory): the bottom screen
+# switches to the PANEL view on its own (second_screen.cpp's panel_geometry:
+# a panel open on one side shows that half as a 1:1 crop). Then the ZOOM
+# tab: a 1:1 crop around the cursor. The RED_SCREENS pictures show both
+# crops with actual content.
+# The times are from the first pump with the game's window there.
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+31000 wait ingame
+# (Open the inventory from the KEYS tab: the bottom screen goes to PANEL.)
+35000 touchbtn tab:keys
+36000 wait bottom:keys
+37000 touchbtn keys:inventory
+38000 wait ui1
+39000 wait bottom:panel
+40000 expect bottom:paneltab
+41000 shot
+# (The ZOOM tab: a 1:1 crop around the cursor.)
+44000 touchbtn tab:zoom
+45000 wait bottom:zoom
+46000 shot
+# (Move the cursor: the zoom crop follows.)
+49000 hover 200 200
+51000 shot
+53000 expect bottom:zoom
+# (Close the inventory.)
+55000 touchbtn tab:keys
+56000 wait bottom:keys
+57000 touchbtn keys:closeall
+58000 wait !ui1

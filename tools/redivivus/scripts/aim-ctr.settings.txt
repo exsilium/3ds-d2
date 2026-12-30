@@ -1,0 +1,6 @@
+aim=1
+padcontrols=1
+skillpad=0
+aim_a_mode=enemies
+aim_b_mode=enemies
+aimtrace=1

@@ -1,0 +1,2 @@
+skillpad=0
+padcontrols=1

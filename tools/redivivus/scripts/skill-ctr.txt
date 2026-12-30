@@ -1,0 +1,12 @@
+# C5: skill buttons and the tilt to run (issue #206, docs/red-parity.md row C5).
+# The autoplay beside this one (skill-ctr.autoplay.txt) enters the game,
+# presses B and Y (skill hotkeys with skillpad=1), tilts the circle pad to
+# run (runtilt=1), and opens the inventory with ZR+X. This script only
+# skips the opening videos, keeps frames and quits.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+50000 shot skill-b.bmp
+58000 shot skill-run.bmp
+70000 shot skill-inv.bmp
+85000 quit

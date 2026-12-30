@@ -4,7 +4,7 @@
 # scripted run kept come back to build/redivivus/ctr/run/.
 #   tools/redivivus/ctr-run.sh [seconds] [script] [cia]
 # RED_SCREENS=<seconds>: the console's two screens as they are that long after the start
-# (screens-top.png, screens-bottom.png; the frames a script keeps are the game's own picture,
+# (screens-top.bmp, screens-bottom.bmp and in 3D screens-right.bmp; the frames a script keeps are the game's own picture,
 # before it is put on a screen).
 # With a CIA (scripts/docker.sh redivivus-ctr-cia: dist/cia/3ds-d2-red-*.cia) it is that,
 # installed in Azahar and started as a console starts it, and not the ELF.
@@ -137,13 +137,21 @@ if [ -z "${RED_KEEP_SESSION:-}" ]; then
     [ ! -d "$rp.aside" ] || mv "$rp.aside" "$rp"
 fi
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
+if [ -n "${RED_SCREENS:-}" ] && { [ ! -s "$red/screens-top.raw" ] || [ ! -s "$red/screens-bottom.raw" ]; }; then
+    echo "Missing screen capture at ${RED_SCREENS}s (requires a drawn frame before exit)" >&2
+    exit 1
+fi
 for f in "$red"/screens-*.raw; do
     [ -f "$f" ] || continue
     python3 -I - "$f" "$out/$(basename "${f%.raw}").bmp" <<'PY'
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
+if len(d) < 12:
+    sys.exit('Incomplete screen header in ' + sys.argv[1])
 w, h, fmt = struct.unpack('<III', d[:12]); d = d[12:]
 bpp = {0: 4, 1: 3}.get(fmt, 2)
+if not w or not h or len(d) != w * h * bpp:
+    sys.exit('Incomplete screen data in ' + sys.argv[1])
 # The buffer is the screen on its side: w is the screen's height, h its width, columns first.
 W, H = h, w
 rows = []

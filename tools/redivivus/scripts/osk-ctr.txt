@@ -1,0 +1,14 @@
+# B6: the on-screen keyboard (issue #206, docs/red-parity.md row B6).
+# The autoplay beside this one (osk-ctr.autoplay.txt) enters the game with
+# the first character, opens the chat line with R+Select (the OSK opens on
+# the bottom screen when the edit field has focus), types a line through
+# the OSK's own keys, and checks the keys were taken and OK sends it.
+# This script only skips the opening videos, keeps frames and quits.
+# (The two opening videos, which the port's player now plays, skipped by a
+# right click each: on the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+55000 shot osk-open.bmp
+65000 shot osk-typed.bmp
+80000 quit

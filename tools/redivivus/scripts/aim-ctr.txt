@@ -1,0 +1,12 @@
+# C3: the auto-target on A and B (issue #206, docs/red-parity.md row C3).
+# The autoplay beside this one (aim-ctr.autoplay.txt) enters the game with
+# the first character (in town), presses A near an NPC: the auto-target
+# picks the NPC, puts the cursor on it and clicks. Its "aim:" lines in
+# game.log are the evidence. This script only skips the opening videos,
+# keeps frames and quits.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+55000 shot aim-before.bmp
+70000 shot aim-after.bmp
+85000 quit

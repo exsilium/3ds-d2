@@ -213,7 +213,7 @@ $(OUT)/tls.bin: $(OUT)/tls/tls_module.elf $(ROOT)/src/tls/pack_module.py
 	python3 -I $(ROOT)/src/tls/pack_module.py $< $@
 $(OUT)/game/ctr_game_cia.o: $(ROOT)/src/app/ctr_game.cpp $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
-$(OUT)/game/ctr_present.o: $(ROOT)/src/app/ctr_present.cpp $(ROOT)/src/app/ctr_present.h $(ROOT)/src/game/stereo.h $(ROOT)/src/game/stereo_draw.h $(ROOT)/src/runtime/rt_host.h $(ROOT)/src/runtime/rt_layout.h
+$(OUT)/game/ctr_present.o: $(ROOT)/src/app/ctr_present.cpp $(ROOT)/src/app/ctr_present.h $(ROOT)/src/game/stereo.h $(ROOT)/src/game/stereo_draw.h $(ROOT)/src/runtime/rt_frame.h
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
 # The app's input (issue #206): the pad's sampling and the controls' turn, a unit that knows nothing of the guest.
 $(OUT)/game/ctr_input.o: $(ROOT)/src/app/ctr_input.cpp $(ROOT)/src/app/ctr_input.h $(ROOT)/src/app/ctr_present.h $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)

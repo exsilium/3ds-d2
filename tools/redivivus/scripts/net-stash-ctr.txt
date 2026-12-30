@@ -1,0 +1,29 @@
+# The red build hosting a TCP/IP game with PlugY's stash (issue #206, docs/red-parity.md row H6,
+# patch 0012): the character's .d2x sent to the host at the join and its pages loaded from it, an
+# item moved between pages in the hosted game, Save and Exit Game bringing the .d2x back, and a
+# second hosted game loading the pages from it again. The menu walk to the first hosted game is
+# net-host-ctr.txt's own (row I1); the in-game work is the autoplay beside this one, by verified
+# states, and its own shots (auto-NNN.bmp) are the verified ones. This script's shots span the
+# windows because the two clocks drift apart under emulation (about 1.2-1.3 to one).
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 420
+24000 click 400 332
+28000 click 400 190
+34000 click 690 555
+41000 click 400 285
+70000 shot netstash-a.bmp
+100000 shot netstash-b.bmp
+130000 shot netstash-c.bmp
+160000 shot netstash-d.bmp
+190000 shot netstash-e.bmp
+220000 shot netstash-f.bmp
+250000 shot netstash-g.bmp
+280000 shot netstash-h.bmp
+310000 shot netstash-i.bmp
+340000 shot netstash-j.bmp
+370000 shot netstash-k.bmp
+400000 shot netstash-l.bmp
+430000 shot netstash-m.bmp
+460000 quit

@@ -1,0 +1,2 @@
+play=stash,commands
+nettrace=1

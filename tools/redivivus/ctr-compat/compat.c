@@ -466,7 +466,9 @@ void red_end_say(void) {
 /* (The bottom screen is drawn in the buffer not shown, where it has two: the port says which it
  * drew last, and that one is written.) */
 static u64 capture_at;
-void red_bottom_shown(const void* red_bottom_last) {
+static const void* red_bottom_last;
+void red_bottom_shown(const void* buffer) { red_bottom_last = buffer; }
+void red_capture_screens(void) {
     // Capture on the drawing thread, after SDL has set up both buffers.
     if (!capture_at || svcGetSystemTick() < capture_at || !red_bottom_last) return;
     capture_at = 0;

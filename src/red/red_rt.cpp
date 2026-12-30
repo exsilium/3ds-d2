@@ -32,6 +32,7 @@
 #include <strings.h>
 
 #include "app/ctr_bottom.h"
+#include "game/controls_trace.h"
 #include "red/red_globals.h"
 #include "red/red_shell.h"
 #include "red_core.h"
@@ -216,12 +217,53 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
         std::memcpy(out, dialog->parts, sizeof dialog->parts);
         return true;
     }
+    // d2_menus accepts image addresses only. Keep the two Escape blocks
+    // disjoint from both the mapped globals and each other across links.
+    constexpr uint32_t head = 0x00fe0000, rows = 0x00ff0000, stride = 0x550;
+    constexpr uint32_t headPtr = 0x007bc93c, rowsPtr = 0x007bc940;
+    if (va >= head && va < 0x01000000) {
+        uint32_t header = 0, table = 0;
+        for (size_t i = 0; i < red::globals_count; ++i) {
+            const auto &g = red::globals[i];
+            if (!g.at) continue;
+            if (g.exe == headPtr) std::memcpy(&header, (const void *)g.at, 4);
+            if (g.exe == rowsPtr) std::memcpy(&table, (const void *)g.at, 4);
+        }
+        // Both point into static menu records. Like the mapped globals
+        // themselves they are in the linked image, not the game heap.
+        if (!header || !table) return false;
+        uint32_t count;
+        std::memcpy(&count, (const void *)header, 4);
+        if (!count || count > 16) return false;
+        if (game::controls_trace() && va == head) {
+            static uint32_t last;
+            if (header != last) {
+                last = header;
+                logf("menu: Escape header %08lx, rows %08lx, count %lu",
+                     (unsigned long)header, (unsigned long)table, (unsigned long)count);
+            }
+        }
+        const bool row = va >= rows;
+        const uint32_t offset = va - (row ? rows : head);
+        const uint32_t size = row ? count * stride : 8;
+        const uint32_t base = row ? table : header;
+        if (offset >= size || n > size - offset || base + offset < base) return false;
+        std::memcpy(out, (const void *)(base + offset), n);
+        return true;
+    }
     // A variable of the game's, by its address in Game.exe.
     for (size_t i = 0; i < red::globals_count; i++) {
         const red::Global &g = red::globals[i];
         if (va >= g.exe && va - g.exe < g.size) {
             const uint32_t off = va - g.exe;
             if (off + n > g.size || !g.at) return false;
+            if (n == 4 && (va == headPtr || va == rowsPtr)) {
+                uint32_t ptr;
+                std::memcpy(&ptr, (const void *)g.at, 4);
+                if (ptr) ptr = va == headPtr ? head : rows;
+                std::memcpy(out, &ptr, 4);
+                return true;
+            }
             const uint32_t there = off < g.have ? (g.have - off < n ? g.have - off : n) : 0;
             std::memcpy(out, (const uint8_t *)g.at + off, there);
             std::memset((uint8_t *)out + there, 0, n - there);

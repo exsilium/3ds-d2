@@ -20,11 +20,11 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 # The port's own units in the red build (issue #206, docs/red-parity.md): its controls, bottom
 # screen, auto-target, autoplay and game readers, compiled as they are for the AOT build, and
 # src/red, which answers for the game compiled from source what they ask of the runtime
-# (src/red/red_rt.cpp says which calls). Nothing of them reads Redivivus' headers.
+# (src/red/red_rt.cpp says which calls). The renderer adapter reads the game table beside red_input.cpp.
 set(_port_root "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(_port_units)
 foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick automap
-           cinematics mpq)
+           cinematics mpq depth_tags)
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
 endforeach()
 file(GLOB _bink_units CONFIGURE_DEPENDS "${_port_root}/src/game/bink/*.cpp")   # the port's Bink decoder
@@ -44,7 +44,7 @@ foreach(_u stash stash_ui extras panel_ui points pages commands world_event uber
 endforeach()
 set_source_files_properties("${_port_root}/src/plugy/extras.cpp" PROPERTIES COMPILE_OPTIONS "-Wa,-I${_port_root}")
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
-list(FILTER _red_units EXCLUDE REGEX "/red_app\\.cpp$")   # (with the game itself, below: nothing else names it)
+list(FILTER _red_units EXCLUDE REGEX "/red_(app|depth)\\.cpp$")   # (with the game itself, below: nothing else names it)
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})
 set_target_properties(redivivus_ctr_port PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
 # (src/red/include before src: a header there of a name src has too is the red build's own
@@ -72,6 +72,11 @@ function(_redivivus_ctr_link)
         target_link_options(d2_modern PRIVATE "LINKER:--wrap=main")
         # The port's input into the game: it reads the layer's own header, so it is compiled
         # with the game.
+        set(_depth "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_depth.cpp")
+        target_sources(d2_modern PRIVATE "${_depth}")
+        set_source_files_properties("${_depth}" TARGET_DIRECTORY d2_modern PROPERTIES
+            INCLUDE_DIRECTORIES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src;${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/include;${CMAKE_SOURCE_DIR}"
+            COMPILE_DEFINITIONS "D2_TARGET_CLIENT=1")
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp")
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_app.cpp")
         set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_app.cpp" TARGET_DIRECTORY d2_modern

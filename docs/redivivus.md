@@ -112,3 +112,25 @@ From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
 - The unaligned floats, with a toolchain that is GCC.
 
 
+
+### Escape, scripted exit and stereo on red (#206)
+
+The Escape menu headers and rows live inside the linked image. The two
+mapped globals still point at whichever table the game selected. For the
+shared menu reader, red_rt supplies addresses 00fe0000 and 00ff0000 and
+resolves them against those live pointers, limiting reads to the first
+eight header bytes and the current count of 0x550-byte rows. On a fresh
+test card, run `tools/redivivus/ctr-run.sh 180 escape-ctr`. With aimtrace
+enabled its log gives the actual blocks at each menu change. Look for
+DOWN from row 2 of 3, then UP from row 4 of 5 and DOWN from row 3 of 5.
+The two ui9 checks alone only say Escape stayed open.
+
+`tools/redivivus/ctr-run.sh 95 quit-ctr` asks the title window to close.
+Patch 0008 traces message removal, dispatch, the application loop and
+teardown to stderr.txt. The last line on the tested ELF was
+`red: releasing sound`. The session exit handler did not run. The runner
+still has to stop the emulator on timeout.
+
+For the 3D options row, both eye captures and the D2Uni draw hooks, see
+[the red stereo map](red-3d.md). The bottom-touch lane's R+SELECT
+shortcut uses `skillpad=0` on red.

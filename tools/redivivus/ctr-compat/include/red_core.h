@@ -12,6 +12,12 @@
 extern "C" {
 #endif
 
+/* Depth tags. A pass marks portraits (1) or weather (2) for its lifetime. */
+void red_depth_present(int level);
+void red_depth_pass(int pass, int active);
+void red_depth_cel(uint8_t *frame, uint8_t *dst, int x, int left, int right,
+                   uint32_t pitch, int skip, int rows);
+
 /* PlugY's single-player stash. The last two calls reach file-local game functions. */
 int RedLoad(void *ch);
 void RedSave(void *game, void *ch, int trade, int check);
@@ -117,6 +123,7 @@ void red_set_key(uint8_t vk, int down);           /* key state only, no message 
 void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most, unsigned* arena, unsigned* malloc_used, unsigned* heap);
 
 /* The bottom screen's buffer the port drew last (for the screens' test picture). */
+void red_capture_screens(void);
 void red_bottom_shown(const void* buffer);
 
 /* The oldest keyboard or mouse message queued for the game, taken from its queue (for a loop of

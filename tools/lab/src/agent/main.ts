@@ -8,7 +8,8 @@
 // What the lab can tell an agent is a job in words (a profile's name, a target, a time, a character,
 // a commit): never a command. The profile is one of this checkout's own. The game's files are this
 // machine's own: where it has none it is given the lab's at its start, over the same calls as the
-// save folders (LAB_FETCH_GAME=0: not), and it sends them nowhere.
+// save folders (LAB_FETCH_GAME=0: not), and it sends them nowhere. The bot's submodules are
+// fetched where they are missing, as on the lab's own machine (LAB_FETCH_SUBMODULES=0: not).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
@@ -51,6 +52,8 @@ export interface AgentOpts {
   fetchSaves?: boolean;
   /** Whether the game's own files are fetched from the lab where this machine has none (false: --no-fetch-game). */
   fetchGame?: boolean;
+  /** Whether the bot's submodules are fetched where they are missing (false: LAB_FETCH_SUBMODULES=0). */
+  fetchSubmodules?: boolean;
   pollMs?: number; syncMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
@@ -78,6 +81,10 @@ export function startAgent(o: AgentOpts): Running {
   const root = path.resolve(o.root ?? REPO_ROOT);
   const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
   const log = o.log ?? ((l: string) => console.log(`[agent] ${l}`));
+  // The bot's submodules are fetched at register where they are missing (below), unless said not
+  // to: LAB_FETCH_SUBMODULES=0, for a test that starts this entry in a clone where work.sh leaves
+  // them out — a fetch its timeout kills mid-way would leave them half-initialized (proposal 69).
+  const fetchSubmodules = o.fetchSubmodules ?? (process.env.LAB_FETCH_SUBMODULES !== "0");
   const base = o.server.replace(/\/+$/, "");
   // The Docker images this agent's work builds and runs are tagged with its own name
   // (scripts/docker.sh, D2_IMAGE_TAG): a machine may run two agents, each in a checkout of its
@@ -202,7 +209,7 @@ export function startAgent(o: AgentOpts): Running {
     // The bot's submodules, which an ordinary clone leaves out: checked out here, as the lab's
     // own machine has them (from where the repository names, nothing of the lab's).
     const last = (e: unknown) => String((e as { stderr?: Buffer }).stderr ?? (e as Error).message).trim().split("\n").pop();
-    if (!o.described && !hasKolbot()) {
+    if (!o.described && fetchSubmodules && !hasKolbot()) {
       log("the bot's submodules are not checked out: fetching third_party/kolbot and third_party/d2bs (a few minutes the first time)");
       try {
         execFileSync("git", ["-C", REPO_ROOT, "submodule", "update", "--init", "--checkout", "third_party/kolbot", "third_party/d2bs"], { stdio: ["ignore", "ignore", "pipe"], timeout: 1800000 });
@@ -214,7 +221,7 @@ export function startAgent(o: AgentOpts): Running {
     // kolbot-SoloPlay is a submodule of kolbot's own (the profiles that play a character from the
     // game's start): asked for at every start it is missing at, not only with kolbot's own first
     // fetch (an agent had kolbot and not this, and a character's run ended at its start).
-    if (!o.described && hasKolbot() && !hasSoloPlay()) {
+    if (!o.described && fetchSubmodules && hasKolbot() && !hasSoloPlay()) {
       log("kolbot-SoloPlay is not checked out: fetching it");
       try {
         execFileSync("git", ["-C", path.join(REPO_ROOT, "third_party/kolbot"), "submodule", "update", "--init", "--checkout", "d2bs/kolbot/libs/SoloPlay"], { stdio: ["ignore", "ignore", "pipe"], timeout: 1800000 });

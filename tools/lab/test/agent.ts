@@ -1042,14 +1042,18 @@ try {
 }
 // The agent's own command line, as a machine starts it (not the tests' stand-in): with a token and
 // a lab that is not there it must get as far as asking the lab, and not end on an error of its own.
+// (LAB_FETCH_GAME=0 and LAB_FETCH_SUBMODULES=0: it fetches nothing into this clone — a worker
+// clone's submodules are left out on purpose, and a fetch the check's timeout kills mid-way leaves
+// them half-initialized, proposal 69.)
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-"));
   fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
   const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/agent/main.ts");
   const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", "Entry-Check", "--token-file", path.join(dir, "token")],
-    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0" } });
+    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0" } });
   const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   check("the agent's command line starts without an error of its own", !/ReferenceError|SyntaxError|TypeError|is not defined/.test(said), said.slice(0, 400));
+  check("and it fetches no submodules into the clone", !/submodules are not checked out|kolbot-SoloPlay is not checked out/.test(said), said.slice(0, 400));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

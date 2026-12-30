@@ -351,10 +351,12 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     resume(id, b = {}) {
       const r = row(id);
       if (!r) throw new Refused(404, `no task ${id}`);
+      // Everything is checked before anything is changed (proposal 70): a resume that is refused —
+      // of a task that is working or cancelled, say — changes nothing, the minutes it names included.
+      let minutes: number | null = null;
       if (b.minutes != null && b.minutes !== "") {
-        const m = Number(b.minutes);
-        if (!Number.isInteger(m) || m < MINUTES.least || m > MINUTES.most) throw new Refused(400, `minutes: the most time a round takes, ${MINUTES.least} to ${MINUTES.most}`);
-        db.prepare("UPDATE tasks SET minutes = ? WHERE id = ?").run(m, id);
+        minutes = Number(b.minutes);
+        if (!Number.isInteger(minutes) || minutes < MINUTES.least || minutes > MINUTES.most) throw new Refused(400, `minutes: the most time a round takes, ${MINUTES.least} to ${MINUTES.most}`);
       }
       // More turns for the rounds to come (a task that ended on its turns), and a word for the
       // worker, said in the task's thread, where it reads what was said since its last round.
@@ -367,6 +369,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (r.status !== "waiting" && r.status !== "failed" && r.status !== "done") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, that failed, or that is done, is offered again`);
       // (A done task is sent back with a note: what the review found unverified or wrong, in its thread for the worker's next round to read.)
       if (r.status === "done" && !note) throw new Refused(400, "a done task is sent back with a note: what was wrong or unverified, in its thread");
+      if (minutes != null) db.prepare("UPDATE tasks SET minutes = ? WHERE id = ?").run(minutes, id);
       if (turns != null) db.prepare("UPDATE tasks SET turns = ? WHERE id = ?").run(turns, id);
       if (note) add(`task-${id}`, b.as === "owner" ? "owner" : "chief", note);
       // (The last round's started is cleared with its ended: a task offered again is not being

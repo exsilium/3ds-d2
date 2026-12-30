@@ -460,6 +460,8 @@ try {
     eq("a task that is worked on, cancelled", (await j("POST", `/api/tasks/${t4.json.id}/cancel`, {})).json.task.status, "cancelled");
     await until("the agent stops its worker and is free again", async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "far")?.online && agent.idle(), 40000);
     eq("and it stays cancelled", (await one(t4.json.id)).task.status, "cancelled");
+    // (Proposal 70: a resume that is refused changes nothing — the minutes it names included.)
+    eq("a resume of a cancelled task is refused and changes nothing", [(await j("POST", `/api/tasks/${t4.json.id}/resume`, { minutes: 120 })).status, (await one(t4.json.id)).task.minutes, (await one(t4.json.id)).task.status], [409, 60, "cancelled"]);
 
     // What a worker notes as it goes is in the thread before its report.
     const t5 = await task({ branch: "task/with-notes", goal: "take notes as you go." });

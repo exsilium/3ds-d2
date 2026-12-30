@@ -142,7 +142,7 @@ void setup()
     settings::apply_controls();
     session::install_apt_hook();
     load_autoplay();
-    input::start_input_sampler();   // the pad every 4 ms on another core: a press shorter than a pump is kept
+    std::printf("red: render core at input setup: %d\n", present::render_core());
 }
 
 void pump()
@@ -161,6 +161,12 @@ void pump()
     // kPlayGoldPickup). Left at zero, the picker's list and gold rows never
     // turn on however the page is set (docs/red-parity.md row C6).
     g_play_now.store(g_ss.play_options(), std::memory_order_relaxed);
+    // The first pump can precede the first presented frame, which starts the renderer.
+    static bool tried_sampler;
+    if (!tried_sampler && present::render_core() >= 0) {
+        tried_sampler = true;
+        input::start_input_sampler();
+    }
     input::poll();
 }
 

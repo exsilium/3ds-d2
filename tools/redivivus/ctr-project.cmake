@@ -35,7 +35,7 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinem
 # The settings file, the bottom screen's view, the INFO tab's figures; the session (the log, the
 # crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports;
 # the network game's hello and rows (ctr_netplay.cpp, issue #178).
-foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay)
+foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen)
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
 # The stash, panels, extras, World Event and Uber Quest installers are called (red_app.cpp); extras

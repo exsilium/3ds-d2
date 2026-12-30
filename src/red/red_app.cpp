@@ -16,6 +16,7 @@
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
 #include "app/ctr_netplay.h"
+#include "app/ctr_top_screen.h"
 #include "app/ctr_session.h"
 #include "app/ctr_settings.h"
 #include "app/ctr_stats.h"
@@ -163,7 +164,7 @@ void setup()
     // The network game's hello and rows (issue #178), the app's own unit as the AOT build uses it
     // (ctr_game.cpp): this console's rows said in its hello, the host's read when joined, the rows in
     // effect written where the input reads them. What applying them does on this core's account: the
-    // controls' options (PlugY and the gold pickup are not this build's yet).
+    // controls' options (PlugY's own rows are followed by its glue at each server frame, src/red/red_extras.cpp; the gold pickup is not this build's yet).
     {
         netplay::Shell ns;
         ns.screen = &g_ss;
@@ -171,6 +172,9 @@ void setup()
         netplay::Hooks nh;
         nh.apply_rows = [](uint32_t, const game::PlayNumbers &) { settings::apply_controls(); };
         netplay::setup(ns, nh);
+        topscreen::Hooks th;   // this core takes the depth tags in the renderer's slots (red_depth.cpp)
+        th.depth_tags_want = [](int want) { red_depth_present(want); };
+        topscreen::setup(&g_ss, th);
         netplay::start();
     }
     load_autoplay();
@@ -235,35 +239,8 @@ void before_stage(const rt::Frame &f)
 {
     // The network game's hello and rows (ctr_netplay.cpp), as ctr_game.cpp's own hook does.
     netplay::step();
-    static const u8 model = [] {
-        u8 value = 0xff;
-        if (R_SUCCEEDED(cfguInit())) {
-            if (R_FAILED(CFGU_GetSystemModel(&value))) value = 0xff;
-            cfguExit();
-        }
-        return value;
-    }();
-    auto &opt = present::options();
-    const bool asked = (g_ss.port_options() & game::kPortStereo) != 0;
-    const bool stereo = asked && model != CFG_MODEL_2DS && model != CFG_MODEL_N2DSXL;
-    static bool warned;
-    if (asked && !stereo && !warned) {
-        warned = true;
-        std::puts("top screen: 3D unavailable on this console");
-    }
-    const int mode = g_ss.stereo_mode(), most = g_ss.stereo_max();
-    if (stereo != opt.stereo || (stereo && (mode != opt.stereo_mode || most != opt.stereo_max))) {
-        if (stereo)
-            std::printf("top screen: 3D depth %d (%s), max %d, slider %u%%\n", mode,
-                        game::kStereoModeNames[mode], most, (unsigned)(osGet3DSliderState() * 100 + 0.5f));
-        else
-            std::puts("top screen: 3D off");
-    }
-    opt.stereo_mode = mode;
-    opt.stereo_max = most;
-    opt.wide = !stereo && model != CFG_MODEL_2DS && (g_ss.port_options() & game::kPortWide);
-    opt.stereo = stereo;
-    red_depth_present(stereo && game::stereo_uses_tags(mode) ? (mode == game::kStereoFull ? 2 : 1) : 0);
+    // The top screen's wide row and 3D mode (ctr_top_screen.cpp), as ctr_game.cpp's own hook does.
+    topscreen::step();
 
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.

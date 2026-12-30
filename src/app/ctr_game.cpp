@@ -48,6 +48,7 @@
 #include "app/ctr_stats.h"      // the INFO tab's figures and the heartbeat's app lines (issue #206)
 #include "app/ctr_session.h"    // the log, the storage, HOME, the session's start and end (issue #206)
 #include "app/ctr_netplay.h"    // the network game's hello and rows (issue #206)
+#include "app/ctr_top_screen.h" // the top screen's wide and 3D modes from the rows (issue #206)
 #include "app/ctr_report.h"     // the session's reports (ctr_report.cpp)
 #include "game/autoplay.h"
 #include "game/bot_port.h"
@@ -293,33 +294,7 @@ const char kSettings[] = "sdmc:/3ds/3ds-d2/settings.txt";   // the bottom screen
 
 game::Controls g_controls;
 
-// The console's model, read once (0xFF: not known).
-u8 system_model()
-{
-    static int model = -1;
-    if (model < 0) {
-        u8 m = 0xFF;
-        if (R_SUCCEEDED(cfguInit())) {
-            if (R_FAILED(CFGU_GetSystemModel(&m)))
-                m = 0xFF;
-            cfguExit();
-        }
-        model = m;
-    }
-    return (u8)model;
-}
-
-// The original 2DS has no 800-column mode (libctru's gfxSetWide does not check).
-bool wide_possible()
-{
-    return system_model() != CFG_MODEL_2DS;
-}
-
-// Neither 2DS has a 3D screen.
-bool stereo_possible()
-{
-    return system_model() != CFG_MODEL_2DS && system_model() != CFG_MODEL_N2DSXL;
-}
+// (The console's model and what its top screen can show: ctr_top_screen.cpp, both cores'.)
 
 // ---- bottom screen -------------------------------------------------------------------
 //
@@ -593,39 +568,9 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
         netplay::step();
         bot_port_follow((g_ss.port_options() & game::kPortBotPort) != 0);
     }
-    {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
-        // The 3D experiment: the row's second state, and the page's two rows.
-        const bool stereo_asked = (g_ss.port_options() & game::kPortStereo) != 0;
-        const bool stereo = stereo_asked && stereo_possible();
-        static bool said_no_3d = false;
-        if (stereo_asked && !stereo && !said_no_3d) {
-            said_no_3d = true;
-            session::logline("top screen: 3D asked for, and this console has no 3D screen: 400 columns");
-        }
-        const int mode = g_ss.stereo_mode(), most = g_ss.stereo_max();
-        if (stereo != opt.stereo.load(std::memory_order_relaxed) ||
-            (stereo && (mode != opt.stereo_mode.load(std::memory_order_relaxed) ||
-                        most != opt.stereo_max.load(std::memory_order_relaxed)))) {
-            char line[160];
-            std::snprintf(line, sizeof line, "top screen: 3D, an eye each of 400 columns: depth %d (%s), at most %d pixels apart, slider %u%%",
-                          mode, game::kStereoModeNames[mode], most, (unsigned)(osGet3DSliderState() * 100.0f + 0.5f));
-            session::logline(stereo ? line : "top screen: 3D off");
-            if (game::frame_trace_on())
-                game::frame_trace_note(stereo ? "top screen: 3D" : "top screen: not 3D");
-        }
-        opt.stereo_mode.store(mode, std::memory_order_relaxed);
-        opt.stereo_max.store(most, std::memory_order_relaxed);
-        opt.stereo.store(stereo, std::memory_order_relaxed);
-        // The cut-out modes' tags (depth_tags.h): written only while one of them is on.
-        game::depth_tags_want(stereo && game::stereo_uses_tags(mode) ? (mode == game::kStereoFull ? 2 : 1) : 0);
-        const bool wide = (g_ss.port_options() & game::kPortWide) != 0 && wide_possible();
-        if (wide != opt.wide.load(std::memory_order_relaxed)) {
-            opt.wide.store(wide, std::memory_order_relaxed);
-            session::logline(wide ? "top screen: 800 columns (wide mode)" : "top screen: 400 columns");
-            if (game::frame_trace_on())
-                game::frame_trace_note(wide ? "top screen: wide" : "top screen: not wide");
-        }
-    }
+    // The OPTIONS page's wide row and the 3D mode (issues #170, #177): the app's own unit
+    // (ctr_top_screen.cpp), which both cores use.
+    topscreen::step();
     {   // the OPTIONS page's frame lock (issue #86)
         const bool lock = (g_ss.port_options() & game::kPortFrameLock) != 0;
         if (lock != opt.lock_on.load(std::memory_order_relaxed)) {
@@ -1604,6 +1549,10 @@ int main()
         netplay::Hooks nh;
         nh.apply_rows = netplay_rows_applied;
         netplay::setup(ns, nh);
+        topscreen::Hooks th;
+        th.depth_tags_want = [](int want) { game::depth_tags_want(want); };
+        th.trace_note = [](const char *note) { if (game::frame_trace_on()) game::frame_trace_note(note); };
+        topscreen::setup(&g_ss, th);
     }
     settings::apply_controls();
     // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.

@@ -1,6 +1,6 @@
 # The red build's speed run (issue #206, task 21): the autoplay beside this
 # one (red-speed.autoplay.txt) drives the game; this script only keeps frames
-# and quits. The character is Exile (dist/save/BeforeCh2End), into Lut Gholein
+# and quits. The character is the first of an Act 2 save, into Lut Gholein
 # (Act 2 town), 60 s standing and 60 s walking, as the AOT build's
 # tests/m4/scripts/red-speed.txt does.
 # (The quit is at 200 s of the game's clock: with -finstrument-functions the

@@ -224,6 +224,7 @@ LAB_WORKER=codex node tools/lab/src/agent/main.ts --server http://<the lab>:4780
 ```
 
 - **What a machine's agent brings itself at its start:** the bot's submodules, the game's files and the saves from the lab where it has none, and on a Mac GNU sed (`brew install gnu-sed`, where Homebrew is there), which the emulator's script needs. Homebrew, Node, Docker and the coding agent are the owner's to install.
+- **Two agents on one machine.** A machine with cores and memory to spare can run a second agent: a second checkout in a folder of its own, a name and a token of its own, started the same way. Each agent's Docker images carry its name as their tag (`D2_IMAGE_TAG`, read by `scripts/docker.sh`), so neither builds over the other's nor ends the other's containers, and each has its own Azahar and its own card under its checkout. Lanes on the real clock and measurements of speed are given to one of them while the other is idle: a build beside them changes what they measure. Nothing is ended by its name: a session ends only what it started, by the process ids (and the lane's container id) it noted when it started them — asked first, killed if still there after a few seconds, checked gone (`tools/lab/scripts/session.sh`, `scripts/measure-smoothness.sh`, `scripts/run-game-azahar.sh`; on macOS `open` starts Azahar outside the script's process tree, so `run-game-azahar.sh` notes it by a snapshot around its own start — the processes on this run's title file, in this checkout's own card, that were not there before — one run of a title at a time, as before). A leftover of a crashed earlier session is said, not ended: at its start, `session.sh` notes a lane container of this checkout already running (matched by this agent's image tag, as its own discovery is) or an emulator of this checkout already running (matched by this checkout's own `build/azahar` path, with its pids), so that a run that fails on a taken bot port or card says why (proposal 64).
 - **A token a machine, a session a start** (#224). A machine's token is made on the lab's machine
   for its name (`build/lab/agent-tokens/<name>`, the owner's alone) and copied to it by hand, once.
   It is never committed and never printed: the command prints a fingerprint, and an agent whose
@@ -235,7 +236,14 @@ LAB_WORKER=codex node tools/lab/src/agent/main.ts --server http://<the lab>:4780
     from, its session, its checkout, what it can run, the coding agent it has with its kind and
     version, its token's fingerprint) and has the steps for a new one, with **Make its token**,
     **New token**, **Rename** and **Put it out**: from the lab's own machine alone, and never
-    showing a token.
+    showing a token. The lab's own machine is not listed among the agents: it is shown as the
+    lab's **host**, in a block of its own apart from the agents' list — that it is the host, the
+    folder the lab runs from, its checkout's branch and commit, the address and port it serves,
+    and what it does for the lab (the lanes (tests), Azahar runs and experiments, sending to a
+    console). The block says plainly that it takes no tasks; no coding agent is named for it
+    (nothing can be given to it there), and it has no "asks for work" or task status. Where a
+    lane or an experiment is given to a machine (the Experiments page's form) the host is still
+    among them; where a task is (the Tasks page's form) it is not.
   - *Who calls is what the token says.* A name in a call that is not the token's own is refused:
     one machine cannot take another's work, write in its threads or end its tasks.
   - *What a session did says so:* a message in a thread, a task and an experiment each record the
@@ -369,13 +377,17 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
     danger-full-access`) and approvals never asked (`-c approval_policy=never`; `exec` refuses
     `-a/--ask-for-approval` in codex-cli 0.180.0, the version the flags were read from), so that
     `scripts/docker.sh` runs without stopping to ask — nobody is there. Its model is the
-    machine's own configuration's (`LAB_WORKER_ARGS` can name one). Codex has no time-limit
+    machine's own configuration's (`LAB_WORKER_ARGS` can name one; it is passed to `codex exec`
+    as it stands). What Codex keeps on the disk, beside what it sends: its session rollouts in
+    `CODEX_HOME` (default `~/.codex`) — the prompt, the files it read, its commands' output.
+    `codex exec --ephemeral` runs without persisting them, so `LAB_WORKER_ARGS=--ephemeral`
+    keeps less, where the owner chooses it. Codex has no time-limit
     flag: a watchdog in its run script ends the run at the task's minutes; and no turn limit:
     the task's turns stand as the steps counted from its events when the round's cost is read,
     which the task's page shows. A cancel or the limit ends its whole process group (the traps
     in its run script), so nothing of it is left running.
 - **A commit the lanes do not test:** a followed branch's new commit is given no test lanes when every file that differs from the last commit tested is the lab's own (`tools/lab/`), a document (`docs/`, a top-level `.md` or `.txt`, the licence) or an issue template; the Tests page says so. The next commit that changes more is set against the same last tested one, so nothing is passed over, and where what changed cannot be said the lanes are run.
-- **Updates:** an agent with no work that is not at the lab's commit pulls its checkout and starts again by itself, told once for each commit of the lab's (**updates by itself** on its card on the Agents page: on unless turned off; **Update it** asks at once). The lab's own server is started again from the Agents page, on its own machine: **Start it again** on the code its checkout has, or **Pull, and start it again** (`POST /api/lab/update`); it closes, starts a new process of its own command line and ends when that one ends, and its agents ask for new sessions by themselves. If a commit breaks the agents so that they cannot update, they are pulled and started by hand.
+- **Updates:** an agent with no work that is not at the lab's commit pulls its checkout and starts again by itself, told once for each commit of the lab's (**updates by itself** on its card on the Agents page: on unless turned off; **Update it** asks at once). The lab's own server is started again from the Agents page, on its own machine: **Start it again** on the code its checkout has, or **Pull, and start it again** (`POST /api/lab/update`); it closes, and starts again on the same cure the agent has (`tools/lab/src/restart.ts`): the process a terminal or a service started becomes the one thin waiter, the working process runs under it and is started again in place at every update — never a waiter under a waiter, so no old process is left behind and the chain does not grow with the updates — and its agents ask for new sessions by themselves. If a commit breaks the agents so that they cannot update, they are pulled and started by hand.
 - **The chief's wait:** `node tools/lab/src/chief.ts wait [--timeout <seconds>]` ends as soon as the lab has something for its chief (a task that ended or waits for a decision, an agent's proposal, the owner's decision on one, the owner's word in a thread), printing it, and remembers where it got to (`build/lab/chief-cursor`). `GET /api/chief/wait?since=<n>&timeout=<s>` is what it asks.
 - **Task clones:** an agent says which task clones it holds, how large, and whether each one's branch is at the remote; the Agents page sums them and a task's page has **Drop the clone** (asked for from the lab's own machine, done by the agent at its next call; never by time alone, and a clone that was not pushed says so before it is dropped).
 - **Sessions kept:** each session an agent opened is kept (when it began, when it was last heard, the commit its agent was on), and listed on its card.
@@ -396,9 +408,10 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
 - **Its issue:** a task may name the issue it is for. The issue is then its guidance: its title, its address and its text are asked for with `gh` when the task is given, kept with the task, shown on the Tasks page, and given to the worker at the end of its `TASK.md`, as the whole that the task is a part of.
 - **Watching it:** where the machine has tmux the coding agent runs in a session named `lab-task-<n>`, which can be attached to while it works: `tmux attach -r -t lab-task-<n>` on that machine (`-r`: to look, without a hand on it). What it shows is the agent's own account as it goes, made readable (`tools/lab/scripts/watch.mjs`, which reads Vibe's streamed messages and Codex's JSON events alike): what it thinks, each command it runs with its output, what it says. The same is the task's `worker.log` in the lab, and the session ends with the task. `LAB_WORKER_TMUX=0`: no session.
 - **Its notes:** what it appends to `NOTES.md` in the task's folder is put in the task's thread while it works, a note a message.
-- **What comes back:** the coding agent writes `REPORT.md`, or `QUESTION.md` where a decision is not its to take, and the script writes `result.json` (the branch, its last commit, how many commits past the base, whether the remote has it). A report ends the task and is its thread's last message. A question leaves it **waiting for a decision**: the answer is written in the thread, and "Offer it again" starts the worker again with the thread in front of it.
+- **What comes back:** the coding agent writes `REPORT.md`, or `QUESTION.md` where a decision is not its to take, and the script writes `result.json` (the branch, its last commit, how many commits past the base, whether the remote has it). A report ends the task and is its thread's last message. A question leaves it **waiting for a decision**: the answer is written in the thread, and "Offer it again" starts the worker again with the thread in front of it. A task reported **done** whose review found the work unverified or wrong is sent back the same way, with a note on what was wrong: **Send back** beside it on the Tasks page, the note written below its thread, or `POST /api/tasks/<id>/resume` with `note` — a done task is not sent back without one. It is offered again as a failed one is: a new round on the same branch, the same clone where the agent still holds it, the note in its thread for the worker to read.
+- **Earlier tasks' reports:** a task's folder on the machine that ran it (`build/lab/agent/tasks/`, a folder `<n>-<stamp>` a round) keeps its `TASK.md`, `PACKAGE.md` and the worker's `REPORT.md`, and nothing prunes them — what is let go of is the half-GB clone (`build/lab/agent/work/task-<n>`), once its work is at the remote and its report written. The same files are sent to the lab's own machine (`build/lab/tasks/<n>/round-<k>`). Folders are per machine, so a task that ran on another machine has no folder here: a worker that needs an earlier task's report asks in its thread, and the chief reads it off the lab's machine and answers there.
 - **Its states:** offered, working, waiting for a decision, done, failed, cancelled. One agent to a branch: no second task on a branch whose first is not over. A branch is `feature/…`, `fix/…`, `docs/…` or `task/…`, never one the project is released from.
-- `GET /api/tasks`, `GET /api/tasks/<id>`, `POST /api/tasks {agent, title, goal, scope?, done_when, branch, base?, issue?, turns?}`, `POST /api/tasks/<id>/cancel`, `POST /api/tasks/<id>/resume`.
+- `GET /api/tasks`, `GET /api/tasks/<id>`, `POST /api/tasks {agent, title, goal, scope?, done_when, branch, base?, issue?, turns?}`, `POST /api/tasks/<id>/cancel`, `POST /api/tasks/<id>/resume {note?, turns?, minutes?}` (a done task is sent back only with the note).
 
 ### The message board
 
@@ -414,8 +427,20 @@ Threads of what is written about the work, on the **Board** page: each tied to a
 The machines' table has **update** beside an agent's commit (`POST /api/agents/<name>/update`). It is a word, as every job is: nothing is named.
 
 - The next time the agent has no work it pulls its own checkout: its own branch from its own remote, fast-forward only, and not at all over changes that are not committed.
-- It tells the lab from which commit to which, or why not, and then starts again: a new process of the same command line, with the new code, which registers and says what it is of. However it was started (a terminal, a service) still has it.
+- It tells the lab from which commit to which, or why not, and then starts again: a new process of the same command line, with the new code, which registers and says what it is of. Node cannot replace its own process image, so the process that was started (a terminal, a service) does not end: it becomes one thin waiter that holds nothing of the agent's (no timers, no calls, no session) and passes on output, signals and the exit status, and the working process under it is started again in place at each update — never a waiter under a waiter, so the chain of processes does not grow with the updates. A process already under a waiter ends with a "start me again" status on an update, and its waiter starts the next one in its place.
 - Until it has done it, it is given no other work.
+
+### The Floor page: the whole lab at a glance
+
+The dashboard's **Floor** page, first in the menu (#224), shows the state of the whole on one screen and updates by itself (redrawn every ten seconds, as the Agents page is, its clocks ticking every second, as the Tasks page's are). One call, `GET /api/floor` — read by anyone who reads the lab, as the tasks are — answered from what the lab already keeps (`tools/lab/src/dash/floor.ts`; the page is `tools/lab/web/pages/floor.ts`):
+
+- **A row a machine that takes tasks:** its name, its coding agent, whether it is connected; the task it is at now — its title, its issue, how long it has run of the time it was given, and the last note in its thread (first line, with how long ago) — the tasks queued behind it in order, and the tests job or experiment it runs instead. A machine connected with nothing to do and nothing queued is marked plainly ("idle: nothing to do, nothing queued") and sorted first: that is what the chief must see first.
+- **The lab's host as its own line:** what it runs now (a lane, an Azahar run, a console run, a tests job), or nothing.
+- **What waits for a decision:** proposals not yet decided (passed to the owner first, then with the chief) and tasks that wait for an answer or failed, each with a link; empty lists say "nothing waits".
+- **Today's work:** the tasks ended in the last 24 hours with their result, their branch, how long each took, and what each cost in tokens in and out where the rounds' cost is known; and the day's sum by machine.
+- **A line of time for the last 24 hours,** a row a registered machine (the host marked), drawn with plain HTML and CSS, no library: spans at a task, a tests job or an experiment, and the idle stretches between them — the point of the drawing.
+
+What is kept is what is shown: a task's started and ended are its last round's (earlier rounds are not kept apart), so its span in the timeline is its last round's, and how long it took is ended minus started (minus created, where it never started). A task offered again has neither: a resume clears its last round's started with its ended (the round's times are kept in its folder), and the Tasks page counts a clock only while a task is working — a row that a resume before this left with its started keeps it in the data and shows no clock all the same.
 
 ## What a bot's session is good for
 

@@ -62,18 +62,46 @@ mkdir -p "$sdmc"
 # settings.txt: the measurement's lines only (the checklist's own come from
 # the script's "profile").
 : > "$sdmc/settings.txt"
-for s in "${settings[@]}"; do echo "$s" >> "$sdmc/settings.txt"; done
+# (macOS's bash 3.2 calls an empty array's "${settings[@]}" an unbound variable under set -u.)
+if [ ${#settings[@]} -gt 0 ]; then
+  for s in "${settings[@]}"; do echo "$s" >> "$sdmc/settings.txt"; done
+fi
 
-stop_azahar() {
-  if command -v powershell >/dev/null 2>&1; then
-    powershell -NoProfile -Command "Get-Process azahar -ErrorAction SilentlyContinue | Stop-Process -Force" || true
-  else
-    pkill -f azahar || true
-    # An instance that does not end at the first signal (seen on macOS: four were found hours later) is
-    # not left behind.
-    sleep 3
-    pkill -9 -f azahar || true
+# Ending what this run started (#224): the runner noted when it was started and its tree, by pid —
+# asked first (TERM), killed if still there after a few seconds, checked gone. Never by name:
+# another session on this machine may run its own Azahar, and it is not ours to end. (On macOS
+# `open` starts Azahar outside this tree; run-game-azahar.sh, ended with the tree, closes the
+# Azahar it noted by its own end trap.)
+gone() {   # gone <pid>: not there any more, or a zombie (ended, not yet reaped)
+  kill -0 "$1" 2>/dev/null || return 0
+  case "$(ps -o stat= -p "$1" 2>/dev/null)" in *Z*) return 0 ;; esac
+  return 1
+}
+tree() {   # tree <pid>: the pid and its children, the children first
+  local kid
+  for kid in $(pgrep -P "$1" 2>/dev/null); do tree "$kid"; done
+  echo "$1"
+}
+stop_mine() {
+  if [ -z "${runner:-}" ] || ! kill -0 "$runner" 2>/dev/null; then return 0; fi
+  local pids="$(tree "$runner")" p left=""
+  if command -v powershell >/dev/null 2>&1; then   # Windows (Git Bash): by the noted pids
+    for p in $pids; do powershell -NoProfile -Command "Stop-Process -Id $p -ErrorAction SilentlyContinue" 2>/dev/null || true; done
+    sleep 3   # (asked first; what does not end is forced)
+    for p in $pids; do powershell -NoProfile -Command "Get-Process -Id $p -ErrorAction SilentlyContinue | Stop-Process -Force" 2>/dev/null || true; done
+    return 0
   fi
+  kill -TERM $pids 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    left=""
+    for p in $pids; do gone "$p" || left="$left $p"; done
+    if [ -z "$left" ]; then return 0; fi
+    sleep 1
+  done
+  kill -KILL $left 2>/dev/null || true
+  sleep 1
+  for p in $left; do gone "$p" || echo "measure-smoothness.sh: pid $p did not end" >&2; done
+  return 0
 }
 
 # The emulated CPU clock, for this run only (Azahar's own setting, put back after).
@@ -118,7 +146,7 @@ while [ "$left" -gt 0 ]; do
     exit 1
   fi
 done
-stop_azahar
+stop_mine
 wait "$runner" 2>/dev/null || true
 rm -f "$sdmc/settings.txt"
 set_cpu 100

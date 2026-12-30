@@ -5,11 +5,13 @@
 //   node test/agent.ts
 import fs from "node:fs";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
-import { startAgent } from "../src/agent/main.ts";
+import { imageTag, startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
@@ -299,6 +301,106 @@ try {
     await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
   }
 
+  // ---- an agent that updates itself leaves no chain of old processes behind (#224) ----
+  // A real agent process of the test's own (test/fake-agent.mjs: the same startAgent and the same
+  // selfRestart as the command line's entry), told to update twice by the lab. Its processes are
+  // counted by their command line, which is this test's own file: nothing else on the machine
+  // matches it, and nothing else on the machine is ended.
+  {
+    const fakeAgent = path.resolve(import.meta.dirname, "fake-agent.mjs");
+    const chainRoot = path.join(tmp, "chain");
+    fs.mkdirSync(chainRoot, { recursive: true });
+    const made = mintToken(labRoot, "chain");
+    const procs = () => spawnSync("ps", ["axo", "pid=,ppid=,command="], { encoding: "utf8" }).stdout.split("\n")
+      .filter((l) => l.includes(fakeAgent))
+      .map((l) => { const f = l.trim().split(/\s+/); return { pid: Number(f[0]), ppid: Number(f[1]) }; });
+    const chain = async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "chain");
+    let out = "";
+    const top = spawn(process.execPath, [fakeAgent, "--server", base, "--name", "chain", "--token-file", made.file, "--root", chainRoot], { stdio: ["ignore", "pipe", "pipe"] });
+    top.stdout.on("data", (d) => { out += d; });
+    top.stderr.on("data", (d) => { out += d; });
+    const waiter = top.pid;
+    try {
+      await until("the chain agent registers", async () => (await chain())?.online === true, 30000);
+      eq("the chain agent does not update by itself during the test", (await j("POST", "/api/agents/chain/auto", { on: false })).status, 200);
+      eq("one process before any update", procs().length, 1);
+      const s0 = (await chain()).session;
+      eq("the lab asks it to update", (await j("POST", "/api/agents/chain/update", {})).status, 200);
+      const u1 = await until("the first update is done and a new process has registered", async () => {
+        const c = await chain();
+        return c?.updated && !c.update_asked && c.session !== s0 ? c.updated : null;
+      }, 30000);
+      check("the lab is told it starts again", u1?.ok === true && u1?.restarts === true, u1);
+      const two1 = await until("two processes after one update: the waiter and the working one", async () => { const p = procs(); return p.length === 2 ? p : null; }, 30000);
+      check("the process the test started is still there, as the waiter", !!two1?.some((p) => p.pid === waiter), two1);
+      check("the working process runs under the waiter, not under another waiter", !!two1?.some((p) => p.pid !== waiter && p.ppid === waiter), two1);
+      const working1 = two1?.find((p) => p.pid !== waiter)?.pid;
+      const s1 = (await chain()).session;
+      eq("the lab asks it to update again", (await j("POST", "/api/agents/chain/update", {})).status, 200);
+      await until("the second update is done and a new process has registered", async () => {
+        const c = await chain();
+        return c?.updated && !c.update_asked && c.session !== s1 ? c.updated : null;
+      }, 30000);
+      const two2 = await until("still two processes after two updates", async () => { const p = procs(); return p.length === 2 ? p : null; }, 30000);
+      eq("an agent told to update twice has the same number of processes as after one", two2?.length, two1?.length);
+      check("the waiter is the same process, and the working one is a new one under it",
+        !!two2?.some((p) => p.pid === waiter) && !!two2?.some((p) => p.pid !== waiter && p.pid !== working1 && p.ppid === waiter), two2);
+      await until("the new processes' output comes through the waiter", async () => ((out.match(/registered with/g) ?? []).length >= 3 ? true : null), 10000);
+    } finally {
+      try { top.kill("SIGTERM"); } catch { /* gone */ }
+      const gone = await until("the whole chain ends when the waiter is asked to stop", async () => (procs().length === 0 ? true : null), 15000);
+      if (!gone) for (const p of procs()) { try { process.kill(p.pid, "SIGKILL"); } catch { /* gone */ } }
+      eq("nothing of the chain is left running", procs().length, 0);
+    }
+  }
+
+  // ---- the lab's own server, started again, leaves no chain of old processes behind (#224) ----
+  // A real server process of the test's own (test/fake-server.mjs: the same startServer and the
+  // same restartOnUpdate as the command line's entry), told to update twice through
+  // POST /api/lab/update. Its processes are counted by their command line, which is this test's
+  // own file: nothing else on the machine matches it, and nothing else on the machine is ended.
+  {
+    const fakeServer = path.resolve(import.meta.dirname, "fake-server.mjs");
+    const serverRoot = path.join(tmp, "server-chain");
+    fs.mkdirSync(serverRoot, { recursive: true });
+    const procs = () => spawnSync("ps", ["axo", "pid=,ppid=,command="], { encoding: "utf8" }).stdout.split("\n")
+      .filter((l) => l.includes(fakeServer))
+      .map((l) => { const f = l.trim().split(/\s+/); return { pid: Number(f[0]), ppid: Number(f[1]) }; });
+    let out = "";
+    const top = spawn(process.execPath, [fakeServer, "--db", path.join(tmp, "server-chain.db"), "--root", serverRoot], { stdio: ["ignore", "pipe", "pipe"] });
+    top.stdout.on("data", (d) => { out += d; });
+    top.stderr.on("data", (d) => { out += d; });
+    const waiter = top.pid;
+    // Where the latest generation listens, from its own line (the port is the system's own, 0),
+    // and how many generations have printed one.
+    const portNow = () => { const m = [...out.matchAll(/fake-server: http:\/\/127\.0\.0\.1:(\d+)\//g)]; return m.length ? Number(m[m.length - 1][1]) : 0; };
+    const generations = () => (out.match(/fake-server: http/g) ?? []).length;
+    const meta = async () => { try { const r = await fetch(`http://127.0.0.1:${portNow()}/api/meta`); return r.ok ? await r.json() : null; } catch { return null; } };
+    const update = async () => { try { const r = await fetch(`http://127.0.0.1:${portNow()}/api/lab/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); return await r.json(); } catch { return null; } };
+    try {
+      await until("the chain server answers", async () => ((await meta()) ? true : null), 30000);
+      eq("one process before any update", procs().length, 1);
+      const u1 = await update();
+      check("the lab is told it starts again", u1?.restarts === true, u1);
+      const two1 = await until("two processes after one update: the waiter and the working one", async () => { const p = procs(); return p.length === 2 ? p : null; }, 30000);
+      check("the process the test started is still there, as the waiter", !!two1?.some((p) => p.pid === waiter), two1);
+      check("the working process runs under the waiter, not under another waiter", !!two1?.some((p) => p.pid !== waiter && p.ppid === waiter), two1);
+      const working1 = two1?.find((p) => p.pid !== waiter)?.pid;
+      await until("the one started again answers", async () => (generations() >= 2 && (await meta()) ? true : null), 30000);
+      const u2 = await update();
+      check("the lab is told it starts again a second time", u2?.restarts === true, u2);
+      const two2 = await until("still two processes after two updates", async () => { const p = procs(); return p.length === 2 && generations() >= 3 ? p : null; }, 30000);
+      eq("a server told to update twice has the same number of processes as after one", two2?.length, two1?.length);
+      check("the waiter is the same process, and the working one is a new one under it",
+        !!two2?.some((p) => p.pid === waiter) && !!two2?.some((p) => p.pid !== waiter && p.pid !== working1 && p.ppid === waiter), two2);
+    } finally {
+      try { top.kill("SIGTERM"); } catch { /* gone */ }
+      const gone = await until("the whole chain ends when the waiter is asked to stop", async () => (procs().length === 0 ? true : null), 15000);
+      if (!gone) for (const p of procs()) { try { process.kill(p.pid, "SIGKILL"); } catch { /* gone */ } }
+      eq("nothing of the server chain is left running", procs().length, 0);
+    }
+  }
+
   // ---- the message board and the tasks (#224) ----
   {
     const task = (more: Record<string, unknown> = {}) => j("POST", "/api/tasks", { agent: "far", title: "One thing", goal: "Do the one thing.", done_when: "It is done.", branch: "task/one-thing", ...more });
@@ -336,11 +438,18 @@ try {
     eq("a task that waits is not offered again by itself", (await one(t2.json.id)).task.status, "waiting");
     eq("the owner answers in the thread", (await j("POST", "/api/board", { thread: `task-${t2.json.id}`, text: "take the second way" })).json.author, "owner");
     const r2 = await j("POST", `/api/tasks/${t2.json.id}/resume`, { turns: 77, note: "More turns, and mind the build's wait.", as: "chief" });
-    eq("and the task is offered again, with the turns a resume names", [r2.json.status, r2.json.turns], ["offered", 77]);
+    eq("and the task is offered again, with the turns a resume names and its last round's started cleared", [r2.json.status, r2.json.turns, r2.json.started, r2.json.ended], ["offered", 77, null, null]);
     check("and a resume's note is in the task's thread, as the chief's", (await one(t2.json.id)).messages.some((m: { author: string; text: string }) => m.author === "chief" && m.text === "More turns, and mind the build's wait."));
     const d2 = await ends(t2.json.id, "done", "failed", "waiting");
     eq("the worker reads the answer and ends it, in its second round", [d2.status, d2.round], ["done", 2]);
-    eq("resume of a task that is done", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 409);
+    // A done task sent back (proposal 67): with a note, as a failed one is offered again — the same
+    // branch, a new round, the note in its thread; without one, refused.
+    eq("a done task is not sent back without a note", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 400);
+    const rb = await j("POST", `/api/tasks/${t2.json.id}/resume`, { note: "The report says the lanes ran; none did. Run them before you report done.", as: "chief" });
+    eq("sent back with a note: offered again on the same branch, its last round's started cleared", [rb.status, rb.json.status, rb.json.branch, rb.json.round, rb.json.started, rb.json.ended], [200, "offered", "task/two-ways", 2, null, null]);
+    check("the note is in its thread, as the chief's", (await one(t2.json.id)).messages.some((m: { author: string; text: string }) => m.author === "chief" && m.text === "The report says the lanes ran; none did. Run them before you report done."));
+    const d2b = await ends(t2.json.id, "done", "failed", "waiting");
+    eq("the worker takes it back: a new round on the same branch", [d2b.status, d2b.round], ["done", 3]);
     eq("a resume with turns outside the limits", (await j("POST", `/api/tasks/${t2.json.id}/resume`, { turns: 9999 })).status, 400);
 
     // A worker that leaves nothing, and one that is cancelled.
@@ -644,9 +753,6 @@ try {
   const t2 = await tests({ lanes: ["host", "x86"] });
   const t2d = await tended(t2.json.id);
   eq("lanes that all pass", [t2d?.status, t2d?.all_passed], ["done", true]);
-  const usual = await tests({});
-  eq("no lanes named: the usual ones", usual.json.lanes, lanes.filter((l) => l.usual).map((l) => l.name));
-  eq("one that waits is removed by its cancelling", (await j("POST", `/api/tests/${usual.json.id}/cancel`, {})).json?.removed, usual.json.status === "queued" ? true : false);
 
   const gone = await tests({ commit: "dead123", lanes: ["host"] });
   const goneD = await tended(gone.json.id);
@@ -656,6 +762,13 @@ try {
   const slow = await tests({ commit: "5100abc", lanes: ["host", "x86"] });
   await until("the slow job runs its first lane", async () => (await tjob(slow.json.id))?.job.results[0].state === "running");
   eq("a second job waits while the agent is at one", (await tjob((await tests({ lanes: ["host"], label: "after" })).json.id))?.job.status, "queued");
+  // (The agent is at the slow job, whose lanes take a minute each, so this one cannot be taken
+  // before its cancelling: the check stood where the agent was idle, and guessed the outcome
+  // from the job's status at its creation - a race that flaked once in five runs.)
+  const usual = await tests({});
+  eq("no lanes named: the usual ones", usual.json.lanes, lanes.filter((l) => l.usual).map((l) => l.name));
+  eq("one that waits is removed by its cancelling", (await j("POST", `/api/tests/${usual.json.id}/cancel`, {})).json?.removed, true);
+  eq("and it is gone", (await j("GET", `/api/tests/${usual.json.id}`)).status, 404);
   eq("an experiment's file route is not a tests job's", (await fetch(`${base}/api/agent/far/jobs/${slow.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status === 200, false);
   eq("a file outside the job's folder is refused", (await fetch(`${base}/api/agent/far/tests/${slow.json.id}/file?path=${encodeURIComponent("../x")}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 400);
   eq("the tests routes want the token", (await fetch(`${base}/api/agent/far/tests/${slow.json.id}/done`, { method: "POST", body: "{}" })).status, 401);
@@ -927,5 +1040,23 @@ try {
   await dash.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+// The agent's own command line, as a machine starts it (not the tests' stand-in): with a token and
+// a lab that is not there it must get as far as asking the lab, and not end on an error of its own.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-"));
+  fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
+  const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/agent/main.ts");
+  const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", "Entry-Check", "--token-file", path.join(dir, "token")],
+    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0" } });
+  const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  check("the agent's command line starts without an error of its own", !/ReferenceError|SyntaxError|TypeError|is not defined/.test(said), said.slice(0, 400));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// An agent's Docker tag is its own name's, so that two agents on a machine do not share images.
+check("an agent's image tag is its name in lower case", imageTag("Derelict-Reactor") === "derelict-reactor", imageTag("Derelict-Reactor"));
+check("two units of a machine have tags of their own", imageTag("Derelict-Reactor-Unit-2") !== imageTag("Derelict-Reactor"));
+check("what a tag cannot hold becomes a dash", imageTag("A b/C") === "a-b-c", imageTag("A b/C"));
+check("a name with nothing a tag can hold gives the plain tag", imageTag("//") === "local", imageTag("//"));
 console.log(`${failed ? "FAILED" : "ok"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

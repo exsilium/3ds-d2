@@ -6,7 +6,7 @@
 // open, with its course, what is waited for, its thread as a conversation, and what its worker's
 // session says as it goes. It is looked at again every few seconds and changed where it has
 // changed: nothing that is being read or written is moved.
-import { api, h, mss, when } from "../lib.ts";
+import { api, h, mss, when, taskWorkers } from "../lib.ts";
 import type { Agent } from "../lib.ts";
 import { md } from "../md.ts";
 import { avatar, first, talk } from "../talk.ts";
@@ -57,8 +57,15 @@ function badge(t: Task): HTMLElement {
 /** How long it has taken, counted on while it is worked on (the element is kept up by tick()). */
 function clock(t: Task): HTMLElement {
   const el = h("span", { class: "task-clock" });
-  if (t.started) { el.dataset.from = String(t.started); if (t.ended) el.dataset.to = String(t.ended); }
-  el.textContent = t.started ? mss((t.ended ?? nowS()) - t.started) : "–";
+  // (Counted on only while it is worked on: an offered task is not, and shows no live clock — one
+  // resumed before a resume cleared its last round's started still has it in the data, and must
+  // not count up from then as if it were being worked on now.)
+  const counting = t.status === "working" && t.started != null;
+  if (t.started != null && (counting || t.ended != null)) {
+    el.dataset.from = String(t.started);
+    if (t.ended != null) el.dataset.to = String(t.ended);
+    el.textContent = mss((t.ended ?? nowS()) - t.started);
+  } else el.textContent = "–";
   return el;
 }
 function tick(root: HTMLElement): void {
@@ -80,7 +87,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   const own = meta0.own ?? meta0.control;
   let tasks = await api<Task[]>("/api/tasks");
   const agents = await api<Agent[]>("/api/agents");
-  const workers = agents.filter((a) => !a.local && (a.can as { work?: boolean }).work);
+  const workers = taskWorkers(agents);
   const openId = /^\d+$/.test(arg) ? Number(arg) : 0;
   let open: Detail | null = null;
   if (openId) { try { open = await api<Detail>(`/api/tasks/${openId}?tail=400`); } catch { /* no such task: the cards alone */ } }
@@ -180,6 +187,8 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
         buttons.push(h("button", { type: "button", onclick: () => { if (window.confirm(`Cancel task ${t.id}?`)) void act(() => api(`/api/tasks/${t.id}/cancel`, {})); } }, "Cancel"));
       if (own && t.status === "failed")
         buttons.push(h("button", { type: "button", class: "primary", onclick: () => void act(() => api(`/api/tasks/${t.id}/resume`, {})) }, "Offer it again"));
+      if (own && t.status === "done")
+        buttons.push(h("button", { type: "button", title: "With a note on what was wrong or unverified, written below its thread", onclick: () => { waitBox.scrollIntoView({ block: "center" }); waitBox.querySelector("textarea")?.focus(); } }, "Send back"));
       const fact = (k: string, v: HTMLElement | string) => h("div", { class: "fact" }, h("small", null, k), h("div", null, v));
       const parts: (HTMLElement | null)[] = [
         h("div", { class: "task-hero" }, h("a", { class: "chip", href: "#/tasks" }, "← all tasks"), h("span", { class: "task-id" }, `#${t.id}`), h("h2", null, t.title), badge(t), h("span", { class: "spacer" }), buttons),
@@ -220,7 +229,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           h("h5", null, "The goal"), md(t.goal), t.scope ? [h("h5", null, "The scope"), md(t.scope)] : null, h("h5", null, "Done when"), md(t.done_when))];
       headBox.replaceChildren(...parts.filter((x) => x != null));
       // What is waited for, and the answer to it, where they are needed.
-      const area = h("textarea", { rows: "4", placeholder: t.status === "waiting" ? "your decision, in the task's thread" : `to the task's thread, as the owner` }) as HTMLTextAreaElement;
+      const area = h("textarea", { rows: "4", placeholder: t.status === "waiting" ? "your decision, in the task's thread" : t.status === "done" ? "what was wrong or unverified: the note it is sent back with" : `to the task's thread, as the owner` }) as HTMLTextAreaElement;
       area.value = drafts.get(t.id) ?? "";
       area.addEventListener("input", () => drafts.set(t.id, area.value));
       const err = h("span", { class: "error" });
@@ -233,11 +242,23 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
         } catch (e) { err.textContent = (e as Error).message; }
       };
       const writeBtn = h("button", { type: "button", onclick: () => void write(false) }, "Write it in the thread");
+      // A done task sent back: the note goes in with the resume, which puts it in the thread.
+      const sendBack = async () => {
+        try {
+          await api(`/api/tasks/${t.id}/resume`, { note: area.value, as: "owner" });
+          drafts.delete(t.id);
+          again();
+        } catch (e) { err.textContent = (e as Error).message; }
+      };
       if (!own) waitBox.replaceChildren(h("p", { class: "dim" }, "Read only here: a task is answered from the lab's own machine, or from a browser signed in as its owner: \"Sign in\", at the top."));
       else if (t.status === "waiting") waitBox.replaceChildren(h("div", { class: "task-wait" },
         h("h4", null, h("i", null, "?"), " It waits for a decision of yours"),
         h("p", { class: "dim" }, "Its question is the thread's last message. Your answer goes into the thread, and the task is offered again: its worker starts anew and reads the thread, the answer in it."),
         area, h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => void write(true) }, "Answer, and offer it again"), writeBtn, err)));
+      else if (t.status === "done") waitBox.replaceChildren(h("div", { class: "task-wait" },
+        h("h4", null, h("i", null, "✓"), " Done — sent back?"),
+        h("p", { class: "dim" }, "Where the review found the work unverified or wrong, it is sent back with a note: offered again, a new round on the same branch and the same clone where the agent still holds it, the note in its thread for the worker to read."),
+        area, h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => void sendBack() }, "Send it back"), writeBtn, err)));
       else waitBox.replaceChildren(h("div", { class: "task-reply" }, area, h("div", { class: "row" }, writeBtn, err)));
     }
     thread.show(open.messages);

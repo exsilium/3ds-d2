@@ -63,6 +63,13 @@ export interface Agent {
     bench?: { single_ms?: number; work?: string };
   };
 }
+/** The machines a task may be given to (#224): the agents beside the lab that have a coding
+ * agent — the Tasks page's form. The lab's own machine is not among them: it is the host, shown
+ * in a block of its own on the Agents page, and it takes no tasks. (Where a lane or an experiment
+ * is given to a machine, the host still is: the Experiments page's form lists every machine.) */
+export function taskWorkers(agents: Agent[]): Agent[] {
+  return agents.filter((a) => !a.local && !!(a.can as { work?: boolean }).work);
+}
 // An experiment: a bot session asked for from the page (the server's experiments.ts).
 export interface BotState {
   t: number; area: number | null; x: number | null; y: number | null; hp: number | null; hpmax: number | null;

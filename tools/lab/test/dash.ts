@@ -61,6 +61,7 @@ const made = [
   "session: start 1797000000 build 3fba7444c48b-aot495cd2 version 0.6.0-dev",
   "environment: console, Luma3DS 13.5.0",
   "heap 97280 KiB at 08000000, linear 61184 KiB, app memory 182272 KiB",
+  "arena: ctr-game-n3, 64512 KiB at 08400000",
   "memory beyond the arena: 49152 KiB of linear memory (10982 KiB left)",
   "frame drawing: core 2",
   "[rt] cpu: CpuAot, a build with no Box86",
@@ -95,6 +96,7 @@ fs.writeFileSync(path.join(madeDir, "events.jsonl"),
   eq("made log: ids", [p.source_id, p.aot_id, p.version, p.cpu], ["3fba7444c48b", "495cd2", "0.6.0-dev", "CpuAot"]);
   eq("x86 build id", splitBuildId("3fba7444c48b"), { source_id: "3fba7444c48b", aot_id: null });
   eq("made log: memory", [p.heap_kib, p.linear_kib, p.app_memory_kib, p.beyond_arena_kib, p.sprite_cache_kib, p.sound_memory_kib], [97280, 61184, 182272, 49152, 38848, 10240]);
+  eq("made log: the arena's address", p.arena_address, "08400000");
   eq("made log: blocks", p.windows.length, 4);
   eq("made log: windows with frames", played(p.windows).length, 3);
   const w = p.windows[1];
@@ -117,6 +119,7 @@ eq("schema version", (db.prepare("PRAGMA user_version").get() as { user_version:
 
 const first = ingestFile(db, madeLog, { label: "made up" });
 eq("made log ingested", [first.status, first.summary?.windows, first.summary?.frames_median, first.events], ["new", 3, 240, 10]);
+eq("the arena's address in the session row", getSession(db, first.id!)?.arena_address, "08400000");
 eq("the same file again", ingestFile(db, madeLog).status, "same");
 eq("a bot's events beside the log", getEvents(db, first.id!).filter((e) => e.kind === "bot" || e.kind === "kill").map((e) => [e.t, e.text, e.data]),
   [[15, "town reached", { area: 1 }], [31, "Fallen", null]]);
@@ -182,6 +185,106 @@ for (const f of webFiles) {
   }
 }
 
+// The Agents page's word for an agent with nothing running (#224), and the host's block: the
+// lab's own machine is not listed among the agents — it is the host, in a block of its own.
+{
+  const { idleWord, hostLines } = await import("../web/pages/agents.ts");
+  eq("an agent beside the lab, idle and online, asks for work", idleWord({ online: true }), "idle: asks for work");
+  eq("a machine not heard from says nothing of the kind", idleWord({ online: false }), "–");
+  const lines = hostLines({ root: "/lab/checkout", branch: "development", head: "abcdef123456", started_on: "abcdef123456", stale: false, address: "127.0.0.1", port: 4780 });
+  const text = lines.map(([k, v]) => `${k}: ${v}`).join("\n");
+  check("the host's block says it is the host and takes no tasks", /the lab's host/.test(text) && /takes no tasks/.test(text), text);
+  eq("the host's block gives the folder the lab runs from", lines[1], ["The folder the lab runs from", "/lab/checkout"]);
+  check("the host's block gives its checkout's branch and commit", text.includes("development @ abcdef123456"), text);
+  check("the host's block gives the address and port it serves", text.includes("127.0.0.1:4780"), text);
+  check("the host's block says what it does for the lab: lanes (tests), Azahar runs and experiments, a console",
+    /lanes \(tests\)/.test(text) && /Azahar runs and experiments/.test(text) && /console/.test(text), text);
+  check("the host's block names no coding agent and no asking for work", !/coding agent|Vibe|Codex|asks for work/i.test(text), text);
+  const nolab = hostLines({ root: "/lab/checkout", branch: null, head: null, started_on: null, stale: false, address: "0.0.0.0", port: 4780 });
+  check("a host whose folder is no git checkout says so", nolab[2][1].includes("not known"), nolab[2]);
+}
+
+// The Tasks page's form offers the agents with a coding agent, and not the lab's host (#224).
+{
+  const { taskWorkers } = await import("../web/lib.ts");
+  const list: any[] = [
+    { name: "labmac", local: true, can: { work: true, targets: ["lane", "azahar", "console"] } },
+    { name: "far", local: false, can: { work: true } },
+    { name: "lanes-only", local: false, can: { work: false, targets: ["lane"] } },
+  ];
+  eq("the form's machines: the agents with a coding agent, and not the host", taskWorkers(list).map((a) => a.name), ["far"]);
+}
+
+// The Floor page's pure functions (#224): the rows made of /api/floor's answer, tested without a
+// browser, as the Agents page's words are.
+{
+  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows } = await import("../web/pages/floor.ts");
+  const now = 1_000_000;
+  eq("the first line of a note", firstLine("\n  Taken.\nand more"), "Taken.");
+  eq("how long ago, in words", [ago(now - 60, now), ago(now - 300, now), ago(now - 7200, now)], ["60 s ago", "5 min ago", "2 h ago"]);
+  eq("the coding agent's name by its kind",
+    [workerName({ kind: "vibe", command: "vibe", version: "1" }), workerName({ kind: "codex", command: "codex", version: "1" }), workerName({ kind: null, command: "/usr/local/bin/vibe", version: null }), workerName(null)],
+    ["Mistral Vibe", "OpenAI Codex", "Mistral Vibe", ""]);
+
+  const base = { online: true, worker: null, task: null, queued: [], tests: null, tests_queued: 0, experiment: null };
+  const working = { ...base, name: "far", worker: { kind: "vibe", command: "vibe", version: "1.2.3" },
+    task: { id: 7, title: "A working task", issue: 224, issue_url: "https://example.invalid/224", started: now - 600, minutes: 60, round: 2, last: { author: "far", text: "Took the task.\nsecond line", created: now - 300 } },
+    queued: [{ id: 8, title: "Queued one" }, { id: 9, title: "Queued two" }] };
+  const r = machineRow(working as any, now);
+  eq("a working machine's row: what it is at, its progress of the time given, its last note, its queue",
+    [r.state, r.idle, r.at, r.href, r.progress, r.lastNote, r.queued.map((q: any) => q.id), r.worker],
+    ["working", false, "task #7: A working task", "#/tasks/7", "10:00 of 60 min", "far: Took the task. · 5 min ago", [8, 9], "Mistral Vibe"]);
+  const longNote = machineRow({ ...working, task: { ...working.task, last: { author: "far", text: `${"x".repeat(200)}\nsecond line`, created: now - 300 } } } as any, now);
+  eq("a long first line of a note is shown short", [longNote.lastNote!.includes("…"), longNote.lastNote!.length < 200], [true, true]);
+  const idle = machineRow({ ...base, name: "idle-one" } as any, now);
+  eq("a machine connected with nothing to do and nothing queued is marked plainly", [idle.state, idle.idle, idle.at], ["idle", true, ""]);
+  eq("a machine not heard from is offline", machineRow({ ...base, name: "off-one", online: false } as any, now).state, "offline");
+  eq("a machine with only work queued behind it waits", machineRow({ ...base, name: "wait-one", queued: [{ id: 3, title: "t" }] } as any, now).state, "waiting");
+  const tr = machineRow({ ...base, name: "t-one", tests: { id: 5, commit_asked: "abcdef123456", label: "", started: now - 60 } } as any, now);
+  eq("a machine running a tests job instead", [tr.state, tr.at, tr.href], ["tests", "tests job #5: abcdef123456", "#/tests/5"]);
+  const er = machineRow({ ...base, name: "e-one", experiment: { id: 6, label: "run", target: "azahar" } } as any, now);
+  eq("a machine running an experiment", [er.state, er.at, er.href], ["experiment", "experiment #6: run", "#/experiments/6"]);
+
+  const answer = { now, from: now - 86400, machines: [working, { ...base, name: "off-one", online: false }, { ...base, name: "idle-one" }, { ...base, name: "wait-one", queued: [{ id: 3, title: "t" }] }] } as any;
+  eq("the idle machines come first, then the ones at work, those with work queued, those not heard from",
+    machineRows(answer).map((x: any) => x.name), ["idle-one", "far", "wait-one", "off-one"]);
+
+  eq("what waits: passed to the owner first, then with the chief, then tasks waiting and failed",
+    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2" }],
+      tasks: [{ id: 4, title: "T failed", status: "failed", agent: "far" }, { id: 5, title: "T waiting", status: "waiting", agent: "idle-one" }] })
+      .map((x: any) => [x.kind, x.id, x.word, x.who, x.href]),
+    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
+     ["task", 5, "waits for an answer", "idle-one", "#/tasks/5"], ["task", 4, "failed", "far", "#/tasks/4"]]);
+  eq("nothing waits gives no rows", waitRows({ proposals: [], tasks: [] }), []);
+
+  eq("the host's running work in words",
+    hostRows({ name: "host", running: [{ kind: "experiment", id: 3, target: "lane", label: "lane run" }, { kind: "tests", id: 4, target: null, label: "abc123" }] }).map((x: any) => [x.word, x.href]),
+    [["a lane — experiment #3: lane run", "#/experiments/3"], ["tests job #4: abc123", "#/tests/4"]]);
+  eq("a host running nothing gives no rows", hostRows({ name: "host", running: [] }), []);
+
+  const today = todayRows({ tasks: [
+      { id: 7, title: "Done one", agent: "far", branch: "task/x", status: "done", created: now - 9000, started: now - 7200, ended: now - 3600, cost: { input: 1_500_000, output: 42_000 } },
+      { id: 8, title: "Failed one", agent: "far", branch: "task/y", status: "failed", created: now - 5000, started: null, ended: now - 4000, cost: null }],
+    by_machine: [{ agent: "far", tasks: 2, done: 1, failed: 1, seconds: 4600, input: 1_500_000, output: 42_000, costed: 1 }] });
+  eq("today's rows: result, branch, how long each took, the cost where it is known",
+    today.rows.map((x: any) => [x.id, x.result, x.branch, x.took, x.cost]),
+    [[7, "done", "task/x", "60:00", "1.5M in · 42k out"], [8, "failed", "task/y", "16:40", null]]);
+  eq("the day's sum by machine", today.sums.map((x: any) => [x.agent, x.word]),
+    [["far", "2 tasks · 1 done, 1 failed · 76:40 · 1.5M in, 42k out (cost known for 1 of 2)"]]);
+
+  const tl = timelineRows({ rows: [
+      { machine: "far", local: false, spans: [{ from: now - 7200, to: now - 3600, kind: "task", ref: 7 }, { from: now - 600, to: now, kind: "task", ref: 9 }] },
+      { machine: "host", local: true, spans: [] }] }, now - 86400, now);
+  const farRow = tl[0];
+  check("the timeline's spans as shares of the window",
+    Math.abs(farRow.spans[0].left - 79200 / 86400) < 1e-9 && Math.abs(farRow.spans[0].width - 3600 / 86400) < 1e-9 && farRow.spans[1].kind === "task", farRow.spans);
+  eq("the idle stretches are what no span covers", farRow.idle.length, 2);
+  check("the idle stretches' shares",
+    Math.abs(farRow.idle[0].left) < 1e-9 && Math.abs(farRow.idle[0].width - 79200 / 86400) < 1e-9 &&
+    Math.abs(farRow.idle[1].left - 82800 / 86400) < 1e-9 && Math.abs(farRow.idle[1].width - 3000 / 86400) < 1e-9, farRow.idle);
+  eq("a machine with no spans is idle all along", [tl[1].spans.length, tl[1].idle.length, tl[1].idle[0].left, tl[1].idle[0].width, tl[1].local], [0, 1, 0, 1, true]);
+}
+
 // ---- the server ----
 // (The experiments' runner is the stand-in, and their folders are under the test's own: nothing
 // here starts the game or writes under build/.)
@@ -224,6 +327,8 @@ const post = async (p: string, body: unknown, headers: Record<string, string> = 
 try {
   const meta = await get("/api/meta");
   check("GET /api/meta", meta.status === 200 && meta.json.schema === SCHEMA_VERSION && meta.json.metrics.some((m: any) => m.key === "frames" && m.better === "higher"), meta.json);
+  // The lab's host, for the Agents page's block (#224): the folder the lab runs from and what it serves.
+  eq("meta: the host's folder, address and port", [meta.json.lab?.root, meta.json.lab?.address, meta.json.lab?.port], [tmp, "127.0.0.1", dash.port]);
 
   const list = await get("/api/sessions");
   const want = 1 + (long ? 1 : 0) + (emu ? 1 : 0);
@@ -676,6 +781,87 @@ try {
   console.log(`FAIL the server's checks threw: ${(e as Error).stack}`);
 }
 await dash.close();
+
+// ---- the Floor page's answer (#224): /api/floor for a fixture with a working task, a queued
+// one, an idle machine, an undecided proposal and a task ended with a cost ----
+{
+  const fdb = path.join(tmp, "floor.db");
+  const t0 = Math.floor(Date.now() / 1000);
+  const fx = openDb(fdb);
+  const agent = (name: string, can: string, spec: string, lastSeen: number) =>
+    fx.prepare("INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, 1, ?, ?, ?, ?)").run(name, spec, can, t0 - 90000, lastSeen);
+  agent("far", JSON.stringify({ work: true, tests: true, targets: ["lane"] }), JSON.stringify({ worker: { kind: "vibe", command: "vibe", version: "1.2.3" } }), t0);
+  agent("idle-one", JSON.stringify({ work: true }), JSON.stringify({ worker: { kind: "codex", command: "codex", version: "0.1.0" } }), t0);
+  agent("off-one", JSON.stringify({ work: true }), "{}", t0 - 3600);
+  agent("lanes-only", JSON.stringify({ tests: true, targets: ["lane"] }), "{}", t0);   // no coding agent: takes no tasks
+  const task = (id: number, who: string, status: string, f: { created: number; started?: number | null; ended?: number | null; round?: number; minutes?: number; issue?: number | null; branch?: string; usage?: string | null; title?: string }) =>
+    fx.prepare(`INSERT INTO tasks (id, created, title, goal, done_when, branch, agent, turns, status, round, started, ended, issue, issue_url, minutes, usage)
+      VALUES (?, ?, ?, 'g', 'd', ?, ?, 60, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, f.created, f.title ?? `Task ${id}`, f.branch ?? `task/t${id}`, who, status, f.round ?? 0, f.started ?? null, f.ended ?? null,
+      f.issue ?? null, f.issue ? `https://example.invalid/${f.issue}` : null, f.minutes ?? 60, f.usage ?? null);
+  task(1, "far", "working", { created: t0 - 7200, started: t0 - 600, round: 2, minutes: 60, issue: 224, title: "Working task" });
+  task(2, "far", "offered", { created: t0 - 3600, title: "Queued task" });
+  task(3, "far", "done", { created: t0 - 10000, started: t0 - 9000, ended: t0 - 3600, round: 1, title: "Done task",
+    usage: JSON.stringify([{ round: 1, input: 1500000, cached: 0, output: 42000, steps: 10, wall_s: 5400, tools_s: 600, model: null, kind: "vibe", worker: null }]) });
+  task(4, "off-one", "failed", { created: t0 - 20000, started: t0 - 19000, ended: t0 - 7200, title: "Failed task" });
+  // (A task offered again as a resume before it cleared the last round's started left it — rows
+  // in the lab's own data still are — no span of it in the timeline: a machine is not at a task
+  // that waits for it.)
+  task(5, "far", "offered", { created: t0 - 30000, started: t0 - 25000, round: 1, title: "Queued again" });
+  fx.prepare("INSERT INTO messages (thread, author, text, created) VALUES ('task-1', 'far', ?, ?)").run("Took the task again (round 2).\nWorking on it.", t0 - 300);
+  fx.prepare("INSERT INTO proposals (id, created, author, about, title, text, status) VALUES (1, ?, 'far', 'lab', 'A proposal waiting', 'words', 'proposed')").run(t0 - 5000);
+  fx.prepare("INSERT INTO proposals (id, created, author, about, title, text, status, decided_by, decided) VALUES (2, ?, 'chief', '3ds-d2', 'Passed to the owner', 'words', 'escalated', 'chief', ?)").run(t0 - 6000, t0 - 4000);
+  fx.prepare("INSERT INTO test_jobs (id, created, label, agent, commit_asked, lanes, status, started) VALUES (1, ?, '', 'lanes-only', 'abcdef1234567890', ?, 'running', ?)").run(t0 - 2000, JSON.stringify(["aot"]), t0 - 1200);
+  fx.close();
+
+  const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } } });
+  base = `http://127.0.0.1:${floorDash.port}`;
+  try {
+    // (A running experiment of the host's own is inserted after the start: begin() fails the ones
+    // a server before it left running, as it should.)
+    const fx2 = openDb(fdb);
+    fx2.prepare("INSERT INTO experiments (id, created, label, target, profile, mode, seconds, runs, status, started, agent) VALUES (9, ?, 'host lane run', 'lane', 'hammerdin-baal', 'held', 600, 1, 'running', ?, NULL)").run(t0 - 5000, t0 - 4000);
+    fx2.close();
+
+    const f = await get("/api/floor");
+    check("GET /api/floor answers, with its 24-hour window", f.status === 200 && f.json.now >= t0 && f.json.from === f.json.now - 86400, f.json);
+    const machines = f.json.machines as any[];
+    eq("the machines that take tasks: not the host, not one without a coding agent", machines.map((m) => m.name).sort(), ["far", "idle-one", "off-one"]);
+    const far = machines.find((m) => m.name === "far");
+    eq("the working task: title, issue, time given, round, started; the machine online, its coding agent",
+      [far.task.id, far.task.title, far.task.issue, far.task.minutes, far.task.round, far.task.started, far.online, far.worker.kind],
+      [1, "Working task", 224, 60, 2, t0 - 600, true, "vibe"]);
+    eq("the last note in its thread", [far.task.last.author, far.task.last.text, far.task.last.created], ["far", "Took the task again (round 2).\nWorking on it.", t0 - 300]);
+    eq("the tasks queued behind it, in order", far.queued.map((q: any) => [q.id, q.title]), [[2, "Queued task"], [5, "Queued again"]]);
+    const idleOne = machines.find((m) => m.name === "idle-one");
+    eq("an idle machine: connected, nothing at, nothing queued", [idleOne.online, idleOne.task, idleOne.queued.length, idleOne.tests, idleOne.tests_queued, idleOne.experiment], [true, null, 0, null, 0, null]);
+    eq("a machine not heard from is not online", machines.find((m) => m.name === "off-one").online, false);
+    eq("the host, and what it runs now", [f.json.host.name, f.json.host.running.map((r: any) => [r.kind, r.id, r.target, r.label])],
+      ["host-one", [["experiment", 9, "lane", "host lane run"]]]);
+    eq("what waits: the undecided proposals, and the failed task",
+      [f.json.waits.proposals.map((p: any) => [p.id, p.status, p.title]), f.json.waits.tasks.map((t: any) => [t.id, t.status, t.agent])],
+      [[[1, "proposed", "A proposal waiting"], [2, "escalated", "Passed to the owner"]], [[4, "failed", "off-one"]]]);
+    eq("today: the tasks ended in the last 24 hours, with the cost where it is known",
+      f.json.today.tasks.map((t: any) => [t.id, t.status, t.branch, t.cost]),
+      [[3, "done", "task/t3", { input: 1500000, output: 42000 }], [4, "failed", "task/t4", null]]);
+    eq("the day's sum by machine",
+      f.json.today.by_machine.map((s: any) => [s.agent, s.tasks, s.done, s.failed, s.seconds, s.input, s.output, s.costed]),
+      [["far", 1, 1, 0, 5400, 1500000, 42000, 1], ["off-one", 1, 0, 1, 11800, 0, 0, 0]]);
+    const rows = f.json.timeline.rows as any[];
+    eq("a timeline row a registered machine, the host marked local", rows.map((r) => [r.machine, r.local]),
+      [["host-one", true], ["far", false], ["idle-one", false], ["lanes-only", false], ["off-one", false]]);
+    eq("far's spans: the ended task's and the running one's, in time's order, clipped to the window",
+      rows.find((r) => r.machine === "far").spans.map((s: any) => [s.kind, s.ref, s.from, s.to]),
+      [["task", 3, t0 - 9000, t0 - 3600], ["task", 1, t0 - 600, f.json.now]]);
+    eq("a resumed task, offered again, gives no span", rows.find((r) => r.machine === "far").spans.some((s: any) => s.ref === 5), false);
+    eq("a tests job's span on the machine that runs it", rows.find((r) => r.machine === "lanes-only").spans.map((s: any) => [s.kind, s.ref]), [["tests", 1]]);
+    eq("the host's experiment span", rows.find((r) => r.machine === "host-one").spans.map((s: any) => [s.kind, s.ref]), [["experiment", 9]]);
+    eq("an idle machine has no spans", rows.find((r) => r.machine === "idle-one").spans, []);
+  } finally {
+    await floorDash.close();
+  }
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 
 console.log(`${failed ? "FAILED" : "ok"}: ${passed} passed, ${failed} failed`);

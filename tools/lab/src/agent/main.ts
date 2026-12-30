@@ -54,7 +54,7 @@ export interface AgentOpts {
   pollMs?: number; syncMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
-  /** How this agent starts again after it has updated itself (#224); none: it says so and runs on as it is. */
+  /** How this agent starts again after it has updated itself (#224); the command line's is selfRestart below. None: it says so and runs on as it is. */
   restart?: () => void;
   /** The commit this agent's process began on, in place of asking git (a test's). */
   startedOn?: string;
@@ -69,11 +69,21 @@ const WORD = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 const CHUNK = 4 << 20;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** An agent's name as a Docker tag: its letters and digits in lower case, anything else a dash. */
+export function imageTag(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[.-]+/, "").slice(0, 60) || "local";
+}
+
 export function startAgent(o: AgentOpts): Running {
   const root = path.resolve(o.root ?? REPO_ROOT);
   const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
   const log = o.log ?? ((l: string) => console.log(`[agent] ${l}`));
   const base = o.server.replace(/\/+$/, "");
+  // The Docker images this agent's work builds and runs are tagged with its own name
+  // (scripts/docker.sh, D2_IMAGE_TAG): a machine may run two agents, each in a checkout of its
+  // own, and neither builds over the other's images nor ends the other's containers. Everything
+  // the agent starts inherits it. A tag set by whoever started the agent is left as it is.
+  if (!o.described && !process.env.D2_IMAGE_TAG) process.env.D2_IMAGE_TAG = imageTag(o.name);
   let stopped = false, busy = false;
   let child: ChildProcess | null = null;
 
@@ -706,7 +716,9 @@ export function startAgent(o: AgentOpts): Running {
       }
       await sleep(o.pollMs ?? 3000);
     }
-    if (again) o.restart?.();
+    // (The session is let go before starting again: the process that waits from here on holds
+    // nothing of the agent's — no timers, no calls, no session.)
+    if (again) { session = null; o.restart?.(); }
   })();
 
   return {
@@ -719,6 +731,15 @@ export function startAgent(o: AgentOpts): Running {
     },
   };
 }
+
+// ---- starting again after an update (#224) ----
+// In src/restart.ts, shared with the lab's own server (src/dash/server.ts), which had the same
+// trouble of old processes left behind before it took the same cure.
+// (Imported and then exported: the entry below calls it, and a bare `export ... from` gives this
+// file no name for it. With that, every agent started on that commit ended at its start with
+// "selfRestart is not defined", which the tests' stand-in, importing it from here, never saw.)
+import { selfRestart } from "../restart.ts";
+export { selfRestart };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2), opt: Record<string, string> = {};
@@ -735,14 +756,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     process.exit(2);
   }
   const name = (opt.name ?? os.hostname().split(".")[0]).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63);
-  // Started again after an update: a new process of the same command line, with the new code,
-  // this one staying only to wait for it and to end as it ends (so whoever started the agent,
-  // a terminal or a service, still has it).
-  const restart = () => {
-    const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
-    for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
-    next.on("exit", (code) => process.exit(code ?? 0));
-  };
-  const a = startAgent({ server: opt.server, name, token, restart, fetchGame: process.env.LAB_FETCH_GAME !== "0" });
+  const a = startAgent({ server: opt.server, name, token, restart: selfRestart(), fetchGame: process.env.LAB_FETCH_GAME !== "0" });
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void a.stop().then(() => process.exit(0)); });
 }

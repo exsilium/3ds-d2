@@ -9,7 +9,8 @@
 // A task is a goal, its scope, the branch to work on and what done means, given to one agent.
 // Only the lab's own machine makes one. Its states: offered (it waits for the agent), working
 // (the agent has taken it: its coding agent runs), waiting (the worker asked for a decision and
-// stopped; an answer in its thread and "resume" offer it again), done, failed, cancelled.
+// stopped; an answer in its thread and "resume" offer it again), done (sent back the same way,
+// with a note on what was wrong, where the review found the work unverified), failed, cancelled.
 // What the worker leaves is in the task's folder (build/lab/tasks/<id>): what it said, its
 // REPORT.md or QUESTION.md, and result.json (the branch, its last commit, whether it is pushed).
 import fs from "node:fs";
@@ -100,8 +101,8 @@ export interface Work {
   task(id: number, tail: number): { task: TaskShown; issue_text: string | null; messages: Message[]; log: string[]; report: string | null; question: string | null };
   create(b: Record<string, unknown>): TaskShown;
   cancel(id: number): { removed: boolean; task: TaskShown | null };
-  /** A task that waits for a decision is offered again: the worker reads its thread, the answer in it. */
-  /** (minutes: another limit for the round to come, where the last one was too short.) */
+  /** A task that waits for a decision, that failed, or that is done, is offered again: the worker reads its thread, the answer in it. A done task is sent back with a note (what the review found wrong), said in its thread. */
+  /** (minutes: another limit for the round to come, where the last one was too short; turns: the same.) */
   resume(id: number, b?: Record<string, unknown>): TaskShown;
   // ---- the agent's side (the caller has seen to its token and its name) ----
   /** What the chief is to be told of, after one it has: a task that ended or waits, a proposal, the owner's word. */
@@ -363,10 +364,14 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
       }
       const note = words(b.note, "note", 16000, false);
-      if (r.status !== "waiting" && r.status !== "failed") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, or that failed, is offered again`);
+      if (r.status !== "waiting" && r.status !== "failed" && r.status !== "done") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, that failed, or that is done, is offered again`);
+      // (A done task is sent back with a note: what the review found unverified or wrong, in its thread for the worker's next round to read.)
+      if (r.status === "done" && !note) throw new Refused(400, "a done task is sent back with a note: what was wrong or unverified, in its thread");
       if (turns != null) db.prepare("UPDATE tasks SET turns = ? WHERE id = ?").run(turns, id);
       if (note) add(`task-${id}`, b.as === "owner" ? "owner" : "chief", note);
-      set(id, { status: "offered", ended: null, error: null, exit_status: null });
+      // (The last round's started is cleared with its ended: a task offered again is not being
+      // worked on and must not look like it is — the round's times live in its folder.)
+      set(id, { status: "offered", started: null, ended: null, error: null, exit_status: null });
       return shown(row(id)!);
     },
 

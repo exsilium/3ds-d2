@@ -5,13 +5,14 @@
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
 import fs from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import crypto from "node:crypto";
 import path from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
+import { selfRestart } from "../restart.ts";
 import { DEFAULT_DB, REPO_ROOT, SCHEMA_VERSION, editSession, getEvents, getSession, getWindows, listSessions, openDb, parseArgs } from "./db.ts";
 import type { SessionRow } from "./db.ts";
 import { WINDOW_COLUMNS } from "./parse.ts";
@@ -24,6 +25,7 @@ import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
 import { startPackages } from "./package.ts";
 import { startWork } from "./work.ts";
+import { floorAnswer } from "./floor.ts";
 import { startFollow } from "./follow.ts";
 import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
@@ -75,6 +77,8 @@ export interface DashOpts {
   giveGame?: boolean;
   /** The commit the lab's checkout is at (12 characters), in place of asking git (a test's). */
   head?: () => string | null;
+  /** The branch the lab's checkout is on, in place of asking git (a test's). */
+  branch?: () => string | null;
   /** The lab's own checkout pulled, in place of git (a test's). */
   pull?: () => { ok: boolean; from: string; to: string; said: string };
   /** How this server is started again on the code its checkout has now (the command line's own way; none: it is not). */
@@ -136,6 +140,19 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     return headSeen.commit;
   });
   const startedOn = head();
+  // The checkout's branch, for the host's block on the Agents page (#224).
+  let branchSeen = { at: 0, branch: null as string | null };
+  const branch = opts.branch ?? (() => {
+    if (Date.now() - branchSeen.at > 5000) {
+      const r = git("rev-parse", "--abbrev-ref", "HEAD");
+      const b = r.status === 0 ? r.stdout.trim() : "";
+      branchSeen = { at: Date.now(), branch: b && b !== "HEAD" && b.length <= 80 ? b : null };
+    }
+    return branchSeen.branch;
+  });
+  // What this server serves, for the host's block (#224): the address it was started on and the
+  // port it bound (known once it listens).
+  const served = { address: opts.host ?? "127.0.0.1", port: opts.port ?? 4780 };
   const labUpdateFile = path.join(experiments.core.root, "build/lab/lab-update.json");
   const labPull = opts.pull ?? (() => {
     const from = head() ?? "";
@@ -148,7 +165,8 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     let updated: unknown = null;
     try { updated = JSON.parse(fs.readFileSync(labUpdateFile, "utf8")); } catch { /* never */ }
     const now = head();
-    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated };
+    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated,
+      root: experiments.core.root, branch: branch(), address: served.address, port: served.port };
   };
   let closing = false;
   const agents = startAgents(db, experiments.core, tests, packages, work, { giveGame: opts.giveGame !== false, head });
@@ -611,6 +629,9 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       ownMachine(req);
       return work.link(await body(req));
     }
+    // The Floor page (#224): the whole lab at a glance, in one answer, from what the lab already
+    // keeps (src/dash/floor.ts). Read by anyone who reads the lab, as the tasks are.
+    if (p === "/api/floor" && get) return floorAnswer(db, { localName: experiments.core.localName, now: experiments.core.now() });
     if (p === "/api/tasks" && get) return work.tasks();
     if (p === "/api/tasks" && post) {
       ownMachine(req);
@@ -816,6 +837,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     server.once("error", reject);
     server.listen(opts.port ?? 4780, opts.host ?? "127.0.0.1", () => {
       experiments.begin();
+      served.port = (server.address() as AddressInfo).port;
       resolve({
         server,
         port: (server.address() as AddressInfo).port,
@@ -830,6 +852,24 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   });
 }
 
+/** The command line's way of starting the server again on an update (#224), with the same cure
+ * task 33 gave the agent (src/restart.ts): the server closed first (its experiment ended, its
+ * port freed), then this process started again — under a waiter it ends with the "start me again"
+ * status and the waiter above starts the next working process in its place, so no old process is
+ * left behind and the chain does not grow with the updates; else it becomes the one thin waiter,
+ * and whoever started the lab, a terminal or a service, still has the process it started. One at
+ * a time: two asks must not start two. */
+export function restartOnUpdate(getSelf: () => { close: () => Promise<void> } | null): () => void {
+  const again = selfRestart();
+  let restarting = false;
+  return () => {
+    if (restarting) return;
+    restarting = true;
+    console.log("lab dashboard: starting again on the checkout's code");
+    void (getSelf()?.close() ?? Promise.resolve()).then(() => again());
+  };
+}
+
 if (import.meta.main) {
   const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control", "no-give-game"]);
   const port = opts.port ? Number(opts.port) : 4780;
@@ -841,18 +881,10 @@ if (import.meta.main) {
   const play = opts["follow-play"] != null ? Number(opts["follow-play"]) : undefined;
   if (play != null && (!Number.isInteger(play) || play < 30 || play > 14400)) { console.error("--follow-play: seconds in Azahar for each commit, 30 to 14400"); process.exit(2); }
   const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000, playSeconds: play } : undefined;
-  // Started again (#224): this server closed, then a new process of the same command line on the
-  // code the checkout has now, this one staying only to wait for it and to end as it ends (so
-  // whoever started the lab, a terminal or a service, still has it).
+  // Started again (#224): restartOnUpdate above — this server closed, then this process started
+  // again on the code the checkout has now, as src/restart.ts does (the same cure the agent has).
   let self: { close: () => Promise<void> } | null = null;
-  const restart = () => {
-    console.log("lab dashboard: starting again on the checkout's code");
-    void (self?.close() ?? Promise.resolve()).then(() => {
-      const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
-      for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
-      next.on("exit", (code) => process.exit(code ?? 0));
-    });
-  };
+  const restart = restartOnUpdate(() => self);
   startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], giveGame: !opts["no-give-game"], sessionCmd: opts["session-cmd"], follow, restart }).then(
     (d) => {
       self = d;

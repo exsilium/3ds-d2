@@ -45,4 +45,9 @@ echo "$verify" | grep -q "Hash: (GOOD)" && echo "$verify" | grep -q "Exheader ha
     ! echo "$verify" | grep -q "Hash: (FAIL)\|hash: (FAIL)" ||
     { echo "ctr-cia.sh: hash verification FAILED for $cia" >&2; echo "$verify" | grep -i hash >&2; exit 1; }
 cp "$elf" "${cia%.cia}.elf"   # the exact code of this CIA
-echo "$cia: $(du -h "$cia" | cut -f1), hashes verified"
+echo "$cia: hashes verified"
+# The size in bytes and the sums, not du's allocated blocks (which vary between runs of the same
+# file on APFS): two runs of one commit compare byte-for-byte, and the packing's determinism is settled.
+echo "size: $(stat -c %s "$cia")"
+echo "sha256: $(sha256sum "$cia" | cut -d' ' -f1)"
+echo "elf_sha256: $(sha256sum "$elf" | cut -d' ' -f1)"

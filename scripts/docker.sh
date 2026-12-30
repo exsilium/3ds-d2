@@ -39,12 +39,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TOOLCHAIN_IMAGE=3ds-d2/toolchain:local
-HOSTTEST_IMAGE=3ds-d2/hosttest:local
-CTRTOOLS_IMAGE=3ds-d2/ctrtools:local
-BANNER_IMAGE=3ds-d2/banner:local
-REDIVIVUS_IMAGE=3ds-d2/redivivus:local
-REDIVIVUS_CTR_IMAGE=3ds-d2/redivivus-ctr:local
+# The images' tag: "local", or D2_IMAGE_TAG where it is set. The lab's agent sets it to its own
+# name (tools/lab/src/agent/main.ts), so that two agents on one machine, each with a checkout of
+# its own branch, do not build over each other's images or end each other's containers. The
+# layers are Docker's own cache either way: an image under another tag costs no second build.
+IMAGE_TAG="${D2_IMAGE_TAG:-local}"
+TOOLCHAIN_IMAGE=3ds-d2/toolchain:$IMAGE_TAG
+HOSTTEST_IMAGE=3ds-d2/hosttest:$IMAGE_TAG
+CTRTOOLS_IMAGE=3ds-d2/ctrtools:$IMAGE_TAG
+BANNER_IMAGE=3ds-d2/banner:$IMAGE_TAG
+REDIVIVUS_IMAGE=3ds-d2/redivivus:$IMAGE_TAG
+REDIVIVUS_CTR_IMAGE=3ds-d2/redivivus-ctr:$IMAGE_TAG
 
 die() { echo "docker.sh: $*" >&2; exit 1; }
 
@@ -750,7 +755,9 @@ shell)
     else ensure_image toolchain "$TOOLCHAIN_IMAGE"; run_in "$TOOLCHAIN_IMAGE" bash; fi
     ;;
 *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    # The whole header comment, not a fixed range of it: a command added to the list below is
+    # discoverable here without this line being changed again (redivivus-bridge was not, #224).
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
     exit 2
     ;;
 esac

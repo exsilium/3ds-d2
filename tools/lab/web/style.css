@@ -658,3 +658,45 @@ button.chip.issue.on { background: color-mix(in srgb, var(--accent) 18%, transpa
 .say:hover .say-acts, .say:focus-within .say-acts { opacity: 1; }
 .task-clone { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 8px 12px; border-radius: 8px; border: 1px dashed var(--border); font-size: 0.9rem; }
 .task-cost { margin-top: 8px; background: none; border: 1px dashed var(--border); }
+
+/* ---- the Floor page (#224) ---- */
+.floor-machines { margin-bottom: 10px; table-layout: fixed; }
+.floor-machines th, .floor-machines td { white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
+.floor-machines th:nth-child(1), .floor-machines td:nth-child(1) { width: 13%; white-space: nowrap; }
+.floor-machines th:nth-child(2), .floor-machines td:nth-child(2) { width: 11%; white-space: nowrap; }
+.floor-machines th:nth-child(3), .floor-machines td:nth-child(3) { width: 10%; white-space: nowrap; }
+.floor-machines th:nth-child(4), .floor-machines td:nth-child(4) { width: 28%; }
+.floor-machines th:nth-child(5), .floor-machines td:nth-child(5) { width: 18%; }
+.floor-machines th:nth-child(6), .floor-machines td:nth-child(6) { width: 20%; }
+.floor-machines .floor-note { font-size: 0.88rem; }
+.floor-today-table { table-layout: fixed; }
+.floor-today-table th, .floor-today-table td { white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
+.floor-today-table th:nth-child(1), .floor-today-table td:nth-child(1) { width: 38%; }
+.floor-today-table th:nth-child(2), .floor-today-table td:nth-child(2) { width: 13%; white-space: nowrap; }
+.floor-today-table th:nth-child(3), .floor-today-table td:nth-child(3) { width: 17%; }
+.floor-today-table th:nth-child(4), .floor-today-table td:nth-child(4) { width: 9%; white-space: nowrap; }
+.floor-today-table th:nth-child(5), .floor-today-table td:nth-child(5) { width: 8%; white-space: nowrap; }
+.floor-today-table th:nth-child(6), .floor-today-table td:nth-child(6) { width: 15%; white-space: nowrap; }
+.floor-machine.is-offline { opacity: 0.65; }
+.floor-idle-badge { color: var(--good); border: 1px solid color-mix(in srgb, var(--good) 45%, transparent); background: color-mix(in srgb, var(--good) 9%, transparent); border-radius: 999px; padding: 1px 9px; font-size: 0.8rem; white-space: nowrap; }
+.floor-host { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 0.9rem; }
+.floor-wait-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.floor-sums { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: 2px; font-size: 0.88rem; }
+.floor-time-scale, .floor-time-row { display: flex; align-items: center; gap: 10px; }
+.floor-time-scale { margin: 6px 0 2px; }
+.floor-time-row { margin-bottom: 3px; }
+.floor-time-name { width: 170px; flex: none; text-align: right; font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.floor-time-marks { flex: 1; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.72rem; color: var(--ink2); }
+.floor-time-bar { position: relative; flex: 1; height: 16px; background: var(--wash); border: 1px solid var(--grid); border-radius: 3px; overflow: hidden; }
+.floor-idle { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, transparent, transparent 3px, color-mix(in srgb, var(--ink2) 14%, transparent) 3px, color-mix(in srgb, var(--ink2) 14%, transparent) 4px); }
+.floor-span { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+.floor-span.is-task { background: var(--accent); }
+.floor-span.is-tests { background: var(--s4); }
+.floor-span.is-experiment { background: var(--s3); }
+.floor-legend { display: flex; gap: 12px; align-items: center; font-size: 0.8rem; color: var(--ink2); font-weight: 400; }
+.floor-legend-item { display: inline-flex; gap: 5px; align-items: center; }
+.floor-legend-item i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.floor-legend-item.is-task i { background: var(--accent); }
+.floor-legend-item.is-tests i { background: var(--s4); }
+.floor-legend-item.is-experiment i { background: var(--s3); }
+.floor-legend-item.is-idle i { background: repeating-linear-gradient(45deg, transparent, transparent 2px, color-mix(in srgb, var(--ink2) 40%, transparent) 2px, color-mix(in srgb, var(--ink2) 40%, transparent) 3px); border: 1px solid var(--grid); }

@@ -223,6 +223,7 @@ codex login                      # an account of its own; the model is its own c
 LAB_WORKER=codex node tools/lab/src/agent/main.ts --server http://<the lab>:4780 --name <its name>
 ```
 
+- **What a machine's agent brings itself at its start:** the bot's submodules, the game's files and the saves from the lab where it has none, and on a Mac GNU sed (`brew install gnu-sed`, where Homebrew is there), which the emulator's script needs. Homebrew, Node, Docker and the coding agent are the owner's to install.
 - **A token a machine, a session a start** (#224). A machine's token is made on the lab's machine
   for its name (`build/lab/agent-tokens/<name>`, the owner's alone) and copied to it by hand, once.
   It is never committed and never printed: the command prints a fingerprint, and an agent whose

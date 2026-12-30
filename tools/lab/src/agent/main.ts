@@ -213,6 +213,25 @@ export function startAgent(o: AgentOpts): Running {
         log(`kolbot-SoloPlay was not fetched (its profiles will not run here): ${last(e)}`);
       }
     }
+    // GNU sed on a Mac, which the emulator's script needs (a Mac's own sed is another): where
+    // Homebrew is there it is asked for it, as the submodules are fetched above. No more than
+    // that is installed for a machine: Homebrew itself, Node and Docker are the owner's to put
+    // there, and Homebrew asks for no password for a package.
+    if (!o.described && process.platform === "darwin") {
+      const has = (cmd: string) => { try { execFileSync("sh", ["-c", `command -v ${cmd}`], { stdio: "ignore" }); return true; } catch { return false; } };
+      if (!has("gsed")) {
+        if (!has("brew")) log("GNU sed is not installed and neither is Homebrew: the emulator's script will not run here (brew install gnu-sed, once Homebrew is there)");
+        else {
+          log("GNU sed is not installed: asking Homebrew for it (brew install gnu-sed)");
+          try {
+            execFileSync("brew", ["install", "gnu-sed"], { stdio: ["ignore", "ignore", "pipe"], timeout: 10 * 60 * 1000, env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1" } });
+            log(has("gsed") ? "GNU sed is here" : "GNU sed is still not here: the emulator's script will not run on this machine");
+          } catch (e) {
+            log(`GNU sed was not installed (the emulator's script will not run here): ${last(e)}`);
+          }
+        }
+      }
+    }
     if (o.fetchSaves ?? !o.described) {
       // (Asked before this machine says what it can run: with the saves it can run what it could not.)
       try { await bootstrap(); } catch (e) { if ((e as { status?: number }).status === 401) throw e; log(`the lab's save folders were not fetched: ${(e as Error).message}`); }

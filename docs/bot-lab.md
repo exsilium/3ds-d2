@@ -414,7 +414,7 @@ Threads of what is written about the work, on the **Board** page: each tied to a
 The machines' table has **update** beside an agent's commit (`POST /api/agents/<name>/update`). It is a word, as every job is: nothing is named.
 
 - The next time the agent has no work it pulls its own checkout: its own branch from its own remote, fast-forward only, and not at all over changes that are not committed.
-- It tells the lab from which commit to which, or why not, and then starts again: a new process of the same command line, with the new code, which registers and says what it is of. However it was started (a terminal, a service) still has it.
+- It tells the lab from which commit to which, or why not, and then starts again: a new process of the same command line, with the new code, which registers and says what it is of. Node cannot replace its own process image, so the process that was started (a terminal, a service) does not end: it becomes one thin waiter that holds nothing of the agent's (no timers, no calls, no session) and passes on output, signals and the exit status, and the working process under it is started again in place at each update — never a waiter under a waiter, so the chain of processes does not grow with the updates. A process already under a waiter ends with a "start me again" status on an update, and its waiter starts the next one in its place.
 - Until it has done it, it is given no other work.
 
 ## What a bot's session is good for

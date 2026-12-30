@@ -54,7 +54,7 @@ export interface AgentOpts {
   pollMs?: number; syncMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
-  /** How this agent starts again after it has updated itself (#224); none: it says so and runs on as it is. */
+  /** How this agent starts again after it has updated itself (#224); the command line's is selfRestart below. None: it says so and runs on as it is. */
   restart?: () => void;
   /** The commit this agent's process began on, in place of asking git (a test's). */
   startedOn?: string;
@@ -706,7 +706,9 @@ export function startAgent(o: AgentOpts): Running {
       }
       await sleep(o.pollMs ?? 3000);
     }
-    if (again) o.restart?.();
+    // (The session is let go before starting again: the process that waits from here on holds
+    // nothing of the agent's — no timers, no calls, no session.)
+    if (again) { session = null; o.restart?.(); }
   })();
 
   return {
@@ -717,6 +719,47 @@ export function startAgent(o: AgentOpts): Running {
       if (c?.pid) { try { process.kill(-c.pid, "SIGTERM"); } catch { /* gone */ } }
       await loop;
     },
+  };
+}
+
+// ---- starting again after an update (#224) ----
+// Node cannot replace its own process image, so an agent that has updated itself starts a new
+// process of the same command line, with the new code. The process a terminal or a service
+// started does not end: it becomes the one thin waiter, and the working process runs under it,
+// started again in place at every update — never a waiter under a waiter, so the chain of
+// processes does not grow with the updates. The waiter holds nothing of the agent's (its loop
+// has ended) and passes on what the working process does: its output (the child shares the
+// waiter's stdio), the signals the waiter is given, and its exit status. A process already under
+// a waiter waits for nothing: on an update it ends with the status below, and its waiter starts
+// the next working process in its place.
+const AGAIN = 75;   // the exit status that says "start me again" (EX_TEMPFAIL)
+const UNDER_WAITER = "LAB_AGENT_UNDER_WAITER";
+
+/** How this process starts itself again after an update (#224); see above. */
+export function selfRestart(): () => void {
+  // Under a waiter: end with the "start me again" status, and the waiter above starts the next
+  // working process in this one's place.
+  if (process.env[UNDER_WAITER]) return () => process.exit(AGAIN);
+  return () => {
+    // This process becomes the one thin waiter. The signal handlers it started with (its
+    // graceful stop) are replaced: a waiter only passes signals on to the working process.
+    let child: ChildProcess | null = null, stopping = false;
+    for (const sig of ["SIGINT", "SIGTERM"] as const) {
+      process.removeAllListeners(sig);
+      process.on(sig, () => { stopping = true; try { child?.kill(sig); } catch { /* gone */ } });
+    }
+    const spawnNext = (): void => {
+      const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, [UNDER_WAITER]: "1" } });
+      child = next;
+      next.on("error", (e) => { console.error(`[agent] the process to start again did not start: ${e.message}`); process.exit(1); });
+      next.on("exit", (code, signal) => {
+        if (code === AGAIN && !stopping) { spawnNext(); return; }   // the working process, started again in place
+        child = null;
+        if (signal) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }   // end as it ended
+        process.exit(stopping ? 0 : code ?? 0);
+      });
+    };
+    spawnNext();
   };
 }
 
@@ -735,14 +778,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     process.exit(2);
   }
   const name = (opt.name ?? os.hostname().split(".")[0]).replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63);
-  // Started again after an update: a new process of the same command line, with the new code,
-  // this one staying only to wait for it and to end as it ends (so whoever started the agent,
-  // a terminal or a service, still has it).
-  const restart = () => {
-    const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
-    for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
-    next.on("exit", (code) => process.exit(code ?? 0));
-  };
-  const a = startAgent({ server: opt.server, name, token, restart, fetchGame: process.env.LAB_FETCH_GAME !== "0" });
+  const a = startAgent({ server: opt.server, name, token, restart: selfRestart(), fetchGame: process.env.LAB_FETCH_GAME !== "0" });
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => { void a.stop().then(() => process.exit(0)); });
 }

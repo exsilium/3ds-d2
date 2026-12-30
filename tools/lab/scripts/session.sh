@@ -158,6 +158,13 @@ trap 'end_mine; exit 130' INT TERM
 
 case "$target" in
 lane)
+  # (Proposal 64: a lane container of this checkout already running — a leftover of a crashed
+  # earlier session, which can take the bot port or the card — is said, not ended: another
+  # session's container is not ours to end. Matched by this agent's image tag, as the discovery
+  # below is; the line goes to this session's own log, where the failure would otherwise be
+  # unexplained.)
+  leftover="$(docker ps --filter "ancestor=3ds-d2/hosttest:${D2_IMAGE_TAG:-local}" --no-trunc --format '{{.ID}} {{.Command}}' 2>/dev/null | grep "run-built" | cut -d' ' -f1 | head -1 || true)"
+  [ -z "$leftover" ] || echo "session.sh: a lane container of this checkout is already running (${leftover:0:12}): not this session's, left running" >&2
   # (A lane container already running is not this session's: it is left running. What this session
   # starts is noted below — the container's id when it appears — and ended by that id, never by
   # image: another session's container is not ours to end.)
@@ -220,6 +227,14 @@ lane)
   wait || true
   ;;
 azahar)
+  # (Proposal 64: an emulator of this checkout already running — a leftover of a crashed earlier
+  # session, which can take the bot port or the card — is said, not ended: another session's
+  # Azahar is not ours to end. Matched by this checkout's own build/azahar path, which the
+  # portable copy's binary and its card are under; the pattern is escaped for pgrep's regex, as
+  # run-game-azahar.sh escapes its title file's.)
+  az_pat="$(printf '%s' "$ROOT/build/azahar/" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+  leftover="$(pgrep -f "$az_pat" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' || true)"
+  [ -z "$leftover" ] || echo "session.sh: an emulator of this checkout is already running (pid $leftover): not this session's, left running" >&2
   [ -n "$cia" ] || cia="$(ls -t dist/cia/*aot*.cia | head -1)"
   # (An emulator already running is not this session's: it is left running. What this session
   # starts is noted below — the emulator's script and the controller, by pid — and ended by pid,

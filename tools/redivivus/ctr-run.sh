@@ -4,7 +4,7 @@
 # scripted run kept come back to build/redivivus/ctr/run/.
 #   tools/redivivus/ctr-run.sh [seconds] [script] [cia]
 # RED_SCREENS=<seconds>: the console's two screens as they are that long after the start
-# (screens-top.png, screens-bottom.png; the frames a script keeps are the game's own picture,
+# (screens-top.bmp, screens-bottom.bmp and in 3D screens-right.bmp; the frames a script keeps are the game's own picture,
 # before it is put on a screen).
 # With a CIA (scripts/docker.sh redivivus-ctr-cia: dist/cia/3ds-d2-red-*.cia) it is that,
 # installed in Azahar and started as a console starts it, and not the ELF.

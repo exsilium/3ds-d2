@@ -40,7 +40,16 @@ namespace d2rt { namespace audio { rt::VideoAudio *video_sink(); } }
 namespace rt {
 
 void input_mouse_move(int x, int y) { red_input_mouse_move(x, y); }
-void input_button(bool right, bool down) { red_input_button(right, down); }
+void input_button(bool right, bool down)
+{
+    // Controls reports both states every pump. As in rt_shims_user32, post
+    // only transitions. A second release on Previous hits the close button
+    // of the character sheet that the first release just restored.
+    static bool held[2] = {};
+    if (held[right] == down) return;
+    held[right] = down;
+    red_input_button(right, down);
+}
 void input_key(uint8_t vk, bool down) { red_input_key(vk, down); }
 void input_char(uint32_t ch) { red_input_char(ch); }
 

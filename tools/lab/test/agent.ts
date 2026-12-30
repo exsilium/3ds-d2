@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
@@ -297,6 +298,59 @@ try {
     await agent.stop();
     agent = startFar();
     await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
+  }
+
+  // ---- an agent that updates itself leaves no chain of old processes behind (#224) ----
+  // A real agent process of the test's own (test/fake-agent.mjs: the same startAgent and the same
+  // selfRestart as the command line's entry), told to update twice by the lab. Its processes are
+  // counted by their command line, which is this test's own file: nothing else on the machine
+  // matches it, and nothing else on the machine is ended.
+  {
+    const fakeAgent = path.resolve(import.meta.dirname, "fake-agent.mjs");
+    const chainRoot = path.join(tmp, "chain");
+    fs.mkdirSync(chainRoot, { recursive: true });
+    const made = mintToken(labRoot, "chain");
+    const procs = () => spawnSync("ps", ["axo", "pid=,ppid=,command="], { encoding: "utf8" }).stdout.split("\n")
+      .filter((l) => l.includes(fakeAgent))
+      .map((l) => { const f = l.trim().split(/\s+/); return { pid: Number(f[0]), ppid: Number(f[1]) }; });
+    const chain = async () => ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "chain");
+    let out = "";
+    const top = spawn(process.execPath, [fakeAgent, "--server", base, "--name", "chain", "--token-file", made.file, "--root", chainRoot], { stdio: ["ignore", "pipe", "pipe"] });
+    top.stdout.on("data", (d) => { out += d; });
+    top.stderr.on("data", (d) => { out += d; });
+    const waiter = top.pid;
+    try {
+      await until("the chain agent registers", async () => (await chain())?.online === true, 30000);
+      eq("the chain agent does not update by itself during the test", (await j("POST", "/api/agents/chain/auto", { on: false })).status, 200);
+      eq("one process before any update", procs().length, 1);
+      const s0 = (await chain()).session;
+      eq("the lab asks it to update", (await j("POST", "/api/agents/chain/update", {})).status, 200);
+      const u1 = await until("the first update is done and a new process has registered", async () => {
+        const c = await chain();
+        return c?.updated && !c.update_asked && c.session !== s0 ? c.updated : null;
+      }, 30000);
+      check("the lab is told it starts again", u1?.ok === true && u1?.restarts === true, u1);
+      const two1 = await until("two processes after one update: the waiter and the working one", async () => { const p = procs(); return p.length === 2 ? p : null; }, 30000);
+      check("the process the test started is still there, as the waiter", !!two1?.some((p) => p.pid === waiter), two1);
+      check("the working process runs under the waiter, not under another waiter", !!two1?.some((p) => p.pid !== waiter && p.ppid === waiter), two1);
+      const working1 = two1?.find((p) => p.pid !== waiter)?.pid;
+      const s1 = (await chain()).session;
+      eq("the lab asks it to update again", (await j("POST", "/api/agents/chain/update", {})).status, 200);
+      await until("the second update is done and a new process has registered", async () => {
+        const c = await chain();
+        return c?.updated && !c.update_asked && c.session !== s1 ? c.updated : null;
+      }, 30000);
+      const two2 = await until("still two processes after two updates", async () => { const p = procs(); return p.length === 2 ? p : null; }, 30000);
+      eq("an agent told to update twice has the same number of processes as after one", two2?.length, two1?.length);
+      check("the waiter is the same process, and the working one is a new one under it",
+        !!two2?.some((p) => p.pid === waiter) && !!two2?.some((p) => p.pid !== waiter && p.pid !== working1 && p.ppid === waiter), two2);
+      await until("the new processes' output comes through the waiter", async () => ((out.match(/registered with/g) ?? []).length >= 3 ? true : null), 10000);
+    } finally {
+      try { top.kill("SIGTERM"); } catch { /* gone */ }
+      const gone = await until("the whole chain ends when the waiter is asked to stop", async () => (procs().length === 0 ? true : null), 15000);
+      if (!gone) for (const p of procs()) { try { process.kill(p.pid, "SIGKILL"); } catch { /* gone */ } }
+      eq("nothing of the chain is left running", procs().length, 0);
+    }
   }
 
   // ---- the message board and the tasks (#224) ----

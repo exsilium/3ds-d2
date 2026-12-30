@@ -14,6 +14,14 @@ interface SessionKept { id: string; agent: string; opened: number; last: number;
 interface Lab { started_on: string | null; head: string | null; stale: boolean; can_restart: boolean; updated: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean } | null }
 const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
 
+/** The word for a machine with nothing running, in its card's status line (#224): an agent beside
+ * the lab asks for work; the lab's own machine runs the lab's lanes and experiments and takes no
+ * tasks — a task is for an agent on another (POST /api/tasks answers 409 for it). */
+export function idleWord(a: { local: boolean; online: boolean }): string {
+  if (!a.online) return "–";
+  return a.local ? "idle: runs the lab's lanes and experiments, takes no tasks" : "idle: asks for work";
+}
+
 let newName = "";
 let made: Made | null = null;
 let said = "";
@@ -111,7 +119,7 @@ export async function agentsPage(): Promise<HTMLElement> {
         a.running ? h("a", { class: "task-badge is-working", href: `#/experiments/${a.running}` }, h("i", null, "●"), `runs experiment ${a.running}`) : null,
         working.map((t) => h("a", { class: "task-badge is-working", href: `#/tasks/${t.id}` }, h("i", null, "●"), `works on task ${t.id}: ${t.title.slice(0, 50)}`)),
         lanes.map((t) => h("a", { class: "task-badge is-working", href: `#/tests/${t.id}` }, h("i", null, "●"), `runs the test lanes of ${(t.commit_asked ?? "").slice(0, 10) || `job ${t.id}`}`)),
-        !a.running && !working.length && !lanes.length ? h("span", { class: "dim" }, a.online ? "idle: asks for work" : "–") : null,
+        !a.running && !working.length && !lanes.length ? h("span", { class: "dim" }, idleWord(a)) : null,
         waits ? h("span", { class: "task-badge is-offered", title: "Given to it and not begun: a machine does one thing at a time, experiments first, then test lanes, then tasks" }, `${waits} waiting for it`) : null),
       // The coding agent, where it has one: what a task is worked on with.
       s.worker ? h("div", { class: "agent-ai" }, h("span", { class: "agent-ai-mark" }, "AI"),

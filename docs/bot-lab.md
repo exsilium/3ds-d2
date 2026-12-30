@@ -224,6 +224,7 @@ LAB_WORKER=codex node tools/lab/src/agent/main.ts --server http://<the lab>:4780
 ```
 
 - **What a machine's agent brings itself at its start:** the bot's submodules, the game's files and the saves from the lab where it has none, and on a Mac GNU sed (`brew install gnu-sed`, where Homebrew is there), which the emulator's script needs. Homebrew, Node, Docker and the coding agent are the owner's to install.
+- **Two agents on one machine.** A machine with cores and memory to spare can run a second agent: a second checkout in a folder of its own, a name and a token of its own, started the same way. Each agent's Docker images carry its name as their tag (`D2_IMAGE_TAG`, read by `scripts/docker.sh`), so neither builds over the other's nor ends the other's containers, and each has its own Azahar and its own card under its checkout. Lanes on the real clock and measurements of speed are given to one of them while the other is idle: a build beside them changes what they measure.
 - **A token a machine, a session a start** (#224). A machine's token is made on the lab's machine
   for its name (`build/lab/agent-tokens/<name>`, the owner's alone) and copied to it by hand, once.
   It is never committed and never printed: the command prints a fingerprint, and an agent whose

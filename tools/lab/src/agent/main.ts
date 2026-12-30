@@ -69,11 +69,21 @@ const WORD = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 const CHUNK = 4 << 20;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** An agent's name as a Docker tag: its letters and digits in lower case, anything else a dash. */
+export function imageTag(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[.-]+/, "").slice(0, 60) || "local";
+}
+
 export function startAgent(o: AgentOpts): Running {
   const root = path.resolve(o.root ?? REPO_ROOT);
   const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
   const log = o.log ?? ((l: string) => console.log(`[agent] ${l}`));
   const base = o.server.replace(/\/+$/, "");
+  // The Docker images this agent's work builds and runs are tagged with its own name
+  // (scripts/docker.sh, D2_IMAGE_TAG): a machine may run two agents, each in a checkout of its
+  // own, and neither builds over the other's images nor ends the other's containers. Everything
+  // the agent starts inherits it. A tag set by whoever started the agent is left as it is.
+  if (!o.described && !process.env.D2_IMAGE_TAG) process.env.D2_IMAGE_TAG = imageTag(o.name);
   let stopped = false, busy = false;
   let child: ChildProcess | null = null;
 

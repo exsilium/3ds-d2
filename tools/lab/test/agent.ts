@@ -9,7 +9,7 @@ import path from "node:path";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
-import { startAgent } from "../src/agent/main.ts";
+import { imageTag, startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
@@ -927,5 +927,10 @@ try {
   await dash.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+// An agent's Docker tag is its own name's, so that two agents on a machine do not share images.
+check("an agent's image tag is its name in lower case", imageTag("Derelict-Reactor") === "derelict-reactor", imageTag("Derelict-Reactor"));
+check("two units of a machine have tags of their own", imageTag("Derelict-Reactor-Unit-2") !== imageTag("Derelict-Reactor"));
+check("what a tag cannot hold becomes a dash", imageTag("A b/C") === "a-b-c", imageTag("A b/C"));
+check("a name with nothing a tag can hold gives the plain tag", imageTag("//") === "local", imageTag("//"));
 console.log(`${failed ? "FAILED" : "ok"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

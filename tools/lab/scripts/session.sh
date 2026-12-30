@@ -104,7 +104,7 @@ fi
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 status=0
 
-kill_lane() { docker ps -q --filter ancestor=3ds-d2/hosttest:local | xargs -r docker kill >/dev/null 2>&1 || true; }
+kill_lane() { docker ps -q --filter "ancestor=3ds-d2/hosttest:${D2_IMAGE_TAG:-local}" | xargs -r docker kill >/dev/null 2>&1 || true; }
 kill_azahar() { ps axo pid,comm | grep 'MacOS/[a]zahar\|[a]zahar.AppImage' | awk '{print $1}' | xargs -r kill -9 2>/dev/null || true; }
 
 # Cancelled (the dashboard's Cancel, Ctrl-C): the game is ended with the session.

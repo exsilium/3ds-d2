@@ -1,8 +1,8 @@
 #!/bin/sh
 # In the redivivus-ctr image (scripts/docker.sh redivivus-ctr, issue #206): Redivivus' whole game
 # configured with the 3DS's own toolchain (ctr.cmake) and every unit compiled, whatever the ones
-# before it did. Nothing is linked: what does not compile says what the layer under the game asks
-# for that a 3DS has not. Leaves build/redivivus/ctr: configure.txt, build.txt, summary.txt.
+# before it did. The ELF link and relocatable 3dsx packaging report separate results
+# in build/redivivus/ctr/link-summary.txt. Either failure fails the command.
 set -u
 src=build/redivivus/src out=build/redivivus/ctr
 mkdir -p "$out"
@@ -103,6 +103,8 @@ red_table() {   # <nm's output, or nothing> -> gen/red_globals_table.inc; says h
     return $rc
 }
 [ -f "$out/gen/red_globals_table.inc" ] || red_table ""
+pcode=0
+rm -f "$out/b/diablo2.3dsx" "$out/3dsx.txt"
 ninja -C "$out/b" -j "${JOBS:-6}" d2_modern > "$out/link.txt" 2>&1
 lcode=$?   # taken at once: after the ELF check below it would be the check's status, not the link's
 if [ -f "$out/b/diablo2.elf" ]; then
@@ -126,13 +128,23 @@ fi
     echo
     echo "the link's other complaints:"
     grep -v 'undefined reference to\|^\[\|more undefined references' "$out/link.txt" | grep -i 'error\|cannot find\|multiple definition\|region\|overflow' | cut -c1-200 | sort | uniq -c | sort -rn | head -20
-    if [ $lcode = 0 ] && [ -f "$out/b/diablo2.elf" ]; then
+    if [ "$lcode" != 0 ] || [ ! -s "$out/b/diablo2.elf" ]; then
+        echo "RESULT red ELF FAIL"
+        echo "RESULT red 3dsx SKIP"
+        [ "$lcode" != 0 ] || lcode=1
+    else
         arm-none-eabi-size "$out/b/diablo2.elf"
-        # A .3dsx is the same program made to load at any address, and its maker takes no
-        # address that is not on a 4-byte boundary: the game's packed records hold such.
-        3dsxtool "$out/b/diablo2.elf" "$out/b/diablo2.3dsx" > "$out/3dsx.txt" 2>&1 && echo "a .3dsx: $(ls -la "$out/b/diablo2.3dsx" | awk '{print $5}') bytes" || echo "no .3dsx: $(head -1 "$out/3dsx.txt")"
+        echo "RESULT red ELF PASS"
+        if 3dsxtool "$out/b/diablo2.elf" "$out/b/diablo2.3dsx" > "$out/3dsx.txt" 2>&1 &&
+           [ -s "$out/b/diablo2.3dsx" ]; then
+            echo "RESULT red 3dsx PASS ($(wc -c < "$out/b/diablo2.3dsx") bytes)"
+        else
+            rm -f "$out/b/diablo2.3dsx"
+            echo "RESULT red 3dsx FAIL ($(head -1 "$out/3dsx.txt"))"
+            pcode=1
+        fi
     fi
 } > "$out/link-summary.txt"
 cat "$out/link-summary.txt"
-# The build returns the linker's failure: a lane that packs the ELF must not go on with none.
-exit $lcode
+[ "$lcode" = 0 ] || exit "$lcode"
+exit "$pcode"

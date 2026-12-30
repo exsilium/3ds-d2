@@ -113,6 +113,14 @@ From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
 
 
 
+### Sound and archive reads on red (#206)
+
+The session loads settings before the first Storm call. `0014-read-path.patch` connects the sound table, load accounting, eviction check and scan to `sound_defer.cpp`. The table and counters are in `red_globals.txt`. The worker marks the start of a read under Storm's lock and clears the flag before its callback. The shared Storm natives decide whether a caller queues, set deadlines and supply Fog's rate. The settings are `sounddefer`, `soundprotect`, `soundkib`, `stormdirect`, `soundfirst` and `stormrate` (KiB/s, 0 restores 256).
+
+The two file layers share the archive ranges, sprite store, background queue and SD delay in `src/runtime/rt_read_core.cpp`. On red, Win32Posix registers read-only MPQs and checks each read against both stores. A synchronous hit advances the descriptor, an overlapped hit leaves its offset alone. The worker uses its own descriptors and a 1 MiB ring. The game thread names reads at SFile, scans nearby tiles and polls monster requests at presentation. Its wait figures cover its own timed MPQ reads only. They omit waits on Storm's thread and locks.
+
+Use `port=-tiles`, `spritesahead=0`, `spritekeep=0`, `spriteheaders=0`, `classahead=0` and `drawmiss=0` to turn those measures off. Red keeps headers in `red-sprite-headers.bin` under the port's folder, keyed to archive names, sizes and modification times. In Azahar `sdmodel=7000,170,0` models 7 ms plus 170 µs per KiB without jitter. `sdmodel=0` uses emulator timing alone. The delay stays off on hardware.
+
 ### Escape, scripted exit and stereo on red (#206)
 
 The Escape menu headers and rows live inside the linked image. The two

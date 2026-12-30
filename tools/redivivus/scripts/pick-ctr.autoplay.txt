@@ -1,6 +1,6 @@
 # C6: picking items and gold up (issue #206, docs/red-parity.md row C6).
-# Into the game with the first character. The inventory opened from the
-# bottom screen's KEYS tab, an item dropped with Y (Y with the inventory
+# Into the game with the first character. The inventory opened with
+# ZR+X on the skill layer, an item dropped with Y (Y with the inventory
 # open sells or drops, controls.cpp issue #99), the panel closed, then ZR
 # held: the D-pad chooses an item on the ground and DOWN picks it up
 # (item_pad in controls.cpp: with skills on the buttons the helper's
@@ -12,17 +12,17 @@
 20000 tap 400 307
 30000 tapuntil ingame 690 555
 31000 wait ingame
-# (Open the inventory from the KEYS tab and drop the top-left item with Y.)
-35000 touchbtn tab:keys
-36000 wait bottom:keys
-37000 touchbtn keys:inventory
+# With skillpad enabled, X alone is a skill. Y drops the starter scroll in column 10, row 3 at 640x480.
+35000 press ZR
+35100 press X
+35300 release X
+35400 release ZR
 38000 wait ui1
-40000 hover 355 275
+40000 hover 605 330
 41000 press Y
 41200 release Y
-43000 touchbtn tab:keys
-44000 wait bottom:keys
-45000 touchbtn keys:closeall
+44000 press START
+44200 release START
 46000 wait !ui1
 # (ZR held: the item picker's buttons. D-pad right chooses, down picks up.)
 50000 press ZR

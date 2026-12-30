@@ -1,6 +1,7 @@
-// The dashboard's pages, by the address after the #: sessions, session/<id>, compare/<ids>, builds,
+// The dashboard's pages, by the address after the #: floor, sessions, session/<id>, compare/<ids>, builds,
 // experiments (experiments/<id> for one of them), tests (tests/<id>), tasks (tasks/<id>), board (board/<thread>), agents, package (package/<scope>-<version>).
 import { api, h } from "./lib.ts";
+import { floorPage } from "./pages/floor.ts";
 import { sessionsPage } from "./pages/sessions.ts";
 import { sessionPage } from "./pages/session.ts";
 import { comparePage, lastCompared } from "./pages/compare.ts";
@@ -28,7 +29,8 @@ async function route(): Promise<void> {
   cmp.href = lastCompared() ? `#/compare/${lastCompared()}` : "#/compare";
 
   let made: Promise<HTMLElement>;
-  if (name === "session") made = sessionPage(Number(arg));
+  if (name === "floor") made = floorPage();
+  else if (name === "session") made = sessionPage(Number(arg));
   else if (name === "compare") made = comparePage(arg);
   else if (name === "builds") made = buildsPage();
   else if (name === "experiments") made = experimentsPage(arg);

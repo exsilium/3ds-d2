@@ -25,6 +25,7 @@ import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
 import { startPackages } from "./package.ts";
 import { startWork } from "./work.ts";
+import { floorAnswer } from "./floor.ts";
 import { startFollow } from "./follow.ts";
 import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
@@ -628,6 +629,9 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       ownMachine(req);
       return work.link(await body(req));
     }
+    // The Floor page (#224): the whole lab at a glance, in one answer, from what the lab already
+    // keeps (src/dash/floor.ts). Read by anyone who reads the lab, as the tasks are.
+    if (p === "/api/floor" && get) return floorAnswer(db, { localName: experiments.core.localName, now: experiments.core.now() });
     if (p === "/api/tasks" && get) return work.tasks();
     if (p === "/api/tasks" && post) {
       ownMachine(req);

@@ -218,7 +218,7 @@ for (const f of webFiles) {
 // The Floor page's pure functions (#224): the rows made of /api/floor's answer, tested without a
 // browser, as the Agents page's words are.
 {
-  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows } = await import("../web/pages/floor.ts");
+  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows, updateWaitingWord } = await import("../web/pages/floor.ts");
   const now = 1_000_000;
   eq("the first line of a note", firstLine("\n  Taken.\nand more"), "Taken.");
   eq("how long ago, in words", [ago(now - 60, now), ago(now - 300, now), ago(now - 7200, now)], ["60 s ago", "5 min ago", "2 h ago"]);
@@ -246,6 +246,11 @@ for (const f of webFiles) {
   eq("a machine running a tests job instead", [tr.state, tr.at, tr.href], ["tests", "tests job #5: abcdef123456", "#/tests/5"]);
   const er = machineRow({ ...base, name: "e-one", experiment: { id: 6, label: "run", target: "azahar" } } as any, now);
   eq("a machine running an experiment", [er.state, er.at, er.href], ["experiment", "experiment #6: run", "#/experiments/6"]);
+  eq("a machine whose last update was refused shows it", machineRow({ ...base, name: "stuck-one", could_not_update: "SyntaxError: Unexpected token ';'" } as any, now).couldNotUpdate, "SyntaxError: Unexpected token ';'");
+  eq("a machine with no refusal shows none", idle.couldNotUpdate, null);
+  eq("an update waiting, in words", updateWaitingWord({ since: now - 30, limit_s: 120, held_by: ["1 upload in flight"] }, now),
+    "an update waits: 1 upload in flight — it goes ahead when nothing would be disturbed, or in at most 120 s (asked 30 s ago)");
+  eq("no update waiting gives no words", updateWaitingWord(null, now), null);
 
   const answer = { now, from: now - 86400, machines: [working, { ...base, name: "off-one", online: false }, { ...base, name: "idle-one" }, { ...base, name: "wait-one", queued: [{ id: 3, title: "t" }] }] } as any;
   eq("the idle machines come first, then the ones at work, those with work queued, those not heard from",
@@ -831,7 +836,11 @@ await dash.close();
   fx.prepare("INSERT INTO proposals (id, created, author, about, title, text, status) VALUES (1, ?, 'far', 'lab', 'A proposal waiting', 'words', 'proposed')").run(t0 - 5000);
   fx.prepare("INSERT INTO proposals (id, created, author, about, title, text, status, decided_by, decided) VALUES (2, ?, 'chief', '3ds-d2', 'Passed to the owner', 'words', 'escalated', 'chief', ?)").run(t0 - 6000, t0 - 4000);
   fx.prepare("INSERT INTO test_jobs (id, created, label, agent, commit_asked, lanes, status, started) VALUES (1, ?, '', 'lanes-only', 'abcdef1234567890', ?, 'running', ?)").run(t0 - 2000, JSON.stringify(["aot"]), t0 - 1200);
+  // (A machine whose last update was refused, and the lab's own last update refused: both shown.)
+  fx.prepare("UPDATE agents SET updated = ? WHERE name = 'far'").run(JSON.stringify({ at: t0 - 100, ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward", restarts: false, refused: "SyntaxError: Unexpected token ';'" }));
   fx.close();
+  fs.mkdirSync(path.join(tmp, "floor-root/build/lab"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "floor-root/build/lab/lab-update.json"), JSON.stringify({ at: t0 - 50, ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward", restarts: false, refused: "the new code did not come up on a spare port" }));
 
   const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } } });
   base = `http://127.0.0.1:${floorDash.port}`;
@@ -858,6 +867,10 @@ await dash.close();
     const idleOne = machines.find((m) => m.name === "idle-one");
     eq("an idle machine: connected, nothing at, nothing queued", [idleOne.online, idleOne.task, idleOne.queued.length, idleOne.tests, idleOne.tests_queued, idleOne.experiment], [true, null, 0, null, 0, null]);
     eq("a machine not heard from is not online", machines.find((m) => m.name === "off-one").online, false);
+    eq("a machine whose last update was refused is shown as could not update", machines.find((m) => m.name === "far").could_not_update, "SyntaxError: Unexpected token ';'");
+    eq("a machine with no refusal shows none", machines.find((m) => m.name === "idle-one").could_not_update, null);
+    eq("no update is waiting", f.json.update_waiting, null);
+    eq("the host's own last update refused is shown", f.json.host.could_not_update, "the new code did not come up on a spare port");
     eq("the host, and what it runs now", [f.json.host.name, f.json.host.running.map((r: any) => [r.kind, r.id, r.target, r.label])],
       ["host-one", [["experiment", 9, "lane", "host lane run"]]]);
     eq("what waits: the undecided proposals, and the failed task",

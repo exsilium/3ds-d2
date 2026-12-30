@@ -24,6 +24,9 @@ export interface FloorWorkingTask {
 /** A machine that takes tasks, as the floor shows it. */
 export interface FloorMachine {
   name: string; online: boolean;
+  /** The last update refused: the new checkout did not start, and the agent stays on the code it
+   * has — shown as "could not update: <why>"; null: none. */
+  could_not_update: string | null;
   /** Its coding agent, as its spec says it (kind, command, version); null: none named. */
   worker: { kind: string | null; command: string | null; version: string | null } | null;
   /** The task it is at now; null: none. */
@@ -55,8 +58,12 @@ export interface FloorAnswer {
   now: number; from: number;
   /** The machines that take tasks (an agent beside the lab with a coding agent). */
   machines: FloorMachine[];
-  /** The lab's own machine, and what it runs now. */
-  host: { name: string; running: FloorRun[] };
+  /** The lab's own machine, and what it runs now. could_not_update: its own last update refused
+   * (the new code did not come up on a spare port), and the old server stays on its code. */
+  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+  /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it.
+   * Null: no update is waiting. */
+  update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
   /** What waits for a decision: proposals not decided, tasks failed or waiting for an answer. */
   waits: { proposals: FloorWaitProposal[]; tasks: FloorWaitTask[] };
   /** Tasks ended in the last 24 hours, and the day's sum by machine. */
@@ -80,7 +87,11 @@ function roundCostSoFar(dir: string | null): { input: number; output: number } |
   return c ? { input: c.input, output: c.output } : null;
 }
 
-export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number }): FloorAnswer {
+export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number;
+  /** An update asked to wait, holding now (the server's own state). */
+  updateWaiting?: () => { since: number; limit_s: number; held_by: string[] } | null;
+  /** The lab's own last update, as lab-update.json has it (for its refused why). */
+  labUpdated?: () => unknown }): FloorAnswer {
   const now = o.now, from = now - FLOOR_DAY_S, localName = o.localName;
   const agents = db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[];
 
@@ -100,6 +111,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     machines.push({
       name,
       online: now - (r.last_seen as number) <= 60,
+      could_not_update: parse<{ refused?: string } | null>(r.updated, null)?.refused ?? null,
       worker: w ? { kind: w.kind ?? null, command: w.command ?? null, version: w.version ?? null } : null,
       task: t ? {
         id: t.id as number, title: t.title as string, issue: (t.issue as number | null) ?? null, issue_url: (t.issue_url as string | null) ?? null,
@@ -180,5 +192,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     return { machine: name, local, spans };
   });
 
-  return { now, from, machines, host: { name: localName, running }, waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
+  return { now, from, machines, host: { name: localName, running, could_not_update: (o.labUpdated?.() as { refused?: string } | null)?.refused ?? null },
+    update_waiting: o.updateWaiting?.() ?? null,
+    waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
 }

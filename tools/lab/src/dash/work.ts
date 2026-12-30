@@ -528,7 +528,9 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const id = Number(/^task-(\d+)$/.exec(thread)?.[1]);
       const r = row(id);
       if (!r || r.agent !== agent) throw new Refused(404, `thread: a task of ${agent}'s own`);
-      if (r.status !== "working") throw new Refused(409, `task ${id} is ${r.status}: a worker writes in its thread while it works on it`);
+      // (A round taken up after its agent died writes on after the silence failure, as its end is.)
+      const late = r.status === "failed" && r.error === SILENT;
+      if (r.status !== "working" && !late) throw new Refused(409, `task ${id} is ${r.status}: a worker writes in its thread while it works on it`);
       return add(thread, agent, clean(words(b.text, "text", MESSAGE_MOST), "text"));
     },
     stop() { clearInterval(watch); },

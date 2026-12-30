@@ -11,7 +11,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
-import { imageTag, startAgent } from "../src/agent/main.ts";
+import { checkEntryStart, imageTag, startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
@@ -35,9 +35,11 @@ let branchChanged: string[] | null = ["src/game/d2_native.cpp"];
 // (The lab's first package, #224: a file of this test's, as a machine's own would be.)
 const seedFile = path.join(tmp, "first-package.md");
 fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
-// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, and its server started again.)
+// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, its server
+// started again, and the check that the new code comes up on a spare port before it does.)
 let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+let labCheck = { ok: true, said: "" };
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, checkStart: async () => ({ ok: labCheck.ok, said: labCheck.said }), issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async () => branchChanged, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -120,9 +122,12 @@ try {
   eq("a file the lab gives, and nothing else of its dist", [(await j("GET", "/api/agent/given/dspfirm.cdc", undefined, token)).status, (await j("GET", "/api/agent/given/secret.txt", undefined, token)).status, (await j("GET", "/api/agent/given/dspfirm.cdc")).status], [200, 404, 401]);
   eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
 
-  // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
+  // (Its own update, #224: what its pull says is the test's to give, its starting again is counted,
+  // and the check that the new checkout starts is faked ok — this root has no entry of its own;
+  // the real check is tested below, with a checkout whose entry is broken on purpose.)
   let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
-  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
+  let farCheck = { ok: true, said: "" };
+  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, checkStart: () => ({ ok: farCheck.ok, said: farCheck.said }), restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
   agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
@@ -299,6 +304,56 @@ try {
     await agent.stop();
     agent = startFar();
     await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
+  }
+
+  // ---- an update that would start the agent again on a checkout that does not start is refused (#224) ----
+  // A checkout whose entry is broken on purpose: the agent pulls, and before starting again on the
+  // new code it runs the new entry — which ends in an error of its own. It stays on the code it
+  // has, says so to the lab, and the lab shows the machine as could not update, on its card and
+  // on the Floor. One bad commit must not take the agents down.
+  {
+    const brokenRoot = path.join(tmp, "broken-checkout"), emptyRoot = path.join(tmp, "empty-checkout"), goodRoot = path.join(tmp, "good-checkout");
+    fs.mkdirSync(path.join(brokenRoot, "tools/lab/src/agent"), { recursive: true });
+    fs.writeFileSync(path.join(brokenRoot, "tools/lab/src/agent/main.ts"), "const broken = ;\n");   // (a syntax error, on purpose)
+    fs.mkdirSync(emptyRoot, { recursive: true });
+    fs.mkdirSync(path.join(goodRoot, "tools"), { recursive: true });
+    fs.symlinkSync(path.resolve(import.meta.dirname, ".."), path.join(goodRoot, "tools", "lab"));   // (the real entry, whole)
+    // (The check itself, asked directly.)
+    const bad = checkEntryStart(brokenRoot, "stuck");
+    check("a checkout whose entry is broken on purpose is refused, with the error's first line", !bad.ok && /SyntaxError/.test(bad.said), bad);
+    const none = checkEntryStart(emptyRoot, "stuck");
+    check("a checkout with no entry is refused", !none.ok && /no tools\/lab\/src\/agent\/main\.ts/.test(none.said), none);
+    // (An agent on the broken checkout, asked to update: it pulls, refuses, and stays on its code.)
+    const made = mintToken(labRoot, "stuck");
+    let stuckRestarts = 0;
+    const stuckLog: string[] = [];
+    const stuck = startAgent({ server: base, name: "stuck", token: made.token, root: brokenRoot, described: machine("stuck", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa",
+      log: (l) => stuckLog.push(l), pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }), restart: () => { stuckRestarts++; } });
+    try {
+      await until("the stuck agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "stuck" && a.online));
+      eq("asked to update", (await j("POST", "/api/agents/stuck/update", {})).status, 200);
+      const u = await until("the agent says the new checkout did not start", async () => {
+        const a = ((await j("GET", "/api/agents")).json as any[]).find((x) => x.name === "stuck");
+        return a?.updated && !a.update_asked ? a.updated : null;
+      }, 30000);
+      check("the refusal is told to the lab, with the error's first line", !!u && u.ok === true && u.restarts === false && /SyntaxError/.test(u.refused ?? ""), u);
+      eq("and the agent is not started again", stuckRestarts, 0);
+      check("and it stays on the code it has, still asking for work", stuckLog.some((l) => /the new checkout does not start/.test(l)) && ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "stuck")?.online === true, stuckLog.slice(-4));
+      const f = (await j("GET", "/api/floor")).json;
+      eq("and the Floor shows the machine as could not update", !!f.machines.find((m: any) => m.name === "stuck")?.could_not_update?.includes("SyntaxError"), true);
+      // (A checkout whose entry is whole: the real check passes, and the agent starts again.)
+      const madeG = mintToken(labRoot, "goodone");
+      let goodRestarts = 0;
+      const good = startAgent({ server: base, name: "goodone", token: madeG.token, root: goodRoot, described: machine("goodone", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa",
+        log: () => {}, pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }), restart: () => { goodRestarts++; } });
+      try {
+        await until("the good agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "goodone" && a.online));
+        await j("POST", "/api/agents/goodone/update", {});
+        await until("the real check passes and the agent starts again", async () => (goodRestarts === 1 ? true : null), 40000);
+        const ug = ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "goodone")?.updated;
+        eq("and the lab is told it starts again", [ug?.ok, ug?.restarts, ug?.refused ?? null], [true, true, null]);
+      } finally { await good.stop(); }
+    } finally { await stuck.stop(); }
   }
 
   // ---- an agent that updates itself leaves no chain of old processes behind (#224) ----
@@ -689,6 +744,60 @@ try {
       eq("started again on the checkout as it is, with no pull", [asIs.json.restarts, labRestarts], [true, 2]);
     }
 
+    // ---- the lab's new code is started on a spare port before the server starts again on it (#224) ----
+    {
+      labCheck = { ok: false, said: "SyntaxError: Unexpected token ';'" };
+      const before = labRestarts;
+      const u3 = await j("POST", "/api/lab/update", { pull: false, restart: true });
+      eq("a new code that does not come up is refused", [u3.json.restarts, u3.json.refused, labRestarts], [false, "SyntaxError: Unexpected token ';'", before]);
+      eq("and the lab says why", (await j("GET", "/api/meta")).json.lab.updated.refused, "SyntaxError: Unexpected token ';'");
+      eq("and the Floor shows the host as could not update", (await j("GET", "/api/floor")).json.host.could_not_update, "SyntaxError: Unexpected token ';'");
+      labCheck = { ok: true, said: "" };
+    }
+
+    // ---- an update that waits until nothing would be disturbed (#224) ----
+    {
+      // (Working tasks left over from the hand-driven sections above would hold a waiting update;
+      // they are cancelled first, so what holds the waits below is only what is set up here.)
+      for (const t of (await j("GET", "/api/tasks")).json as any[]) if (t.status === "working") await j("POST", `/api/tasks/${t.id}/cancel`, {});
+      // (A machine spoken for by hand, with a task taken and not started.)
+      const madeH = mintToken(labRoot, "hold");
+      const tk = (await open(madeH.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "hold", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const give = async (branch: string) => (await j("POST", "/api/tasks", { agent: "hold", title: "Held work", goal: "g", done_when: "d", branch })).json.id as number;
+      const a = await give("task/held-a");
+      await j("POST", "/api/agent/poll", { name: "hold" }, tk);   // (takes task a: working, its round folder empty)
+      eq("a taken task whose round has not started", (await j("GET", `/api/tasks/${a}`)).json.task.status, "working");
+      // (An upload in flight: worker.log coming in slowly, in chunks.)
+      const slow = new ReadableStream({ async start(c) {
+        for (const chunk of ["fake worker: task", " held\n", "more\n"]) { c.enqueue(chunk); await new Promise((r) => setTimeout(r, 900)); }
+        c.close();
+      } });
+      const uploading = fetch(`${base}/api/agent/hold/tasks/${a}/file?path=worker.log&offset=0`,
+        { method: "PUT", headers: { authorization: `Bearer ${tk}` }, body: slow, duplex: "half" } as RequestInit);
+      await new Promise((r) => setTimeout(r, 400));   // (the upload is in flight now)
+      const waiting = j("POST", "/api/lab/update", { pull: false, restart: true, wait: true, limit: 15 });
+      await new Promise((r) => setTimeout(r, 800));
+      const mid = (await j("GET", "/api/floor")).json;
+      check("the Floor shows the update waiting, with what holds it", !!mid.update_waiting && mid.update_waiting.held_by.some((h: string) => /upload/.test(h)) && mid.update_waiting.held_by.some((h: string) => /between taking task/.test(h)), mid.update_waiting);
+      eq("a second update while one waits is refused", (await j("POST", "/api/lab/update", { pull: false })).status, 409);
+      const u = await waiting;
+      await uploading;
+      await new Promise((r) => setTimeout(r, 600));
+      check("the update went ahead once nothing would be disturbed", u.json.at_limit === false && u.json.waited_s >= 1 && u.json.restarts === true, u.json);
+      eq("and the lab started again", labRestarts, 3);
+      // (At the limit it goes ahead and says what held it.)
+      const b = await give("task/held-b");
+      await j("POST", "/api/agent/poll", { name: "hold" }, tk);
+      const t0 = Date.now();
+      const u2 = await j("POST", "/api/lab/update", { pull: false, restart: true, wait: 2 });
+      check("at the limit it goes ahead and says what held it", u2.json.at_limit === true && u2.json.held_by.some((h: string) => /between taking task/.test(h)) && Date.now() - t0 >= 1500, u2.json);
+      eq("a limit outside the range", (await j("POST", "/api/lab/update", { wait: true, limit: 999 })).status, 400);
+      // (Cleanup: the held tasks are cancelled.)
+      await j("POST", `/api/tasks/${a}/cancel`, {});
+      await j("POST", `/api/tasks/${b}/cancel`, {});
+    }
+
     // A thread and the issue it adds to.
     {
       const mark = async (thread: string) => ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === thread);
@@ -775,6 +884,123 @@ try {
     } finally {
       if (agent2) await agent2.stop();
       await d2.close();
+    }
+  }
+
+  // ---- an orphaned round taken up (proposal 84) ----
+  // The agent process is killed mid-round (SIGKILL: the worker survives, spawned detached). A new
+  // agent process starts, finds the round's folder with its worker still alive (worker.pid), and
+  // takes it up: the notes go on reaching the thread (once each), and the report and the round's
+  // end are sent when the worker ends — the task is not lost to "began again" or to silence.
+  {
+    const orphRoot = path.join(tmp, "orphan-root");
+    fs.mkdirSync(orphRoot, { recursive: true });
+    const made = mintToken(labRoot, "orph");
+    const fakeAgent = path.resolve(import.meta.dirname, "fake-agent.mjs");
+    const orphanWork = path.resolve(import.meta.dirname, "fake-orphan-work.mjs");
+    const lines = () => spawnSync("ps", ["axo", "command="], { encoding: "utf8" }).stdout.split("\n");
+    const workers = () => lines().filter((l) => l.includes("fake-orphan-work.mjs") && !l.includes("fake-agent.mjs")).length;
+    const orphAgents = () => lines().filter((l) => l.includes("fake-agent.mjs") && l.includes(orphRoot)).length;
+    const startOrph = () => {
+      const p = spawn(process.execPath, [fakeAgent, "--server", base, "--name", "orph", "--token-file", made.file, "--root", orphRoot, "--work", "--work-cmd", orphanWork], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      p.stdout.on("data", (d) => { out += d; });
+      p.stderr.on("data", (d) => { out += d; });
+      return { p, out: () => out };
+    };
+    const oneOrph = async (id: number) => (await j("GET", `/api/tasks/${id}`)).json;
+    const a1 = startOrph();
+    try {
+      await until("the first orphan agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "orph" && a.online), 30000);
+      const t = await j("POST", "/api/tasks", { agent: "orph", title: "An orphaned round", goal: "take notes as you go.", done_when: "It is done.", branch: "task/orphaned" });
+      const id = t.json.id as number;
+      await until("the round is working", async () => (await oneOrph(id)).task.status === "working", 30000);
+      const roundDir = await until("the round's folder has its worker pid", async () => {
+        const dir = path.join(orphRoot, "build/lab/agent/tasks");
+        let names: string[] = [];
+        try { names = fs.readdirSync(dir); } catch { return null; }
+        const n = names.find((x) => x.startsWith(`${id}-`));
+        return n && fs.existsSync(path.join(dir, n, "worker.pid")) ? path.join(dir, n) : null;
+      }, 30000) as string | null;
+      check("the round's folder has worker.pid", !!roundDir, roundDir);
+      await until("a note reaches the thread", async () => ((await oneOrph(id)).messages as any[]).some((m) => m.author === "orph" && /note one/.test(m.text)) ? true : null, 30000);
+      // (The agent process is killed: the worker, detached, keeps working.)
+      try { process.kill(a1.p.pid!, "SIGKILL"); } catch { /* gone */ }
+      await until("the first agent process is gone", async () => (orphAgents() === 0 ? true : null), 10000);
+      eq("the worker is still alive without its agent", workers() >= 1, true);
+      // (A new agent process starts and takes the round up.)
+      const a2 = startOrph();
+      try {
+        await until("the second agent takes the round up", async () => (a2.out().includes("taken up") ? true : null), 30000);
+        eq("the task is still working, not lost to began again", (await oneOrph(id)).task.status, "working");
+        const ended = await until("the round ends, sent by the agent that took it up", async () => {
+          const x = (await oneOrph(id)).task;
+          return ["done", "failed", "waiting", "cancelled"].includes(x.status) ? x : null;
+        }, 60000);
+        eq("the orphaned round ends done", ended?.status, "done");
+        const msgs = ((await oneOrph(id)).messages as any[]).filter((m) => m.author === "orph");
+        eq("each note reaches the thread once", [msgs.filter((m) => /note one/.test(m.text)).length, msgs.filter((m) => /note two/.test(m.text)).length], [1, 1]);
+        check("and the report is the thread's last message", /Done on task\/orphaned/.test(msgs.at(-1).text), msgs.at(-1).text.slice(0, 80));
+        check("the pid file is taken away once the round's end is at the lab", !fs.existsSync(path.join(roundDir!, "worker.pid")));
+        await until("the worker has ended", async () => (workers() === 0 ? true : null), 15000);
+      } finally {
+        try { a2.p.kill("SIGTERM"); } catch { /* gone */ }
+        await until("the second agent ends", async () => (orphAgents() === 0 ? true : null), 15000);
+        for (const l of lines()) if (l.includes("fake-orphan-work.mjs") || (l.includes("fake-agent.mjs") && l.includes(orphRoot))) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch { /* gone */ } }
+      }
+      eq("nothing of the orphaned round is left running", [workers(), orphAgents()], [0, 0]);
+    } finally {
+      try { a1.p.kill("SIGKILL"); } catch { /* gone */ }
+      for (const l of lines()) if (l.includes("fake-orphan-work.mjs") || (l.includes("fake-agent.mjs") && l.includes(orphRoot))) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch { /* gone */ } }
+    }
+
+    // (A round whose worker ended while no agent was alive: the folder is made by hand — its
+    // worker.pid holds a dead pid — and a starting agent sends its files and its end now.)
+    {
+      const lateRoot = path.join(tmp, "late-root");
+      const madeL = mintToken(labRoot, "late");
+      const tk = (await open(madeL.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "late", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const t = await j("POST", "/api/tasks", { agent: "late", title: "A round ended while no one watched", goal: "g", done_when: "d", branch: "task/late-round" });
+      const id = t.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "late" }, tk);   // (takes the task, and dies before starting its worker)
+      eq("the task is taken", (await j("GET", `/api/tasks/${id}`)).json.task.status, "working");
+      const dir = path.join(lateRoot, "build/lab/agent/tasks", `${id}-hand`);
+      fs.mkdirSync(dir, { recursive: true });
+      const dead = spawn(process.execPath, ["-e", ""]);   // (a pid that is dead by now)
+      await new Promise((r) => dead.on("exit", r));
+      fs.writeFileSync(path.join(dir, "worker.pid"), `${dead.pid}\n`);
+      fs.writeFileSync(path.join(dir, "NOTES.md"), "a note written before the end.\n\n");
+      fs.writeFileSync(path.join(dir, "REPORT.md"), "Done on task/late-round, ended while no agent was alive.\n");
+      fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ branch: "task/late-round", commit: "f".repeat(40), commits: 1, pushed: true }));
+      const late = startAgent({ server: base, name: "late", token: madeL.token, root: lateRoot, described: machine("late", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {} });
+      try {
+        const ended = await until("the dead round's end is sent", async () => {
+          const x = (await j("GET", `/api/tasks/${id}`)).json.task;
+          return ["done", "failed"].includes(x.status) ? x : null;
+        }, 30000);
+        eq("the round whose worker ended unsent ends done", ended?.status, "done");
+        const msgs = ((await j("GET", `/api/tasks/${id}`)).json.messages as any[]).filter((m) => m.author === "late");
+        check("its note and its report reach the thread", msgs.some((m) => /a note written before the end/.test(m.text)) && /ended while no agent was alive/.test(msgs.at(-1).text), msgs.map((m) => m.text.slice(0, 40)));
+        check("the pid file is taken away once the end is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
+      } finally { await late.stop(); }
+    }
+
+    // (A round taken up after the silence failure writes on in its thread, as its end is taken.)
+    {
+      const madeS = mintToken(labRoot, "late2");
+      const tk = (await open(madeS.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "late2", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const t = await j("POST", "/api/tasks", { agent: "late2", title: "Taken up after the silence", goal: "g", done_when: "d", branch: "task/late-silent" });
+      const id = t.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "late2" }, tk);
+      // (The lab marked it failed for the agent's silence while its worker still ran.)
+      const db = openDb(path.join(tmp, "lab.db"));
+      db.prepare("UPDATE tasks SET status = 'failed', ended = ?, error = 'the agent went silent' WHERE id = ?").run(Math.floor(Date.now() / 1000), id);
+      db.close();
+      eq("a note after the silence failure is taken", (await j("POST", "/api/agent/late2/board", { thread: `task-${id}`, text: "the round goes on without its agent." }, tk)).status, 200);
+      await fetch(`${base}/api/agent/late2/tasks/${id}/file?path=REPORT.md&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${tk}` }, body: "Done, brought late.\n" });
+      eq("and its end, brought late, is taken", (await j("POST", `/api/agent/late2/tasks/${id}/done`, { code: 0 }, tk)).json.status, "done");
     }
   }
 

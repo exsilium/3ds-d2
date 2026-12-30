@@ -1,7 +1,7 @@
 // A stand-in for the lab's server command line (src/dash/server.ts), for the test of what an
 // update does to the lab's own processes (#224): the same startServer and the same restartOnUpdate
 // (src/restart.ts's selfRestart) as the command line's entry, its root in a folder the test gives
-// it, and its checkout's commit and pull faked. Started as:
+// it, and its checkout's commit, pull and start check faked. Started as:
 //   node test/fake-server.mjs --db <file> --root <folder>
 // The port is the system's own (0), and each line "fake-server: http://127.0.0.1:<port>/" says
 // where the process that printed it listens.
@@ -17,6 +17,9 @@ startServer({
   sessionCmd: path.resolve(import.meta.dirname, "fake-session.mjs"),
   head: () => "aaaaaaaaaaaa",
   pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }),
+  // (The start check faked, as the commit and the pull are: the root the test gives is no checkout
+  // of the lab's, so the real spare-port check would refuse it every time.)
+  checkStart: async () => ({ ok: true, said: "" }),
   restart,
 }).then((d) => {
   self = d;

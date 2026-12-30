@@ -13,6 +13,7 @@
 // the red build's objects and answers what it asks of the app around it. What is answered with
 // nothing yet: HOME and the settings' save (service), screenshots, the item's description for
 // PANEL and ZOOM, the map's places, the notices, the profiler's rows.
+#include "red/red_reads.h"
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
 #include "app/ctr_session.h"
@@ -44,7 +45,6 @@
 
 #include "red_core.h"
 
-namespace red { void install_reads(d2rt::Cpu &, bool, bool, uint32_t); }
 namespace tls {
 int console_sockets_acquire();   // ctr_tls.cpp
 }   // namespace tls
@@ -110,24 +110,6 @@ void setup()
     // chosen in either build is the other's), the bottom screen's view and the INFO tab's figures:
     // the app's own units, handed the red build's objects.
     {
-        settings::Shell ss;
-        ss.screen = &g_ss;
-        ss.controls = &g_controls;
-        ss.storage_closed = session::storage_closed_flag();
-        ss.path = "sdmc:/3ds/3ds-d2/settings.txt";
-        settings::Hooks sh;   // the AOT core's own knobs: nothing of this core's
-        sh.set_aot_fns = [](uint32_t, uint32_t) {};
-        sh.set_aot_min_us = [](double) {};
-        sh.set_big_room_test = [](bool) {};
-        sh.set_sound_protect = game::set_sound_protect;
-        sh.set_sound_limit_test = game::set_sound_limit_test;
-        sh.draw_phases_set = [](bool) {};
-        settings::setup(ss, sh);
-        settings::load();
-        d2rt::Cpu reads;
-        game::install_sound_defer(reads, settings::knobs().sound_defer);
-        const auto &k = settings::knobs();
-        red::install_reads(reads, k.storm_direct, k.sound_first, k.storm_rate_kib << 10);
         red::install_stash(g_ss);
         red::install_panels(g_ss);
         red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
@@ -213,6 +195,29 @@ namespace red {
 
 game::SecondScreen &second_screen() { return g_ss; }
 game::Osk &keyboard() { return g_osk; }
+
+// Storm can queue its first read before the input pump runs.
+void load_settings()
+{
+    settings::Shell ss;
+    ss.screen = &g_ss;
+    ss.controls = &g_controls;
+    ss.storage_closed = session::storage_closed_flag();
+    ss.path = "sdmc:/3ds/3ds-d2/settings.txt";
+    settings::Hooks sh;
+    sh.set_aot_fns = [](uint32_t, uint32_t) {};
+    sh.set_aot_min_us = [](double) {};
+    sh.set_big_room_test = [](bool) {};
+    sh.set_sound_protect = game::set_sound_protect;
+    sh.set_sound_limit_test = game::set_sound_limit_test;
+    sh.draw_phases_set = [](bool) {};
+    settings::setup(ss, sh);
+    settings::load();
+    d2rt::Cpu reads;
+    game::install_sound_defer(reads, settings::knobs().sound_defer);
+    const auto &k = settings::knobs();
+    red::install_reads(reads, k.storm_direct, k.sound_first, k.storm_rate_kib << 10);
+}
 
 void frame_size(int width, int height)
 {

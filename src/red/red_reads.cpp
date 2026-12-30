@@ -1,4 +1,5 @@
 // The register and caller values the shared natives see at their AOT sites.
+#include "red/red_reads.h"
 #include "red/red_native.h"
 #include <cstring>
 

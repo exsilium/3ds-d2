@@ -10,6 +10,7 @@ class SecondScreen;
 }   // namespace game
 
 namespace red {
+void load_settings();
 void install_panels(game::SecondScreen &screen);
 void install_stash(game::SecondScreen &screen);
 void install_extras(game::SecondScreen &screen);   // PlugY's extras (red_extras.cpp)

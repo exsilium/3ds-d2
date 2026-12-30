@@ -158,5 +158,6 @@ extern "C" int __wrap_main(int argc, char **argv)
     red_start_say();
     gfxExit();
     if (std::atexit(at_end)) std::fprintf(stderr, "red: cannot register session exit handler\n");
+    red::load_settings();
     return __real_main(argc, argv);
 }

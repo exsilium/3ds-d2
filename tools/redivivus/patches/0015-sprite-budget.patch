@@ -1,0 +1,44 @@
+--- a/Source/D2CMP/Src/SpriteCache.cpp
++++ b/Source/D2CMP/Src/SpriteCache.cpp
+@@ -19,4 +19,5 @@
+ #include "Source/D2Headers/d2_platform.h"
+ #ifdef __3DS__
++extern "C" uint32_t RedSpriteLimit(uint32_t);
+ extern "C" int RedHeader(char *, void *);
+ #endif
+@@ -733,4 +734,18 @@
+ }
+ 
++#ifdef __3DS__
++static uint32_t redEvictions;
++
++extern "C" uint32_t RedSpriteBeat(uint32_t (*step)(uint32_t, uint32_t, uint32_t, uint32_t), uint32_t freeBytes) {
++    auto& cache = gSpriteCacheMemory;
++    if (!cache.pSpriteCache) return 0;
++    EnterCriticalSection(&cache.lpCriticalSection);
++    cache.pMaxMemory = step(cache.pMaxMemory, cache.nUsedMemory, redEvictions, freeBytes);
++    redEvictions = 0;
++    LeaveCriticalSection(&cache.lpCriticalSection);
++    return cache.pMaxMemory;
++}
++#endif
++
+ uint32_t __stdcall GetMemUsage() {
+     /* LPCRITICAL_SECTION lpCriticalSection for EnterCriticalSection */ EnterCriticalSection(&gSpriteCacheMemory.lpCriticalSection);
+@@ -1115,4 +1130,7 @@
+ 
+     EnterCriticalSection(&pGfxMemory->lpCriticalSection);
++#ifdef __3DS__
++    if (pGfxMemory == &gSpriteCacheMemory) ++redEvictions;
++#endif
+     pGfxMemory->nUsedMemory -= pCandidate->nSize;
+     LeaveCriticalSection(&pGfxMemory->lpCriticalSection);
+@@ -1600,4 +1618,8 @@
+     }
+ 
++#ifdef __3DS__
++    redEvictions = 0;
++    dwCacheBytes = RedSpriteLimit(dwCacheBytes);
++#endif
+     GfxAllocSpriteCache(&gSpriteCacheMemory, nFlags, dwCacheBytes, (fnSpriteCacheEntryRelease)ReleaseHashEntry);
+ #if !defined(_WIN32) && D2_MAC_CARBON

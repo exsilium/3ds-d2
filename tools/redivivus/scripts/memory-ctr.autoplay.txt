@@ -1,8 +1,13 @@
+# The layer typed the name, leaving the port keyboard open.
+37000 wait ingame
+50000 press SELECT
+50300 release SELECT
 54000 expect level1
 58000 circle 70 -140
-70000 circle 140 70
-73000 circle 0 140
-74000 circle 150 -50
+69500 circle 140 70
+72500 circle 133 -43
+73500 circle 129 -54
+74500 circle 130 -65
 81500 circle 0 0
 82500 expect level2
 93000 circle -130 65

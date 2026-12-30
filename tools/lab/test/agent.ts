@@ -442,7 +442,14 @@ try {
     check("and a resume's note is in the task's thread, as the chief's", (await one(t2.json.id)).messages.some((m: { author: string; text: string }) => m.author === "chief" && m.text === "More turns, and mind the build's wait."));
     const d2 = await ends(t2.json.id, "done", "failed", "waiting");
     eq("the worker reads the answer and ends it, in its second round", [d2.status, d2.round], ["done", 2]);
-    eq("resume of a task that is done", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 409);
+    // A done task sent back (proposal 67): with a note, as a failed one is offered again — the same
+    // branch, a new round, the note in its thread; without one, refused.
+    eq("a done task is not sent back without a note", (await j("POST", `/api/tasks/${t2.json.id}/resume`, {})).status, 400);
+    const rb = await j("POST", `/api/tasks/${t2.json.id}/resume`, { note: "The report says the lanes ran; none did. Run them before you report done.", as: "chief" });
+    eq("sent back with a note: offered again on the same branch", [rb.status, rb.json.status, rb.json.branch, rb.json.round], [200, "offered", "task/two-ways", 2]);
+    check("the note is in its thread, as the chief's", (await one(t2.json.id)).messages.some((m: { author: string; text: string }) => m.author === "chief" && m.text === "The report says the lanes ran; none did. Run them before you report done."));
+    const d2b = await ends(t2.json.id, "done", "failed", "waiting");
+    eq("the worker takes it back: a new round on the same branch", [d2b.status, d2b.round], ["done", 3]);
     eq("a resume with turns outside the limits", (await j("POST", `/api/tasks/${t2.json.id}/resume`, { turns: 9999 })).status, 400);
 
     // A worker that leaves nothing, and one that is cancelled.

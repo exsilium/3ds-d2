@@ -449,14 +449,13 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
  * path without a device is read from.) */
 #define RED_DIR "/3ds/3ds-d2/red"
 /* What the run used, said at its end: the C library's heap and the game's arena. */
-static void red_at_exit(void) {
+void red_end_say(void) {
     struct mallinfo m = mallinfo();
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
 #ifdef RED_PROF
     red_prof_dump();
 #endif
-    printf("session: closed\n");
 }
 /* ---- the screens as the console has them (a test) ----
  * A scripted run's frames are the game's own picture, before SDL puts it on a screen. With a
@@ -556,24 +555,23 @@ __attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     chdir(RED_DIR);
     /* (A scripted run, where a script is there: Win32Posix's own, D2_POSIX_SCRIPT.) */
     if (access(RED_DIR "/script.txt", F_OK) == 0) setenv("D2_POSIX_SCRIPT", RED_DIR "/script.txt", 0);
-    /* The port's one log, whichever of its builds is run (sdmc:/3ds/3ds-d2/logs/game.log, with
-     * what goes to stderr beside it), begun and ended by the lines the AOT build's own has
-     * (src/game/report.h): a session of this build that does not end in order is found by the
-     * AOT build at its next start and offered as a report, like one of its own. The build's
-     * name ends in "-red". */
-    mkdir("/3ds/3ds-d2/logs", 0777);
-    if (freopen("/3ds/3ds-d2/logs/game.log", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
-    if (freopen("/3ds/3ds-d2/logs/stderr.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
-    printf("3ds-d2: Diablo II on the 3DS\n");
-    printf("session: start %lld build %s version %s\n", (long long)time(NULL), RED_BUILD_ID, RED_VERSION);
-    printf("red: this is the RED build: the game compiled from Redivivus' source, not the AOT build's Game.exe\n");
-    atexit(red_at_exit);
     red_screens_start();
+#ifdef RED_PROF
+    red_prof_init();
+#endif
+}
+
+/* What the start has to say, once there is a log to say it in. The port's one log, whichever of
+ * its builds is run (sdmc:/3ds/3ds-d2/logs/game.log), is opened and closed by the port's own
+ * session (src/red/red_main.cpp, src/app/ctr_session.cpp), with the lines the AOT build's has:
+ * a session of this build that does not end in order is found at the next start, of either
+ * build, and offered as a report. The build's name ends in "-red". */
+void red_start_say(void) {
+    printf("red: this is the RED build (%s, %s): the game compiled from Redivivus' source, not the AOT build's Game.exe\n", RED_BUILD_ID, RED_VERSION);
     { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
     vm_say();
 #ifdef RED_PROF
-    red_prof_init();
     printf("red: prof: function profiling on (the main thread alone)\n");
 #endif
 }

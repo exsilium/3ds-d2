@@ -45,6 +45,12 @@ void red_bottom_shown(const void* buffer);
  * zero: there was one. And whether the game has been asked to quit. */
 int red_take_input_message(uint32_t* message, uint32_t* wparam, uint32_t* lparam);
 int red_quit_pending(void);
+/* The game asked to close, as its window's close button would (HOME's "close", the power button). */
+void red_request_quit(void);
+/* What the start and the end have to say, said once the port's session has the log open
+ * (compat.c; src/red/red_main.cpp calls them around the game's main). */
+void red_start_say(void);
+void red_end_say(void);
 
 /* What the port has run from the pump (one function; NULL for none). */
 void red_set_pump(void (*pump)(void));

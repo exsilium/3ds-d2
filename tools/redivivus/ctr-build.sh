@@ -41,6 +41,17 @@ flags="$CFLAGS|$CXXFLAGS|$LDFLAGS"
 mkdir -p "$out/gen"
 printf '#define RED_BUILD_ID "%s-red"\n#define RED_VERSION "%s"\n' "${D2_BUILD_ID:-unversioned}" "${D2_VERSION:-0.0.0-dev}" > "$out/gen/red-build.h.new"
 cmp -s "$out/gen/red-build.h.new" "$out/gen/red-build.h" 2>/dev/null && rm "$out/gen/red-build.h.new" || mv "$out/gen/red-build.h.new" "$out/gen/red-build.h"
+# The same for the port's problem reports (src/app/ctr_report.cpp), with where they are sent:
+# D2_REPORT_DSN, or packaging/cia/report.dsn where that is not set, as the AOT build's makefile
+# has it. Never printed.
+dsn="${D2_REPORT_DSN-$(tr -d '\r\n' < packaging/cia/report.dsn 2>/dev/null)}"
+printf '#define D2_BUILD_ID "%s-red"\n#define D2_VERSION "%s"\n#define D2_REPORT_DSN "%s"\n' "${D2_BUILD_ID:-unversioned}" "${D2_VERSION:-0.0.0-dev}" "$dsn" > "$out/gen/red-report.h.new"
+cmp -s "$out/gen/red-report.h.new" "$out/gen/red-report.h" 2>/dev/null && rm "$out/gen/red-report.h.new" || mv "$out/gen/red-report.h.new" "$out/gen/red-report.h"
+# zlib for the port's reports. The game has a zlib of its own inside Storm, in a namespace, but
+# for two tables it leaves with their plain names, which the toolchain's zlib has too: a copy
+# of the toolchain's with those two named otherwise is what is linked.
+[ -f "$out/gen/libz-port.a" ] || arm-none-eabi-objcopy --redefine-sym _length_code=port_z_length_code \
+    --redefine-sym _dist_code=port_z_dist_code "$DEVKITPRO/portlibs/3ds/lib/libz.a" "$out/gen/libz-port.a"
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/ctr.cmake" \
     -DSDL3_DIR=/opt/ctr-sdl3/lib/cmake/SDL3 -DREDIVIVUS_OPENGL=OFF \
     -DOPENGL_gl_LIBRARY="$fake/libGL.a" -DOPENGL_glu_LIBRARY="$fake/libGLU.a" -DOPENGL_INCLUDE_DIR="$fake" \

@@ -25,3 +25,5 @@
 19500 press START
 19700 release START
 21000 expect !ui9
+# (A screenshot, as SELECT+Y takes one: the port's own, saved on the card as the AOT build saves it.)
+22000 shot

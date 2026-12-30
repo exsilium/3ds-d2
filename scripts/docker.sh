@@ -688,10 +688,15 @@ redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, w
     red_id="$(build_id)"
     RUN_EXTRA=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}" -e "RED_PROF=${RED_PROF:-}"   # (a test: tools/redivivus/cc-skip.sh; RED_PROF: the profiling hooks in compat.c)
                -e "D2_BUILD_ID=$red_id" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
+    # (Where the port's problem reports go, as package-cia has it: given on where it is set, even
+    # to nothing; otherwise packaging/cia/report.dsn is read by the build itself.)
+    [ -n "${D2_REPORT_DSN+x}" ] && RUN_EXTRA+=(-e "D2_REPORT_DSN=$D2_REPORT_DSN")
     run_in "$REDIVIVUS_CTR_IMAGE" sh -c 'JOBS=${JOBS:-6} tools/redivivus/ctr-build.sh' ;;
 redivivus-ctr-cia)   # (issue #206): that ELF as a CIA of its own title (0xD2D3E, "(RED)"): dist/cia/3ds-d2-red-*.cia
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     ensure_image ctrtools "$CTRTOOLS_IMAGE"
+    # (The TLS module for problem reports, the AOT build's own: made where it is not there yet.)
+    run_in "$TOOLCHAIN_IMAGE" make -s -C tests/cpu/ctr ../../../build/cpu/ctr-aot/tls.bin
     RUN_EXTRA=(-e "D2_BUILD_ID=$(build_id)" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
     run_in "$CTRTOOLS_IMAGE" sh tools/redivivus/ctr-cia.sh ;;
 redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu's user emulation with the game's

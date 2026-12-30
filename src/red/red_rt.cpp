@@ -80,6 +80,16 @@ Stats &stats()
 }
 uint64_t last_prof_report_us() { return 0; }
 
+// The game asked to end (the session, when HOME's "close" or the power button says so): its
+// window's close, which its own loop acts on.
+void request_exit(uint32_t) { red_request_quit(); }
+
+// The game's files around a trip to the HOME menu. The AOT build closes its own there and opens
+// them again; this core's are the game's own layer's, which keeps them open: nothing is done,
+// and the card is not to be taken out while the game is suspended.
+void suspend_files() {}
+void resume_files() {}
+
 bool take_input_message(InputMessage &m) { return red_take_input_message(&m.message, &m.wparam, &m.lparam) != 0; }
 
 // A file of the game's, by the name the game has for it ("d2video.mpq", "data\\local\\video\\..."),

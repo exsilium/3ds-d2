@@ -15,6 +15,7 @@
 // PANEL and ZOOM, the map's places, the notices, the profiler's rows.
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
+#include "app/ctr_session.h"
 #include "app/ctr_settings.h"
 #include "app/ctr_stats.h"
 #include "game/aim_settings.h"
@@ -48,7 +49,6 @@ game::Autoplay g_autoplay;
 game::ItemPicker g_item_picker;
 std::atomic<uint32_t> g_play_now{0};
 bool g_autoplay_on;
-bool g_storage_closed;        // (the HOME menu has the card: never yet, in this build)
 uint32_t g_prof_on, g_heap_room = ~0u, g_heap_room_low = ~0u, g_heap_refused, g_heap_refused_first;
 uint64_t g_base_us;   // the port's clock: from the first pump with the game's window there
 
@@ -82,7 +82,7 @@ void setup()
     shell.play_now = &g_play_now;
     shell.autoplay_on = &g_autoplay_on;
     input::Hooks h;
-    h.service = [] { return true; };
+    h.service = session::apt_service;   // HOME, the settings' save, the close
     h.bot_port_pump = [] {};
     h.now_ms = now_ms;
     h.log = [](const char *line) { std::printf("%s\n", line); };
@@ -93,8 +93,8 @@ void setup()
     h.apply_controls = settings::apply_controls;
     h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
     h.notices = [] {};
-    h.request_shot = [] {};
-    h.shot_result = [] {};
+    h.request_shot = session::request_shot;
+    h.shot_result = session::shot_result;
     h.controls_cost = [](uint64_t, size_t) {};
     input::setup(shell, h);
     // The port's settings (sdmc:/3ds/3ds-d2/settings.txt, the AOT build's file too: an option
@@ -104,7 +104,7 @@ void setup()
         settings::Shell ss;
         ss.screen = &g_ss;
         ss.controls = &g_controls;
-        ss.storage_closed = &g_storage_closed;
+        ss.storage_closed = session::storage_closed_flag();
         ss.path = "sdmc:/3ds/3ds-d2/settings.txt";
         settings::Hooks sh;   // the AOT core's own knobs: nothing of this core's
         sh.set_aot_fns = [](uint32_t, uint32_t) {};
@@ -116,7 +116,6 @@ void setup()
         settings::setup(ss, sh);
         settings::load();
     }
-    bottom::setup({&g_ss, &g_osk});
     {
         stats::Shell st;
         st.screen = &g_ss;
@@ -140,6 +139,7 @@ void setup()
         stats::setup(st, sk);
     }
     settings::apply_controls();
+    session::install_apt_hook();
     load_autoplay();
     input::start_input_sampler();   // the pad every 4 ms on another core: a press shorter than a pump is kept
 }
@@ -156,7 +156,6 @@ void pump()
     if (now - last_ms < 8 && last_ms) return;   // the pump is asked many times a frame
     last_ms = now ? now : 1;
     input::poll();
-    settings::save_when_due();
 }
 
 struct Start {
@@ -165,14 +164,10 @@ struct Start {
 
 }   // namespace
 
-// UNTIL src/app/ctr_session.cpp is this build's too (the log's opening and close, HOME, the
-// crash handler, screenshots, reports: docs/red-parity.md rows A3, A4, A7, A9, B7): the one call
-// of it the units above make, a line for the log, which is this build's standard output.
-namespace session {
-void logline(const char *s) { std::printf("%s\n", s); }
-}   // namespace session
-
 namespace red {
+
+game::SecondScreen &second_screen() { return g_ss; }
+game::Osk &keyboard() { return g_osk; }
 
 void frame_size(int width, int height)
 {

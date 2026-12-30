@@ -17,7 +17,9 @@
 007D55BC 4 4 D2Win::Src::D2WinMain::pFormsList
 # d2_units.cpp: the client's units by type and bucket, the camera, the frame's size, what the
 # cursor is over, the item names drawn last.
-007A5E70 3072 3072 D2Client::UNIT::CUnit::ClientSideUnitHashTables
+# The client's copy of units received from the server includes the stash chest.
+# ClientSideUnitHashTables holds local effects instead (seek bank finds no chest).
+007A5E70 3072 3072 D2Client::UNIT::CUnit::ServerSideUnitHashTables
 007A5208 4 4 D2Client::UI::Path::MouseYOffset
 007A520C 4 4 D2Client::UI::Path::MouseXOffset
 007A5214 4 4 MouseYRelatedB

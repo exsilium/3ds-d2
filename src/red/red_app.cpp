@@ -155,6 +155,11 @@ void pump()
     const uint64_t now = now_ms();
     if (now - last_ms < 8 && last_ms) return;   // the pump is asked many times a frame
     last_ms = now ? now : 1;
+    // The GAMEPLAY page's rows in effect, for the input unit's item picker
+    // (ctr_input.cpp reads play_now for kPlayItemButtons, kPlayItemList,
+    // kPlayGoldPickup). Left at zero, the picker's list and gold rows never
+    // turn on however the page is set (docs/red-parity.md row C6).
+    g_play_now.store(g_ss.play_options(), std::memory_order_relaxed);
     input::poll();
 }
 

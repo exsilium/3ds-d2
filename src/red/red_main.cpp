@@ -9,6 +9,7 @@
 // game and this build's layer print (standard output) is put in the log a line at a time.
 #include "app/ctr_bottom.h"
 #include "app/ctr_report.h"
+#include "red/red_reads.h"
 #include "app/ctr_session.h"
 #include "app/ctr_input.h"
 #include "red/red_shell.h"
@@ -94,6 +95,7 @@ void crash_report(const uint32_t r[16], uint32_t far)
 void at_end()
 {
     std::fprintf(stderr, "red: entering session exit handler\n");
+    red::stop_files();
     input::stop_input_sampler();
     red_end_say();
     std::fflush(stdout);

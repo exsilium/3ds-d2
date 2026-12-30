@@ -682,7 +682,11 @@ uint32_t call_ThinkBaalCrab(uint32_t ecx, uint32_t edx, const uint32_t *args, ui
 
 // Calls needing EAX or EDI go through the full CPU below.
 extern "C" unsigned RedPlaying(unsigned);
+extern "C" int RedReadHeader(char *, void *);
 const Call calls[] = {
+    {0x0060BF20u, [](uint32_t name, uint32_t record, const uint32_t *, uint32_t) -> uint32_t {
+        return RedReadHeader(reinterpret_cast<char *>(name), reinterpret_cast<void *>(record));
+    }},
     {0x004DF9D0u, [](uint32_t id, uint32_t, const uint32_t *, uint32_t) -> uint32_t { return RedPlaying(id); }},
     {0x00462D00u, &call_ClickMap},
     {0x00466FE0u, &call_ClearSelectedUnit},

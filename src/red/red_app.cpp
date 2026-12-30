@@ -25,6 +25,7 @@
 #include "game/controls.h"
 #include "game/sound_defer.h"
 #include "game/storm_reads.h"
+#include "game/port_options.h"
 #include "game/d2_menus.h"
 #include "game/d2_state.h"
 #include "game/d2_units.h"
@@ -214,6 +215,7 @@ void load_settings()
     settings::setup(ss, sh);
     settings::load();
     d2rt::Cpu reads;
+    start_files(reads);
     game::install_sound_defer(reads, settings::knobs().sound_defer);
     const auto &k = settings::knobs();
     red::install_reads(reads, k.storm_direct, k.sound_first, k.storm_rate_kib << 10);
@@ -230,6 +232,7 @@ void frame_size(int width, int height)
 
 void before_stage(const rt::Frame &f)
 {
+    scan_files(g_ss.port_options() & game::kPortTilePrefetch);
     static const u8 model = [] {
         u8 value = 0xff;
         if (R_SUCCEEDED(cfguInit())) {
@@ -281,6 +284,7 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     stats::show_stats(fps, draw_ms, worst_ms);
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
     if (n++ % 10 == 0) {
+        file_lines();
         for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
         if (auto count = game::storm_sound_reads())
             std::printf("storm reads: %lu sounds given priority\n", (unsigned long)count);

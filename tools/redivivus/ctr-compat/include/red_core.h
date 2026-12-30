@@ -41,6 +41,56 @@ void RedStashFrame(void *game);
 void RedQueuePacket(void *client, uint8_t *bytes, uint32_t size);
 int RedDuplicate(void *item, void *bin, void *first);
 
+/* PlugY's extras (patches/0008; docs/red-plugy.md's sites E1-E30). The AOT build keeps the
+ * option flags as bytes at 0x6cbfe0-0x6cbfe8 in Game.exe's .text slack; here they are the
+ * port's own array (src/red/red_extras.cpp), written by the unchanged src/plugy/extras.cpp
+ * through the red_globals.txt row and read by the hooks. which: 0 regen map, 1 cow portal,
+ * 2 Nihlathak's portal, 3 life and mana, 4 Battle.net off, 5 shift limit, 6 skill button,
+ * 8 the big stash's panel. */
+int RedPlugyFlag(int which);
+/* The server frame's turn (from ServerGameLoop, beside RedStashFrame): the GAMEPLAY rows
+ * re-read, and extras_frame's copy of them into the flag bytes. */
+void RedExtrasFrame(void *game);
+/* E11/E13: an item's level appended to its popup's text (popup, item). */
+void RedItemLevel(void *popup, void *item);
+/* E15/E16: stat and skill points a level (unit, stat, the game's amount, index, levels gained). */
+void RedLevelStats(void *unit, uint32_t stat, uint32_t amount, uint32_t index, uint32_t levels);
+void RedLevelSkills(void *unit, uint32_t stat, uint32_t amount, uint32_t index, uint32_t levels);
+/* E17/E18/E22: a table just compiled and stored (the table pointer). */
+void RedRunesTxt(void *table);
+void RedExperienceTxt(void *table);
+void RedInventoryTxt(void *table);
+/* E19: the game's read of a .ds1 file, asked first (pool, name, &size, file, line); answers the
+ * data pointer, as the game's own read does. */
+void *RedTownFile(void *pool, const char *name, void *size_at, const char *file, uint32_t line);
+/* E27: whether a file of PlugY's own folder is beside the saves (the port's mod_file), and the
+ * card path to open it by. */
+int RedModFile(const char *name);
+int RedModFilePath(const char *name, char *out, uint32_t size);
+
+/* PlugY's World Event and Uber Quest (patches/0008; sites W1-W4, U1-U6; src/red/red_events.cpp). */
+/* W1: the super-unique spawn, asked first (game, room, x, y, which); answers the spawned unit. */
+void *RedSpawnClone(void *game, void *room, uint32_t x, uint32_t y, uint32_t which);
+/* W2: an item sold to a merchant, asked in place of the game's flag test (item, flags, line, file). */
+int RedItemSold(void *item, uint32_t flags, uint32_t line, const char *file);
+/* W3: the game's look-up of a client's game, asked in its place (the client's game token). */
+void *RedWorldEventManage(uint32_t token);
+/* W4: a client joining, asked in place of the game's join check (the client id). */
+uint32_t RedAddClientForWE(uint32_t client_id);
+/* U1/U2: the Pandemonium portals' cube outputs, whole-function replacements (game, character). */
+int RedPandPortal(void *game, void *ch);
+int RedPandFinalPortal(void *game, void *ch);
+/* U6: a room's initialization, asked in place of the game's RoomInit (game, room). */
+void RedSpawnUber(void *game, void *room);
+/* U3-U5: the uber bosses' AIs, whole-function replacements (game, monster, the AI's arguments). */
+void RedUberBaal(void *game, void *monster, void *args);
+void RedUberMeph(void *game, void *monster, void *args);
+void RedUberDiablo(void *game, void *monster, void *args);
+/* Defined in the patched game source for its file-local functions (0006's pattern): the
+ * super-unique spawn (Monsters.cpp) and the cube input's parser (Cube.cpp). */
+void *RedSpawnSuperUnique(uint32_t which, void *game, void *room, void *coord_list, uint32_t x, uint32_t y, uint32_t guid, uint32_t set_or_not);
+int RedCompileCubeInput(char *text, void *input);
+
 /* ---- the game to the port ---- */
 
 /* The game's finished frame, from its video driver (patches/0005): 8 bits a pixel with a

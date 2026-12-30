@@ -38,7 +38,7 @@ foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screensh
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
 # extras supplies plugy_picture and its embedded DC6s.
-foreach(_u stash stash_ui extras panel_ui points pages commands)
+foreach(_u stash stash_ui extras panel_ui points pages commands world_event uber_quest)
     list(APPEND _port_units "${_port_root}/src/plugy/${_u}.cpp")
 endforeach()
 set_source_files_properties("${_port_root}/src/plugy/extras.cpp" PROPERTIES COMPILE_OPTIONS "-Wa,-I${_port_root}")

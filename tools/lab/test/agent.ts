@@ -5,6 +5,7 @@
 //   node test/agent.ts
 import fs from "node:fs";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
@@ -1032,6 +1033,19 @@ try {
   await dash.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+// The agent's own command line, as a machine starts it (not the tests' stand-in): with a token and
+// a lab that is not there it must get as far as asking the lab, and not end on an error of its own.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-"));
+  fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
+  const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/agent/main.ts");
+  const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", "Entry-Check", "--token-file", path.join(dir, "token")],
+    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0" } });
+  const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  check("the agent's command line starts without an error of its own", !/ReferenceError|SyntaxError|TypeError|is not defined/.test(said), said.slice(0, 400));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 // An agent's Docker tag is its own name's, so that two agents on a machine do not share images.
 check("an agent's image tag is its name in lower case", imageTag("Derelict-Reactor") === "derelict-reactor", imageTag("Derelict-Reactor"));
 check("two units of a machine have tags of their own", imageTag("Derelict-Reactor-Unit-2") !== imageTag("Derelict-Reactor"));

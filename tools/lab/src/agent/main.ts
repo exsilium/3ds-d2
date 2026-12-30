@@ -735,7 +735,11 @@ export function startAgent(o: AgentOpts): Running {
 // ---- starting again after an update (#224) ----
 // In src/restart.ts, shared with the lab's own server (src/dash/server.ts), which had the same
 // trouble of old processes left behind before it took the same cure.
-export { selfRestart } from "../restart.ts";
+// (Imported and then exported: the entry below calls it, and a bare `export ... from` gives this
+// file no name for it. With that, every agent started on that commit ended at its start with
+// "selfRestart is not defined", which the tests' stand-in, importing it from here, never saw.)
+import { selfRestart } from "../restart.ts";
+export { selfRestart };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2), opt: Record<string, string> = {};

@@ -182,6 +182,16 @@ for (const f of webFiles) {
   }
 }
 
+// The Agents page's word for a machine with nothing running (#224): the lab's own machine runs
+// the lab's lanes and experiments and takes no tasks, so it is not shown as asking for work.
+{
+  const { idleWord } = await import("../web/pages/agents.ts");
+  eq("an agent beside the lab, idle and online, asks for work", idleWord({ local: false, online: true }), "idle: asks for work");
+  eq("the lab's own machine, idle and online: it runs the lab's lanes and experiments and takes no tasks",
+    idleWord({ local: true, online: true }), "idle: runs the lab's lanes and experiments, takes no tasks");
+  eq("a machine not heard from says nothing of the kind", [idleWord({ local: false, online: false }), idleWord({ local: true, online: false })], ["–", "–"]);
+}
+
 // ---- the server ----
 // (The experiments' runner is the stand-in, and their folders are under the test's own: nothing
 // here starts the game or writes under build/.)

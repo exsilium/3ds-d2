@@ -29,6 +29,7 @@
 #include "game/osk.h"
 #include "game/second_screen.h"
 #include "red/red_shell.h"
+#include "runtime/cpu.h"
 #include "runtime/rt_host.h"
 
 #include <3ds.h>
@@ -166,6 +167,15 @@ void pump()
     if (!tried_sampler && present::render_core() >= 0) {
         tried_sampler = true;
         input::start_input_sampler();
+    }
+    static uint64_t last_scan;
+    if (now - last_scan >= 200) {
+        last_scan = now;
+        d2rt::Cpu cpu;
+        // item_scan builds each name in the 0x400 bytes below the guest ESP.
+        uint32_t scratch[0x400 / sizeof(uint32_t)];
+        cpu.set_reg(d2rt::R_ESP, (uintptr_t)(scratch + 0x400 / sizeof(uint32_t)));
+        game::item_scan(cpu, 0);   // client buckets only, no server lock in the message pump
     }
     input::poll();
 }

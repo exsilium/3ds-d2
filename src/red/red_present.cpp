@@ -27,7 +27,7 @@ void start()
     gfxSetDoubleBuffering(GFX_TOP, true);
     present::Hooks h;
     h.guest_frame = [](const rt::Frame &) {};
-    h.before_stage = [](const rt::Frame &, uint64_t, present::PhaseMarks &) {};
+    h.before_stage = [](const rt::Frame &f, uint64_t, present::PhaseMarks &) { red::before_stage(f); };
     h.take_depth_tags = [](game::StereoTags &, bool) { return false; };
     h.arm_renderer_guard = [] { return false; };   // the frame is copied at once: the game draws the next into the same buffer
     h.lift_renderer_guard = [] {};
@@ -45,16 +45,26 @@ void start()
     std::printf("red: the port's presentation takes the game's frames; drawn on core %d\n", present::render_core());
 }
 
+bool g_started;
+
 }   // namespace
+
+namespace red {
+// A frame to the presentation (the game's, from RedPresent, or a cinematic's from the port's
+// player), which is started at the first one.
+void present(const rt::Frame &f)
+{
+    if (!g_started) {
+        g_started = true;
+        start();
+    }
+    present::present_frame(f);
+}
+}   // namespace red
 
 extern "C" int RedPresent(const unsigned char *pixels, int width, int height, int stride, int depth, const uint32_t *palette)
 {
     if (depth != 8 || !pixels || !palette) return 0;   // (a cinematic's 32 bits: SDL's, until the port's player has them)
-    static bool started;
-    if (!started) {
-        started = true;
-        start();
-    }
     red::frame_size(width, height);
     rt::Frame f{};
     f.pixels = pixels;
@@ -62,6 +72,6 @@ extern "C" int RedPresent(const unsigned char *pixels, int width, int height, in
     f.height = (uint32_t)height;
     f.stride = stride;
     f.palette = palette;
-    present::present_frame(f);
+    red::present(f);
     return 1;
 }

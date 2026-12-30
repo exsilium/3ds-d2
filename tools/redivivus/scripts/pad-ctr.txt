@@ -2,6 +2,11 @@
 # this one (pad-ctr.autoplay.txt, which ctr-run.sh puts on the card as the port's autoplay.txt)
 # stands in for the pad, and the port's controls and bottom screen do the rest. This script
 # only keeps frames and quits.
+# (The two opening videos, which the port's player now plays, skipped by a right click each: on
+# the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
 28000 shot pad-list.bmp
 75000 shot pad-ingame.bmp
 95000 shot pad-end.bmp

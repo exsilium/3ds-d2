@@ -24,9 +24,15 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
+#include <string>
+#include <strings.h>
 
 #include "red/red_globals.h"
+#include "red/red_shell.h"
 #include "red_core.h"
+
+namespace d2rt { namespace audio { rt::VideoAudio *video_sink(); } }
 
 namespace rt {
 
@@ -37,6 +43,7 @@ void input_char(uint32_t ch) { red_input_char(ch); }
 
 uint64_t now_us();
 uint64_t now_us() { return svcGetSystemTick() * 1000000ull / SYSCLOCK_ARM11; }
+uint64_t now_ms() { return now_us() / 1000; }
 
 void logf(const char *fmt, ...)
 {
@@ -45,6 +52,50 @@ void logf(const char *fmt, ...)
     std::vprintf(fmt, ap);   // the port's one log (compat.c opens it as stdout)
     va_end(ap);
     std::putchar('\n');
+}
+
+// What the port's units read of the run's options (the cinematics player: where its frames and
+// its sound go). The AOT build's app fills a RunOptions for its runtime; here it is this one.
+const RunOptions &options()
+{
+    static RunOptions o;
+    static bool made;
+    if (!made) {
+        made = true;
+        o.present = [](const Frame &f) { red::present(f); };
+        o.video_audio = d2rt::audio::video_sink();   // src/app/ctr_video_audio.cpp
+    }
+    return o;
+}
+
+bool exit_requested() { return red_quit_pending() != 0; }
+
+bool take_input_message(InputMessage &m) { return red_take_input_message(&m.message, &m.wparam, &m.lparam) != 0; }
+
+// A file of the game's, by the name the game has for it ("d2video.mpq", "data\\local\\video\\..."),
+// as a path on the card: in the game's folder, whatever the case of its letters there.
+bool host_path(const std::string &guest, bool write, std::string &host)
+{
+    if (write) return false;
+    std::string dir = "/3ds/3ds-d2/game";
+    size_t at = 0;
+    while (at < guest.size()) {
+        size_t end = guest.find_first_of("\\/", at);
+        if (end == std::string::npos) end = guest.size();
+        const std::string part = guest.substr(at, end - at);
+        at = end + 1;
+        if (part.empty()) continue;
+        DIR *d = opendir(dir.c_str());
+        if (!d) return false;
+        std::string found;
+        while (struct dirent *e = readdir(d))
+            if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
+        closedir(d);
+        if (found.empty()) return false;
+        dir += "/" + found;
+    }
+    host = dir;
+    return true;
 }
 
 // Whether [va, va + n) is memory of this program that may be read: the program itself, its
@@ -115,6 +166,15 @@ bool red_cpu_read(uint32_t va, void *out, uint32_t n)
     std::memset(out, 0, n);
     return false;
 }
+// Whether a read there would be answered (the port's automap asks before it follows a pointer).
+bool red_cpu_readable(uint32_t va, uint32_t n)
+{
+    for (size_t i = 0; i < red::globals_count; i++) {
+        const red::Global &g = red::globals[i];
+        if (va >= g.exe && va - g.exe < g.size) return va - g.exe + n <= g.size && g.at;
+    }
+    return !(va >= red::kExeImageBegin && va < red::kExeImageEnd) && rt::readable_for_red(va, n);
+}
 bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
 {
     for (size_t i = 0; i < red::globals_count; i++) {
@@ -130,12 +190,8 @@ bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
     return true;
 }
 
-// What the red build has not yet: the automap on the bottom screen (row B4), the port's
-// cinematics player (E1), the frame trace (J3). And no guest arena: a pointer is itself.
+// What the red build has not yet: the frame trace (J3). And no guest arena: a pointer is itself.
 namespace game {
 uint8_t *aot_guest_base() { return nullptr; }
-bool automap_draw(uint8_t *, int, int, int) { return false; }
-uint64_t automap_state(int) { return 0; }
-bool cinematic_playing() { return false; }
 void frame_trace_note(const char *) {}
 }   // namespace game

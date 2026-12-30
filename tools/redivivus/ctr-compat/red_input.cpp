@@ -119,6 +119,18 @@ extern "C" void red_input_char(uint32_t ch) {
     if (hMain) Post(hMain, kWmChar, (WPARAM)ch, 1);
 }
 
+extern "C" int red_take_input_message(uint32_t* message, uint32_t* wparam, uint32_t* lparam) {
+    MSG tMsg;
+    // (PeekMessageA pumps SDL and the port first, as the game's own loop does.)
+    if (!PeekMessageA(&tMsg, nullptr, 0x0100, 0x0108, 1 /* PM_REMOVE */) && !PeekMessageA(&tMsg, nullptr, 0x0200, 0x0209, 1)) return 0;
+    *message = tMsg.message;
+    *wparam = (uint32_t)tMsg.wParam;
+    *lparam = (uint32_t)tMsg.lParam;
+    return 1;
+}
+
+extern "C" int red_quit_pending(void) { return Win32Posix_QuitPending() ? 1 : 0; }
+
 extern "C" void red_set_pump(void (*pump)(void)) { g_pump = pump; }
 
 extern "C" void RedPump(void) {

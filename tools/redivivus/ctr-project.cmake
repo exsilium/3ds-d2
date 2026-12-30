@@ -23,16 +23,22 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 # (src/red/red_rt.cpp says which calls). Nothing of them reads Redivivus' headers.
 set(_port_root "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(_port_units)
-foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick)
+foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick automap
+           cinematics mpq)
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
 endforeach()
+file(GLOB _bink_units CONFIGURE_DEPENDS "${_port_root}/src/game/bink/*.cpp")   # the port's Bink decoder
+list(APPEND _port_units ${_bink_units})
 list(APPEND _port_units "${_port_root}/src/app/ctr_present.cpp")   # the app's presentation: the frame to the two screens
 list(APPEND _port_units "${_port_root}/src/app/ctr_input.cpp")     # the app's input: the pad to the port's controls
+list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinematic's sound
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
 list(FILTER _red_units EXCLUDE REGEX "/red_app\\.cpp$")   # (with the game itself, below: nothing else names it)
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})
 set_target_properties(redivivus_ctr_port PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
-target_include_directories(redivivus_ctr_port PRIVATE "${_port_root}/src" "${_port_root}/src/red/include" "${CMAKE_CURRENT_LIST_DIR}/ctr-compat/include")
+# (src/red/include before src: a header there of a name src has too is the red build's own
+# answer to it, as game/automap_mem.h is.)
+target_include_directories(redivivus_ctr_port PRIVATE "${_port_root}/src/red/include" "${_port_root}/src" "${CMAKE_CURRENT_LIST_DIR}/ctr-compat/include")
 # (red_globals_table.inc, made by ctr-build.sh around the link.)
 target_include_directories(redivivus_ctr_port PRIVATE "${_port_root}/build/redivivus/ctr/gen")
 target_compile_options(redivivus_ctr_port PRIVATE -w)

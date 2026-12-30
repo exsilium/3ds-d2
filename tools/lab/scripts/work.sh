@@ -144,9 +144,10 @@ else
     tmux kill-session -t "$session" 2>/dev/null || true
     tmux new-session -d -s "$session" -x 200 -y 50 "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
     echo "work.sh: the coding agent runs in the tmux session $session on $(hostname -s): tmux attach -r -t $session"
-    # (Stopped from outside, a cancel: the session with it.)
-    trap 'tmux kill-session -t "$session" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
     tail -n +1 -f "$dir/session.log" & tailer=$!
+    # (Stopped from outside, a cancel: the session with it, and the tailer too — nothing of the
+    # round is left running.)
+    trap 'tmux kill-session -t "$session" 2>/dev/null; kill "$tailer" 2>/dev/null; wait "$tailer" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
     while tmux has-session -t "$session" 2>/dev/null; do sleep 1; done
     sleep 1; kill $tailer 2>/dev/null; wait $tailer 2>/dev/null
     trap - TERM INT

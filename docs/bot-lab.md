@@ -370,7 +370,11 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
     danger-full-access`) and approvals never asked (`-c approval_policy=never`; `exec` refuses
     `-a/--ask-for-approval` in codex-cli 0.180.0, the version the flags were read from), so that
     `scripts/docker.sh` runs without stopping to ask — nobody is there. Its model is the
-    machine's own configuration's (`LAB_WORKER_ARGS` can name one). Codex has no time-limit
+    machine's own configuration's (`LAB_WORKER_ARGS` can name one; it is passed to `codex exec`
+    as it stands). What Codex keeps on the disk, beside what it sends: its session rollouts in
+    `CODEX_HOME` (default `~/.codex`) — the prompt, the files it read, its commands' output.
+    `codex exec --ephemeral` runs without persisting them, so `LAB_WORKER_ARGS=--ephemeral`
+    keeps less, where the owner chooses it. Codex has no time-limit
     flag: a watchdog in its run script ends the run at the task's minutes; and no turn limit:
     the task's turns stand as the steps counted from its events when the round's cost is read,
     which the task's page shows. A cancel or the limit ends its whole process group (the traps
@@ -398,6 +402,7 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
 - **Watching it:** where the machine has tmux the coding agent runs in a session named `lab-task-<n>`, which can be attached to while it works: `tmux attach -r -t lab-task-<n>` on that machine (`-r`: to look, without a hand on it). What it shows is the agent's own account as it goes, made readable (`tools/lab/scripts/watch.mjs`, which reads Vibe's streamed messages and Codex's JSON events alike): what it thinks, each command it runs with its output, what it says. The same is the task's `worker.log` in the lab, and the session ends with the task. `LAB_WORKER_TMUX=0`: no session.
 - **Its notes:** what it appends to `NOTES.md` in the task's folder is put in the task's thread while it works, a note a message.
 - **What comes back:** the coding agent writes `REPORT.md`, or `QUESTION.md` where a decision is not its to take, and the script writes `result.json` (the branch, its last commit, how many commits past the base, whether the remote has it). A report ends the task and is its thread's last message. A question leaves it **waiting for a decision**: the answer is written in the thread, and "Offer it again" starts the worker again with the thread in front of it.
+- **Earlier tasks' reports:** a task's folder on the machine that ran it (`build/lab/agent/tasks/`, a folder `<n>-<stamp>` a round) keeps its `TASK.md`, `PACKAGE.md` and the worker's `REPORT.md`, and nothing prunes them — what is let go of is the half-GB clone (`build/lab/agent/work/task-<n>`), once its work is at the remote and its report written. The same files are sent to the lab's own machine (`build/lab/tasks/<n>/round-<k>`). Folders are per machine, so a task that ran on another machine has no folder here: a worker that needs an earlier task's report asks in its thread, and the chief reads it off the lab's machine and answers there.
 - **Its states:** offered, working, waiting for a decision, done, failed, cancelled. One agent to a branch: no second task on a branch whose first is not over. A branch is `feature/…`, `fix/…`, `docs/…` or `task/…`, never one the project is released from.
 - `GET /api/tasks`, `GET /api/tasks/<id>`, `POST /api/tasks {agent, title, goal, scope?, done_when, branch, base?, issue?, turns?}`, `POST /api/tasks/<id>/cancel`, `POST /api/tasks/<id>/resume`.
 

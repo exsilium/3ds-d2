@@ -750,7 +750,9 @@ shell)
     else ensure_image toolchain "$TOOLCHAIN_IMAGE"; run_in "$TOOLCHAIN_IMAGE" bash; fi
     ;;
 *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    # The whole header comment, not a fixed range of it: a command added to the list below is
+    # discoverable here without this line being changed again (redivivus-bridge was not, #224).
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
     exit 2
     ;;
 esac

@@ -312,6 +312,11 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec("ALTER TABLE tasks ADD COLUMN minutes INTEGER NOT NULL DEFAULT 60");
   },
+  // The arena's address in a session (#224, proposal 25): two launches of one build must show the
+  // same (issue #219's 64 KiB boundary), so it is kept beside the sizes the log lines give.
+  (db) => {
+    db.exec("ALTER TABLE sessions ADD COLUMN arena_address TEXT");
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -349,7 +354,7 @@ export interface SessionRow {
   id: number; label: string; source: string; build_id: string | null; source_id: string | null; aot_id: string | null;
   version: string | null; cpu: string | null; environment: string | null; started_at: number | null; duration_s: number;
   outcome: string | null; layout: string | null; heap_kib: number | null; linear_kib: number | null;
-  app_memory_kib: number | null; beyond_arena_kib: number | null; sprite_cache_kib: number | null;
+  app_memory_kib: number | null; beyond_arena_kib: number | null; arena_address: string | null; sprite_cache_kib: number | null;
   sound_memory_kib: number | null; settings: Record<string, string | string[]>; file_path: string; file_size: number;
   file_hash: string; ingested_at: number; notes: string; tags: string[];
   agent: string | null;   // the machine it was measured on, where that is known
@@ -395,12 +400,12 @@ export function insertSession(db: DatabaseSync, s: ParsedSession, file: FileFact
     if (old) db.prepare("DELETE FROM sessions WHERE id = ?").run(old.id);
     const r = db.prepare(`
       INSERT INTO sessions (id, label, source, build_id, source_id, aot_id, version, cpu, environment, started_at,
-        duration_s, outcome, layout, heap_kib, linear_kib, app_memory_kib, beyond_arena_kib, sprite_cache_kib,
+        duration_s, outcome, layout, heap_kib, linear_kib, app_memory_kib, beyond_arena_kib, arena_address, sprite_cache_kib,
         sound_memory_kib, settings, file_path, file_size, file_hash, ingested_at, notes, tags, agent)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       old?.id ?? null, old?.label ?? label, s.source, s.build_id, s.source_id, s.aot_id, s.version, s.cpu, s.environment,
       s.started_at, s.duration_s, s.outcome, s.layout, s.heap_kib, s.linear_kib, s.app_memory_kib, s.beyond_arena_kib,
-      s.sprite_cache_kib, s.sound_memory_kib, JSON.stringify(s.settings), file.path, file.size, file.hash,
+      s.arena_address, s.sprite_cache_kib, s.sound_memory_kib, JSON.stringify(s.settings), file.path, file.size, file.hash,
       Math.floor(Date.now() / 1000), old?.notes ?? "", old?.tags ?? "[]", old?.agent ?? null);
     const id = Number(r.lastInsertRowid);
     const names = WINDOW_COLUMNS.map(([n]) => n);

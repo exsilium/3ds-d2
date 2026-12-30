@@ -43,6 +43,12 @@ needs() {   # the game's files, and the saves named
   local s
   for s in "$@"; do [ -f "$saves/$s/save/registry.txt" ] || { echo "no save folder dist/save/$s"; return 1; }; done
 }
+# Any save folder with a character in it: the red lane takes any of the lab's saves, not one name.
+any_character() {
+  local d
+  for d in "$saves"/*/save/"Diablo II"/Save/*.d2s; do [ -f "$d" ] && return 0; done
+  echo "no save folder with a .d2s in dist/save"; return 1
+}
 # The game lanes run the compiled code (CpuAot, AOT_CPU=aot), as a player runs it, not Box86: the
 # whole game compiled once (D2_AOT_BUILD=1 the first m4 lane of a run, keep after: the C in
 # build/aot/spike is shared), the binary shared in build/m4-aot-bin (M4_BIN_OUT), the console's
@@ -122,7 +128,7 @@ for lane in $KNOWN; do
       [ -z "$built" ] || basename "$built" > "$wt/dist/cia/.commit-$full"
     fi ;;
   red)
-    if needs BeforeCh1End > "$log" 2>&1; then ( cd "$wt" && tools/redivivus/ctr-lane.sh "$ROOT" "$game" "$saves" ) >> "$log" 2>&1; code=$?; else code=2; fi
+    if needs > "$log" 2>&1 && any_character >> "$log" 2>&1; then ( cd "$wt" && tools/redivivus/ctr-lane.sh "$ROOT" "$game" "$saves" ) >> "$log" 2>&1; code=$?; else code=2; fi
     line="$(result_of '^RESULT red' "$log")"; want="RESULT red PASS" ;;
   esac
   [ -n "$line" ] || line="$(tail -1 "$log" 2>/dev/null)"

@@ -62,7 +62,10 @@ mkdir -p "$sdmc"
 # settings.txt: the measurement's lines only (the checklist's own come from
 # the script's "profile").
 : > "$sdmc/settings.txt"
-for s in "${settings[@]}"; do echo "$s" >> "$sdmc/settings.txt"; done
+# (macOS's bash 3.2 calls an empty array's "${settings[@]}" an unbound variable under set -u.)
+if [ ${#settings[@]} -gt 0 ]; then
+  for s in "${settings[@]}"; do echo "$s" >> "$sdmc/settings.txt"; done
+fi
 
 stop_azahar() {
   if command -v powershell >/dev/null 2>&1; then

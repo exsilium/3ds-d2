@@ -698,9 +698,6 @@ try {
   const t2 = await tests({ lanes: ["host", "x86"] });
   const t2d = await tended(t2.json.id);
   eq("lanes that all pass", [t2d?.status, t2d?.all_passed], ["done", true]);
-  const usual = await tests({});
-  eq("no lanes named: the usual ones", usual.json.lanes, lanes.filter((l) => l.usual).map((l) => l.name));
-  eq("one that waits is removed by its cancelling", (await j("POST", `/api/tests/${usual.json.id}/cancel`, {})).json?.removed, usual.json.status === "queued" ? true : false);
 
   const gone = await tests({ commit: "dead123", lanes: ["host"] });
   const goneD = await tended(gone.json.id);
@@ -710,6 +707,13 @@ try {
   const slow = await tests({ commit: "5100abc", lanes: ["host", "x86"] });
   await until("the slow job runs its first lane", async () => (await tjob(slow.json.id))?.job.results[0].state === "running");
   eq("a second job waits while the agent is at one", (await tjob((await tests({ lanes: ["host"], label: "after" })).json.id))?.job.status, "queued");
+  // (The agent is at the slow job, whose lanes take a minute each, so this one cannot be taken
+  // before its cancelling: the check stood where the agent was idle, and guessed the outcome
+  // from the job's status at its creation - a race that flaked once in five runs.)
+  const usual = await tests({});
+  eq("no lanes named: the usual ones", usual.json.lanes, lanes.filter((l) => l.usual).map((l) => l.name));
+  eq("one that waits is removed by its cancelling", (await j("POST", `/api/tests/${usual.json.id}/cancel`, {})).json?.removed, true);
+  eq("and it is gone", (await j("GET", `/api/tests/${usual.json.id}`)).status, 404);
   eq("an experiment's file route is not a tests job's", (await fetch(`${base}/api/agent/far/jobs/${slow.json.id}/file?path=x&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status === 200, false);
   eq("a file outside the job's folder is refused", (await fetch(`${base}/api/agent/far/tests/${slow.json.id}/file?path=${encodeURIComponent("../x")}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${token}` }, body: "x" })).status, 400);
   eq("the tests routes want the token", (await fetch(`${base}/api/agent/far/tests/${slow.json.id}/done`, { method: "POST", body: "{}" })).status, 401);

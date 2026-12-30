@@ -93,6 +93,7 @@ red_table() {   # <nm's output, or nothing> -> gen/red_globals_table.inc; says h
 }
 [ -f "$out/gen/red_globals_table.inc" ] || red_table ""
 ninja -C "$out/b" -j "${JOBS:-6}" d2_modern > "$out/link.txt" 2>&1
+lcode=$?   # taken at once: after the ELF check below it would be the check's status, not the link's
 if [ -f "$out/b/diablo2.elf" ]; then
     for pass in 1 2 3; do
         arm-none-eabi-nm -C "$out/b/diablo2.elf" > "$out/gen/nm.txt"
@@ -101,10 +102,11 @@ if [ -f "$out/b/diablo2.elf" ]; then
         cmp -s "$out/gen/red_globals_table.inc" "$out/gen/red_globals_table.before" && break
         [ $pass -lt 3 ] || { echo "redivivus-ctr: the table of the game's variables does not settle: a link moves what it names" >> "$out/red-globals.txt"; break; }
         ninja -C "$out/b" -j "${JOBS:-6}" d2_modern >> "$out/link.txt" 2>&1
+        lcode=$?
+        [ $lcode = 0 ] || break   # a failed re-link leaves the ELF of the pass before: no more passes
     done
     echo "the port's table of the game's variables: $(grep -c '^    {' "$out/gen/red_globals_table.inc") named, $(grep -c ', 0x0u},' "$out/gen/red_globals_table.inc") not found (pass $pass)"; cat "$out/red-globals.txt"
 fi
-lcode=$?
 {
     echo
     echo "the game linked with devkitARM: ninja's status $lcode"
@@ -113,7 +115,7 @@ lcode=$?
     echo
     echo "the link's other complaints:"
     grep -v 'undefined reference to\|^\[\|more undefined references' "$out/link.txt" | grep -i 'error\|cannot find\|multiple definition\|region\|overflow' | cut -c1-200 | sort | uniq -c | sort -rn | head -20
-    if [ $lcode = 0 ]; then
+    if [ $lcode = 0 ] && [ -f "$out/b/diablo2.elf" ]; then
         arm-none-eabi-size "$out/b/diablo2.elf"
         # A .3dsx is the same program made to load at any address, and its maker takes no
         # address that is not on a 4-byte boundary: the game's packed records hold such.
@@ -121,3 +123,5 @@ lcode=$?
     fi
 } > "$out/link-summary.txt"
 cat "$out/link-summary.txt"
+# The build returns the linker's failure: a lane that packs the ELF must not go on with none.
+exit $lcode

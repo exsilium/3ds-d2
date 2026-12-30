@@ -88,7 +88,7 @@ function(_redivivus_ctr_link)
                        COMPILE_DEFINITIONS "D2_TARGET_CLIENT=1")
         # The calls ctr-compat stands in front of (compat.c says why for each): wrapped at the
         # game's own link, not in the flags every link has (CMake's test programs have no compat).
-        foreach(_w mkdir getcwd read write lseek __syscall_cond_signal __syscall_cond_broadcast __syscall_cond_wait __syscall_cond_wait_recursive __syscall_thread_create sched_yield)
+        foreach(_w mkdir getcwd read write lseek __syscall_cond_signal __syscall_cond_broadcast __syscall_cond_wait __syscall_cond_wait_recursive __syscall_thread_create CondVar_Wait sched_yield)
             target_link_options(d2_modern PRIVATE "LINKER:--wrap=${_w}")
         endforeach()
     endif()

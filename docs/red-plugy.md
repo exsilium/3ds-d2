@@ -12,7 +12,8 @@ of `red-accessors.md`: at this size a section would double that file.
 ## Single-player stash on red
 
 Patch `0006-plugy-seams.patch` attaches S1–S25 and B1–B6. The stub rows have no
-separate address on red. The network transfer at S26–S40 remains unattached.
+separate address on red. The network transfer at S26–S40 is attached by
+`0012-plugy-network.patch` (task 59), with the client's command path beside it (below).
 `src/red/red_app.cpp` installs the two shared native groups after loading settings.
 `red_stash.cpp` reads the page options again at character load. The build also
 links `extras.cpp`, `world_event.cpp` and `uber_quest.cpp` and installs them
@@ -311,6 +312,13 @@ UpdateServer.cpp, Interface_Stash.cpp.
 | S39 | `0x404751` | stub | 10 int3 bytes → SaveClient stub part 1 | See S38 | | No red equivalent — moves into S38's hook |
 | S40 | `0x404841` | stub | 11 int3 bytes → SaveClient stub part 2 | See S38 | | No red equivalent — moves into S38's hook |
 
+On red the sites are attached by `0012-plugy-network.patch` (task 59), and the client's command
+path has two pieces beside them: `RedAutomapPass` (src/red/red_automap.cpp) calls
+`stash_client_frame` at every UI pass, as the AOT build's `pass_decide` does, and `send_command`'s
+`kSendToServer` (0x478350, `D2Client::GAME::Msg::sD2GSSend`) is a `stash_call` case in
+src/red/red_calls.cpp calling the source's `NET_D2GS_CLIENT_Send_Extern` (Msg.h:204). Without
+them the page buttons' asks queue and never reach the host in a network game.
+
 ### plugy_extras (30 sites: 17 code, 13 stubs)
 
 PlugY's extra options and points a level (H3). ExtraOptions.cpp, StatPerLevelUp.cpp,
@@ -503,8 +511,8 @@ they are listed here as the boundary's work list. Confidence marks per the round
 | `0x0096CA98` | extras.cpp `kRunesCount` | `D2Common::DATATBLS::ItemTbls::nTxtRunesSize.nSize` | probable (usage) |
 | `0x0096CA9C` | extras.cpp `kRunesTable` | `D2Common::DATATBLS::ItemTbls::nTxtRunesSize.pTable` | probable (usage) |
 | `0x0096C8A8` | extras.cpp `kExperienceTable` | `D2Common::DATATBLS::MonsterTbls::sgtDataTable.pTxtExperience` | probable (usage) |
-| `0x00883D70` | extras.cpp `kPlayersVa` | the /players number global | uncertain (no name isolated) |
-| `0x007A05C4` | stash.cpp `kClientCharName` | the client's character-name global | probable (usage) |
+| `0x00883D70` | extras.cpp `kPlayersVa` | the /players number global | confirmed — `PlayerCountOverride`, a file-scope static (Player.cpp:53); row in red_globals.txt (task 59, proposal 73) |
+| `0x007A05C4` | stash.cpp `kClientCharName` | the client's character-name global | confirmed — `D2Game::Save::szSaveCharacterName` (Game.cpp:182 labels the definition `lpBuffer_007a05c4`); row in red_globals.txt (task 59) |
 
 ### No red equivalent by design
 

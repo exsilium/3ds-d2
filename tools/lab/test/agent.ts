@@ -719,6 +719,65 @@ try {
     }
   }
 
+  // ---- a round outlives its agent's session ending mid-round (#224, proposal 82) ----
+  // The lab started again while a round ran (its sessions are in memory alone, so every one of
+  // them ends with it): the agent asks for another session by itself, the worker is not stopped,
+  // and the notes written after and the report go out under the new session.
+  {
+    const root2 = path.join(tmp, "round-session"), far2 = path.join(tmp, "round-session-far");
+    fs.mkdirSync(far2, { recursive: true });
+    const db2 = path.join(tmp, "round-session.db");
+    const opts2 = (port: number) => ({ port, db: db2, root: root2, packageSeed: seedFile, head: () => null, localName: "labmac", localSpec: machine("labmac", 40) });
+    let d2 = await startServer(opts2(0));
+    const port2 = d2.port, base2 = `http://127.0.0.1:${port2}`;
+    // (The lab is down while it starts again: a call then fails, and the asking goes on.)
+    const j2 = async (method: string, p: string, body?: unknown): Promise<{ status: number; json: any }> => {
+      try {
+        const r = await fetch(base2 + p, { method, headers: body !== undefined ? { "content-type": "application/json" } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
+        const text = await r.text();
+        let json: any = null;
+        try { json = JSON.parse(text); } catch { /* not JSON */ }
+        return { status: r.status, json };
+      } catch { return { status: 0, json: null }; }
+    };
+    const made2 = mintToken(root2, "ender");
+    const log2: string[] = [];
+    let agent2: ReturnType<typeof startAgent> | null = null;
+    try {
+      agent2 = startAgent({ server: base2, name: "ender", token: made2.token, root: far2, described: machine("ender", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa", workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: (l) => log2.push(l) });
+      await until("the second agent registers", async () => (await j2("GET", "/api/agents")).json?.some((a: any) => a.name === "ender" && a.online));
+      const t9 = await j2("POST", "/api/tasks", { agent: "ender", title: "A round through a session", goal: "take notes as you go, then wait for the lab to start again.", done_when: "It is done.", branch: "task/round-session" });
+      const id9 = t9.json.id as number;
+      const one9 = async () => (await j2("GET", `/api/tasks/${id9}`)).json;
+      await until("the round is working", async () => (await one9())?.task?.status === "working");
+      const took = (await one9()).task.session as string;   // the session that took the task
+      // The lab starts again on the same port and database: every session ends with the old one.
+      await d2.close();
+      d2 = await startServer(opts2(port2));
+      const renewed = await until("the agent asks for another session by itself", async () => {
+        const s = (await j2("GET", "/api/agents")).json?.find((a: any) => a.name === "ender")?.session;
+        return s && s !== took ? s : null;
+      }, 20000) as string | null;
+      check("the agent asks for another session by itself when the lab starts again mid-round", !!renewed && renewed !== took, log2);
+      const ended9 = await until("the round ends", async () => {
+        const x = (await one9())?.task;
+        return x && ["done", "failed", "waiting", "cancelled"].includes(x.status) ? x : null;
+      }, 40000);
+      eq("the round outlives the session ending: done, in the same round, the worker never stopped", [ended9?.status, ended9?.round, log2.some((l) => l.includes("cancelled"))], ["done", 1, false]);
+      const o9 = await one9();
+      const said9 = (o9.messages as any[]).filter((m) => m.author === "ender");
+      check("the notes written after and the report go out under the new session", said9.length >= 3 && said9[said9.length - 1].session === renewed && said9.some((m) => m.session === renewed && m.text.includes("Changed it")), said9.map((m) => [m.session, m.text.split("\n")[0].slice(0, 30)]));
+      const db9 = openDb(db2);
+      const kept9 = db9.prepare("SELECT id, ended FROM agent_sessions WHERE agent = 'ender' ORDER BY opened").all() as { id: string; ended: number | null }[];
+      const task9 = db9.prepare("SELECT session FROM tasks WHERE id = ?").get(id9) as { session: string };
+      db9.close();
+      check("the session that took the task is kept, ended, and the task still says it took it", kept9.length === 2 && kept9[0].id === took && kept9[0].ended != null && kept9[1].id === renewed && kept9[1].ended === null && task9.session === took, [kept9, task9]);
+    } finally {
+      if (agent2) await agent2.stop();
+      await d2.close();
+    }
+  }
+
   // ---- a commit's test lanes on the agent (#210) ----
   const tests = (more: Record<string, unknown>) => j("POST", "/api/tests", { agent: "far", commit: "0123abc", ...more });
   const tjob = async (id: number, q = "") => (await j("GET", `/api/tests/${id}${q}`)).json;

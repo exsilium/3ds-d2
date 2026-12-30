@@ -26,6 +26,8 @@ if (/\bnotes\b/.test(task)) {
   await new Promise((r) => setTimeout(r, 300));
 }
 if (/\bslow\b/.test(task)) await new Promise((r) => setTimeout(r, 60000));
+// ("wait for the lab": a few seconds more, for a test that ends the agent's session mid-round.)
+if (/\bwait for the lab\b/.test(task)) await new Promise((r) => setTimeout(r, 6000));
 fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ branch, commit: "c".repeat(40), commits: 2, pushed: true }));
 if (/\bsilent\b/.test(task)) process.exit(0);
 if (/\bask\b/.test(task) && !/take the second way/.test(task)) {

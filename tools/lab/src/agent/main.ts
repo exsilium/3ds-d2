@@ -106,7 +106,7 @@ export function startAgent(o: AgentOpts): Running {
     if (session?.id !== j.session) log(`session ${j.session}`);
     session = { id: j.session, token: j.token };
   }
-  async function call(method: string, p: string, body?: unknown, raw?: Buffer, again = true): Promise<any> {
+  async function call(method: string, p: string, body?: unknown, raw?: Buffer, tries = 3): Promise<any> {
     if (!session) await openSession();
     const res = await fetch(base + p, {
       method,
@@ -114,8 +114,10 @@ export function startAgent(o: AgentOpts): Running {
       body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
       signal: AbortSignal.timeout(60000),
     });
-    // (The session was not known any more: another, and the call once more.)
-    if (res.status === 401 && again) { session = null; return call(method, p, body, raw, false); }
+    // (The session was not known any more — the lab started again, say: another is asked for by
+    // itself and the call made again, a few times, for a lab starting again repeatedly. A refused
+    // machine token throws from openSession above and is not retried here.)
+    if (res.status === 401 && tries > 1) { session = null; return call(method, p, body, raw, tries - 1); }
     const text = await res.text();
     let json: any = null;
     try { json = JSON.parse(text); } catch { /* not the lab's answer */ }
@@ -702,7 +704,10 @@ export function startAgent(o: AgentOpts): Running {
         if (a.package) await takePackage(a.package as { common: number; own: number });
       } catch (e) {
         const status = (e as { status?: number }).status;
-        if (status === 401 || (status === 403 && !registered)) {
+        // (Only a refused machine token stops the agent — the machine is put out, or its token
+        // replaced. A call refused with 401 after its session was renewed is the lab starting
+        // again in the middle of the renewal: the next call asks for another session by itself.)
+        if ((status === 401 && (e as { machine?: boolean }).machine === true) || (status === 403 && !registered)) {
           // (A fingerprint, not the token: enough to set this machine's beside the lab's.)
           const mark = createHash("sha256").update(o.token).digest("hex").slice(0, 12);
           if (status === 403) log((e as Error).message);
@@ -716,6 +721,7 @@ export function startAgent(o: AgentOpts): Running {
           stopped = true;
           break;
         }
+        if (status === 401) log(`the lab refused a call after the session was renewed (it may be starting again): another is asked for at the next call`);
         if (status === 404 || status === 409) registered = false;   // the lab does not know this agent (any more)
         log(`${(e as Error).message}`);
         await sleep(5000);

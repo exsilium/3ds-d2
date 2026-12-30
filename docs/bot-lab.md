@@ -386,6 +386,14 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
     the task's turns stand as the steps counted from its events when the round's cost is read,
     which the task's page shows. A cancel or the limit ends its whole process group (the traps
     in its run script), so nothing of it is left running.
+  - *A round outlives its agent's session ending mid-round* (#224, proposal 82): the lab starting
+    again ends every session (they are kept in memory alone), and the agent asks for another by
+    itself at its next call — the worker is not stopped, and the notes written after and the
+    report go out under the new session, which the thread and the task record. What ends a round
+    is a signal reaching `work.sh` (a cancel from the lab, the agent stopping, or a hand at the
+    machine): its trap ends the tmux session, the log's tail and itself, so nothing of the round
+    is left running. An update is taken only when the agent has no work — never between its
+    taking a task and starting on it, and never under a running round.
 - **A commit the lanes do not test:** a followed branch's new commit is given no test lanes when every file that differs from the last commit tested is the lab's own (`tools/lab/`), a document (`docs/`, a top-level `.md` or `.txt`, the licence) or an issue template; the Tests page says so. The next commit that changes more is set against the same last tested one, so nothing is passed over, and where what changed cannot be said the lanes are run.
 - **Updates:** an agent with no work that is not at the lab's commit pulls its checkout and starts again by itself, told once for each commit of the lab's (**updates by itself** on its card on the Agents page: on unless turned off; **Update it** asks at once). The lab's own server is started again from the Agents page, on its own machine: **Start it again** on the code its checkout has, or **Pull, and start it again** (`POST /api/lab/update`); it closes, and starts again on the same cure the agent has (`tools/lab/src/restart.ts`): the process a terminal or a service started becomes the one thin waiter, the working process runs under it and is started again in place at every update — never a waiter under a waiter, so no old process is left behind and the chain does not grow with the updates — and its agents ask for new sessions by themselves. If a commit breaks the agents so that they cannot update, they are pulled and started by hand.
 - **The chief's wait:** `node tools/lab/src/chief.ts wait [--timeout <seconds>]` ends as soon as the lab has something for its chief (a task that ended or waits for a decision, an agent's proposal, the owner's decision on one, the owner's word in a thread), printing it, and remembers where it got to (`build/lab/chief-cursor`). `GET /api/chief/wait?since=<n>&timeout=<s>` is what it asks.

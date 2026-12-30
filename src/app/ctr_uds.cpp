@@ -5,6 +5,7 @@
 // The console that hosts makes a network when the game begins to listen and is node 1 in it; one that
 // joins scans for such a network when the game connects, enters the first found and is given its node.
 // Every call is made on the game's host thread (from the shims), so nothing here is locked.
+#include "app/ctr_uds.h"
 #include "runtime/rt_host.h"
 #include "runtime/rt_net_link.h"
 

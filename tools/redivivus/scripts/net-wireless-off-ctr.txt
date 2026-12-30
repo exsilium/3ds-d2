@@ -1,0 +1,24 @@
+# The red build hosting a TCP/IP game with GAMEPLAY's "TCP/IP games over
+# local wireless" row OFF (no wireless= line in net-wireless-off-ctr.settings.txt):
+# the carrier (src/app/ctr_uds.cpp) must not come up — no "wireless:" lines
+# in the log, the game's sockets are the host's own. Same walk as
+# net-wireless-host-ctr.txt for comparison.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 420
+23000 shot woff-other.bmp
+24000 click 400 332
+27000 shot woff-tcpip.bmp
+28000 click 400 190
+33000 shot woff-chars.bmp
+34000 click 690 555
+40000 shot woff-after-ok.bmp
+41000 click 400 285
+80000 shot woff-hosted-1.bmp
+120000 shot woff-hosted-2.bmp
+130000 key Escape
+133000 shot woff-menu.bmp
+134000 click 320 200
+145000 shot woff-left.bmp
+147000 quit

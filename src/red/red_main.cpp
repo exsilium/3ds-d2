@@ -11,6 +11,7 @@
 #include "app/ctr_report.h"
 #include "app/ctr_session.h"
 #include "app/ctr_input.h"
+#include "app/ctr_uds.h"
 #include "red/red_shell.h"
 #include "runtime/rt_host.h"
 
@@ -95,6 +96,7 @@ void at_end()
 {
     std::fprintf(stderr, "red: entering session exit handler\n");
     input::stop_input_sampler();
+    uds::shutdown();   // the local wireless carrier down before anything else needs the radio
     red_end_say();
     std::fflush(stdout);
     session::remove_apt_hook();

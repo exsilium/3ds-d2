@@ -18,6 +18,7 @@
 #include "app/ctr_netplay.h"
 #include "app/ctr_top_screen.h"
 #include "app/ctr_session.h"
+#include "app/ctr_uds.h"
 #include "app/ctr_settings.h"
 #include "app/ctr_stats.h"
 #include "game/aim_settings.h"
@@ -101,7 +102,14 @@ void setup()
     h.map_places = [](game::Pad &, bool, bool, uint64_t) {};
     h.apply_controls = settings::apply_controls;
     h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
-    h.notices = [] { g_ss.set_notice(plugy::take_load_notice()); };
+    h.notices = [] {
+        g_ss.set_notice(plugy::take_load_notice());
+        // Local wireless: several games nearby, the one to join (ctr_uds.cpp, as ctr_game.cpp's
+        // notices hook does for the AOT build).
+        g_ss.set_choice(uds::choice_lines());
+        if (const int row = g_ss.take_choice(); row != -1)
+            uds::choose(row);
+    };
     h.request_shot = session::request_shot;
     h.shot_result = session::shot_result;
     h.controls_cost = [](uint64_t, size_t) {};
@@ -175,6 +183,7 @@ void setup()
         topscreen::Hooks th;   // this core takes the depth tags in the renderer's slots (red_depth.cpp)
         th.depth_tags_want = [](int want) { red_depth_present(want); };
         topscreen::setup(&g_ss, th);
+        uds::enable();   // the local wireless carrier (ctr_uds.cpp), used when GAMEPLAY's wireless row is on
         netplay::start();
     }
     load_autoplay();

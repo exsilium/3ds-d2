@@ -1,0 +1,19 @@
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+42000 units
+47000 seek bank
+48000 tapobject last ui25
+51000 expect ui25
+# Show the shared stash, then return to the character's own pages.
+57000 tap 127 400
+73000 expect ui25
+83000 tap 127 400
+90000 expect ui25
+94000 press START
+94200 release START
+96000 press START
+96200 release START
+98000 expect ui9
+99000 tap 320 200
+113000 expect menus

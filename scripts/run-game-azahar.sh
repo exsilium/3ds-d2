@@ -233,19 +233,38 @@ echo "installed: $app"
 # crash) leaves Azahar open otherwise, and the run hangs until someone kills it by hand (the
 # launches issue #219 is about). The card's game.log is watched from where this run left it; a
 # line that says the game has ended closes the Azahar this run started, and --timeout caps the run.
+gone() {
+    # gone <pid>: not there any more, or a zombie (ended, not yet reaped)
+    kill -0 "$1" 2>/dev/null || return 0
+    case "$(ps -o stat= -p "$1" 2>/dev/null)" in *Z*) return 0 ;; esac
+    return 1
+}
 close_mine() {
-    # The Azahar this run started, and no other: on Linux and Windows the child is Azahar itself;
-    # on macOS `open` started it, found by the file it was started on in its command line (an
-    # instance of another run of the same title would match too: one run of a title at a time).
+    # The Azahar this run started, and no other (#224): by the pids noted around the start, asked
+    # first (TERM), killed if still there after a few seconds, checked gone — never by name alone.
+    # On Linux and Windows the child is Azahar itself ($runner). On macOS `open` started it under
+    # launchd, outside this script's tree, so it is noted by the snapshot taken around the start:
+    # the processes on this run's title file (in this checkout's own card) that were not there
+    # before — one run of a title at a time, as before.
     case "$AZ" in
     */Azahar.app/Contents/MacOS/*)
-        local pat pids
-        pat="$(printf '%s' "$app" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
-        pids="$(pgrep -f "$pat" 2>/dev/null || true)"
-        [ -z "$pids" ] || kill $pids 2>/dev/null || true
-        for _ in 1 2 3 4 5; do sleep 1; [ -z "$(pgrep -f "$pat" 2>/dev/null)" ] && break; done
-        pids="$(pgrep -f "$pat" 2>/dev/null || true)"
-        [ -z "$pids" ] || kill -9 $pids 2>/dev/null || true
+        local pids="" p left=""
+        for p in $(pgrep -f "$app_pat" 2>/dev/null); do
+            case "$azahar_before" in *" $p "*) ;; *) pids="$pids $p" ;; esac
+        done
+        pids="$runner$pids"   # (`open`, this run's child, matches too; noted all the same)
+        if [ -z "${pids# }" ]; then return 0; fi
+        kill -TERM $pids 2>/dev/null || true
+        for _ in 1 2 3 4 5; do
+            left=""
+            for p in $pids; do gone "$p" || left="$left $p"; done
+            if [ -z "$left" ]; then return 0; fi
+            sleep 1
+        done
+        kill -KILL $left 2>/dev/null || true
+        sleep 1
+        for p in $left; do gone "$p" || echo "run-game-azahar.sh: pid $p did not end" >&2; done
+        return 0
         ;;
     *)
         kill "$runner" 2>/dev/null || true
@@ -258,6 +277,12 @@ close_mine() {
 log="$SD/logs/game.log"
 logsize=0; [ -f "$log" ] && logsize=$(wc -c < "$log" | tr -d ' ')
 began=$(date +%s)
+# The snapshot close_mine ends by (#224): the processes on this run's title file that exist now,
+# before this run starts its Azahar — what appears after is this run's. (The pattern is the title
+# file's path, escaped for pgrep's regex; it is in this checkout's own card, so another
+# checkout's Azahar never matches.)
+app_pat="$(printf '%s' "$app" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+azahar_before=" $(pgrep -f "$app_pat" 2>/dev/null | tr '\n' ' ' || true) "
 run_azahar "$app" &
 runner=$!
 trap close_mine EXIT   # the script killed takes its Azahar with it, as when it exec'd it

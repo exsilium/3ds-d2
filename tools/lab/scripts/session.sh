@@ -104,16 +104,63 @@ fi
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 status=0
 
-kill_lane() { docker ps -q --filter "ancestor=3ds-d2/hosttest:${D2_IMAGE_TAG:-local}" | xargs -r docker kill >/dev/null 2>&1 || true; }
-kill_azahar() { ps axo pid,comm | grep 'MacOS/[a]zahar\|[a]zahar.AppImage' | awk '{print $1}' | xargs -r kill -9 2>/dev/null || true; }
+# Ending what this session started (#224): by the process ids noted when they were started, asked
+# first (TERM), killed if still there after a few seconds, checked gone — never by name. Another
+# session on this machine may run its own emulator or lane, and it is not ours to end.
+gone() {   # gone <pid>: not there any more, or a zombie (ended, not yet reaped)
+  kill -0 "$1" 2>/dev/null || return 0
+  case "$(ps -o stat= -p "$1" 2>/dev/null)" in *Z*) return 0 ;; esac
+  return 1
+}
+tree() {   # tree <pid>: the pid and its children, the children first
+  local kid
+  for kid in $(pgrep -P "$1" 2>/dev/null); do tree "$kid"; done
+  echo "$1"
+}
+end_noted() {   # end_noted <pid>...: the noted pids and their trees, asked first, then killed
+  local pids="" p left=""
+  for p in "$@"; do
+    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then pids="$pids $(tree "$p")"; fi
+  done
+  if [ -z "${pids# }" ]; then return 0; fi
+  kill -TERM $pids 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    left=""
+    for p in $pids; do gone "$p" || left="$left $p"; done
+    if [ -z "$left" ]; then return 0; fi
+    sleep 1
+  done
+  kill -KILL $left 2>/dev/null || true
+  sleep 1
+  for p in $left; do gone "$p" || echo "session.sh: pid $p did not end" >&2; done
+  return 0
+}
+lane_id="" lane_pid="" emu_pid="" ctl_pid=""   # what this session started, noted as it starts
+end_lane() {   # the lane container this session noted, and no other: asked, killed, checked gone
+  if [ -z "$lane_id" ]; then return 0; fi
+  docker stop --time 5 "$lane_id" >/dev/null 2>&1 || true   # (asked first; killed after 5 s if still there)
+  if docker ps -q --filter "id=$lane_id" 2>/dev/null | grep -q .; then
+    echo "session.sh: the lane container ${lane_id:0:12} did not end" >&2
+  fi
+  lane_id=""
+}
+end_mine() {   # what this session noted, by target (a console's game is not ours to end)
+  case "$target" in
+  lane) end_lane; end_noted "$lane_pid" ;;
+  azahar) end_noted "$emu_pid" "$ctl_pid" ;;
+  esac
+  return 0
+}
 
-# Cancelled (the dashboard's Cancel, Ctrl-C): the game is ended with the session.
+# Cancelled (the dashboard's Cancel, Ctrl-C): what this session started is ended with it.
 # (A console's game is not ours to end: its controller goes, and the game plays on.)
-trap '[ "$target" != lane ] || kill_lane; [ "$target" != azahar ] || kill_azahar; exit 130' INT TERM
+trap 'end_mine; exit 130' INT TERM
 
 case "$target" in
 lane)
-  kill_lane
+  # (A lane container already running is not this session's: it is left running. What this session
+  # starts is noted below — the container's id when it appears — and ended by that id, never by
+  # image: another session's container is not ours to end.)
   ( [ -z "$bot_save" ] || export BOT_SAVE="$bot_save"
     # (The lane cuts a run after an hour of this machine's time unless told otherwise, and a
     # script that asks much runs the lane's clock at half the wall's: a run of two hours was cut
@@ -130,7 +177,7 @@ lane)
     # ran, had it gone, and the next run built for half an hour what was there.)
     [ "$aot_build" = keep ] || rm -f build/aot/spike/.lab-made-from
     ( while kill -0 $$ 2>/dev/null; do   # (said only once the game runs: then it was built whole)
-        if docker ps --no-trunc --format '{{.Command}}' | grep -q "run-built"; then echo "$made_from" > build/aot/spike/.lab-made-from; break; fi
+        if docker ps --filter "ancestor=3ds-d2/hosttest:${D2_IMAGE_TAG:-local}" --no-trunc --format '{{.Command}}' | grep -q "run-built"; then echo "$made_from" > build/aot/spike/.lab-made-from; break; fi
         sleep 5
       done ) &
     AOT_CPU=aot D2_AOT_SET=whole AOT_MODE=1 D2_AOT_BUILD=$aot_build AOT_RUNS=bot AOT_PARALLEL=0 AOT_OUT=build/m4-bot BOT_MS=$(((seconds + 600) * 1000)) LANE_PROGRESS=0 \
@@ -141,10 +188,11 @@ lane)
   # compiled again first. Waited for as long as the lane's command lives.
   id=""
   while kill -0 "$lane_pid" 2>/dev/null; do
-    id="$(docker ps --no-trunc --format '{{.ID}} {{.Command}}' | grep "run-built" | cut -d' ' -f1 | head -1 || true)"
+    id="$(docker ps --filter "ancestor=3ds-d2/hosttest:${D2_IMAGE_TAG:-local}" --no-trunc --format '{{.ID}} {{.Command}}' | grep "run-built" | cut -d' ' -f1 | head -1 || true)"
     [ -n "$id" ] && break
     sleep 2
   done
+  lane_id="$id"   # the container this session started, noted
   if [ -z "$id" ]; then
     # What the lane said of itself goes with the session: on an agent's machine it is all the lab sees.
     cp build/m4-bot/bot.txt "$out/lane-bot.txt" 2>/dev/null || true
@@ -161,7 +209,7 @@ lane)
     ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
   fi
   cp build/m4-bot/bot/err.txt "$out/game.log" 2>/dev/null || true
-  kill_lane
+  end_lane
   cp build/m4-bot/bot/reads.txt "$out/reads.txt" 2>/dev/null || true
   # The character's save as the game left it, for its next run (only what a run that got into a
   # game left: a save folder with a character in it).
@@ -173,7 +221,9 @@ lane)
   ;;
 azahar)
   [ -n "$cia" ] || cia="$(ls -t dist/cia/*aot*.cia | head -1)"
-  kill_azahar
+  # (An emulator already running is not this session's: it is left running. What this session
+  # starts is noted below — the emulator's script and the controller, by pid — and ended by pid,
+  # never by name: another session's Azahar is not ours to end.)
   # LAB_GAME_SETTINGS="classahead=0 sdmodel=0": more lines for the game's settings.txt, to compare.
   more=(); for one in ${LAB_GAME_SETTINGS:-}; do more+=(--setting "$one"); done
   # (The emulator is given a quarter more than the run and four minutes: the run is counted on the
@@ -195,14 +245,22 @@ azahar)
     echo "session.sh: the emulator's script ended at once: $(tail -1 "$out/azahar.txt" 2>/dev/null)" >&2
     exit 1
   fi
-  # (And where it ends later without a game, the fetching of the emulator or the copying of the
-  # game's files done: the controller is ended with it.)
+  # The controller, noted by its pid (exec: the subshell becomes node), and ended by the watcher
+  # below where the emulator's script ends without a game — by pid, not by name.
+  ( cd tools/lab && exec node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 &
+  ctl_pid=$!
+  # (And where the emulator's script ends later without a game, the fetching of the emulator or the
+  # copying of the game's files done: the controller is ended with it.)
   ( while kill -0 "$emu_pid" 2>/dev/null; do sleep 5; done
-    grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null && pkill -TERM -f "src/run.ts .*--profile $profile( |$)" ) &
-  ( cd tools/lab && node src/run.ts "${lab_args[@]}" ) > "$out/lab.log" 2>&1 || status=$?
-  grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null && { echo "session.sh: $(grep "^the game was not started" "$out/azahar.txt" | tail -1)" >&2; exit 1; }
-  wait || true
-  kill_azahar
+    grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null && kill -TERM "$ctl_pid" 2>/dev/null ) &
+  wait "$ctl_pid" || status=$?
+  if grep -q "^the game was not started" "$out/azahar.txt" 2>/dev/null; then
+    echo "session.sh: $(grep "^the game was not started" "$out/azahar.txt" | tail -1)" >&2
+    end_mine
+    exit 1
+  fi
+  wait || true   # the emulator's script and the watcher, if they are still running
+  end_noted "$emu_pid"   # (what this session started, if any of it is still there)
   cp "$out/azahar/game.log" "$out/game.log" 2>/dev/null || true
   # The emulator's own log, where the game left none: what Azahar said of a title it did not run
   # (its last megabyte; on an agent's machine it is all the lab sees of it).

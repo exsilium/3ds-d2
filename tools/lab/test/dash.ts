@@ -238,7 +238,8 @@ for (const f of webFiles) {
 // The Floor page's pure functions (#224): the rows made of /api/floor's answer, tested without a
 // browser, as the Agents page's words are.
 {
-  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows, updateWaitingWord } = await import("../web/pages/floor.ts");
+  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows, updateWaitingWord, prsRows } = await import("../web/pages/floor.ts");
+  const { checksWord } = await import("../src/dash/floor.ts");
   const now = 1_000_000;
   eq("the first line of a note", firstLine("\n  Taken.\nand more"), "Taken.");
   eq("how long ago, in words", [ago(now - 60, now), ago(now - 300, now), ago(now - 7200, now)], ["60 s ago", "5 min ago", "2 h ago"]);
@@ -271,6 +272,16 @@ for (const f of webFiles) {
   eq("an update waiting, in words", updateWaitingWord({ since: now - 30, limit_s: 120, held_by: ["1 upload in flight"] }, now),
     "an update waits: 1 upload in flight — it goes ahead when nothing would be disturbed, or in at most 120 s (asked 30 s ago)");
   eq("no update waiting gives no words", updateWaitingWord(null, now), null);
+
+  eq("a pull request's checks as a phrase: failing where any failed, pending where any is to run, passing where all that ran succeeded",
+    [checksWord([]), checksWord([{ conclusion: "SUCCESS", status: "COMPLETED" }, { conclusion: "SKIPPED" }]),
+      checksWord([{ conclusion: "SUCCESS" }, { conclusion: "FAILURE" }]), checksWord([{ conclusion: "SUCCESS" }, { conclusion: null, status: "IN_PROGRESS" }]),
+      checksWord([{ state: "PENDING" }]), checksWord([{ state: "ERROR" }]), checksWord(null)],
+    ["no checks", "checks passing", "checks failing", "checks pending", "checks pending", "checks failing", "no checks"]);
+  eq("the open pull requests as a line of words with a link each",
+    prsRows([{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }])?.map((p) => [p.word, p.href]),
+    [["#239 A pull request — checks passing", "https://example.test/239"]]);
+  eq("the pull requests not known give no rows, and none open give none", [prsRows(null), prsRows([])], [null, []]);
 
   const answer = { now, from: now - 86400, machines: [working, { ...base, name: "off-one", online: false }, { ...base, name: "idle-one" }, { ...base, name: "wait-one", queued: [{ id: 3, title: "t" }] }] } as any;
   eq("the idle machines come first, then the ones at work, those with work queued, those not heard from",
@@ -862,7 +873,9 @@ await dash.close();
   fs.mkdirSync(path.join(tmp, "floor-root/build/lab"), { recursive: true });
   fs.writeFileSync(path.join(tmp, "floor-root/build/lab/lab-update.json"), JSON.stringify({ at: t0 - 50, ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward", restarts: false, refused: "the new code did not come up on a spare port" }));
 
-  const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } } });
+  let prsAsked = 0;
+  const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } },
+    prs: () => { prsAsked++; return [{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }]; } });
   base = `http://127.0.0.1:${floorDash.port}`;
   try {
     // (A running experiment of the host's own is inserted after the start: begin() fails the ones
@@ -891,6 +904,12 @@ await dash.close();
     eq("a machine with no refusal shows none", machines.find((m) => m.name === "idle-one").could_not_update, null);
     eq("no update is waiting", f.json.update_waiting, null);
     eq("the host's own last update refused is shown", f.json.host.could_not_update, "the new code did not come up on a spare port");
+    eq("the host's last update: when, and to which commit", f.json.host.updated, { at: t0 - 50, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", ok: true });
+    eq("the open pull requests, with their checks' state", f.json.prs,
+      [{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }]);
+    // (The page redraws every ten seconds; the ask goes out at most once in five minutes.)
+    await get("/api/floor");
+    eq("the pull requests are asked at most once in five minutes", prsAsked, 1);
     eq("the host, and what it runs now", [f.json.host.name, f.json.host.running.map((r: any) => [r.kind, r.id, r.target, r.label])],
       ["host-one", [["experiment", 9, "lane", "host lane run"]]]);
     eq("what waits: the undecided proposals, and the failed task",
@@ -914,6 +933,21 @@ await dash.close();
     eq("an idle machine has no spans", rows.find((r) => r.machine === "idle-one").spans, []);
   } finally {
     await floorDash.close();
+  }
+}
+
+// ---- the Floor's open pull requests where the ask fails: not known, and not asked again ----
+{
+  let asked = 0;
+  const d = await startServer({ port: 0, db: path.join(tmp, "floor.db"), root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one",
+    prs: () => { asked++; throw new Error("gh is not here"); } });
+  base = `http://127.0.0.1:${d.port}`;
+  try {
+    const f = await get("/api/floor");
+    await get("/api/floor");
+    eq("the pull requests are not known where the ask fails, and the failure is kept for the five minutes", [f.json.prs, asked], [null, 1]);
+  } finally {
+    await d.close();
   }
 }
 

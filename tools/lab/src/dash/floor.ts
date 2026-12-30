@@ -10,6 +10,7 @@
 // in today's work is ended minus started (minus created, where it never started). A machine is
 // online as /api/agents says it: heard from in the last minute.
 import type { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
 import { readCost } from "../kinds.ts";
 
 /** A stretch of a machine's time inside the timeline's window: at a task, a tests job or an experiment. */
@@ -42,6 +43,10 @@ export interface FloorMachine {
 }
 /** What the lab's host runs now: an experiment (its target: lane, azahar, console) or a tests job. */
 export interface FloorRun { kind: "experiment" | "tests"; id: number; target: string | null; label: string }
+/** An open pull request of the repository, as the Floor shows it: its number, title, branch and
+ * address, and its checks' state as one phrase ("checks passing", "checks failing", "checks
+ * pending", "no checks"). */
+export interface FloorPr { number: number; title: string; branch: string; url: string; checks: string }
 export interface FloorWaitProposal { id: number; title: string; status: string; about: string; author: string }
 export interface FloorWaitTask { id: number; title: string; status: string; agent: string }
 export interface FloorDoneTask {
@@ -59,8 +64,13 @@ export interface FloorAnswer {
   /** The machines that take tasks (an agent beside the lab with a coding agent). */
   machines: FloorMachine[];
   /** The lab's own machine, and what it runs now. could_not_update: its own last update refused
-   * (the new code did not come up on a spare port), and the old server stays on its code. */
-  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+   * (the new code did not come up on a spare port), and the old server stays on its code.
+   * updated: its last update, when and to which commit; null: none is kept. */
+  host: { name: string; running: FloorRun[]; could_not_update: string | null;
+    updated: { at: number; from: string; to: string; ok: boolean } | null };
+  /** The repository's open pull requests and their checks' state, for the line at the top;
+   * null: not known (the ask failed). */
+  prs: FloorPr[] | null;
   /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it.
    * Null: no update is waiting. */
   update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
@@ -90,8 +100,12 @@ function roundCostSoFar(dir: string | null): { input: number; output: number } |
 export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number;
   /** An update asked to wait, holding now (the server's own state). */
   updateWaiting?: () => { since: number; limit_s: number; held_by: string[] } | null;
-  /** The lab's own last update, as lab-update.json has it (for its refused why). */
-  labUpdated?: () => unknown }): FloorAnswer {
+  /** The lab's own last update, as lab-update.json has it (for its refused why, and when and to
+   * which commit it went). */
+  labUpdated?: () => unknown;
+  /** The repository's open pull requests and their checks (the server's, asked at most once in
+   * five minutes); null: not known. */
+  prs?: () => FloorPr[] | null }): FloorAnswer {
   const now = o.now, from = now - FLOOR_DAY_S, localName = o.localName;
   const agents = db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[];
 
@@ -192,7 +206,43 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     return { machine: name, local, spans };
   });
 
-  return { now, from, machines, host: { name: localName, running, could_not_update: (o.labUpdated?.() as { refused?: string } | null)?.refused ?? null },
+  // (The lab's own last update, as lab-update.json has it: the refused why, and when and to
+  // which commit it went.)
+  const labUpd = (o.labUpdated?.() ?? null) as { at?: unknown; ok?: unknown; from?: unknown; to?: unknown; refused?: unknown } | null;
+  const updated = labUpd && typeof labUpd.at === "number" && typeof labUpd.to === "string"
+    ? { at: labUpd.at, from: typeof labUpd.from === "string" ? labUpd.from : "", to: labUpd.to, ok: labUpd.ok !== false }
+    : null;
+  return { now, from, machines, host: { name: localName, running, could_not_update: typeof labUpd?.refused === "string" ? labUpd.refused : null, updated },
+    prs: o.prs?.() ?? null,
     update_waiting: o.updateWaiting?.() ?? null,
     waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
+}
+
+/** One pull request's checks as a phrase: "checks failing" where any check failed, "checks
+ * pending" where any is still to run, "checks passing" where all that ran succeeded (a skipped
+ * check is fine), "no checks" where the rollup is empty. */
+export function checksWord(rollup: unknown): string {
+  const checks = (Array.isArray(rollup) ? rollup : []) as Record<string, unknown>[];
+  if (!checks.length) return "no checks";
+  const state = (c: Record<string, unknown>) => String(c.conclusion ?? c.state ?? c.status ?? "").toUpperCase();
+  if (checks.some((c) => ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "ERROR", "STARTUP_FAILURE"].includes(state(c)))) return "checks failing";
+  if (checks.some((c) => ["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"].includes(state(c)))) return "checks pending";
+  return "checks passing";
+}
+
+/** The repository's open pull requests and their checks' state, asked of the "gh" command the
+ * lab's machine has (in the checkout, so gh knows the repository); null: not known — gh not
+ * there, not signed in, or the ask failed. */
+export function ghOpenPrs(root: string): FloorPr[] | null {
+  try {
+    const j = JSON.parse(execFileSync("gh", ["pr", "list", "--state", "open", "--limit", "30",
+      "--json", "number,title,headRefName,url,statusCheckRollup"], { cwd: root, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] })) as Record<string, unknown>[];
+    return j.map((p) => ({
+      number: Number(p.number) || 0,
+      title: String(p.title ?? "").slice(0, 200),
+      branch: String(p.headRefName ?? "").slice(0, 120),
+      url: String(p.url ?? "").slice(0, 300),
+      checks: checksWord(p.statusCheckRollup),
+    })).filter((p) => p.number > 0);
+  } catch { return null; }
 }

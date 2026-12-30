@@ -20,10 +20,12 @@
 
 struct D2UnitStrc;    // Source/D2Common/D2UnitStrc.h:130
 struct SGAMEDATA;     // Source/D2Server/D2Server.h:50
+struct D2ClientStrc;  // Source/D2Game/D2ClientStrc.h
 typedef int32_t BOOL;
 typedef uint32_t DWORD;
 typedef uint32_t eD2UnitType;
 typedef uint32_t eD2ItemTypes;
+typedef uint32_t eD2UnitStat;  // Source/D2Headers/d2_enums.h:14585
 
 namespace D2Client::UNIT::Player {
 // Source/D2Client/Unit/Player.cpp:1841, __fastcall.
@@ -57,7 +59,23 @@ eD2ItemTypes GetItemDataType(D2UnitStrc *pUnit);
 namespace D2Game::UNIT::SUnit {
 // Source/D2Game/Unit/SUnit.cpp:298, __fastcall.
 D2UnitStrc *FindUnitFromTable(::SGAMEDATA *pGame, eD2UnitType eUnitType, uint32_t nUnitGUID);
+// SUnit.cpp:475, __fastcall.
+D2ClientStrc *UnitGetClient(D2UnitStrc *pUnit, char *szFile, int32_t nLine);
 }   // namespace D2Game::UNIT::SUnit
+
+namespace D2Common::Units {
+// Source/D2Common/Units/Units.cpp:2687, __stdcall.
+int32_t GetInventoryGoldLimit(D2UnitStrc *pUnit);
+}   // namespace D2Common::Units
+
+namespace D2Common::Stats::StatsEx {
+// Source/D2Common/Stats/StatsEx.cpp:289, __stdcall.
+int32_t GetUnitStat(D2UnitStrc *pUnit, eD2UnitStat eUnitStat, uint16_t nLayer);
+// StatsEx.cpp:526, __stdcall.
+int StatsGetCurrentStat(D2UnitStrc *pUnit, eD2UnitStat eUnitStat, uint16_t nLayer);
+// StatsEx.cpp:2066, __stdcall.
+void AddUnitStat(D2UnitStrc *pUnit, eD2UnitStat eUnitStat, int32_t nValue, int16_t nLayer);
+}   // namespace D2Common::Stats::StatsEx
 
 namespace D2Common::Collision {
 // Source/D2Common/Collision.cpp:80, __stdcall.
@@ -228,6 +246,66 @@ uint32_t call_DrawGetTypeOfBorder(uint32_t, uint32_t, const uint32_t *, uint32_t
     return D2Client::UI::Path::DrawGetTypeOfBorder();
 }
 
+// ---- round 4 (task 24): guest.h's calls -------------------------------------------------
+// The five functions src/plugy/guest.h names for calling the game from a native. All confirmed
+// through the .cpp.map files' paramStorage: the argument places below are the source's own.
+// src/plugy is not among the red build's units yet (tools/redivivus/ctr-project.cmake's list),
+// so these wrappers are dormant until it is — the same state the gold-pickup wrappers are in.
+
+// 0x005531C0, guest.h's kGetClient: the unit's NetClient. CONFIRMED: the port sets ECX to the
+// unit, EDX to the file (0) and pushes the line (0) (guest.h's fast_call); the fastcall takes
+// pUnit in ECX, szFile in EDX and pushes nLine (SUnit.cpp:475).
+uint32_t call_UnitGetClient(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Game::UNIT::SUnit::UnitGetClient(
+        (D2UnitStrc *)(uintptr_t)ecx, (char *)(uintptr_t)edx, nargs > 0 ? (int32_t)args[0] : 0);
+}
+
+// 0x00622E70, guest.h's kGetMaxGold: the inventory's gold limit. CONFIRMED: the port pushes the
+// unit as the only argument (guest.h's std_call); __stdcall puts pUnit on the stack
+// (Units.cpp:2687).
+uint32_t call_GetInventoryGoldLimit(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Units::GetInventoryGoldLimit(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr);
+}
+
+// 0x006272B0, guest.h's kAddPlayerStat: add to a stat. CONFIRMED: the port pushes
+// {unit, stat, amount, index} (guest.h's std_call, points.cpp's add_stat); __stdcall puts
+// pUnit, eUnitStat, nValue, nLayer on the stack in that order (StatsEx.cpp:2066). The source's
+// nLayer is int16_t; the port pushes a full dword (0) — the low 16 bits are what is read.
+uint32_t call_AddUnitStat(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    D2Common::Stats::StatsEx::AddUnitStat(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2UnitStat)args[1] : 0,
+        nargs > 2 ? (int32_t)args[2] : 0,
+        nargs > 3 ? (int16_t)args[3] : 0);
+    return 0;
+}
+
+// 0x00625480, guest.h's kGetPlayerStat: a stat's current value. CONFIRMED: the port pushes
+// {unit, stat, index} (guest.h's std_call); __stdcall puts pUnit, eUnitStat, nLayer on the
+// stack (StatsEx.cpp:526). nLayer is uint16_t; the port pushes a full dword.
+uint32_t call_StatsGetCurrentStat(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Stats::StatsEx::StatsGetCurrentStat(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2UnitStat)args[1] : 0,
+        nargs > 2 ? (uint16_t)args[2] : 0);
+}
+
+// 0x006253B0, guest.h's kGetPlayerBaseStat: a stat's base value. CONFIRMED: the port pushes
+// {unit, stat, index} (guest.h's std_call); __stdcall puts pUnit, eUnitStat, nLayer on the
+// stack (StatsEx.cpp:289).
+uint32_t call_GetUnitStat(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Stats::StatsEx::GetUnitStat(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2UnitStat)args[1] : 0,
+        nargs > 2 ? (uint16_t)args[2] : 0);
+}
+
 }   // namespace
 
 // The table guest_call looks up. Two of the controls map's thirteen functions are NOT here,
@@ -261,6 +339,12 @@ const Call calls[] = {
     {0x0045AC90u, &call_DrawPlayersAndParty},
     {0x0045AD60u, &call_AutomapDraw},
     {0x0045AE90u, &call_DrawGetTypeOfBorder},
+    // Round 4 (task 24): guest.h's calls. Dormant until src/plugy is among the red build's units.
+    {0x005531C0u, &call_UnitGetClient},
+    {0x00622E70u, &call_GetInventoryGoldLimit},
+    {0x006272B0u, &call_AddUnitStat},
+    {0x00625480u, &call_StatsGetCurrentStat},
+    {0x006253B0u, &call_GetUnitStat},
 };
 const size_t calls_count = sizeof calls / sizeof calls[0];
 }   // namespace red

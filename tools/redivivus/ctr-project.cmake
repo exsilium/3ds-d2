@@ -32,6 +32,11 @@ list(APPEND _port_units ${_bink_units})
 list(APPEND _port_units "${_port_root}/src/app/ctr_present.cpp")   # the app's presentation: the frame to the two screens
 list(APPEND _port_units "${_port_root}/src/app/ctr_input.cpp")     # the app's input: the pad to the port's controls
 list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinematic's sound
+# The settings file, the bottom screen's view, the INFO tab's figures; the session (the log, the
+# crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports.
+foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls)
+    list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
+endforeach()
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
 list(FILTER _red_units EXCLUDE REGEX "/red_app\\.cpp$")   # (with the game itself, below: nothing else names it)
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})
@@ -42,9 +47,19 @@ target_include_directories(redivivus_ctr_port PRIVATE "${_port_root}/src/red/inc
 # (red_globals_table.inc, made by ctr-build.sh around the link.)
 target_include_directories(redivivus_ctr_port PRIVATE "${_port_root}/build/redivivus/ctr/gen")
 target_compile_options(redivivus_ctr_port PRIVATE -w)
+# (The report's unit is told the build's name, its version and where reports go by a header
+# ctr-build.sh writes, as the AOT build's makefile tells it by -D; libjpeg and zlib are the
+# toolchain's own.)
+list(APPEND _port_units "${_port_root}/src/game/report.cpp")
+target_sources(redivivus_ctr_port PRIVATE "${_port_root}/src/game/report.cpp")
+set_source_files_properties("${_port_root}/src/app/ctr_report.cpp" PROPERTIES COMPILE_OPTIONS "-include;${_port_root}/build/redivivus/ctr/gen/red-report.h")
+target_include_directories(redivivus_ctr_port PRIVATE "$ENV{DEVKITPRO}/portlibs/3ds/include")
 function(_redivivus_ctr_link)
     if(TARGET d2_modern)
         target_link_libraries(d2_modern PRIVATE redivivus_ctr_port redivivus_ctr_compat)
+        target_link_libraries(d2_modern PRIVATE "$ENV{DEVKITPRO}/portlibs/3ds/lib/libjpeg.a" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../build/redivivus/ctr/gen/libz-port.a")
+        # The port's session around the game's main (src/red/red_main.cpp).
+        target_link_options(d2_modern PRIVATE "LINKER:--wrap=main")
         # The port's input into the game: it reads the layer's own header, so it is compiled
         # with the game.
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp")

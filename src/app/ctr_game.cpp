@@ -30,10 +30,23 @@
 // hooks and options (issue #206). The input — the pad read every 4 ms and the
 // pump's readings applied to the controls — is src/app/ctr_input.cpp, handed
 // the shell's objects and what a poll does on the guest's account, as hooks
-// (issue #206).
+// (issue #206). The rest of the shell that both game cores share is in units
+// of its own, reached the same way: the settings file and what it applies
+// (ctr_settings.cpp), the bottom screen's view and the message path to it
+// (ctr_bottom.cpp), the INFO tab's figures and the heartbeat's lines about
+// the app (ctr_stats.cpp), and the session — the log, the storage, HOME and
+// sleep, the exception handler, screenshots, the reports (ctr_session.cpp).
+// What stays here is the AOT core's own: the heap and the arena, Game.exe's
+// check, install_native and the natives' rows, run_exe, the profiler, the
+// core-2 workers, and the answers to the units' callbacks.
 #include "app/ctr_writer.h"
 #include "app/ctr_present.h"
 #include "app/ctr_input.h"
+#include "app/ctr_settings.h"   // the settings file and what it applies (issue #206)
+#include "app/ctr_bottom.h"     // the bottom screen's view and the message path to it (issue #206)
+#include "app/ctr_stats.h"      // the INFO tab's figures and the heartbeat's app lines (issue #206)
+#include "app/ctr_session.h"    // the log, the storage, HOME, the session's start and end (issue #206)
+#include "app/ctr_report.h"     // the session's reports (ctr_report.cpp)
 #include "game/autoplay.h"
 #include "game/bot_port.h"
 #include "game/automap.h"
@@ -75,7 +88,6 @@
 #include "game/osk.h"
 #include "game/profiler.h"
 #include "game/second_screen.h"
-#include "game/settings_file.h"
 #include "game/d2_walk.h"
 #include "game/journey.h"
 #include "game/aim_settings.h"
@@ -90,7 +102,6 @@
 #include <3ds/allocator/mappable.h>
 
 #include <atomic>
-#include <cstdarg>
 #include <fcntl.h>
 #include <cstdio>
 #include <cstdlib>
@@ -252,39 +263,6 @@ rt::VideoAudio *video_sink();   // ctr_video_audio.cpp
 }  // namespace audio
 }  // namespace d2rt
 
-namespace shot {
-struct Source {
-    const uint8_t *pixels;
-    uint32_t width, height;
-    const uint32_t *palette;
-    bool yuv;
-    uint32_t display_height;
-    const uint16_t *fb565 = nullptr;
-    const uint8_t *rgb = nullptr;
-};
-// ctr_screenshot.cpp: the frame, and the bottom screen as shown (RGB565, the
-// framebuffer's layout), as a pair.
-bool save(const Source &src, const uint16_t *bottom, std::string &msg);
-}  // namespace shot
-
-namespace report {   // ctr_report.cpp
-struct Host {
-    PrintConsole *log;
-    void (*message)(const char *);
-    void (*restore_bottom)();
-    const char *app;
-    const char *game_files;
-};
-std::string start_line();
-std::string starting_line();   // issue #219: the first line, before the arena
-std::string environment(std::string &detail);
-const char *closed_line();
-std::string keep_unclosed_session();
-std::string keep_session(const Host &host, const char *reason, uint32_t before_ms);
-bool enabled();
-bool offer_one(const Host &host, const std::string &dir);
-bool offer_pending(const Host &host);
-}  // namespace report
 
 namespace tls {
 int console_sockets_acquire();   // ctr_tls.cpp
@@ -311,7 +289,6 @@ const char kFileTracePath[] = "sdmc:/3ds/3ds-d2/logs/files.trc";  // ...and its 
 const char kFrameTracePath[] = "sdmc:/3ds/3ds-d2/logs/frames.trc";  // ...and its frame trace
 const char kSettings[] = "sdmc:/3ds/3ds-d2/settings.txt";   // the bottom screen's tab and map size, the profiler checklist
 
-FILE *g_log = nullptr;
 game::Controls g_controls;
 
 // The console's model, read once (0xFF: not known).
@@ -351,13 +328,8 @@ bool stereo_possible()
 // each frame; the messages become its INFO tab. The game's end and a fatal
 // message bring the console back (console_again).
 
-PrintConsole g_log_con;
 game::SecondScreen g_ss;
 game::Osk g_osk;
-bool g_ss_active = false;    // the second screen owns the bottom framebuffer
-bool g_bottom_double = false; // render thread: the bottom screen is double-buffered (second screen)
-const uint16_t *g_bottom_shown = nullptr;   // render thread: then, the buffer it shows (screenshots)
-extern "C" const uint8_t default_font_bin[];   // libctru's console font: 8x8, 1 bpp, bit 7 leftmost
 d2rt::Cpu *g_guest_cpu = nullptr;       // the game's CPU, from install_native on
 game::SpriteCacheWindow g_sprite_window{};   // the sprite cache in the last heartbeat's 10 s
 // The profiler run (game/profiler.h), switched at the heartbeat.
@@ -369,292 +341,18 @@ game::Autoplay g_autoplay;
 game::ItemPicker g_item_picker;   // the item pickup helper (item_pick.h, issue #174)
 bool g_autoplay_on = false;   // sdmc:/3ds/3ds-d2/autoplay.txt, until the first physical input
 
-// The hitch counters (issue #19), per heartbeat window: the intervals
-// between presents by length, and the longest, from the timestamp present_frame
-// takes anyway (the window itself is ctr_present.cpp's). The heartbeat adds what else stopped frames (sprites taken
-// and let go of; the frame thread's time blocked, ready while another guest
-// thread ran, and waiting on host work; the heartbeat before, whose length
-// the frame after it waited; frames not drawn; the mixer's starved grains),
-// logs the window as "prof hitch:" and starts the next. Both on the game's
-// thread.
-struct HitchWindow {
-    present::HitchCounts h;
-    uint32_t wait_ms = 0, ready_ms = 0, host_ms = 0, heartbeat_ms = 0, skipped = 0, famine = 0;
-} g_hitch_last;    // the last whole window: INFO shows it
-struct HitchMark {
-    rt::FrameThreadTimes frame;
-    uint32_t skipped = 0;
-    unsigned long long famine = 0;
-} g_hitch_mark;
 
 using present::host_us;
-using present::rgb565;
 
-void show_stats(float fps, float draw_ms, float worst_ms)
-{
-    const rt::MemoryReport m = rt::memory_report();
-    const struct mallinfo mi = mallinfo();
-    const uint64_t t = rt::now_ms() / 1000;
-    const rt::Stats &st = rt::stats();
-    char line[13][48];
-    std::snprintf(line[0], 48, "3ds-d2  game time %02u:%02u:%02u%s", (unsigned)(t / 3600), (unsigned)(t / 60 % 60),
-                  (unsigned)(t % 60), g_prof_on ? "  PROF" : "");   // a profiler run
-    std::snprintf(line[1], 48, "fps %5.1f   worst frame gap %6.1f ms", fps, worst_ms);
-    std::snprintf(line[2], 48, "draw %5.2f ms c%d skip %u frames %u", draw_ms, present::render_core() < 0 ? 0 : present::render_core(),
-                  (unsigned)present::frames_skipped(), (unsigned)present::total_frames());
-    // Heap and VA share one pool: their sizes are what each has taken.
-    std::snprintf(line[3], 48, "guest heap %6u pk %6u free %6u", m.heap_used >> 10, m.heap_peak >> 10, m.free >> 10);
-    std::snprintf(line[4], 48, "guest va   %6u pk %6u big  %6u", m.va_used >> 10, m.va_peak >> 10,
-                  m.largest_free >> 10);
-    std::snprintf(line[5], 48, "host heap  %6u/%6u KiB", (unsigned)(mi.uordblks >> 10), (unsigned)(__ctru_heap_size >> 10));
-    std::snprintf(line[6], 48, "linear free %5u  app free %5u KiB", (unsigned)(linearSpaceFree() >> 10),
-                  (unsigned)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10));
-    // The sprite cache (issue #18): its size, and the last heartbeat's
-    // sprites taken and let go of, per 10 s.
-    const game::SpriteCacheStats sc = g_guest_cpu ? game::sprite_cache_stats(*g_guest_cpu) : game::SpriteCacheStats{};
-    std::snprintf(line[7], 48, "sprites %5u/%5u in %4u out %4u", sc.used >> 10, sc.limit >> 10,
-                  g_sprite_window.inserted, g_sprite_window.evicted);
-    // No JIT in this build: the compiled functions and the start's check of
-    // them (differ: 0 unless the image isn't the one compiled), the natives
-    // bound, and the most a guest thread has used of its host stack, read at
-    // the heartbeat's pace (it scans the stacks).
-    {
-        static uint32_t peak = 0, size = 0, asked = 0;
-        if (asked++ % 10 == 0)
-            d2rt::cpu_aot_stack(&peak, &size);
-        const game::AotStatus a = game::aot_status();
-        std::snprintf(line[8], 48, "aot %5u diff %u nat %u stk %u/%uK", a.functions, a.differ, a.natives, peak >> 10,
-                      size >> 10);
-    }
-    // The hitch counters (issue #19), the last heartbeat's 10 s.
-    const HitchWindow &hw = g_hitch_last;
-    std::snprintf(line[9], 48, "files %3u read %4u MiB skip %3u fam %3u", st.files_opened,
-                  (unsigned)(st.bytes_read >> 20), (unsigned)hw.skipped, (unsigned)hw.famine);
-    std::snprintf(line[10], 48, "hitch >100ms %3u >250ms %3u max %5u ms", (unsigned)(hw.h.frames[2] + hw.h.frames[3]),
-                  (unsigned)hw.h.frames[3], (unsigned)hw.h.longest_ms);
-    std::snprintf(line[11], 48, "wait %4u ready %4u host %4u hb %4u", (unsigned)hw.wait_ms, (unsigned)hw.ready_ms,
-                  (unsigned)hw.host_ms, (unsigned)hw.heartbeat_ms);
-    std::snprintf(line[12], 48, "top: %s%s", present::options().zoom ? "1:1 zoom (Select)" : "whole frame (Select: zoom)",
-                  g_autoplay_on ? "  AUTO" : "");
-    std::vector<game::BottomView::Line> lines;
-    for (int i = 0; i < 13; i++) {
-        line[i][40] = 0;   // 40 columns
-        const uint16_t c = i == 0 ? rgb565(255, 220, 90) : rgb565(255, 255, 255);
-        lines.push_back({line[i], c});
-    }
-    lines.push_back({"----------------------------------------", rgb565(130, 120, 100)});
-    g_ss.set_stats(std::move(lines));
-}
-
-// game.log: its lines go to a ring that the writer thread writes to the SD
-// card (ctr_writer.h, issue #71). Written from the game's thread, the
-// heartbeat's ~11 KiB held the game ~213 ms every 10 s while profiling, and
-// one write took 2.4 s (3DS-D2-13). A line is queued at once; the
-// heartbeat's lines wake the writer together at its end (log_flush), other
-// lines as they come.
-char g_log_ring[64 << 10];
-
-void log_flush() { app::writer_kick(); }
-
-void logline(const char *s)
-{
-    game::bot_port_log(s);   // issue #189: a controller on another machine reads the log over the port
-    if (g_log) {
-        std::fprintf(g_log, "%s\n", s);
-        app::writer_kick();
-    }
-}
-
-// What the system has left (issue #24: going East crashed the HOME Menu
-// once and the kernel once, with nothing from the app): free memory in the
-// three regions, the app's linear memory and host heap, the heap's growth,
-// the app's kernel objects and the memory blocks of its address space (one
-// kernel object per run of pages with the same state and permission).
-unsigned memory_blocks()
-{
-    unsigned n = 0;
-    u32 addr = 0;
-    while (addr < 0x40000000u && n < 100000) {
-        MemInfo mi;
-        PageInfo pi;
-        if (R_FAILED(svcQueryMemory(&mi, &pi, addr)) || !mi.size)
-            break;
-        n++;
-        addr = mi.base_addr + mi.size;
-    }
-    return n;
-}
-
-void system_line(char *out, size_t size, const char *what)
-{
-    const struct mallinfo mi = mallinfo();
-    s64 n[8] = {};
-    Handle rl;
-    if (R_SUCCEEDED(svcGetResourceLimit(&rl, CUR_PROCESS_HANDLE))) {
-        ResourceLimitType names[] = {RESLIMIT_THREAD, RESLIMIT_EVENT,        RESLIMIT_MUTEX,          RESLIMIT_SEMAPHORE,
-                                     RESLIMIT_TIMER,  RESLIMIT_SHAREDMEMORY, RESLIMIT_ADDRESSARBITER};
-        svcGetResourceLimitCurrentValues(n, rl, names, 7);
-        svcCloseHandle(rl);
-    }
-    const uint32_t low = g_heap_room_low == UINT32_MAX ? g_heap_room : g_heap_room_low;
-    std::snprintf(out, size,
-                  "[rt] system%s: free KiB app %u sys %u base %u linear %u heap %u, heap room %u low %u, heap refused "
-                  "%u (first %u B), threads %d events %d mutexes %d semaphores %d timers %d shmem %d arbiters %d, "
-                  "blocks %u",
-                  what, (unsigned)(osGetMemRegionFree(MEMREGION_APPLICATION) >> 10),
-                  (unsigned)(osGetMemRegionFree(MEMREGION_SYSTEM) >> 10),
-                  (unsigned)(osGetMemRegionFree(MEMREGION_BASE) >> 10), (unsigned)(linearSpaceFree() >> 10),
-                  (unsigned)((__ctru_heap_size - mi.uordblks) >> 10), (unsigned)(g_heap_room >> 10),
-                  (unsigned)(low >> 10), (unsigned)g_heap_refused, (unsigned)g_heap_refused_first, (int)n[0],
-                  (int)n[1], (int)n[2], (int)n[3], (int)n[4], (int)n[5], (int)n[6], memory_blocks());
-}
-
-// A refused heap growth, logged at once from the service call (every 50 ms),
-// not at the next heartbeat: a crash that follows may come sooner.
-void report_heap_refusals()
-{
-    static uint32_t reported = 0;
-    const uint32_t n = g_heap_refused;
-    if (n == reported)
-        return;
-    reported = n;
-    char line[160];
-    std::snprintf(line, sizeof line, "[rt] host heap: growth refused %u times (first %u B), room %u KiB",
-                  (unsigned)n, (unsigned)g_heap_refused_first, (unsigned)(g_heap_room >> 10));
-    logline(line);
-}
-
-// One of the heartbeat's lines: written with the rest at its end.
-void logline_held(const char *s)
-{
-    game::bot_port_log(s);
-    if (g_log)
-        std::fprintf(g_log, "%s\n", s);
-}
-
-// ---- CPU exceptions (issue #5) --------------------------------------------------------
-//
-// A guest memory fault in translated code ends the app with a Luma3DS dump of
-// host registers only: the guest thread, block and registers have to be
-// worked out from the ELF and Game.exe by hand, and what the faulting
-// registers pointed at is lost. This handler writes that guest picture to
-// game.log (rt::crash_report), then hands the fault back: it removes itself
-// and re-runs the faulting instruction, so Luma3DS still shows its screen
-// and saves its usual dump of the same fault.
-
-alignas(8) uint8_t g_exc_stack[0x8000];
-
-// Resumes at frame[13] with r0-r12 = frame[0..12], sp = frame + 14, the
-// condition flags of `cpsr` and lr = `lr` (user mode cannot set the rest).
-__attribute__((naked, noreturn)) void resume_regs(uint32_t *frame, uint32_t cpsr, uint32_t lr)
-{
-    asm volatile("msr cpsr_f, r1\n\t"
-                 "mov lr, r2\n\t"
-                 "mov sp, r0\n\t"
-                 "ldmia sp!, {r0-r12, pc}\n\t");
-}
-
-void on_cpu_exception(ERRF_ExceptionInfo *e, CpuRegisters *regs)
-{
-    // Once only: a second exception (in this report, or the re-run fault on a
-    // thread that falls back to the main thread's handler) ends the app.
-    static volatile int entered = 0;
-    if (entered++)
-        svcBreak(USERBREAK_PANIC);
-    app::writer_crash();   // the queued lines, then this report, from this thread
-    static const char *const kType[] = {"prefetch abort", "data abort", "undefined instruction", "VFP exception"};
-    char s[200];
-    std::snprintf(s, sizeof s, "crash: %s at pc %08lx, fsr %08lx, far %08lx, lr %08lx, sp %08lx, cpsr %08lx",
-                  e->type <= ERRF_EXCEPTION_VFP ? kType[e->type] : "exception", (unsigned long)regs->pc,
-                  (unsigned long)e->fsr, (unsigned long)e->far, (unsigned long)regs->lr, (unsigned long)regs->sp,
-                  (unsigned long)regs->cpsr);
-    logline(s);
-    std::snprintf(s, sizeof s, "crash: r0-r12 %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx",
-                  (unsigned long)regs->r[0], (unsigned long)regs->r[1], (unsigned long)regs->r[2],
-                  (unsigned long)regs->r[3], (unsigned long)regs->r[4], (unsigned long)regs->r[5],
-                  (unsigned long)regs->r[6], (unsigned long)regs->r[7], (unsigned long)regs->r[8],
-                  (unsigned long)regs->r[9], (unsigned long)regs->r[10], (unsigned long)regs->r[11],
-                  (unsigned long)regs->r[12]);
-    logline(s);
-    uint32_t r[16];
-    for (int i = 0; i < 13; i++)
-        r[i] = regs->r[i];
-    r[13] = regs->sp;
-    r[14] = regs->lr;
-    r[15] = regs->pc;
-    rt::crash_report(r, e->far, logline);
-    logline("crash: handing the fault to Luma3DS (luma/dumps/arm11)");
-
-    // From here the fault is fatal again: no handler, the same instruction.
-    threadOnException(nullptr, nullptr, nullptr);
-    if (e->type == ERRF_EXCEPTION_VFP)
-        __builtin_trap();
-    uint32_t *frame = reinterpret_cast<uint32_t *>(regs->sp - 14 * 4);
-    for (int i = 0; i < 13; i++)
-        frame[i] = regs->r[i];
-    frame[13] = regs->pc | ((regs->cpsr & 0x20) ? 1u : 0u);   // Thumb state: interworking load
-    resume_regs(frame, regs->cpsr, regs->lr);
-}
-
-// A message for the screen: the startup console, or the INFO tab.
-void screen_message(const char *s)
-{
-    if (g_ss_active)
-        g_ss.log(s);
-    else {
-        std::printf("%.*s\n", 39, s);   // the log window
-        // Until the render thread presents frames, on the screen at once:
-        // the console's text out of the CPU cache, and the bottom screen
-        // presented. The console shows memory as it is; Azahar shows a
-        // screen only once it is presented, and kept it black until the
-        // first frame.
-        if (!present::render_thread_running()) {
-            gfxFlushBuffers();
-            gfxScreenSwapBuffers(GFX_BOTTOM, false);
-        }
-    }
-}
-
-void status(const char *fmt, ...)
-{
-    char buf[256];
-    va_list ap;
-    va_start(ap, fmt);
-    std::vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    screen_message(buf);
-    logline(buf);
-}
-
-// A fatal message from the CPU backend (it exits right after): show it and
-// The bottom screen back to the text console, over whatever the second
-// screen drew (a fatal message, the game's end): single-buffered again, the
-// consoles on the buffer shown, cleared.
-void console_again()
-{
-    g_ss_active = false;
-    if (g_bottom_double) {
-        gfxSetDoubleBuffering(GFX_BOTTOM, false);
-        g_bottom_double = false;
-        g_bottom_shown = nullptr;
-        u16 *fb = (u16 *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr);
-        g_log_con.frameBuffer = fb;
-    }
-    // All of it: the consoles' clears left the bottom row of the second
-    // screen's last picture (MAP's corner button) showing.
-    std::memset(g_log_con.frameBuffer, 0, 320 * 240 * sizeof(u16));
-    consoleSelect(&g_log_con);
-    consoleClear();
-}
 
 // wait for START, instead of dropping silently back to the HOME menu.
 extern "C" void d2_ctr_progress_hook(const char *msg)
 {
     if (std::strncmp(msg, "FATAL", 5) != 0)
         return;
-    console_again();
+    bottom::console_again();
     std::printf("\x1b[31m%s\x1b[0m\n", msg);
-    logline(msg);
+    session::logline(msg);
     std::printf("Logs: sdmc:/3ds/3ds-d2/logs/. START: exit\n");
     if (report::enabled())
         std::printf("A report is offered at the next start.\n");
@@ -667,32 +365,10 @@ extern "C" void d2_ctr_progress_hook(const char *msg)
     }
 }
 
-// Screenshots (L+R+Select): the request rides on the next staged frame, and
-// the thread that draws it saves it after drawing, so the picture is the one
-// on screen. Encoding and writing take a moment, while the screen holds that
-// frame (frames arriving meanwhile are skipped, as for any slow draw). The
-// result is shown by the game's thread (poll): the console is not thread-safe.
-bool g_shot_request = false;
-volatile bool g_shot_done = false;
-std::string g_shot_msg;
-
-// The request for the frame being staged. It waits while the last result is
-// still unread (the drawing thread would overwrite g_shot_msg).
-bool take_shot_request()
-{
-    return !__atomic_load_n(&g_shot_done, __ATOMIC_ACQUIRE) && std::exchange(g_shot_request, false);
-}
 
 bool g_screen50_want = false;     // the option, as present last applied it
 
 void bot_port_follow(bool want);   // the OPTIONS page's row (below)
-uint32_t g_bot_port = 0;     // botport=<n> in settings.txt: a controller plays the game through that port (issue #189); a measurement's, never kept
-uint32_t g_beyond_mb = ~0u;  // beyondmb=<MiB> in settings.txt: so much linear memory for the guest at the most (0: none), issue #187
-uint32_t g_sprite_mb = 0;    // spritemb=<MiB> in settings.txt: the sprite cache's size, for a measurement with a cache that churns
-bool g_sound_first = true;   // soundfirst=0 in settings.txt: a sound's read queued by its place in the archive, as the game does (issue #190)
-bool g_class_ahead = true;   // classahead=0 in settings.txt: a class's sprites loaded before its monsters come read at once, as the game does (issue #190)
-bool g_draw_miss = true;     // drawmiss=0 in settings.txt: a sprite missing at its draw read there, as the game does (issue #183)
-bool g_monster_pace = true;  // monsterpace=0 in settings.txt: a monster's modes asked for at once, as the game does (issue #153)
 uint64_t g_archives_sig = 0;    // the archives' sizes, for the kept headers to be this copy's
 void note_archives(const std::string &game_dir)
 {
@@ -708,21 +384,6 @@ void note_archives(const std::string &game_dir)
     }
     g_archives_sig = sig;
 }
-// playermodes= in settings.txt (issue #153): 0 the player's modes asked for
-// as the game does, 1 its eight modes asked for again, 2 the other six too
-// (game/player_modes.h). For the AOT build: under Box86 the other six
-// stopped the game, and the x86 build is left as the game is.
-int g_player_modes = 2;
-// The sprites' store (rt::set_sprite_keep, issue #153), KiB of the heap:
-// the compressed sprite data the draw has fetched, kept for when the game's
-// cache has let the frames go and fetches them again. The AOT build's; the
-// console's heap had 2.5 MiB of room at its lowest in 59 minutes (3DS-D2-1J,
-// event 7f538e2f). "spritekeep=<KiB>", 0 off.
-uint32_t g_sprite_keep_kib = 768;
-bool g_sprites_ahead = true;   // spritesahead=0 in settings.txt: a sprite's directions each read at their first draw (issue #153)
-bool g_sprite_headers = true;   // spriteheaders=0 in settings.txt: every DCC header read from its archive (issue #153)
-bool g_sound_defer = true;   // sounddefer=0 in settings.txt: sounds read by the game thread, as the game does (issue #153)
-uint32_t g_stop_test_s = 0;   // stoptest=<s> in settings.txt: a CpuAot stop that long after the first heartbeat (issue #139)
 
 // The time-based profile sampler (rt::profile_tick): every 2 ms, from core 2
 // at a priority above the drawing and the mixer, so its period holds while
@@ -753,7 +414,7 @@ void start_aot_sampler()
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
     const Thread t = threadCreate(aot_sampler_main, nullptr, 4 * 1024, prio - 3, present::render_core() >= 0 ? present::render_core() : 2, false);
-    status("aot sampler: %s", t ? "every 2 ms" : "not started");
+    bottom::status("aot sampler: %s", t ? "every 2 ms" : "not started");
 }
 #endif
 
@@ -765,7 +426,7 @@ void start_sampler()
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
     g_sampler = threadCreate(sampler_main, nullptr, 4 * 1024, prio - 3, present::render_core() >= 0 ? present::render_core() : 2, false);
-    status("profile sampler: %s", g_sampler ? "every 2 ms" : "not started (instruction-quantum samples)");
+    bottom::status("profile sampler: %s", g_sampler ? "every 2 ms" : "not started (instruction-quantum samples)");
 }
 
 void stop_sampler()
@@ -856,23 +517,9 @@ void start_writer_thread()
         return;
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    status("SD card writes: %s", app::writer_start(present::render_core(), prio + 1) ? "their own thread" : "at once (no thread)");
+    bottom::status("SD card writes: %s", app::writer_start(present::render_core(), prio + 1) ? "their own thread" : "at once (no thread)");
 }
 
-// The first frame, the game's or a video's: the bottom screen is the second
-// screen's from now on.
-void second_screen_active()
-{
-    if (g_ss_active)
-        return;
-    g_ss_active = true;
-    status("bottom screen: %s tab (tap the tabs to change)",
-           g_ss.tab() == game::BottomTab::Map && g_ss.map_help() ? "help" : game::bottom_tab_name(g_ss.tab()));
-}
-
-// Menus by flicks of the pad (menunav=, a row of the CONTROLS page's): read by the frame's thread.
-bool g_menu_nav_on = false;
-void apply_controls();   // below: the controls' options as they are now, given to the controls
 
 // ---- the presentation's hooks (src/app/ctr_present.h) -----------------------------------
 //
@@ -907,7 +554,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
         g_ss.set_frame((int)f.width, (int)f.height);
         g_item_picker.set_frame((int)f.width, (int)f.height);
         game::automap_frame(f.pixels, f.width, f.height, f.stride);
-        if (__atomic_load_n(&g_menu_nav_on, __ATOMIC_RELAXED))   // (it reads the frame for an NPC's menu: only when asked for)
+        if (settings::menu_nav_on())   // (it reads the frame for an NPC's menu: only when asked for)
             game::menus_frame(f.pixels, f.palette, f.width, f.height, f.stride);
         game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
     }
@@ -932,7 +579,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
                 std::snprintf(line, sizeof line, "screen: %s (the top LCD's VTotal read %u)%s",
                               now50 ? "50 Hz" : "59.83 Hz", (unsigned)present::vtotal_read(),
                               r == 0 ? ", not a value known: left alone" : r < 0 ? ", GSP refused the write" : "");
-                logline(line);
+                session::logline(line);
                 if (game::frame_trace_on())
                     game::frame_trace_note(now50 ? "screen: 50 Hz" : "screen: 60 Hz");
             }
@@ -962,7 +609,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
             const bool ours = game::play_of_hello(hello, &host_bits);
             if (host_bits != host_said || !ours) {
                 if (host_said != host_bits + (ours ? 0u : 0x80000000u))
-                    logline(ours ? ("network game: the host's rows: " + game::play_names(host_bits)).c_str()
+                    session::logline(ours ? ("network game: the host's rows: " + game::play_names(host_bits)).c_str()
                                  : "network game: the host is not this port (no hello): PlugY's rows are off in it");
                 host_said = host_bits + (ours ? 0u : 0x80000000u);
             }
@@ -974,7 +621,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
         if (role != said_role) {
             said_role = role;
             if (role && (set & game::kPlayNetworkOff)) {
-                logline(("network game (" + std::string(role == 1 ? "hosting" : "joined") + "): off until it is left: " +
+                session::logline(("network game (" + std::string(role == 1 ? "hosting" : "joined") + "): off until it is left: " +
                          game::play_names(set & game::kPlayNetworkOff)).c_str());
                 g_net_rows_off.store(true, std::memory_order_relaxed);
             }
@@ -985,12 +632,12 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
             said = play;
             said_numbers = numbers;
             const std::string names = game::play_names(play, numbers);
-            logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
+            session::logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
             plugy::set_extras(plugy::extras_of(play, numbers.v));
             game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
             // (Gold left to the gold pickup while that is on, and the items' scan: for these rows, or
             // for ZR's items with skills on the buttons.)
-            apply_controls();
+            settings::apply_controls();
             plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
             plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
                               (play & game::kPlayPlugySkillOneForOne) != 0);
@@ -1009,7 +656,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
         static bool said_no_3d = false;
         if (stereo_asked && !stereo && !said_no_3d) {
             said_no_3d = true;
-            logline("top screen: 3D asked for, and this console has no 3D screen: 400 columns");
+            session::logline("top screen: 3D asked for, and this console has no 3D screen: 400 columns");
         }
         const int mode = g_ss.stereo_mode(), most = g_ss.stereo_max();
         if (stereo != opt.stereo.load(std::memory_order_relaxed) ||
@@ -1018,7 +665,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
             char line[160];
             std::snprintf(line, sizeof line, "top screen: 3D, an eye each of 400 columns: depth %d (%s), at most %d pixels apart, slider %u%%",
                           mode, game::kStereoModeNames[mode], most, (unsigned)(osGet3DSliderState() * 100.0f + 0.5f));
-            logline(stereo ? line : "top screen: 3D off");
+            session::logline(stereo ? line : "top screen: 3D off");
             if (game::frame_trace_on())
                 game::frame_trace_note(stereo ? "top screen: 3D" : "top screen: not 3D");
         }
@@ -1030,7 +677,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
         const bool wide = (g_ss.port_options() & game::kPortWide) != 0 && wide_possible();
         if (wide != opt.wide.load(std::memory_order_relaxed)) {
             opt.wide.store(wide, std::memory_order_relaxed);
-            logline(wide ? "top screen: 800 columns (wide mode)" : "top screen: 400 columns");
+            session::logline(wide ? "top screen: 800 columns (wide mode)" : "top screen: 400 columns");
             if (game::frame_trace_on())
                 game::frame_trace_note(wide ? "top screen: wide" : "top screen: not wide");
         }
@@ -1039,7 +686,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
         const bool lock = (g_ss.port_options() & game::kPortFrameLock) != 0;
         if (lock != opt.lock_on.load(std::memory_order_relaxed)) {
             opt.lock_on.store(lock, std::memory_order_relaxed);
-            logline(lock ? (opt.lock_test ? "frame lock: on, against the host clock's 50 Hz (locktest)"
+            session::logline(lock ? (opt.lock_test ? "frame lock: on, against the host clock's 50 Hz (locktest)"
                                           : "frame lock: on (at 50 Hz, with core 2 draw)")
                          : "frame lock: off");
             if (game::frame_trace_on())
@@ -1055,7 +702,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
                                                                   : game::AotMode::Off;
         if (game::aot_mode() != want && g_guest_cpu) {
             game::set_aot_mode(*g_guest_cpu, want);
-            logline(want == game::AotMode::Sig     ? "aot: compiled code on"
+            session::logline(want == game::AotMode::Sig     ? "aot: compiled code on"
                     : want == game::AotMode::Bench ? "aot bench: on"
                                                    : "aot: off");
         }
@@ -1064,7 +711,7 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
         const bool lim = (g_ss.port_options() & game::kPortSoundLimit) != 0;
         if (lim != d2rt::dsound::limiter_on()) {
             d2rt::dsound::set_limiter(lim);
-            logline(lim ? "sound limiter: on" : "sound limiter: off (hard clamp)");
+            session::logline(lim ? "sound limiter: on" : "sound limiter: off (hard clamp)");
         }
     }
     {   // the OPTIONS page's native sprite decoder (issue #83)
@@ -1103,81 +750,6 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
     opt.cursor_y = g_controls.cursor_y();
 }
 
-// The bottom screen's view for the frame being staged. The view itself stays
-// here: its type lives in game/second_screen.h, which reads the guest, so the
-// presentation reaches it through these hooks.
-game::BottomView g_bottom_staged;
-bool g_bottom_draw = false;
-
-void stage_bottom_hook(const rt::Frame &f)
-{
-    // The first frame, the game's or a video's: the bottom screen is the second
-    // screen's from now on.
-    second_screen_active();
-    if (f.yuv[0])
-        g_ss.set_video(f.video_name, f.video_ms, f.video_length_ms);
-    g_bottom_draw = g_ss.stage(g_bottom_staged, rt::now_ms());
-    if (!f.yuv[0] && g_bottom_staged.kind == game::BottomView::kKeyboard)
-        g_osk.clear_dirty();
-}
-
-// The staged view drawn into the bottom screen (draw_staged_bottom, kept here
-// with the view and the bottom screen's own state). `frame` is the staged
-// frame the view draws from.
-present::BottomDraw draw_bottom_view_hook(const present::BottomFrame &frame)
-{
-    present::BottomDraw r;
-    r.double_buffered = g_bottom_double;
-    if (!g_bottom_draw || g_bottom_staged.kind == game::BottomView::kNone)
-        return r;
-    // Double-buffered from the second screen's first draw: drawn in the
-    // buffer not shown, so the screen never shows one half redrawn. Every
-    // draw covers the whole screen.
-    // The second buffer is linear memory; the .3dsx's 1 MiB linear heap may
-    // not have it (Azahar: a null buffer). Single-buffered then, as before.
-    static bool no_double = false;
-    if (!g_bottom_double && !no_double) {
-        gfxSetDoubleBuffering(GFX_BOTTOM, true);
-        g_bottom_double = true;
-        r.double_buffered = true;
-        if (!gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr)) {
-            gfxSetDoubleBuffering(GFX_BOTTOM, false);
-            g_bottom_double = false;
-            r.double_buffered = false;
-            no_double = true;
-            logline("bottom screen: no linear memory for a second buffer, single-buffered");
-        }
-    }
-    uint16_t *bottom = (uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr);
-    if (!bottom)
-        return r;
-    // A cinematic's view (kVideo) uses neither the frame nor the palette.
-    game::draw_bottom(bottom, g_bottom_staged, frame.pixels, frame.width, frame.height, frame.pal565, default_font_bin);
-    g_bottom_shown = bottom;   // after the swap
-    r.drawn = true;
-    return r;
-}
-
-// The staged frame saved as a screenshot, after it is drawn (save_staged_shot,
-// kept here with shot::save and the bottom screen's shown buffer).
-void save_shot_hook(const present::StagedShot &s)
-{
-    const uint64_t t0 = host_us();
-    const shot::Source src{s.pixels, s.width, s.height, s.palette, s.yuv, s.display_height};
-    // The bottom screen as shown (issue #61): the buffer last drawn by the
-    // second screen, or the text console's own. Read here, on the thread
-    // that draws it, before its next draw (into the other buffer).
-    const uint16_t *bottom = g_bottom_double ? g_bottom_shown
-                                             : (const uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr);
-    if (gfxGetScreenFormat(GFX_BOTTOM) != GSP_RGB565_OES)
-        bottom = nullptr;
-    std::string msg;
-    const bool ok = shot::save(src, bottom, msg);
-    char ms[24];
-    std::snprintf(ms, sizeof ms, ", %u ms", (unsigned)((host_us() - t0) / 1000));
-    g_shot_msg = (ok ? "screenshot: " : "screenshot failed: ") + msg + (ok ? ms : "");
-    __atomic_store_n(&g_shot_done, true, __ATOMIC_RELEASE);
-}
 
 // The presentation's hooks, set once before the first frame (main).
 void setup_present()
@@ -1191,514 +763,21 @@ void setup_present()
     h.copycheck_changed = [](uint32_t bad) {
         const game::GameState gs = game::read_game_state();
         if (bad <= 40)
-            status("copy check: the copy differs from the frame at present (%u times; %s%s)", (unsigned)bad,
+            bottom::status("copy check: the copy differs from the frame at present (%u times; %s%s)", (unsigned)bad,
                    gs.in_game ? "in game" : "menus", gs.panel_open ? ", a panel" : "");
     };
-    h.stage_bottom = stage_bottom_hook;
-    h.draw_bottom_view = draw_bottom_view_hook;
-    h.take_shot_request = take_shot_request;
-    h.save_shot = save_shot_hook;
-    h.show_stats = [](float fps, float draw_ms, float worst_ms) { show_stats(fps, draw_ms, worst_ms); };
+    h.stage_bottom = bottom::stage;
+    h.draw_bottom_view = bottom::draw_view;
+    h.take_shot_request = session::take_shot_request;
+    h.save_shot = session::save_shot;
+    h.show_stats = [](float fps, float draw_ms, float worst_ms) { stats::show_stats(fps, draw_ms, worst_ms); };
     h.after_stage = [](const rt::Frame &f, uint64_t automap_us, uint64_t copy_us, uint64_t bottom_us, uint64_t rest_us) {
         if (game::draw_phases_on() && !f.yuv[0])
             game::draw_phases_present(automap_us, copy_us, bottom_us, rest_us);
     };
     h.advance_guest_clock = [](uint32_t us) { rt::advance_guest_clock(us); };
-    h.show_status = [](const char *line) { status("%s", line); };
+    h.show_status = [](const char *line) { bottom::status("%s", line); };
     present::set_hooks(h);
-}
-
-// ---- on-screen keyboard (drawn by the second screen) ------------------------------
-
-
-// ---- settings: the bottom screen's tab and map size -------------------------------------
-
-// The other guest threads' slice (rt::RunOptions::background_quantum), in
-// instructions; the frame thread keeps the scheduler's 300000. settings.txt's
-// "bgquantum=" overrides it for a measurement (0: one slice for all).
-constexpr uint32_t kBackgroundQuantum = 40000;
-uint32_t g_background_quantum = kBackgroundQuantum;
-// ...and its time (rt::RunOptions::background_slice_us): "bgslice=" (0: none).
-constexpr uint32_t kBackgroundSliceUs = 2000;
-uint32_t g_background_slice_us = kBackgroundSliceUs;
-// Storm's direct reads (game::install_storm_direct_reads): "stormdirect=0"
-// leaves them queued, as the game does.
-bool g_storm_direct = true;
-// The read thread's rate limit (game::set_storm_read_rate): "stormrate=" in
-// KiB/s (256: the game's). The limit is on the loads no caller waits for,
-// which the deferred sounds and the monsters' sprites are: at 256 KiB/s a
-// sound asked for by a play took up to 20 s in a fight, at 4096 a fifth of
-// a second as a rule (issue #153).
-uint32_t g_storm_rate_kib = 4096;
-// The card's read time modelled (rt::set_sd_model, issue #166), in an
-// emulator only: there every run has it, so that a run on the desk shows the
-// frames a console's card would cost; on a console it is never on, whatever
-// the setting. The default is the console's slow end, not its average: 7 ms
-// a read and 170 us a KiB, within 20 per cent either way, the line through
-// the ninth decile of the game thread's file time a read at 1, 8, 26 and 107
-// KiB (6.7, 9.0, 12.7 and 25 ms; 59 minutes on a New 3DS, Sentry 3DS-D2-1J,
-// event 7f538e2f, 2026-11-25). The average there was 5.4 ms and 38 us a KiB:
-// "sdmodel=5400,38,30". "sdmodel=<us a read>,<us a KiB>,<spread per cent>"
-// another card, "sdmodel=0" off (the emulator's own reads).
-uint32_t g_sd_model[3] = {7000, 170, 20};
-// The frame trace's stall column: a frame this long or longer is sampled
-// (rt::stall_probe). "stallms=" (a measurement's).
-uint32_t g_stall_ms = 150;
-bool g_net_trace = false;
-bool g_aim_trace_setting = false;   // aimtrace=1: the controls' lines from the start (else the profiler run's "controls trace")
-// The auto-target on A and B (game/auto_target.h): off unless aim=1 (the AIM tab's first row), every
-// number in settings.txt as aim=, aim_a_mode=... (game/aim_settings.h lists
-// them), read at the start and written back so they can be edited.
-// On in a new install (issue #208; off at first, until it had been played with): "Pad controls"
-// and under it every option but Loot. Off, the controls are as they were before it.
-// The menus' flicks are on by themselves (menunav=1), whatever that switch is.
-game::AimSettings g_aim_settings = [] {
-    game::AimSettings s;
-    s.pad = true;
-    s.enabled = s.preview = s.menu_nav = s.skill_buttons = s.run_tilt = s.walk_native = s.map_places = true;
-    // A takes no item off the ground (CONTROLS' "Loot"): in a fight what falls would be taken between
-    // two enemies. Items are ZR's with the skill buttons, Y's without.
-    s.loot = false;
-    return s;
-}();
-// What the controls run with: nothing of it with "Pad controls" off, and gold left to GAMEPLAY's
-// gold pickup while that is on.
-game::AimSettings controls_now()
-{
-    game::AimSettings s = game::pad_effective(g_aim_settings);
-    s.leave_gold = (g_ss.play_options() & game::kPlayGoldPickup) != 0;
-    return s;
-}
-void apply_controls()
-{
-    const game::AimSettings s = controls_now();
-    g_controls.set_auto_target(s, &game::game_aim_world());
-    // (The menus' flicks: off, the controls and the frame are not touched by them.)
-    __atomic_store_n(&g_menu_nav_on, s.menu_nav, __ATOMIC_RELAXED);
-    g_controls.set_menu_nav(s.menu_nav ? &game::game_menu_world() : nullptr);
-    // The items on the ground are read for the helper's buttons, which skills on the buttons has on ZR.
-    game::set_item_scan((g_ss.play_options() & (game::kPlayItemButtons | game::kPlayItemList)) != 0 || s.skill_buttons);
-}
-
-
-void load_settings()
-{
-    FILE *f = std::fopen(kSettings, "r");
-    if (!f) {
-        g_ss.set_map_help(true);   // the first start: the controls (HELP), until the corner button is tapped
-        g_ss.take_settings_changed();
-        return;
-    }
-    char line[512], value[32];   // play= names every gameplay row that is on (PlugY's are many)
-    while (std::fgets(line, sizeof line, f)) {
-        game::BottomTab tab;
-        if (std::sscanf(line, "bottom=%31s", value) == 1 && game::bottom_tab_from_name(value, tab))
-            g_ss.set_tab(tab);
-        else if (std::sscanf(line, "mapscale=%31s", value) == 1)
-            g_ss.set_map_scale(std::atoi(value));
-        else if (std::sscanf(line, "mapms=%31s", value) == 1)
-            g_ss.set_map_ms((uint32_t)std::atoi(value));
-        else if (std::sscanf(line, "maphelp=%31s", value) == 1)
-            g_ss.set_map_help(std::atoi(value) != 0);
-        else if (std::sscanf(line, "maplists=%31s", value) == 1)
-            g_ss.set_map_lists(std::atoi(value) != 0);
-        else if (std::sscanf(line, "stereomode=%31s", value) == 1)   // the 3D experiment's two (game/stereo.h)
-            g_ss.set_stereo_mode(std::atoi(value));
-        else if (std::sscanf(line, "stereomax=%31s", value) == 1)
-            g_ss.set_stereo_max(std::atoi(value));
-        else if (std::strncmp(line, "profile=", 8) == 0)   // the profiler run's checklist ("" = nothing ticked)
-            g_ss.set_profile_choice(game::profile_bits(line + 8));
-        else if (std::strncmp(line, "tracewrites=", 12) == 0)   // ...and how its traces are written (issue #66)
-            g_ss.set_trace_writes(game::trace_writes_from_name(line + 12));
-        else if (std::strncmp(line, "bgquantum=", 10) == 0)   // a measurement's, not written back
-            g_background_quantum = (uint32_t)std::strtoul(line + 10, nullptr, 10);
-        else if (std::strncmp(line, "bgslice=", 8) == 0)
-            g_background_slice_us = (uint32_t)std::strtoul(line + 8, nullptr, 10);
-        else if (std::strncmp(line, "aotfns=", 7) == 0) {   // a measurement's (Azahar), issue #115: D2_AOT_FNS
-            unsigned first = 0, last = 0;
-            if (std::sscanf(line + 7, "%u-%u", &first, &last) == 2)
-                game::set_aot_fns(first, last);
-        } else if (std::strncmp(line, "aotmin=", 7) == 0)   // issue #115: the probe's threshold, in us
-            game::set_aot_min_us(std::atof(line + 7));
-        else if (std::strncmp(line, "stallms=", 8) == 0)
-            g_stall_ms = (uint32_t)std::strtoul(line + 8, nullptr, 10);
-        else if (std::strncmp(line, "sdmodel=", 8) == 0) {
-            unsigned f = 0, k = 170, s = 20;
-            if (std::sscanf(line + 8, "%u,%u,%u", &f, &k, &s) == 1 && f == 1)
-                f = 7000;   // "sdmodel=1": the default
-            g_sd_model[0] = f, g_sd_model[1] = k, g_sd_model[2] = s;
-        } else if (std::strncmp(line, "stormrate=", 10) == 0)
-            g_storm_rate_kib = (uint32_t)std::strtoul(line + 10, nullptr, 10);
-        else if (std::strncmp(line, "stormdirect=", 12) == 0)
-            g_storm_direct = std::atoi(line + 12) != 0;
-        else if (std::strncmp(line, "port=", 5) == 0)   // the OPTIONS page's ticks (port_options.h)
-            g_ss.set_port_options(game::port_bits(line + 5));
-        else if (std::strncmp(line, "play=", 5) == 0)   // the GAMEPLAY page's (play_options.h)
-        {
-            g_ss.set_play_options(game::play_bits(line + 5));
-            g_ss.set_play_numbers(game::play_numbers(line + 5));
-        }
-        else if (std::strncmp(line, "aimtrace=", 9) == 0)   // the controls' "aim:", "walk:" and "menu:" lines (issue #208)
-            game::controls_trace() = g_aim_trace_setting = std::atoi(line + 9) != 0;
-        else if (std::strncmp(line, "nettrace=", 9) == 0)   // each of the game's socket calls in the log (issue #178)
-            g_net_trace = std::atoi(line + 9) != 0;
-        else if (std::strncmp(line, "wireless=", 9) == 0)   // a measurement's line for GAMEPLAY's "wireless" (issue #178)
-            g_ss.set_play_options(std::atoi(line + 9) ? g_ss.play_options() | game::kPlayWireless
-                                                      : g_ss.play_options() & ~game::kPlayWireless);
-        else if (std::strncmp(line, "copycheck=", 10) == 0)   // a measurement's (Azahar), issue #80
-            present::options().copy_check = std::atoi(line + 10) != 0;
-        else if (std::strncmp(line, "bigroomtest=", 12) == 0)   // issue #153: the room made for a large sprite, at every one
-            game::set_big_room_test(std::atoi(line + 12) != 0);
-        else if (std::strncmp(line, "monsterpace=", 12) == 0)   // issue #153: 0 for a run to compare
-            g_monster_pace = std::atoi(line + 12) != 0;
-        else if (std::strncmp(line, "botport=", 8) == 0)
-            g_bot_port = (uint32_t)std::atoi(line + 8);
-        else if (std::strncmp(line, "beyondmb=", 9) == 0)
-            g_beyond_mb = (uint32_t)std::atoi(line + 9);
-        else if (std::strncmp(line, "spritemb=", 9) == 0)
-            g_sprite_mb = (uint32_t)std::atoi(line + 9);
-        else if (std::strncmp(line, "drawmiss=", 9) == 0)
-            g_draw_miss = std::atoi(line + 9) != 0;
-        else if (std::strncmp(line, "soundfirst=", 11) == 0)
-            g_sound_first = std::atoi(line + 11) != 0;
-        else if (std::strncmp(line, "classahead=", 11) == 0)
-            g_class_ahead = std::atoi(line + 11) != 0;
-        else if (std::strncmp(line, "playermodes=", 12) == 0)   // issue #153: 0, 1 or 2
-            g_player_modes = std::atoi(line + 12);
-        else if (std::strncmp(line, "spritekeep=", 11) == 0)
-            g_sprite_keep_kib = std::min<uint32_t>((uint32_t)std::strtoul(line + 11, nullptr, 10), 4096);
-        else if (std::strncmp(line, "spritesahead=", 13) == 0)   // issue #153: 0 for a run to compare
-            g_sprites_ahead = std::atoi(line + 13) != 0;
-        else if (std::strncmp(line, "spriteheaders=", 14) == 0)   // issue #153: 0 for a run to compare
-            g_sprite_headers = std::atoi(line + 14) != 0;
-        else if (std::strncmp(line, "soundprotect=", 13) == 0)   // 0: a sound still loading freed for another's room, as the game does
-            game::set_sound_protect(std::atoi(line + 13) != 0);
-        else if (std::strncmp(line, "soundkib=", 9) == 0)   // a measurement's: the game's sound memory this small
-            game::set_sound_limit_test((uint32_t)std::atoi(line + 9) << 10);
-        else if (std::strncmp(line, "sounddefer=", 11) == 0)   // issue #153: 0 for a run to compare
-            g_sound_defer = std::atoi(line + 11) != 0;
-        else if (std::strncmp(line, "stoptest=", 9) == 0)   // a stop as a test (issue #139)
-            g_stop_test_s = (uint32_t)std::atoi(line + 9);
-        else if (std::strncmp(line, "locktest=", 9) == 0)   // the frame lock against the host clock (Azahar), issue #86
-            present::options().lock_test = std::atoi(line + 9) != 0;
-        else if (std::strncmp(line, "drawphases=", 11) == 0)   // the draw natives timed (issue #80)
-            game::draw_phases_set(std::atoi(line + 11) != 0);
-        else if ((std::strncmp(line, "aim", 3) == 0 || std::strncmp(line, "menunav=", 8) == 0 || std::strncmp(line, "skillpad=", 9) == 0 ||
-                  std::strncmp(line, "runtilt=", 8) == 0 || std::strncmp(line, "walknative=", 11) == 0 ||
-                  std::strncmp(line, "mapplaces=", 10) == 0 || std::strncmp(line, "padcontrols=", 12) == 0 ||
-                  std::strncmp(line, "menu_repeat_ms=", 15) == 0 || std::strncmp(line, "panel_walk_ms=", 14) == 0) && game::parse_aim_setting(line, g_aim_settings)) {
-        }
-
-    }
-    std::fclose(f);
-    g_ss.take_settings_changed();
-}
-
-// settings.txt as the port sees it now: the port's own keys, in the order
-// they are written (src/game/settings_file.h keeps every other line of the
-// file as the player left it).
-std::vector<game::SettingLine> port_settings_lines()
-{
-    std::vector<game::SettingLine> lines = {
-        {"stereomode", std::to_string(g_ss.stereo_mode())},
-        {"stereomax", std::to_string(g_ss.stereo_max())},
-        {"bottom", game::bottom_tab_name(g_ss.tab())},
-        {"mapscale", std::to_string(g_ss.map_scale())},
-        {"mapms", std::to_string((unsigned)g_ss.map_ms())},
-        {"maphelp", g_ss.map_help() ? "1" : "0"},
-        {"maplists", g_ss.map_lists() ? "1" : "0"},
-        {"profile", game::profile_names(g_ss.profile_choice())},
-        {"tracewrites", game::trace_writes_info(g_ss.trace_writes()).name},
-        {"port", game::port_names(g_ss.port_options())},
-        {"play", game::play_names(g_ss.play_options(), g_ss.play_numbers())},
-    };
-    game::aim_settings_lines(g_aim_settings, lines);
-    return lines;
-}
-
-// Writes settings.txt. The file is read first and only the port's own lines
-// change: the keys the port reads but never writes (bgquantum=, stormrate=,
-// stallms=, aotfns=, classahead=, ...), comments and anything else stay where they were.
-void save_settings()
-{
-    std::string old_text;
-    if (FILE *f = std::fopen(kSettings, "r")) {
-        char chunk[512];
-        size_t got;
-        while ((got = std::fread(chunk, 1, sizeof chunk, f)) > 0 && old_text.size() < 64 * 1024)
-            old_text.append(chunk, got);
-        std::fclose(f);
-    }
-    const std::string new_text = game::merge_settings_text(old_text, port_settings_lines());
-    if (FILE *f = std::fopen(kSettings, "w")) {
-        std::fwrite(new_text.data(), 1, new_text.size(), f);
-        std::fclose(f);
-    }
-}
-
-// A change on the bottom screen is saved about a second after the last one
-// (settings_file.h), not at once: a run of taps costs one SD card write on
-// the game's core instead of one each. Host clock (osGetTime), ms.
-game::SettingsSaveDelay g_settings_save_delay;
-
-// Called from apt_service (every 50 ms, also while a level loads): writes
-// settings.txt once the changes have stopped. Never while the HOME menu has
-// the SD card (the storage is closed then; close_storage saved first).
-bool g_storage_closed = false;
-void save_settings_when_due()
-{
-    if (!g_storage_closed && g_settings_save_delay.due(osGetTime())) {
-        save_settings();
-        g_settings_save_delay.saved();
-    }
-}
-
-// Writes a change still waiting, now: before the HOME menu takes the SD
-// card, and when the game ends, so nothing tapped just before is lost.
-void save_settings_now_if_pending()
-{
-    if (!g_storage_closed && g_settings_save_delay.pending()) {
-        save_settings();
-        g_settings_save_delay.saved();
-    }
-}
-
-// HOME button and sleep (issue #6): libctru acts on them inside aptMainLoop,
-// on this thread. RunOptions::service calls this every 50 ms even while the
-// game pumps no messages (loading a level), not only from the pump (poll);
-// before, a press during a load waited for the load to end. False: the HOME
-// menu's "close", or the system shutting down.
-u32 g_apt_thread = 0;   // the thread in aptMainLoop (the game's)
-void open_storage();
-void trace_writes_service();
-
-// A HOME round trip (issue #27): the press seen here, the suspend hook and
-// its parts, the return. Host clock, us; logged as one "home:" line when
-// the storage is open again.
-struct HomeTrip {
-    uint64_t seen = 0, panel = 0, hook = 0, hook_exit = 0, restore = 0;
-    uint64_t render_wait = 0, storage = 0, reopen = 0;
-    bool panel_up = false;   // the "Suspending" panel is on the bottom screen: drawn once a press
-} g_home;
-
-void wait_render_idle()
-{
-    while (present::render_busy())
-        svcSleepThread(1000000);
-}
-
-// The HOME button was pressed: the jump to the HOME menu takes ~5 s before
-// the screens change, with the game's last frame up. The bottom screen says
-// why, until the HOME menu has the screens. Drawn into the bottom's other
-// buffer, so the screen as it was is one swap away on the way back. Only
-// once the second screen is double-buffered (not over the startup console,
-// which nothing would redraw). The top screen keeps the game's frame.
-void show_suspending()
-{
-    g_home.panel_up = true;
-    if (!g_bottom_double)
-        return;
-    wait_render_idle();   // no new frame starts meanwhile: only this thread (present) starts them
-    gspWaitForVBlank1();  // the last frame's swap has taken: one swap per screen per frame
-    uint16_t *fb = (uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr);
-    game::draw_suspending(fb, default_font_bin);
-    gfxFlushBuffers();
-    gfxScreenSwapBuffers(GFX_BOTTOM, false);
-    gspWaitForVBlank1();  // on the glass before libctru takes the screens
-    g_home.panel = host_us();
-}
-
-// Back from the HOME menu (or the jump did not happen): the bottom screen
-// as it was, in the buffer behind the panel, and the second screen redraws
-// it with the next frame anyway (apt_hook). At once: during a load or a
-// cinematic no frame draws the bottom screen.
-void hide_suspending()
-{
-    g_home.panel_up = false;
-    if (!g_home.panel)
-        return;
-    wait_render_idle();
-    gfxScreenSwapBuffers(GFX_BOTTOM, false);
-}
-
-// For example "home: seen +0 ms, panel +21, hook +40, render wait 0,
-// storage 120, restore after 8.2 s, reopen 35 ms". "seen -": the suspend
-// came without the press seen here first; "panel -": none drawn.
-void log_home_trip()
-{
-    const HomeTrip &h = g_home;
-    if (!h.hook)
-        return;   // no suspend: nothing to time
-    const uint64_t t0 = h.seen ? h.seen : h.hook;
-    char panel[16] = "-";
-    if (h.panel)
-        std::snprintf(panel, sizeof panel, "+%u", (unsigned)((h.panel - t0) / 1000));
-    char line[160];
-    std::snprintf(line, sizeof line,
-                  "home: seen %s ms, panel %s, hook +%u, render wait %u, storage %u, restore after %.1f s, reopen %u ms",
-                  h.seen ? "+0" : "-", panel, (unsigned)((h.hook - t0) / 1000), (unsigned)(h.render_wait / 1000),
-                  (unsigned)(h.storage / 1000), h.restore ? (double)(h.restore - h.hook_exit) / 1e6 : 0.0,
-                  (unsigned)(h.reopen / 1000));
-    logline(line);
-}
-
-// A network game (issue #178): while the game has a socket open the console neither sleeps nor leaves
-// for the HOME menu. Either would stop this console's part of the game for the others (a host's stops
-// everyone's), and local wireless does not outlast them at all. A HOME press then is answered by a
-// notice on the bottom screen; a closed lid leaves the game running.
-bool g_net_hold = false;
-std::atomic<bool> g_home_refused{false};
-void net_hold_service()
-{
-    const bool net = rt::net_sockets_open() != 0;
-    if (net != g_net_hold) {
-        g_net_hold = net;
-        aptSetSleepAllowed(!net);
-        aptSetHomeAllowed(!net);
-        logline(net ? "network game: sleep and the HOME menu are off until it is left" : "network game over: sleep and the HOME menu are back");
-    }
-    if (net && aptCheckHomePressRejected())
-        g_home_refused.store(true, std::memory_order_relaxed);
-}
-
-bool apt_service()
-{
-    svcGetThreadId(&g_apt_thread, CUR_THREAD_HANDLE);
-    trace_writes_service();
-    net_hold_service();
-    save_settings_when_due();
-    // libctru takes the system's signals (the HOME press among them) on its
-    // APT thread, priority 0x31 on core 0, below this thread (0x30), which
-    // runs the game there and seldom blocks: a press waited seconds for it
-    // before aptShouldJumpToHome() said so (issue #27). Block for a moment so
-    // it runs; with no signal pending it stays asleep.
-    svcSleepThread(1000);
-    if (!g_home.panel_up && aptShouldJumpToHome()) {
-        g_home = HomeTrip{};
-        g_home.seen = host_us();
-        show_suspending();
-    }
-    if (aptMainLoop()) {
-        if (g_home.panel_up || g_home.hook) {
-            hide_suspending();
-            log_home_trip();
-            g_home = HomeTrip{};
-        }
-        return true;
-    }
-    if (g_storage_closed)
-        open_storage();   // closed from the HOME menu: the game may still write on its way out
-    save_settings_now_if_pending();   // closing: a change tapped just before still saved
-    rt::request_exit(0);
-    return false;
-}
-
-// The app's storage while the HOME menu has the system (issue #6: the HOME
-// menu stopped itself when it could not open its own extdata while 3ds-d2
-// ran; why is not known, so the app keeps nothing open meanwhile): the
-// game's files, the log, the RomFS and the SD card's archive are closed on
-// the way out and opened again on the way back.
-bool g_romfs = false;          // the CIA's RomFS is mounted
-std::string g_log_path;
-
-// An existing file opened to write at its end: without append mode, whose
-// every write seeks to the end and asks the FS for the file's size. After a
-// HOME suspend game.log reopened with "a" cost 55-90 ms a write instead of
-// 10-13 (3DS-D2-14). A file that is gone is created.
-FILE *open_at_end(const char *path, bool binary)
-{
-    FILE *f = std::fopen(path, binary ? "r+b" : "r+");
-    if (f && std::fseek(f, 0, SEEK_END) != 0) {
-        std::fclose(f);
-        f = nullptr;
-    }
-    return f ? f : std::fopen(path, binary ? "wb" : "w");
-}
-
-FILE *open_log(bool again)
-{
-    FILE *f = again ? open_at_end(g_log_path.c_str(), false) : std::fopen(g_log_path.c_str(), "w");
-    if (!f)
-        return nullptr;
-    if (FILE *w = app::writer_wrap(f, g_log_ring, sizeof g_log_ring, "game.log"))
-        return w;
-    std::setvbuf(f, nullptr, _IOLBF, 0);   // no stream for the writer: a line at a time, as it comes
-    return f;
-}
-
-void close_storage()
-{
-    // What is queued goes out now, and nothing more while the archive is
-    // closed: the traces keep queueing, game.log is closed below.
-    save_settings_now_if_pending();   // the SD card is about to close: a change still waiting goes now
-    app::writer_pause(true);
-    rt::suspend_files();
-    if (FILE *f = g_log) {
-        g_log = nullptr;
-        std::fclose(f);
-    }
-    if (g_romfs)
-        romfsExit();
-    archiveUnmount("sdmc");
-    g_storage_closed = true;
-}
-
-void open_storage()
-{
-    g_storage_closed = false;
-    archiveMountSdmc();
-    if (g_romfs)
-        g_romfs = R_SUCCEEDED(romfsInit());
-    if (!g_log_path.empty())
-        g_log = open_log(true);
-    rt::resume_files();
-    app::writer_pause(false);
-}
-
-// Leaving for the HOME menu or sleep: libctru then hands the screens over
-// (capture, GPU right). A frame the drawing thread is still presenting would
-// land in the middle of that; wait for it. No new one starts meanwhile: only
-// this thread (present) starts them, and it is the one in aptMainLoop.
-// For the HOME menu, then, the storage is closed until the return. Only on
-// the game's thread inside aptMainLoop, where no guest code runs (a sleep
-// may be announced on libctru's own APT thread while the game runs on).
-aptHookCookie g_apt_cookie;
-
-void apt_hook(APT_HookType type, void *)
-{
-    u32 thread = 0;
-    svcGetThreadId(&thread, CUR_THREAD_HANDLE);
-    const bool game_thread = thread == g_apt_thread;
-    if ((type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP) && g_screen50_want)
-        present::screen_hz_set(true);   // back from the HOME menu or sleep: 50 Hz again
-    if (type == APTHOOK_ONSUSPEND || type == APTHOOK_ONSLEEP || type == APTHOOK_ONEXIT)
-        present::screen_hz_set(false);  // the console's own rate for the HOME menu, sleep and the end
-    if (type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP) {
-        g_ss.invalidate();   // the HOME menu or sleep drew over the bottom screen
-        input::reset_pad_history();   // presses made in the HOME menu aren't the game's
-        present::reset_present_clock();   // the time away is not a frame (worst gap, hitches)
-    }
-    if (type == APTHOOK_ONRESTORE && game_thread) {
-        g_home.restore = host_us();
-        if (g_storage_closed) {
-            open_storage();
-            g_home.reopen = host_us() - g_home.restore;
-        }
-    }
-    if (type != APTHOOK_ONSUSPEND && type != APTHOOK_ONSLEEP)
-        return;
-    const bool home = type == APTHOOK_ONSUSPEND && game_thread;
-    if (home)
-        g_home.hook = host_us();
-    wait_render_idle();
-    if (home) {
-        const uint64_t t = host_us();
-        g_home.render_wait = t - g_home.hook;
-        if (!g_storage_closed)
-            close_storage();
-        g_home.hook_exit = host_us();
-        g_home.storage = g_home.hook_exit - t;
-    }
 }
 
 // ---- the input's hooks (src/app/ctr_input.h) ----------------------------------------
@@ -1745,15 +824,10 @@ void item_tip_hook(uint64_t now)
 void map_places_hook(game::Pad &pad, bool in_game, bool panel_open, uint64_t now)
 {
     static game::MapPlaces places;
-    const game::AimSettings s = game::pad_effective(g_aim_settings);
+    const game::AimSettings s = game::pad_effective(settings::aim());
     places.step(g_ss, pad, s.map_places, in_game, panel_open, now, &g_controls, s.walk_native);
 }
 
-// A change on the bottom screen: written by apt_service once the taps stop.
-void settings_changed_hook()
-{
-    g_settings_save_delay.note_change(osGetTime());
-}
 
 // PlugY (issue #175): the open panel's row of buttons, its pages of text, a
 // notice; and the shell's own notices.
@@ -1769,20 +843,11 @@ void notices_hook()
     if (rt::net_take_refusal())
         g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
                          "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
-    if (g_home_refused.exchange(false, std::memory_order_relaxed))
+    if (session::take_home_refused())
         g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
                          "Leave the game first (Save and Exit", "Game), then press HOME."});
 }
 
-// The screenshot's result, shown once it is saved (the request and its
-// result stay here: the presentation's take_shot_request reads them).
-void shot_result_hook()
-{
-    if (__atomic_load_n(&g_shot_done, __ATOMIC_ACQUIRE)) {
-        __atomic_store_n(&g_shot_done, false, __ATOMIC_RELAXED);
-        status("%s", g_shot_msg.c_str());
-    }
-}
 
 // What the pad's part costs the game's thread (the bottom screen's taps, the
 // controls, the auto-target's reading of the game), with the controls' trace
@@ -1824,25 +889,219 @@ void setup_input()
     shell.osk = &g_osk;
     shell.autoplay = &g_autoplay;
     shell.picker = &g_item_picker;
-    shell.settings = &g_aim_settings;
+    shell.settings = &settings::aim();
     shell.play_now = &g_play_now;
     shell.autoplay_on = &g_autoplay_on;
     input::Hooks h;
-    h.service = apt_service;
+    h.service = session::apt_service;
     h.bot_port_pump = bot_port_pump_hook;
     h.now_ms = [] { return rt::now_ms(); };
     h.log = [](const char *line) { rt::logf("%s", line); };
-    h.show_status = [](const char *line) { status("%s", line); };
+    h.show_status = [](const char *line) { bottom::status("%s", line); };
     h.autoplay_profile = autoplay_profile_hook;
     h.item_tip = item_tip_hook;
     h.map_places = map_places_hook;
-    h.apply_controls = apply_controls;
-    h.settings_changed = settings_changed_hook;
+    h.apply_controls = settings::apply_controls;
+    h.settings_changed = settings::note_change;
     h.notices = notices_hook;
-    h.request_shot = [] { g_shot_request = true; };
-    h.shot_result = shot_result_hook;
+    h.request_shot = [] { session::request_shot(); };
+    h.shot_result = session::shot_result;
     h.controls_cost = controls_cost_hook;
     input::setup(shell, h);
+}
+
+// ---- the settings' hooks (src/app/ctr_settings.h) ------------------------------------
+//
+// The settings (ctr_settings.cpp) are one file for both cores. What applying
+// a setting does on the guest's account stays here and reaches the unit as
+// these hooks, set once in setup_settings (called from main before
+// settings::load()).
+
+void setup_settings()
+{
+    settings::Shell shell;
+    shell.screen = &g_ss;
+    shell.controls = &g_controls;
+    shell.storage_closed = session::storage_closed_flag();
+    shell.path = kSettings;
+    settings::Hooks h;
+    h.set_aot_fns = [](uint32_t first, uint32_t last) { game::set_aot_fns(first, last); };
+    h.set_aot_min_us = [](double us) { game::set_aot_min_us(us); };
+    h.set_big_room_test = [](bool on) { game::set_big_room_test(on); };
+    h.set_sound_protect = [](bool on) { game::set_sound_protect(on); };
+    h.set_sound_limit_test = [](uint32_t bytes) { game::set_sound_limit_test(bytes); };
+    h.draw_phases_set = [](bool on) { game::draw_phases_set(on); };
+    settings::setup(shell, h);
+}
+
+// ---- the diagnostics' hooks (src/app/ctr_stats.h) -------------------------------------
+//
+// The INFO tab's figures and the heartbeat's lines about the app are
+// ctr_stats.cpp's; the guest's lines and figures stay here and reach the unit
+// as these hooks, set once in setup_stats (called from main before the first
+// frame).
+
+// The INFO tab's guest lines: the guest's heap and VA (heap and VA share one
+// pool: their sizes are what each has taken).
+std::vector<std::string> stats_memory_lines()
+{
+    const rt::MemoryReport m = rt::memory_report();
+    char line[48];
+    std::snprintf(line, sizeof line, "guest heap %6u pk %6u free %6u", m.heap_used >> 10, m.heap_peak >> 10, m.free >> 10);
+    std::vector<std::string> lines = {line};
+    std::snprintf(line, sizeof line, "guest va   %6u pk %6u big  %6u", m.va_used >> 10, m.va_peak >> 10,
+                  m.largest_free >> 10);
+    lines.push_back(line);
+    return lines;
+}
+
+// ...and the sprites and the AOT status.
+std::vector<std::string> stats_cache_lines()
+{
+    char line[48];
+    // The sprite cache (issue #18): its size, and the last heartbeat's
+    // sprites taken and let go of, per 10 s.
+    const game::SpriteCacheStats sc = g_guest_cpu ? game::sprite_cache_stats(*g_guest_cpu) : game::SpriteCacheStats{};
+    std::snprintf(line, sizeof line, "sprites %5u/%5u in %4u out %4u", sc.used >> 10, sc.limit >> 10,
+                  g_sprite_window.inserted, g_sprite_window.evicted);
+    std::vector<std::string> lines = {line};
+    // No JIT in this build: the compiled functions and the start's check of
+    // them (differ: 0 unless the image isn't the one compiled), the natives
+    // bound, and the most a guest thread has used of its host stack, read at
+    // the heartbeat's pace (it scans the stacks).
+    static uint32_t peak = 0, size = 0, asked = 0;
+    if (asked++ % 10 == 0)
+        d2rt::cpu_aot_stack(&peak, &size);
+    const game::AotStatus a = game::aot_status();
+    std::snprintf(line, sizeof line, "aot %5u diff %u nat %u stk %u/%uK", a.functions, a.differ, a.natives, peak >> 10,
+                  size >> 10);
+    lines.push_back(line);
+    return lines;
+}
+
+// The heartbeat's guest account, at each phase (ctr_stats.h's HitchPhase):
+// the figures the app's lines read, and the guest's own lines.
+void stats_hitch_hook(stats::HitchPhase phase, stats::GuestHitch &g)
+{
+    switch (phase) {
+    case stats::HitchPhase::kWindow: {
+        const rt::FrameThreadTimes t = rt::frame_thread_times();
+        g.frame_blocked_ms = t.blocked_ms;
+        g.frame_ready_ms = t.ready_ms;
+        g.frame_host_ms = t.host_ms;
+        g.heartbeat_us = rt::last_heartbeat_us();
+        g.famine = d2rt::dsound::famine_count();
+        break;
+    }
+    case stats::HitchPhase::kAfterHitchLine: {
+        // The profiler run's sound clipping row (issue #117): ds_emul's mix
+        // and limiter counters for the window.
+        char son[640];
+        if (d2rt::dsound::diag_line(son, sizeof son) > 0)
+            g.lines.push_back(std::string("[rt] ") + son +
+                              (d2rt::dsound::limiter_on() ? " (limiter on)" : " (limiter off)"));
+        break;
+    }
+    case stats::HitchPhase::kDepthTags:
+        // The depth tags' work on the game's thread in the window (counts
+        // read as they are, not exact).
+        game::depth_tags_stats(g.depth_worlds, g.depth_calls, g.depth_runs);
+        break;
+    case stats::HitchPhase::kFrameLock:
+        g.clock_ahead_us = rt::guest_clock_ahead_us();
+        break;
+    case stats::HitchPhase::kAfterLockLine: {
+        char line[256];
+        for (const std::string &l : game::aot_lines()) {   // the AOT spike's bench (issue #113)
+            char aot[360];
+            std::snprintf(aot, sizeof aot, "[rt] %s", l.c_str());
+            g.lines.push_back(aot);
+        }
+        // The native sprite decoder (issue #83): the window's groups by who decoded them.
+        static game::DccStats dcc_mark;
+        const game::DccStats d = game::dcc_stats();
+        std::snprintf(line, sizeof line,
+                      "[rt] dcc: %s; groups native %u (on the frame thread %u, the worker full %u), on the worker %u, "
+                      "the game's %u (refused %u); native %u ms",
+                      game::dcc_mode() == game::DccMode::Off ? "off" : "on", d.native - dcc_mark.native,
+                      d.on_frame - dcc_mark.on_frame, d.worker_busy - dcc_mark.worker_busy,
+                      d.offloaded - dcc_mark.offloaded, d.game - dcc_mark.game, d.refused - dcc_mark.refused,
+                      (unsigned)((d.native_us - dcc_mark.native_us) / 1000));
+        dcc_mark = d;
+        g.lines.push_back(line);
+        // The game thread's reads by file (issue #89).
+        for (const std::string &l : game::frame_reads_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::tiles_ahead_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::sprites_ahead_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::dcc_frame_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::draw_miss_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::monster_pace_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::player_modes_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::gold_pickup_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::item_pick_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : plugy::stash_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::sprite_headers_lines())
+            g.lines.push_back(l);
+        for (const std::string &l : game::sound_defer_lines())
+            g.lines.push_back(l);
+        break;
+    }
+    }
+}
+
+void setup_stats()
+{
+    stats::Shell shell;
+    shell.screen = &g_ss;
+    shell.prof_on = &g_prof_on;
+    shell.autoplay_on = &g_autoplay_on;
+    shell.heap_room = &g_heap_room;
+    shell.heap_room_low = &g_heap_room_low;
+    shell.heap_refused = &g_heap_refused;
+    shell.heap_refused_first = &g_heap_refused_first;
+    stats::Hooks h;
+    h.memory_lines = stats_memory_lines;
+    h.cache_lines = stats_cache_lines;
+    h.hitch = stats_hitch_hook;
+    stats::setup(shell, h);
+}
+
+// ---- the session's hooks (src/app/ctr_session.h) --------------------------------------
+//
+// The session (ctr_session.cpp) is the same for both cores; what it does on
+// the guest's account stays here and reaches the unit as these hooks, set
+// once in setup_session (called from main before session::start_log()).
+
+void trace_writes_service();   // below: the profiler's service part
+
+void setup_session()
+{
+    session::Shell shell;
+    shell.screen = &g_ss;
+    shell.screen50_want = &g_screen50_want;
+    shell.log_dir = kLogDir;
+    shell.trace_path = kTracePath;
+    shell.file_trace_path = kFileTracePath;
+    shell.frame_trace_path = kFrameTracePath;
+    shell.romfs_game_dir = kRomfsGameDir;
+    session::Hooks h;
+    h.bot_port_log = [](const char *line) { game::bot_port_log(line); };   // issue #189
+    h.crash_report = [](const uint32_t r[16], uint32_t far) {
+        rt::crash_report(r, far, [](const char *s) { session::logline(s); });
+    };
+    h.net_sockets_open = [] { return rt::net_sockets_open(); };
+    h.trace_writes_service = [] { trace_writes_service(); };
+    session::setup(shell, h);
 }
 
 // The OPTIONS page's bot port row (port_options.h, kPortBotPort): the port listens while the row is
@@ -1872,9 +1131,9 @@ void bot_port_follow(bool want)
                 return true;
         return false;
     });
-    const uint16_t port = (uint16_t)(g_bot_port ? g_bot_port : 4777);
+    const uint16_t port = (uint16_t)(settings::knobs().bot_port ? settings::knobs().bot_port : 4777);
     if (tls::console_sockets_acquire() || !game::bot_port_listen(port)) {
-        logline("bot port: not listening (the socket service, or the port)");
+        session::logline("bot port: not listening (the socket service, or the port)");
         g_ss.set_port_note(game::kPortBotPort, "no network: not listening");
         return;
     }
@@ -1884,7 +1143,7 @@ void bot_port_follow(bool want)
     std::snprintf(note, sizeof note, "listening: %u.%u.%u.%u:%u", (unsigned)(ip & 255), (unsigned)(ip >> 8 & 255),
                   (unsigned)(ip >> 16 & 255), (unsigned)(ip >> 24), (unsigned)port);
     g_ss.set_port_note(game::kPortBotPort, note);
-    logline((std::string("bot port: ") + note + " (the OPTIONS page's row; this session only)").c_str());
+    session::logline((std::string("bot port: ") + note + " (the OPTIONS page's row; this session only)").c_str());
 }
 
 bool read_file(const std::string &path, std::vector<uint8_t> &out)
@@ -1911,7 +1170,7 @@ void sd_benchmark(const std::string &path)
     const int fd = ::open(path.c_str(), O_RDONLY);
     struct stat st;
     if (fd < 0 || ::fstat(fd, &st) != 0 || st.st_size < (1 << 20)) {
-        status("sd bench: cannot open %s", path.c_str());
+        bottom::status("sd bench: cannot open %s", path.c_str());
         if (fd >= 0)
             ::close(fd);
         return;
@@ -1927,54 +1186,15 @@ void sd_benchmark(const std::string &path)
             const uint64_t t0 = svcGetSystemTick();
             ::lseek(fd, at, SEEK_SET);
             if (::read(fd, buf.data(), size) != (ssize_t)size)
-                status("sd bench: short read at %ld", (long)at);
+                bottom::status("sd bench: short read at %ld", (long)at);
             ticks += svcGetSystemTick() - t0;
         }
         const double ms = ticks / (SYSCLOCK_ARM11 / 1000.0) / kReads;
-        status("sd bench: %5u B: %6.3f ms/read, %5.0f KiB/s", (unsigned)size, ms, size / 1024.0 / (ms / 1000.0));
+        bottom::status("sd bench: %5u B: %6.3f ms/read, %5.0f KiB/s", (unsigned)size, ms, size / 1024.0 / (ms / 1000.0));
     }
     ::close(fd);
 }
 
-// game.log's last line: the session ended in order (report.h). A log
-// without it is a crash, offered as a report at the next start.
-void close_log()
-{
-    logline(report::closed_line());
-    app::writer_stop();   // what is queued, written; the streams write at once from here
-    if (g_log)
-        std::fclose(g_log);
-    g_log = nullptr;
-}
-
-// The game files' flavour, for reports: the SD card's, or the CIA's own
-// with the cinematics (full) or empty stand-ins for them (slim).
-const char *game_files(const std::string &dir)
-{
-    if (dir != kRomfsGameDir)
-        return "sdcard";
-    struct stat st;
-    return stat((dir + "/d2video.mpq").c_str(), &st) == 0 && st.st_size > (1 << 20) ? "romfs-full" : "romfs-slim";
-}
-
-report::Host report_host(const std::string &game_dir)
-{
-    const char *app = "cia";
-    return {&g_log_con, [](const char *s) { status("%s", s); }, console_again, app, game_files(game_dir)};
-}
-
-void wait_for_start()
-{
-    std::printf("\nPress START to exit.\n");
-    while (aptMainLoop()) {
-        hidScanInput();
-        if (hidKeysDown() & KEY_START)
-            break;
-        gfxFlushBuffers();   // the console's text, out of the CPU cache
-        gfxScreenSwapBuffers(GFX_BOTTOM, false);
-        gspWaitForVBlank();
-    }
-}
 
 // The file-read trace's file, and its buffer: the game reads in small
 // pieces, and the SD card wants few large writes. A second run in the same
@@ -1987,7 +1207,7 @@ bool file_trace_start()
 {
     constexpr size_t kBuffer = 32 * 1024;
     g_files_trace_buf = (char *)std::malloc(kBuffer);
-    g_files_trace = g_files_trace_buf ? (g_files_traced ? open_at_end(kFileTracePath, false) : std::fopen(kFileTracePath, "w")) : nullptr;
+    g_files_trace = g_files_trace_buf ? (g_files_traced ? session::open_at_end(kFileTracePath, false) : std::fopen(kFileTracePath, "w")) : nullptr;
     if (!g_files_trace) {
         std::free(g_files_trace_buf);
         g_files_trace_buf = nullptr;
@@ -2030,7 +1250,7 @@ void stall_main(void *)
 {
     while (!g_stall_stop) {
         svcSleepThread(20000000);
-        rt::stall_probe((uint64_t)g_stall_ms * 1000);
+        rt::stall_probe((uint64_t)settings::knobs().stall_ms * 1000);
     }
 }
 
@@ -2058,7 +1278,7 @@ bool frame_trace_file_start()
 {
     constexpr size_t kBuffer = 16 * 1024;
     g_frame_trace_buf = (char *)std::malloc(kBuffer);
-    g_frame_trace = g_frame_trace_buf ? (g_frames_traced ? open_at_end(kFrameTracePath, false)
+    g_frame_trace = g_frame_trace_buf ? (g_frames_traced ? session::open_at_end(kFrameTracePath, false)
                                                          : std::fopen(kFrameTracePath, "w"))
                                       : nullptr;
     if (!g_frame_trace) {
@@ -2113,11 +1333,11 @@ void trace_writes_service()
                                                                    : app::WriterMode::Batched);
         char line[64];
         std::snprintf(line, sizeof line, "%strace writes %s", game::kProfilerRunLine, game::trace_writes_info(m).name);
-        logline(line);
+        session::logline(line);
     }
     // Every second: what the traces' own buffers hold, into the writer's
     // rings (it then writes them out by its own second).
-    if (m != game::TraceWrites::EverySecond || g_storage_closed)   // the HOME menu has the SD card
+    if (m != game::TraceWrites::EverySecond || *session::storage_closed_flag())   // the HOME menu has the SD card
         return;
     static uint64_t written_us = 0;
     const uint64_t now = host_us();
@@ -2148,7 +1368,7 @@ void profiler_switch(uint32_t want)
     if (stop & game::kProfSound)
         d2rt::dsound::set_diag(false);
     if (stop & game::kProfControls)
-        game::controls_trace() = g_aim_trace_setting;   // (aimtrace=1 in settings.txt keeps it on)
+        game::controls_trace() = settings::knobs().aim_trace;   // (aimtrace=1 in settings.txt keeps it on)
     g_prof_on &= ~stop;
     uint32_t refused = 0;
     if ((start & game::kProfSprites) && !game::sprite_trace_start(kTracePath))
@@ -2170,14 +1390,14 @@ void profiler_switch(uint32_t want)
     if (start & game::kProfSound)   // issue #117: the "sondiag" line each 10 s window, from the next one
         d2rt::dsound::set_diag(true);
     if (refused)
-        status("profiler run: could not start %s", game::profile_names(refused).c_str());
+        bottom::status("profiler run: could not start %s", game::profile_names(refused).c_str());
     g_prof_refused |= refused;
     g_prof_on |= start & ~refused;
     g_prof_used |= start & ~refused;
     char line[96];
     std::snprintf(line, sizeof line, "%s%s%s", game::kProfilerRunLine, g_prof_on ? "start " : "stop",
                   game::profile_names(g_prof_on).c_str());
-    logline(line);
+    session::logline(line);
 }
 
 // The profiler run, at the heartbeat: on and off as INFO's checklist says;
@@ -2195,118 +1415,6 @@ void profiler_heartbeat(const rt::MemoryReport &m, const game::SpriteCacheStats 
                                  present::total_frames()});
 }
 
-// The hitch counters' window (issue #19), at the heartbeat: logged, kept
-// for INFO, and the next one started.
-void hitch_heartbeat(const game::SpriteCacheWindow &w)
-{
-    HitchMark now{rt::frame_thread_times(), present::frames_skipped(), d2rt::dsound::famine_count()};
-    HitchWindow &hw = g_hitch_last;
-    hw.h = present::take_hitch_counts();
-    hw.wait_ms = (uint32_t)(now.frame.blocked_ms - g_hitch_mark.frame.blocked_ms);
-    hw.ready_ms = (uint32_t)(now.frame.ready_ms - g_hitch_mark.frame.ready_ms);
-    hw.host_ms = (uint32_t)(now.frame.host_ms - g_hitch_mark.frame.host_ms);
-    hw.heartbeat_ms = (uint32_t)(rt::last_heartbeat_us() / 1000);
-    hw.skipped = now.skipped - g_hitch_mark.skipped;
-    hw.famine = (uint32_t)(now.famine - g_hitch_mark.famine);
-    g_hitch_mark = now;
-    char line[256];
-    std::snprintf(line, sizeof line,
-                  "[rt] prof hitch: frames %u, <=50ms %u, <=100ms %u, <=250ms %u, >250ms %u, longest %u ms, "
-                  "sprites in %u out %u, wait %u ms, ready %u ms, host %u ms, heartbeat %u ms, skipped %u, famine %u",
-                  (unsigned)(hw.h.frames[0] + hw.h.frames[1] + hw.h.frames[2] + hw.h.frames[3]),
-                  (unsigned)hw.h.frames[0], (unsigned)hw.h.frames[1], (unsigned)hw.h.frames[2],
-                  (unsigned)hw.h.frames[3], (unsigned)hw.h.longest_ms, w.inserted, w.evicted, (unsigned)hw.wait_ms,
-                  (unsigned)hw.ready_ms, (unsigned)hw.host_ms, (unsigned)hw.heartbeat_ms, (unsigned)hw.skipped,
-                  (unsigned)hw.famine);
-    logline_held(line);
-    {   // the profiler run's sound clipping row (issue #117): ds_emul's mix and limiter counters for the window
-        char son[640];
-        if (d2rt::dsound::diag_line(son, sizeof son) > 0)
-            logline_held((std::string("[rt] ") + son + (d2rt::dsound::limiter_on() ? " (limiter on)" : " (limiter off)")).c_str());
-    }
-    // The screen (swap_screens): how long the frames stayed on it.
-    const present::ScreenWindow g = present::take_screen_window();
-    const uint32_t hz100 = g.span_us ? (uint32_t)(100000000ull * g.refreshes / g.span_us) : 0;
-    const uint32_t drawn = g.draw_frames, drawn_us = g.draw_us;
-    const uint32_t drawn_wide = g.draw_wide, drawn_stereo = g.draw_stereo;
-    const uint32_t draw100 = drawn ? (uint32_t)((uint64_t)drawn_us / 10 / drawn) : 0;   // hundredths of a ms
-    int n = std::snprintf(line, sizeof line,
-                  "[rt] screen: %s, refresh %u.%02u Hz measured; frames on it for 1 refresh %u, 2 %u, 3 %u, "
-                  "4+ %u; held back a refresh %u; ready in a refresh's last 2 ms %u (held %u); "
-                  "drawn %u frames in %u.%02u ms each, %u of them 800 wide",
-                  g.screen50 ? "50 Hz" : "59.83 Hz", (unsigned)(hz100 / 100), (unsigned)(hz100 % 100),
-                  (unsigned)g.shown[0], (unsigned)g.shown[1], (unsigned)g.shown[2], (unsigned)g.shown[3],
-                  (unsigned)g.held, (unsigned)g.edge, (unsigned)g.edge_held, (unsigned)drawn,
-                  (unsigned)(draw100 / 100), (unsigned)(draw100 % 100), (unsigned)drawn_wide);
-    logline_held(line);
-    if (drawn_stereo) {   // the 3D experiment: a line of its own (the screen's fills a log line), only while it is on
-        n = std::snprintf(line, sizeof line, "[rt] 3D: %u of %u frames drawn for two eyes in %u.%02u ms each (mode %d, %s, at most %d pixels; slider %u%%)",
-                          (unsigned)drawn_stereo, (unsigned)drawn, (unsigned)(draw100 / 100), (unsigned)(draw100 % 100),
-                          g.stereo_mode, game::kStereoModeNames[g.stereo_mode],
-                          g.stereo_max, (unsigned)(g.stereo_slider * 100 / 256));
-        // The depth tags' work on the game's thread in the window (counts read as they are, not exact).
-        uint32_t worlds, calls, runs;
-        game::depth_tags_stats(worlds, calls, runs);
-        if (worlds && n > 0 && n < (int)sizeof line)
-            std::snprintf(line + n, sizeof line - n, "; depth tags: %u world draws, %u tagged calls and %u runs each",
-                          (unsigned)worlds, (unsigned)(calls / worlds), (unsigned)(runs / worlds));
-        logline_held(line);
-    }
-    // The frame lock (issue #86): where in a refresh the swaps fell, and how
-    // far the game's clock has been moved ahead.
-    static uint32_t pushes_mark = 0;
-    const uint32_t pushes = g.lock_pushes;
-    std::snprintf(line, sizeof line,
-                  "[rt] frame lock: %s%s; swaps in a refresh's 0-5 ms %u, 5-10 %u, 10-15 %u, 15-20 %u; "
-                  "clock moved for %u frames, %u.%03u ms ahead in all",
-                  g.lock_on ? "on" : "off", g.lock_test ? " (locktest)" : "", (unsigned)g.phase[0],
-                  (unsigned)g.phase[1], (unsigned)g.phase[2], (unsigned)g.phase[3], (unsigned)(pushes - pushes_mark),
-                  (unsigned)(rt::guest_clock_ahead_us() / 1000), (unsigned)(rt::guest_clock_ahead_us() % 1000));
-    pushes_mark = pushes;
-    logline_held(line);
-    // The native sprite decoder (issue #83): the window's groups by who decoded them.
-    static game::DccStats dcc_mark;
-    for (const std::string &l : game::aot_lines()) {   // the AOT spike's bench (issue #113)
-        char aot[360];
-        std::snprintf(aot, sizeof aot, "[rt] %s", l.c_str());
-        logline_held(aot);
-    }
-    const game::DccStats d = game::dcc_stats();
-    std::snprintf(line, sizeof line,
-                  "[rt] dcc: %s; groups native %u (on the frame thread %u, the worker full %u), on the worker %u, "
-                  "the game's %u (refused %u); native %u ms",
-                  game::dcc_mode() == game::DccMode::Off ? "off" : "on", d.native - dcc_mark.native,
-                  d.on_frame - dcc_mark.on_frame, d.worker_busy - dcc_mark.worker_busy,
-                  d.offloaded - dcc_mark.offloaded, d.game - dcc_mark.game, d.refused - dcc_mark.refused,
-                  (unsigned)((d.native_us - dcc_mark.native_us) / 1000));
-    dcc_mark = d;
-    logline_held(line);
-    // The game thread's reads by file (issue #89).
-    for (const std::string &l : game::frame_reads_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::tiles_ahead_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::sprites_ahead_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::dcc_frame_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::draw_miss_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::monster_pace_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::player_modes_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::gold_pickup_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::item_pick_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : plugy::stash_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::sprite_headers_lines())
-        logline_held(l.c_str());
-    for (const std::string &l : game::sound_defer_lines())
-        logline_held(l.c_str());
-}
 
 }  // namespace
 
@@ -2322,7 +1430,7 @@ extern "C" __attribute__((noreturn)) void __wrap_abort(void)
     char s[80];
     std::snprintf(s, sizeof s, "FATAL: abort() called from %08lx", (unsigned long)__builtin_return_address(0));
     app::writer_crash();
-    logline(s);
+    session::logline(s);
     svcBreak(USERBREAK_PANIC);
     for (;;) {
     }
@@ -2425,79 +1533,72 @@ int main()
     mkdir(kRoot, 0777);
     mkdir(kSaveDir, 0777);
     mkdir(kLogDir, 0777);
+    // The session's units, wired before the log is opened (issue #206).
+    setup_session();
+    bottom::setup({&g_ss, &g_osk});
     // Issue #219: the log is opened before the arena is reserved, and its
     // first lines are on the card at once (the writer thread starts later;
     // until then a line goes straight to the card), so that a launch which
     // reaches the app's own code always leaves them.
-    g_log_path = std::string(kLogDir) + "/game.log";
-    // The last session's logs, if it never closed, move to a report folder
-    // before this session's replace them.
-    const std::string kept = report::keep_unclosed_session();
-    std::remove(kTracePath);   // the last session's, if it closed (its report has its own copy)
-    std::remove(kFileTracePath);
-    std::remove(kFrameTracePath);
-    g_log = open_log(false);
-    std::freopen((std::string(kLogDir) + "/stderr.txt").c_str(), "w", stderr);
-    // The main thread's handler is the default for the others; the guest runs here.
-    threadOnException(on_cpu_exception, g_exc_stack + sizeof g_exc_stack, WRITE_DATA_TO_HANDLER_STACK);
-    const std::string starting = report::starting_line();
-    logline(starting.c_str());
-    logline(report::start_line().c_str());   // the session's line, so a launch cut short is kept as one
+    const session::StartLines start = session::start_log();
+    const std::string kept = start.kept;
+    const std::string starting = start.starting;
     // The screens, and the same line on the bottom screen, before the arena
     // is reserved (issue #219): a player sees the app is alive. The whole
     // line, not screen_message's 39 columns, so that ": starting" is seen.
     gfxInit(GSP_RGB565_OES, GSP_RGB565_OES, false);
-    consoleInit(GFX_BOTTOM, &g_log_con);   // all 40 x 30 of it: text from the top, scrolling once full
-    consoleSelect(&g_log_con);
+    consoleInit(GFX_BOTTOM, bottom::log_console());   // all 40 x 30 of it: text from the top, scrolling once full
+    consoleSelect(bottom::log_console());
     g_ss.set_keyboard(&g_osk);
     g_autoplay.set_bottom(&g_ss);
     std::printf("%s\n", starting.c_str());
     gfxFlushBuffers();
     gfxScreenSwapBuffers(GFX_BOTTOM, false);   // Azahar shows a screen only once it is presented
     const rt::Layout *const arena_layout = reserve_arena();   // after the log and the screens (issue #219)
-    status("3ds-d2: Diablo II on the 3DS");
+    bottom::status("3ds-d2: Diablo II on the 3DS");
     {
         std::string luma;
         const std::string env = report::environment(luma);
         char line[64];
         std::snprintf(line, sizeof line, "environment: %s%s%s", env.c_str(),
                       luma.empty() ? "" : env == "console" ? ", Luma3DS " : " ", luma.c_str());
-        logline(line);
+        session::logline(line);
     }
     if (!kept.empty())
-        status("The last session did not end normally. Its logs: %s", kept.c_str() + std::strlen(kRoot) + 1);
-    status("heap %u KiB at %08lx, linear %u KiB, app memory %u KiB", (unsigned)(__ctru_heap_size >> 10),
+        bottom::status("The last session did not end normally. Its logs: %s", kept.c_str() + std::strlen(kRoot) + 1);
+    bottom::status("heap %u KiB at %08lx, linear %u KiB, app memory %u KiB", (unsigned)(__ctru_heap_size >> 10),
            (unsigned long)__ctru_heap, (unsigned)(__ctru_linear_heap_size >> 10),
            (unsigned)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 10));
-    status("heap setup: budget %u KiB, region free %u KiB, %u tries, last refusal %08lx, jump tables %u KiB linear",
+    bottom::status("heap setup: budget %u KiB, region free %u KiB, %u tries, last refusal %08lx, jump tables %u KiB linear",
            (unsigned)(g_heap_setup.budget >> 10), (unsigned)(g_heap_setup.region_free >> 10),
            (unsigned)g_heap_setup.tries, (unsigned long)g_heap_setup.last_rc,
            (unsigned)(g_heap_setup.linear_spare >> 10));
     if (arena_layout)
-        status("arena: %s, %u KiB at %08lx", arena_layout->name, (unsigned)(g_arena_size >> 10),
+        bottom::status("arena: %s, %u KiB at %08lx", arena_layout->name, (unsigned)(g_arena_size >> 10),
                (unsigned long)(uintptr_t)g_arena);
 
     // Game files: the CIA's RomFS if it has them, else the SD card.
     std::string game_dir = kGameDir;
     std::vector<uint8_t> exe;
-    g_romfs = R_SUCCEEDED(romfsInit());
-    if (g_romfs && read_file(std::string(kRomfsGameDir) + "/Game.exe", exe))
+    const bool romfs = R_SUCCEEDED(romfsInit());
+    session::set_romfs(romfs);
+    if (romfs && read_file(std::string(kRomfsGameDir) + "/Game.exe", exe))
         game_dir = kRomfsGameDir;
-    status("app memory %u KiB, game files: %s",
+    bottom::status("app memory %u KiB, game files: %s",
            (unsigned)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 10), game_dir.c_str());
     // Reports not answered yet (the last session's crash, or one kept for
     // later), before the game takes the memory.
-    if (!report::offer_pending(report_host(game_dir))) {
-        close_log();
+    if (!session::offer_pending_reports(game_dir)) {
+        session::close_log();
         gfxExit();
         return 0;
     }
     note_archives(game_dir);
     if (exe.empty() && !read_file(game_dir + "/Game.exe", exe)) {
-        status("Game.exe not found in %s.", kGameDir);
-        status("Copy Game.exe (1.14d) and the .mpq files there.");
-        close_log();
-        wait_for_start();
+        bottom::status("Game.exe not found in %s.", kGameDir);
+        bottom::status("Copy Game.exe (1.14d) and the .mpq files there.");
+        session::close_log();
+        session::wait_for_start();
         gfxExit();
         return 1;
     }
@@ -2507,32 +1608,33 @@ int main()
     const game::GameExe exe_check = game::check_game_exe(exe.data(), exe.size());
     if (exe_check.kind != game::GameExe::kOk) {
         if (exe_check.kind == game::GameExe::kNotPe)
-            status("Game.exe (%u bytes) is not a Windows program.", (unsigned)exe.size());
+            bottom::status("Game.exe (%u bytes) is not a Windows program.", (unsigned)exe.size());
         else if (exe_check.kind == game::GameExe::kBeforeV114)
-            status("Game.exe (%u bytes, entry %08lx) is from a Diablo II before 1.14.", (unsigned)exe.size(),
+            bottom::status("Game.exe (%u bytes, entry %08lx) is from a Diablo II before 1.14.", (unsigned)exe.size(),
                    (unsigned long)exe_check.entry);
         else
-            status("Game.exe (%u bytes, entry %08lx) is not Diablo II 1.14d.", (unsigned)exe.size(),
+            bottom::status("Game.exe (%u bytes, entry %08lx) is not Diablo II 1.14d.", (unsigned)exe.size(),
                    (unsigned long)exe_check.entry);
-        status("3ds-d2 runs only the 1.14d Game.exe (3.6 MB).");
-        status("Patch Diablo II to 1.14d (the installers give 1.14c),");
-        status("then copy its Game.exe and patch_d2.mpq to %s.", kGameDir);
-        close_log();
-        wait_for_start();
+        bottom::status("3ds-d2 runs only the 1.14d Game.exe (3.6 MB).");
+        bottom::status("Patch Diablo II to 1.14d (the installers give 1.14c),");
+        bottom::status("then copy its Game.exe and patch_d2.mpq to %s.", kGameDir);
+        session::close_log();
+        session::wait_for_start();
         gfxExit();
         return 1;
     }
-    status("Game.exe: %u bytes. Starting...", (unsigned)exe.size());
+    bottom::status("Game.exe: %u bytes. Starting...", (unsigned)exe.size());
     g_bench_path = game_dir + "/d2data.mpq";
 
-    load_settings();
+    setup_settings();
+    settings::load();
     // PlugY's options that change a table as the game reads it are asked for before the game starts.
     plugy::set_extras(plugy::extras_of(g_ss.play_options(), g_ss.play_numbers().v));
     // The big stash is read here once and changes the stash's size for the whole run: a console with it
     // and one without do not agree about a character's stash, so no network game with it until that is
     // settled between them (issue #178).
     rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
-    apply_controls();
+    settings::apply_controls();
     // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
     g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
     g_controls.set_loot_commands(false);   // ZR + D-pad's "pick up all of a kind": not offered for now (issue #208)
@@ -2549,7 +1651,7 @@ int main()
         }
         return false;
     });
-    g_ss.set_aim_settings(g_aim_settings);   // AIM > SETTINGS shows and changes them
+    g_ss.set_aim_settings(settings::aim());   // AIM > SETTINGS shows and changes them
     {
         char line[400];
         std::snprintf(line, sizeof line,
@@ -2557,31 +1659,31 @@ int main()
                       "flick %d degrees, %d ms, light %d%%, strong %d%%; objects %s, loot %s, gold first "
                       "%s; lost %d ms, forget %d ms, height %d px, confirm %d frames; a panel on one side: the stick "
                       "held %d ms walks (panel_walk_ms, 0: never)",
-                      g_aim_settings.pad ? "on" : "off", g_aim_settings.enabled ? "on" : "off", game::aim_mode_name(g_aim_settings.a.mode),
-                      g_aim_settings.a.cone_degrees, g_aim_settings.a.range_subtiles,
-                      game::aim_mode_name(g_aim_settings.b.mode), g_aim_settings.b.cone_degrees,
-                      g_aim_settings.b.range_subtiles, g_aim_settings.near_subtiles,
-                      g_aim_settings.flick_cone_degrees, g_aim_settings.flick_ms, g_aim_settings.flick_light_percent,
-                      g_aim_settings.flick_strong_percent, g_aim_settings.objects ? "on" : "off",
-                      g_aim_settings.loot ? "on" : "off", g_aim_settings.gold_first ? "on" : "off",
-                      g_aim_settings.lost_ms, g_aim_settings.forget_ms, g_aim_settings.height_px,
-                      g_aim_settings.confirm_polls, g_aim_settings.panel_walk_ms);
-        logline(line);   // game.log: what the auto-target runs with (settings.txt)
+                      settings::aim().pad ? "on" : "off", settings::aim().enabled ? "on" : "off", game::aim_mode_name(settings::aim().a.mode),
+                      settings::aim().a.cone_degrees, settings::aim().a.range_subtiles,
+                      game::aim_mode_name(settings::aim().b.mode), settings::aim().b.cone_degrees,
+                      settings::aim().b.range_subtiles, settings::aim().near_subtiles,
+                      settings::aim().flick_cone_degrees, settings::aim().flick_ms, settings::aim().flick_light_percent,
+                      settings::aim().flick_strong_percent, settings::aim().objects ? "on" : "off",
+                      settings::aim().loot ? "on" : "off", settings::aim().gold_first ? "on" : "off",
+                      settings::aim().lost_ms, settings::aim().forget_ms, settings::aim().height_px,
+                      settings::aim().confirm_polls, settings::aim().panel_walk_ms);
+        session::logline(line);   // game.log: what the auto-target runs with (settings.txt)
     }
     {
         std::vector<uint8_t> script;
         if (read_file(std::string(kRoot) + "/autoplay.txt", script)) {
             g_autoplay.load(std::string(script.begin(), script.end()));
             g_autoplay_on = true;
-            status("autoplay.txt loaded (any input stops it)");
+            bottom::status("autoplay.txt loaded (any input stops it)");
         }
     }
 
     rt::RunOptions opt;
     if (!arena_layout) {
-        status("Only %u KiB of heap: the game needs at least 87 MiB.", (unsigned)(__ctru_heap_size >> 10));
-        close_log();
-        wait_for_start();
+        bottom::status("Only %u KiB of heap: the game needs at least 87 MiB.", (unsigned)(__ctru_heap_size >> 10));
+        session::close_log();
+        session::wait_for_start();
         gfxExit();
         return 1;
     }
@@ -2599,22 +1701,23 @@ int main()
     // beyond its arena, for the sprites' frames: the tile store and the read cache take 3.5 MiB of the
     // rest after this, and with 6 MiB kept 2.6 MiB was left in play (Azahar). `beyondmb=0` in
     // settings.txt: none of it (to compare).
-    if (g_beyond_mb && linearSpaceFree() > (26u << 20)) {
+    if (settings::knobs().beyond_mb && linearSpaceFree() > (26u << 20)) {
         uint32_t want = ((uint32_t)linearSpaceFree() - (10u << 20)) & ~0xFFFFFu;
-        if (g_beyond_mb != ~0u && want > g_beyond_mb << 20)
-            want = g_beyond_mb << 20;
+        if (settings::knobs().beyond_mb != ~0u && want > settings::knobs().beyond_mb << 20)
+            want = settings::knobs().beyond_mb << 20;
         if (void *p = linearMemAlign(want, 0x10000)) {
             opt.ext_host = p;
             opt.ext_size = want;
-            status("memory beyond the arena: %u KiB of linear memory (%u KiB left)", (unsigned)(want >> 10),
+            bottom::status("memory beyond the arena: %u KiB of linear memory (%u KiB left)", (unsigned)(want >> 10),
                    (unsigned)(linearSpaceFree() >> 10));
         }
     }
-    opt.background_quantum = g_background_quantum;
-    opt.background_slice_us = g_background_slice_us;
-    if (g_background_quantum != kBackgroundQuantum || g_background_slice_us != kBackgroundSliceUs)
-        status("background threads' slice: %u instructions, %u us (settings.txt)", (unsigned)g_background_quantum,
-               (unsigned)g_background_slice_us);
+    opt.background_quantum = settings::knobs().background_quantum;
+    opt.background_slice_us = settings::knobs().background_slice_us;
+    if (settings::knobs().background_quantum != settings::kBackgroundQuantum ||
+        settings::knobs().background_slice_us != settings::kBackgroundSliceUs)
+        bottom::status("background threads' slice: %u instructions, %u us (settings.txt)", (unsigned)settings::knobs().background_quantum,
+               (unsigned)settings::knobs().background_slice_us);
     // Cheaper video defaults than a PC's (the game's Options menu still
     // changes them): 640x480 in game (36% fewer pixels to draw, and exactly
     // 2:1 down to the 240-line screen), low lighting, no blended shadows, no
@@ -2629,8 +1732,8 @@ int main()
         // stays in the spare after it does not hold the cache there.
         const uint64_t t0 = rt::now_us();
         static const uint64_t first = t0;
-        if (g_stop_test_s && t0 - first >= (uint64_t)g_stop_test_s * 1000000u) {
-            g_stop_test_s = 0;
+        if (settings::knobs().stop_test_s && t0 - first >= (uint64_t)settings::knobs().stop_test_s * 1000000u) {
+            settings::knobs().stop_test_s = 0;
             d2rt::cpu_aot_stop_test();
         }
         const rt::MemoryReport m = rt::memory_report();
@@ -2644,7 +1747,7 @@ int main()
                                   game::kCtrSpriteCacheMin);
         const uint64_t t1 = rt::now_us();
         g_sprite_window = w;
-        hitch_heartbeat(w);   // before the sprite cache line, the window's last (tools/session_report.py)
+        stats::hitch_window(w.inserted, w.evicted);   // before the sprite cache line, the window's last (tools/session_report.py)
         const game::SpriteCacheStats sc = game::sprite_cache_stats(*g_guest_cpu);
         char line[208], frames[192];
         static uint32_t storm_mark[2] = {};
@@ -2654,65 +1757,21 @@ int main()
         if (storm[0] != storm_mark[0] || storm[1] != storm_mark[1] || sound_first) {
             std::snprintf(line, sizeof line, "[rt] storm reads: %u read by their caller, %u queued (the read thread reading); %u of sounds queued to be taken next",
                           (unsigned)(storm[0] - storm_mark[0]), (unsigned)(storm[1] - storm_mark[1]), (unsigned)sound_first);
-            logline_held(line);
+            session::logline_held(line);
             storm_mark[0] = storm[0];
             storm_mark[1] = storm[1];
         }
         if (game::sprite_frames_line(frames, sizeof frames)) {
             std::snprintf(line, sizeof line, "[rt] %s", frames);
-            logline_held(line);
+            session::logline_held(line);
         }
         std::snprintf(line, sizeof line, "[rt] sprite cache %u/%u KiB, %u sprites, in %u, out %u, decoded %u in %u ms",
                       sc.used >> 10, sc.limit >> 10, sc.sprites, w.inserted, w.evicted, w.decodes, w.decode_ms);
-        logline_held(line);
+        session::logline_held(line);
         const uint64_t t2 = rt::now_us();
         profiler_heartbeat(m, sc);
         const uint64_t t3 = rt::now_us();
-        char sys[320];
-        system_line(sys, sizeof sys, "");
-        logline_held(sys);
-        g_heap_room_low = UINT32_MAX;   // "low": since this heartbeat
-        const uint64_t t4 = rt::now_us();
-        log_flush();   // the heartbeat's lines, in one write
-        // Where the heartbeat's time went (issue #71): with the profiler on,
-        // about 240 ms against 30 without, and three of 3-4 s in a 3 h
-        // session. Every heartbeat while profiling, else only a long one.
-        // Written with the next lines: its own write is in it.
-        const uint64_t t5 = rt::now_us();
-        const uint64_t prof = rt::last_prof_report_us();
-        const uint64_t total = prof + (t5 - t0);
-        if (g_prof_on || total >= 100000) {
-            auto ms = [](uint64_t us) { return (unsigned)((us + 500) / 1000); };
-            std::snprintf(line, sizeof line,
-                          "[rt] heartbeat steps: total %u ms; profile lines %u, memory %u, cache lines %u, sprite trace %u, "
-                          "system %u, write %u",
-                          ms(total), ms(prof), ms(t1 - t0), ms(t2 - t1), ms(t3 - t2), ms(t4 - t3), ms(t5 - t4));
-            logline_held(line);
-        }
-        // The writer's work since the last heartbeat (issue #71): per file,
-        // the bytes, the writes and the time in them, and anything dropped.
-        // While profiling, or when something was dropped.
-        static app::WriterStats last[4] = {};
-        app::WriterStats now[4];
-        const size_t n = app::writer_stats(now, 4);
-        std::string sd;
-        bool dropped = false;
-        for (size_t i = 0; i < n; i++) {
-            app::WriterStats was{};
-            for (const app::WriterStats &l : last)
-                if (l.name && std::strcmp(l.name, now[i].name) == 0 && l.bytes <= now[i].bytes)
-                    was = l;
-            char item[128];
-            std::snprintf(item, sizeof item, "%s%s %u KiB in %u writes, %u ms (longest %u ms so far), %u B dropped",
-                          i ? "; " : "", now[i].name, (unsigned)((now[i].bytes - was.bytes) >> 10),
-                          now[i].writes - was.writes, now[i].ms - was.ms, now[i].longest_ms, now[i].lost - was.lost);
-            sd += item;
-            dropped |= now[i].lost != was.lost;
-        }
-        for (size_t i = 0; i < 4; i++)
-            last[i] = i < n ? now[i] : app::WriterStats{};
-        if (n && (g_prof_on || dropped))
-            logline_held(("[rt] sd writes: " + sd).c_str());
+        stats::heartbeat_end(t0, t1, t2, t3);   // the system line, the flush, the steps and the writer's lines
     };
     // Sound through ds_emul into the DSP (ctr_audio.cpp), mixed on another core.
     setenv("WX86_SON", "vita", 1);   // ds_emul's name for the console's realtime sink
@@ -2733,7 +1792,7 @@ int main()
         const uint32_t beyond = rt::ext_size();
         const uint32_t floor = !beyond ? game::kCtrSpriteCacheFloor
                                        : std::min<uint32_t>(beyond > (26u << 20) ? beyond - (10u << 20) : game::kCtrSpriteCacheFloor, 40u << 20);
-        game::set_sprite_cache_floor(c, g_sprite_mb ? g_sprite_mb << 20 : floor);
+        game::set_sprite_cache_floor(c, settings::knobs().sprite_mb ? settings::knobs().sprite_mb << 20 : floor);
         if (beyond)
             rt::logf("sprite cache: %u KiB, with %u KiB beyond the arena for its frames", floor >> 10, beyond >> 10);
         // And the pool, without the frames, has room for more of the game's sounds than its 5 MiB.
@@ -2745,18 +1804,18 @@ int main()
         game::install_sprite_decode_timer(c);
         game::install_sprite_trace(c);
         game::install_dcc_native(c, native_dcc() ? game::DccMode::Offload : game::DccMode::Off);
-        game::set_storm_sound_first(g_sound_first);
+        game::set_storm_sound_first(settings::knobs().sound_first);
         game::install_storm_read_priority(c);
-        if (g_storm_direct)
+        if (settings::knobs().storm_direct)
             game::install_storm_direct_reads(c);
         game::install_frame_reads(c);
-        game::install_sound_defer(c, g_sound_defer);
-        game::install_monster_pace(c, g_monster_pace);
-        game::set_class_ahead(g_class_ahead);
-        game::install_draw_miss(c, g_draw_miss);
+        game::install_sound_defer(c, settings::knobs().sound_defer);
+        game::install_monster_pace(c, settings::knobs().monster_pace);
+        game::set_class_ahead(settings::knobs().class_ahead);
+        game::install_draw_miss(c, settings::knobs().draw_miss);
         game::install_bot_packets(c);   // issue #189: what the client receives, for the bot port's controller
-        game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, g_sprite_headers);
-        game::install_player_modes(c, g_player_modes);
+        game::install_sprite_headers(c, kSpriteHeaders, g_archives_sig, settings::knobs().sprite_headers);
+        game::install_player_modes(c, settings::knobs().player_modes);
         // PlugY's features (src/plugy, issue #175) are the compiled build's alone. Many of its natives
         // call a long routine of the game's from inside one of the game's calls, and Box86 cuts such a
         // call short where it waits (a page's items read with five missing, a table compiled empty): in
@@ -2769,13 +1828,13 @@ int main()
         plugy::install_uber_quest(c);
         plugy::install_stash(c);        // PlugY's stash (issue #175): off until the GAMEPLAY page says
         game::install_gold_pickup(c);   // a gameplay option (play_options.h): off until the GAMEPLAY page says
-        game::set_sprites_ahead(g_sprites_ahead);
-        if (g_sprite_keep_kib) {
-            void *keep = memalign(64, g_sprite_keep_kib << 10);
-            rt::set_sprite_keep(keep, g_sprite_keep_kib << 10);
-            status("sprite store: %s", keep ? (std::to_string(g_sprite_keep_kib) + " KiB of the heap").c_str() : "no memory for it, off");
+        game::set_sprites_ahead(settings::knobs().sprites_ahead);
+        if (settings::knobs().sprite_keep_kib) {
+            void *keep = memalign(64, settings::knobs().sprite_keep_kib << 10);
+            rt::set_sprite_keep(keep, settings::knobs().sprite_keep_kib << 10);
+            bottom::status("sprite store: %s", keep ? (std::to_string(settings::knobs().sprite_keep_kib) + " KiB of the heap").c_str() : "no memory for it, off");
         } else
-            status("sprite store: off");
+            bottom::status("sprite store: off");
         {
             // The AOT build's store: 1.5 MiB of the linear memory to spare,
             // where the console's log had the 1 MiB one full all session
@@ -2790,22 +1849,22 @@ int main()
             if (!store)
                 store = memalign(64, size);
             rt::set_prefetch_arena(store, store ? size : 0);
-            status("tile store: %u KiB, %s", (unsigned)(store ? size >> 10 : 0), store && size == want ? "linear" : "heap");
+            bottom::status("tile store: %u KiB, %s", (unsigned)(store ? size >> 10 : 0), store && size == want ? "linear" : "heap");
             void *slab = store && size == want && linearSpaceFree() >= (3u << 20) ? linearMemAlign(2u << 20, 64) : nullptr;
             rt::set_read_cache(slab ? 32 : 8, slab, slab ? 2u << 20 : 0);
-            status("read cache: %s", slab ? "32 blocks a file, 2048 KiB of them linear" : "8 blocks a file");
+            bottom::status("read cache: %s", slab ? "32 blocks a file, 2048 KiB of them linear" : "8 blocks a file");
         }
-        game::set_storm_read_rate(c, g_storm_rate_kib << 10);
+        game::set_storm_read_rate(c, settings::knobs().storm_rate_kib << 10);
         {
             std::string detail;
             if (report::environment(detail) != "azahar")
-                status("sd model: off (never on outside an emulator)");
-            else if (!g_sd_model[0])
-                status("sd model: off (sdmodel=0), the emulator's own reads");
+                bottom::status("sd model: off (never on outside an emulator)");
+            else if (!settings::knobs().sd_model[0])
+                bottom::status("sd model: off (sdmodel=0), the emulator's own reads");
             else {
-                rt::set_sd_model(g_sd_model[0], g_sd_model[1], g_sd_model[2]);
-                status("sd model: a read %u us and %u us a KiB, within %u%% (an emulator's run)", (unsigned)g_sd_model[0],
-                       (unsigned)g_sd_model[1], (unsigned)g_sd_model[2]);
+                rt::set_sd_model(settings::knobs().sd_model[0], settings::knobs().sd_model[1], settings::knobs().sd_model[2]);
+                bottom::status("sd model: a read %u us and %u us a KiB, within %u%% (an emulator's run)", (unsigned)settings::knobs().sd_model[0],
+                       (unsigned)settings::knobs().sd_model[1], (unsigned)settings::knobs().sd_model[2]);
             }
         }
         game::install_fatal_exit(c);
@@ -2824,33 +1883,27 @@ int main()
         game::install_automap_capture(c);   // the bottom screen's MAP tab
     };
     opt.video_audio = d2rt::audio::video_sink();
-    opt.video_event = [](const char *what) {
-        if (std::strcmp(what, "close") == 0)
-            g_ss.end_video();   // the tab as it was, with the game's next frame
-        char sys[320];
-        system_line(sys, sizeof sys, std::strcmp(what, "open") ? " at video close" : " at video open");
-        logline(sys);
-    };
+    opt.video_event = bottom::video_event;
     opt.log = [](const char *s) {
         char line[600];
         std::snprintf(line, sizeof line, "[rt] %s", s);
         // The heartbeat's own lines wait for its end (log_flush).
         if (std::strncmp(s, "t=", 2) == 0 || std::strncmp(s, "prof", 4) == 0)
-            logline_held(line);
+            session::logline_held(line);
         else
-            logline(line);
+            session::logline(line);
         // Heartbeats: the panel shows those numbers.
         // The sound engine's "[son]" diagnostics (WinVita writes them in
         // French) go to game.log only.
         // So do the per-interval profile lines ("prof...").
         if (std::strncmp(s, "t=", 2) != 0 && std::strncmp(s, "[son]", 5) != 0 && std::strncmp(s, "prof", 4) != 0)
-            screen_message(s);
+            bottom::screen_message(s);
     };
     opt.present = present::present_frame;
     opt.poll_input = input::poll;
     opt.service = [] {
-        apt_service();
-        report_heap_refusals();
+        session::apt_service();
+        stats::report_heap_refusals();
     };
     opt.io_start = start_io_thread;
     opt.io_wait = [] { LightEvent_Wait(&g_io_event); };
@@ -2860,10 +1913,11 @@ int main()
 
     setup_present();
     setup_input();
+    setup_stats();
     present::start_render_thread();
     start_writer_thread();
     game::sprite_trace_set_wrap([](FILE *f, char *buf, size_t n) { return app::writer_wrap(f, buf, n, "sprites.trc"); });
-    aptHook(&g_apt_cookie, apt_hook, nullptr);
+    session::install_apt_hook();
     input::start_input_sampler();
 #ifdef AOT_SAMPLE_ON
     start_aot_sampler();
@@ -2871,16 +1925,16 @@ int main()
     // The game's sockets are the console's (issue #178; the AOT build's alone). The socket service and its
     // 1 MiB buffer are taken at the first socket the game asks for, which is the TCP/IP menu's: a game
     // played alone pays nothing.
-    rt::net_enable(true, g_net_trace, [] {
+    rt::net_enable(true, settings::knobs().net_trace, [] {
         const int r = tls::console_sockets_acquire();
         if (r)
-            logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
+            session::logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
     // The bot port (issue #189): the OPTIONS page's row, on for the session it is turned on in
     // (bot_port_follow, at each change of the rows). botport=<n> in settings.txt, a measurement's
     // line, turns the row on at the start with that port.
-    if (g_bot_port)
+    if (settings::knobs().bot_port)
         g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
     uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
     rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
@@ -2893,25 +1947,25 @@ int main()
     join_floor_thread();
     if (g_prof_on)
         profiler_switch(0);   // a run still on: its traces closed, in time for the report
-    aptUnhook(&g_apt_cookie);
-    save_settings_now_if_pending();   // the game ended: a change tapped in its last second still saved
+    session::remove_apt_hook();
+    settings::save_now_if_pending();   // the game ended: a change tapped in its last second still saved
     present::stop_render_thread();
     present::screen_hz_set(false);   // the console's own rate, whatever the game's end
-    console_again();   // the game's end shows on the console, as before the second screen
+    bottom::console_again();   // the game's end shows on the console, as before the second screen
     if (!r.loaded)
-        status("FATAL: %s", r.error.c_str());
+        bottom::status("FATAL: %s", r.error.c_str());
     else
-        status("Game ended: exited=%d code=%u %s", r.exited, r.exit_code, r.error.c_str());
+        bottom::status("Game ended: exited=%d code=%u %s", r.exited, r.exit_code, r.error.c_str());
     if (rt::stats().alloc_failures)
-        status("Diablo II ran out of memory (%u requests refused, see game.log).", rt::stats().alloc_failures);
+        bottom::status("Diablo II ran out of memory (%u requests refused, see game.log).", rt::stats().alloc_failures);
     else if (game::fatal_exit_caller())
-        status("Diablo II stopped on an internal error at %08lx.", (unsigned long)game::fatal_exit_caller());
+        bottom::status("Diablo II stopped on an internal error at %08lx.", (unsigned long)game::fatal_exit_caller());
     // A stop of the build without Box86 (issue #139): what it can't run.
     const char *const stopped = d2rt::cpu_aot_stop_text();
     static char stopped_why[240];
     if (stopped) {
-        status("FATAL: the compiled code stopped:");
-        status("%s", stopped);
+        bottom::status("FATAL: the compiled code stopped:");
+        bottom::status("%s", stopped);
         std::snprintf(stopped_why, sizeof stopped_why, "the compiled code stopped: %s", stopped);
     }
     // A report (issue #26), now that the game's memory is free: for an
@@ -2928,22 +1982,17 @@ int main()
     // that it doesn't look like a hang (issue #96).
     const bool reporting = why && report::enabled();
     if (reporting) {
-        status("Preparing the report. This can take a");
-        status("minute or two; please wait.");
+        bottom::status("Preparing the report. This can take a");
+        bottom::status("minute or two; please wait.");
     }
     const uint64_t closing_ms = osGetTime();
-    close_log();
+    session::close_log();
     give_back_arena();
-    if (reporting) {
-        const report::Host host = report_host(game_dir);
-        const std::string dir =
-            report::keep_session(host, why, (uint32_t)(osGetTime() - closing_ms));
-        if (!report::offer_one(host, dir)) {
-            gfxExit();   // closing: offered again at the next start
-            return 0;
-        }
+    if (reporting && !session::offer_session_report(game_dir, why, (uint32_t)(osGetTime() - closing_ms))) {
+        gfxExit();   // closing: offered again at the next start
+        return 0;
     }
-    wait_for_start();
+    session::wait_for_start();
     gfxExit();
     return 0;
 }

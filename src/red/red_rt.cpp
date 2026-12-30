@@ -28,6 +28,7 @@
 #include <string>
 #include <strings.h>
 
+#include "app/ctr_bottom.h"
 #include "red/red_globals.h"
 #include "red/red_shell.h"
 #include "red_core.h"
@@ -64,11 +65,30 @@ const RunOptions &options()
         made = true;
         o.present = [](const Frame &f) { red::present(f); };
         o.video_audio = d2rt::audio::video_sink();   // src/app/ctr_video_audio.cpp
+        o.video_event = bottom::video_event;         // src/app/ctr_bottom.cpp
     }
     return o;
 }
 
 bool exit_requested() { return red_quit_pending() != 0; }
+
+// The run's counters the INFO tab shows (files, bytes): none are kept by this core yet.
+Stats &stats()
+{
+    static Stats s;
+    return s;
+}
+uint64_t last_prof_report_us() { return 0; }
+
+// The game asked to end (the session, when HOME's "close" or the power button says so): its
+// window's close, which its own loop acts on.
+void request_exit(uint32_t) { red_request_quit(); }
+
+// The game's files around a trip to the HOME menu. The AOT build closes its own there and opens
+// them again; this core's are the game's own layer's, which keeps them open: nothing is done,
+// and the card is not to be taken out while the game is suspended.
+void suspend_files() {}
+void resume_files() {}
 
 bool take_input_message(InputMessage &m) { return red_take_input_message(&m.message, &m.wparam, &m.lparam) != 0; }
 

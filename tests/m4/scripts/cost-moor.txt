@@ -1,28 +1,51 @@
-# Frame cost, walking (issue #206, task 51): the BeforeCh1End save's character loaded (M4_SAVE=<a
-# copy of the save folder>, as in cost-camp.txt), then the fight.txt route's circle pushes and
-# walking loops, with "units all" checkpoints that log the level and the player's tile. In the
-# task-51 runs the pushes moved him within the Rogue Encampment (level no. 1 at every checkpoint)
-# — the Blood Moor was not reached on either build, so this scene pairs with the red side's camp
-# walking (tools/redivivus/scripts/cost-moor2.txt, the driven run).
+# Frame cost, walking in the Rogue Encampment by mouse holds (issue #206, task 51): the
+# BeforeCh1End save's character loaded (M4_SAVE=<a copy of the save folder>, as in
+# cost-camp.txt), the pad centered, then the left button held at screen spots in turn
+# (hover moves the cursor, press A holds the left button, release A lets go) — the same
+# input the red side's Win32Posix script gives with its down/up holds (the driven run in
+# tools/redivivus/scripts/cost-moor2.txt appended them while watching its position lines).
+# The "units all" checkpoints log the level (no. 1), the player's
+# mode and position: a walking scene shows the position changing across them. Pairs with
+# the red side's camp walking — the Blood Moor was not reached on either build.
 #   M4_SAVE=<save copy> M4_SCRIPT="$(cat tests/m4/scripts/cost-moor.txt)" \
-#       M4_OUT=build/m4-cost-moor scripts/docker.sh test m4 <game-dir> 150000
+#       M4_OUT=build/m4-cost-moor scripts/docker.sh test m4 <game-dir> 180000
 0 skipvideos
 35000 tap 400 307
 40000 tapuntil ingame 690 555
 40500 wait ingame
-40600 units all
-# The fight.txt route, counted from arriving in the game world.
-41000 circle 70 -140
-53000 circle 140 70
-56000 circle 0 140
-57000 circle 150 -50
-77000 units all
-# Walking loops in whatever world he is in.
-78000 circle 120 0
-86000 circle 0 120
-94000 circle -120 0
-102000 circle 0 -120
-110000 circle 120 120
-118000 circle -120 -120
-126000 units all
-134000 circle 0 0
+41000 circle 0 0
+43000 units all
+45000 hover 600 240
+45000 press A
+60000 release A
+60000 units all
+60000 hover 560 380
+60000 press A
+75000 release A
+75000 units all
+75000 hover 320 430
+75000 press A
+90000 release A
+90000 units all
+90000 hover 80 380
+90000 press A
+105000 release A
+105000 units all
+105000 hover 40 240
+105000 press A
+120000 release A
+120000 units all
+120000 hover 80 100
+120000 press A
+135000 release A
+135000 units all
+135000 hover 320 50
+135000 press A
+150000 release A
+150000 units all
+150000 hover 560 100
+150000 press A
+165000 release A
+165000 units all
+165000 circle 0 0
+178000 units all

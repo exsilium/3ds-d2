@@ -66,6 +66,7 @@ export interface ParsedSession {
   linear_kib: number | null;
   app_memory_kib: number | null;
   beyond_arena_kib: number | null;
+  arena_address: string | null;   // the arena's address, as the log gives it: two launches of one build must show the same
   sprite_cache_kib: number | null;
   sound_memory_kib: number | null;
   settings: Record<string, string | string[]>;
@@ -142,7 +143,7 @@ export function parseLog(text: string, fileName = "game.log"): ParsedSession {
   const s: ParsedSession = {
     source: "unknown", build_id: null, source_id: null, aot_id: null, version: null, cpu: null,
     environment: null, started_at: null, duration_s: 0, outcome: null, layout: null,
-    heap_kib: null, linear_kib: null, app_memory_kib: null, beyond_arena_kib: null,
+    heap_kib: null, linear_kib: null, app_memory_kib: null, beyond_arena_kib: null, arena_address: null,
     sprite_cache_kib: null, sound_memory_kib: null, settings: {}, windows: [], events: [],
   };
   let cur: Window | null = null;
@@ -240,6 +241,9 @@ function startLine(s: ParsedSession, line: string): void {
     s.heap_kib = Number(m[1]); s.linear_kib = Number(m[2]); s.app_memory_kib = Number(m[3]);
     return;
   }
+  // The arena's address ("arena: <layout>, <N> KiB at <hex>"): kept so that two sessions of one
+  // build can be told apart by it - the 64 KiB boundary of issue #219 means it must not drift.
+  if ((m = /^arena: .*, \d+ KiB at ([0-9a-f]+)/.exec(line))) { s.arena_address = m[1]; return; }
   if ((m = /^memory beyond the arena: (\d+) KiB/.exec(line))) { s.beyond_arena_kib = Number(m[1]); return; }
   if ((m = /^\[rt\] cpu: (\w+)/.exec(line))) s.cpu ??= m[1];
   if ((m = /^\[rt\] layout (\S+):/.exec(line))) s.layout ??= m[1];

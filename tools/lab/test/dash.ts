@@ -61,6 +61,7 @@ const made = [
   "session: start 1797000000 build 3fba7444c48b-aot495cd2 version 0.6.0-dev",
   "environment: console, Luma3DS 13.5.0",
   "heap 97280 KiB at 08000000, linear 61184 KiB, app memory 182272 KiB",
+  "arena: ctr-game-n3, 64512 KiB at 08400000",
   "memory beyond the arena: 49152 KiB of linear memory (10982 KiB left)",
   "frame drawing: core 2",
   "[rt] cpu: CpuAot, a build with no Box86",
@@ -95,6 +96,7 @@ fs.writeFileSync(path.join(madeDir, "events.jsonl"),
   eq("made log: ids", [p.source_id, p.aot_id, p.version, p.cpu], ["3fba7444c48b", "495cd2", "0.6.0-dev", "CpuAot"]);
   eq("x86 build id", splitBuildId("3fba7444c48b"), { source_id: "3fba7444c48b", aot_id: null });
   eq("made log: memory", [p.heap_kib, p.linear_kib, p.app_memory_kib, p.beyond_arena_kib, p.sprite_cache_kib, p.sound_memory_kib], [97280, 61184, 182272, 49152, 38848, 10240]);
+  eq("made log: the arena's address", p.arena_address, "08400000");
   eq("made log: blocks", p.windows.length, 4);
   eq("made log: windows with frames", played(p.windows).length, 3);
   const w = p.windows[1];
@@ -117,6 +119,7 @@ eq("schema version", (db.prepare("PRAGMA user_version").get() as { user_version:
 
 const first = ingestFile(db, madeLog, { label: "made up" });
 eq("made log ingested", [first.status, first.summary?.windows, first.summary?.frames_median, first.events], ["new", 3, 240, 10]);
+eq("the arena's address in the session row", getSession(db, first.id!)?.arena_address, "08400000");
 eq("the same file again", ingestFile(db, madeLog).status, "same");
 eq("a bot's events beside the log", getEvents(db, first.id!).filter((e) => e.kind === "bot" || e.kind === "kill").map((e) => [e.t, e.text, e.data]),
   [[15, "town reached", { area: 1 }], [31, "Fallen", null]]);

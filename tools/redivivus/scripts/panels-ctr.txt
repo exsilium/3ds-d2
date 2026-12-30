@@ -29,8 +29,8 @@
 132000 shot panels-132.bmp
 135000 shot panels-135.bmp
 140000 shot panels-140.bmp
-145000 shot panels-145.bmp
-150000 shot panels-150.bmp
+157000 shot panels-157.bmp
+161000 shot panels-161.bmp
 165000 shot panels-165.bmp
 180000 shot panels-180.bmp
 185000 quit

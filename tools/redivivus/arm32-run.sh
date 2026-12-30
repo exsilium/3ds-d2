@@ -14,6 +14,13 @@ if [ "${WHAT:-server}" = game ]; then
     [ -x "$bin" ] || { echo "no $bin: WHAT=game scripts/docker.sh redivivus-arm32 first"; exit 1; }
     home="$PWD/$out/home" shots="$PWD/$out/shots"
     rm -rf "$home" "$shots"; mkdir -p "$home" "$shots"
+    # Measurement runs (issue #206, task 51): marker files in build/redivivus/ ask for what
+    # scripts/docker.sh cannot forward into the container. framelog.on exports D2_FRAMELOG=1,
+    # which patches/0011-framelog.patch answers with a frame and CPU line every 10 s;
+    # save-from/ is copied into the run's home as it is (a copy; the machine's own saves are
+    # never read from here), so its layout decides where the run's save folder lands.
+    [ -f build/redivivus/framelog.on ] && export D2_FRAMELOG=1
+    [ -d build/redivivus/save-from ] && cp -R build/redivivus/save-from/. "$home/"
     script="$PWD/tools/redivivus/scripts/${SCRIPT:-title}.txt"
     [ -f "$script" ] || { echo "no script $script"; exit 1; }
     # (Its shots are named beside the script's own folder: a copy of it in the shots' folder.)

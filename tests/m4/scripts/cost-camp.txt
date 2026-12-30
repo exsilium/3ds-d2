@@ -1,0 +1,13 @@
+# Frame cost, standing in the Rogue Encampment (issue #206, task 51): the BeforeCh1End save's
+# character loaded (M4_SAVE=<a copy of the save folder, with registry.txt at its root — never
+# dist/save itself), then standing still; the two "units all" checkpoints log the level (no. 1)
+# and the player's tile. The AOT build's lane script; pairs with
+# tools/redivivus/scripts/cost-camp.txt (the red arm32 run under qemu).
+#   M4_SAVE=<save copy> M4_SCRIPT="$(cat tests/m4/scripts/cost-camp.txt)" \
+#       M4_OUT=build/m4-cost-camp scripts/docker.sh test m4 <game-dir> 120000
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+40600 units all
+110000 units all

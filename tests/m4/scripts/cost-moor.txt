@@ -1,0 +1,28 @@
+# Frame cost, walking (issue #206, task 51): the BeforeCh1End save's character loaded (M4_SAVE=<a
+# copy of the save folder>, as in cost-camp.txt), then the fight.txt route's circle pushes and
+# walking loops, with "units all" checkpoints that log the level and the player's tile. In the
+# task-51 runs the pushes moved him within the Rogue Encampment (level no. 1 at every checkpoint)
+# — the Blood Moor was not reached on either build, so this scene pairs with the red side's camp
+# walking (tools/redivivus/scripts/cost-moor2.txt, the driven run).
+#   M4_SAVE=<save copy> M4_SCRIPT="$(cat tests/m4/scripts/cost-moor.txt)" \
+#       M4_OUT=build/m4-cost-moor scripts/docker.sh test m4 <game-dir> 150000
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+40600 units all
+# The fight.txt route, counted from arriving in the game world.
+41000 circle 70 -140
+53000 circle 140 70
+56000 circle 0 140
+57000 circle 150 -50
+77000 units all
+# Walking loops in whatever world he is in.
+78000 circle 120 0
+86000 circle 0 120
+94000 circle -120 0
+102000 circle 0 -120
+110000 circle 120 120
+118000 circle -120 -120
+126000 units all
+134000 circle 0 0

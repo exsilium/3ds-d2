@@ -181,3 +181,38 @@ The sprite cache's loading path (`sLoadDCCAndCache`, `sLoadCelFileAndCache`, `sL
 - **On a console.** All figures are from Azahar. The console's own figures are the owner's to take.
 - **The profiling build's absolute times.** The instrumentation costs ~2.5x; the relative costs (the breakdown's shares) are what the document relies on, not the absolute milliseconds.
 - **Sound, file reads, the server's step.** The instrumented modules were the drawing ones; the game's logic (client and server steps, path finding, AI), file reads and sound were not instrumented in this round. A second round with `RED_UNITS='*D2Game* *D2Common* *Storm*'` would complete the picture.
+
+## The red build's frame cost in host CPU under qemu (2026-12-31, task 51)
+
+Azahar cannot say whether the two builds are in the same range of speed — both run at the game's 25 frames a second there. What can be measured without the emulator's speed in the way is the host processor's work per presented frame, with each build run as 32-bit ARM under qemu's user emulation on the lab's machine. This section is the red build's side, measured first; the AOT build's side and the table between them follow in the next section.
+
+**The measure.** Host CPU seconds per presented frame. The red build runs as the whole game compiled from Redivivus' source for 32-bit ARM (ARMv6K, hard float, Linux) under `qemu-arm -cpu cortex-a7` user emulation (the default in `tools/redivivus/arm32-run.sh`; its armhf system libraries are ARMv7's, so the 3DS's ARM11 model cannot be used on this side), with SDL's dummy video and audio and the software renderer. A measurement hook (`tools/redivivus/patches/0011-framelog.patch`, off unless `D2_FRAMELOG` is set in the environment, Linux only) logs from the frame's present (`sSdlPresent` in `Source/D2Uni/Src/sdlCore.cpp`) every 10 s the frames presented so far and the process's own CPU (`times()`: utime + stime — under qemu's user emulation guest and emulator are one process, so this is the host CPU the whole run cost, the translation included), and from the UI's draw (`DrawUI` in `Source/D2Client/UI/ui.cpp`) the level's id and the player's tile, so scenes can be told apart and walks followed in the log. The build is the default one — no `-O` flag, as `tools/redivivus/ctr-build.sh` builds; the AOT side of the comparison is compiled at `-O2`, which the next section's trust notes weigh.
+
+**The runs.** All from the task clone on MacBookPro, the game directory mounted read-only by `scripts/docker.sh`, a copy of the save (never `dist/save` itself):
+
+```
+WHAT=game CC=clang scripts/docker.sh redivivus-arm32                  # the binary, once; default flags, no -O
+touch build/redivivus/framelog.on                                     # arm32-run.sh then exports D2_FRAMELOG=1
+mkdir -p build/redivivus/save-from && cp -R <BeforeCh1End's Save folder> build/redivivus/save-from/Save
+WHAT=game CC=clang SCRIPT=cost-title SECONDS_RUN=130 scripts/docker.sh redivivus-arm32-run /Users/exile/projects/3ds-d2-u2/dist/game
+WHAT=game CC=clang SCRIPT=cost-camp  SECONDS_RUN=190 scripts/docker.sh redivivus-arm32-run /Users/exile/projects/3ds-d2-u2/dist/game
+WHAT=game CC=clang SCRIPT=cost-moor2 SECONDS_RUN=900 scripts/docker.sh redivivus-arm32-run /Users/exile/projects/3ds-d2-u2/dist/game
+```
+
+The scripts are committed: `tools/redivivus/scripts/cost-title.txt` (the opening videos skipped by right clicks, the main menu left standing), `cost-camp.txt` (the BeforeCh1End save's character loaded as `load-ctr.txt` loads it, standing in the Rogue Encampment, then left by the menu's Save and exit — the rewritten save file is the evidence the game was entered) and `cost-moor2.txt` (the same load, then walked by holds appended to the run's script copy while its level/x/y lines are watched — Win32Posix re-reads the script every 200 ms, and the quit is appended last because steps dispatch in read order). The per-window figures come from `build/cost/report.py` in the task clone (one-use, not committed): `python3 build/cost/report.py red build/cost/red-moor5.run.txt`. Each run's whole-processor cross-check is `arm32-run.sh`'s own getrusage line ("processor time, seconds").
+
+**The figures** (host CPU per presented frame, per 10 s window; on this side the guest clock is the host's wall clock — `SDL_GetTicks` passes through under qemu's user emulation — so the fps is wall fps):
+
+| Scene | ms CPU/frame | presented fps | Evidence |
+|---|---|---|---|
+| Main menu | 43.1–43.6 | 24.3–24.5 | Seven steady windows of the title run; the camp run's pre-load windows agree (43.3–43.5) |
+| Rogue Encampment, standing still | 42.6–44.4 | exactly 25.0 | The driven run's quiet windows (t=121–361 s and t=692–852 s), the position line constant |
+| Walking, inside the camp (see below) | 43.1–48.4 | 21.9–25.0 | The five windows where the position lines advanced |
+| Entering the game (loading) | ~126–134 | 7.8–8.2 | One window per run |
+
+- The whole-run cross-checks agree: the title run's getrusage total is 86.7 s of CPU over the 1916 frames presented by t=80 s (45 ms/frame including startup and the video-skip clicks); the camp run's is 154.3 s over its frames.
+- **The Blood Moor was not reached.** All of the walking above is inside the Rogue Encampment: every level line says level=1, and the position advanced only 4863,5653 → 4848,5648 → 4839,5658 → 4824,5654 → 4816,5657 over the whole 900 s run. The blind holds of the first attempt (`cost-moor.txt`, not committed) wedged among the camp's centre buildings; the driven run moved him a few subtiles per burst but never found the exit over the bridge. The AOT lane's matching run stayed in level no. 1 at every checkpoint too, so any walking comparison between the builds is camp walking on both sides.
+- Holds that wedged (input active, no movement) cost 46–73 ms/frame at 16–24 fps: pushing against the camp's buildings is dearer per frame than standing.
+- The figures drift by a few ms/frame with the machine's load — the other lab agent builds on this machine at times. The quiet windows sit at 42.6–44.4 standing; busy stretches run several ms higher. Within a quiet stretch the windows are steady to ±0.5 ms.
+
+**What the number leaves out.** It is the whole process's host CPU — the game's code, Redivivus' layer, SDL and qemu's translation together — per frame presented to a dummy video driver: no real screen, no sound (dummy audio), no SD card (the MPQs come from the machine's disk through the read-only mount), and the game paces itself to the host's wall clock here, not to a console's hardware. It says what a frame costs in work on this host under this emulation. What it costs on the console's ARM11, running native, is a different measurement — the AOT lane emulates that exact CPU model; this side cannot.

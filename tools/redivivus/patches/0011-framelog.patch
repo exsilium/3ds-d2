@@ -1,0 +1,90 @@
+diff --git a/Source/D2Uni/Src/sdlCore.cpp b/Source/D2Uni/Src/sdlCore.cpp
+--- a/Source/D2Uni/Src/sdlCore.cpp
++++ b/Source/D2Uni/Src/sdlCore.cpp
+@@ -28,6 +28,10 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#if defined(__linux__)   // the framelog hook's process CPU (issue #206, task 51)
++#include <sys/times.h>
++#include <unistd.h>
++#endif
+ 
+ #include "Source/D2Uni/Src/uniInternal.h"
+ 
+@@ -268,7 +272,29 @@
+ static BOOL sSdlPresent() {
+     if (!gpSdlRenderer || !gpSdlTexture || !gpUniBackBuffer) {
+         return 0;
++    }
++#if defined(__linux__)
++    // A measurement hook (issue #206, task 51): with D2_FRAMELOG set in the environment, every
++    // 10 s of the SDL clock log the frames presented so far and this process's own CPU (utime +
++    // stime, in clock ticks), so a run's host cost can be set against the frames it drew. Off
++    // unless the variable is set; the frame itself is untouched. Linux only: the 3DS build has
++    // its own frame line (src/red/red_app.cpp).
++    {
++        static uint64_t s_nPresented = 0, s_nLogAtMs = 0;
++        ++s_nPresented;
++        if (getenv("D2_FRAMELOG")) {
++            const uint64_t nNowMs = SDL_GetTicks();
++            if (nNowMs - s_nLogAtMs >= 10000) {
++                s_nLogAtMs = nNowMs;
++                struct tms tTimes;
++                const clock_t nCpu = times(&tTimes) == (clock_t)-1 ? 0 : tTimes.tms_utime + tTimes.tms_stime;
++                fprintf(stderr, "D2Uni: framelog: t=%llu ms frames=%llu cpu=%llu ticks hz=%ld\n",
++                        (unsigned long long)nNowMs, (unsigned long long)s_nPresented,
++                        (unsigned long long)nCpu, (long)sysconf(_SC_CLK_TCK));
++            }
++        }
+     }
++#endif
+ #if defined(__3DS__)
+     // The 3DS port puts the frame on the console's screens itself, from the picture as the game
+     // drew it (8 bits and the palette): RedPresent, the port's own, beside the game. A frame a
+diff --git a/Source/D2Client/UI/ui.cpp b/Source/D2Client/UI/ui.cpp
+--- a/Source/D2Client/UI/ui.cpp
++++ b/Source/D2Client/UI/ui.cpp
+@@ -3,6 +3,11 @@
+ #if defined(__3DS__)
+ extern "C" void RedAutomapPass(void);
+ #endif
++#if defined(__linux__)   // the framelog hook's log (issue #206, task 51)
++#include <stdio.h>
++#include <stdlib.h>
++#include <SDL3/SDL.h>
++#endif
+ #include "Source/D2Client/UI/ui.h"
+ #include "Source/D2CMP/D2CMP.h"
+ #include "Source/D2CMP/Pallete.h"
+@@ -6249,6 +6254,30 @@
+ #if defined(__3DS__)
+     RedAutomapPass();  // the 3DS port's map on the bottom screen takes the units' marks from this pass
+ #endif
++#if defined(__linux__)
++    // A measurement hook (issue #206, task 51), beside the framelog hook in sdlCore.cpp: with
++    // D2_FRAMELOG set, log the level and the player's tile every 10 s, so a run's scenes can be
++    // told apart and its walks followed in its log. Off unless the variable is set; reads only.
++    {
++        static uint64_t s_nLevelLogAtMs = 0;
++        if (getenv("D2_FRAMELOG")) {
++            const uint64_t nNowMs = SDL_GetTicks();
++            if (nNowMs - s_nLevelLogAtMs >= 10000) {
++                s_nLevelLogAtMs = nNowMs;
++                D2RoomStrc* pRoom = UNIT::CUnit::GetCurrentRoom();
++                const int nLevel = pRoom ? (int)D2Common::DUNGEON::Dungeon::DrlgRoomGetLevelIdFromRoom(pRoom) : -1;
++                int nX = -1, nY = -1;
++                D2UnitStrc* pPlayer = UNIT::Player::GetPlayerUnitUI();
++                if (pPlayer && pPlayer->pPath.pDynamicPath) {
++                    nX = pPlayer->pPath.pDynamicPath->Coords.tSubtile.nPosX;
++                    nY = pPlayer->pPath.pDynamicPath->Coords.tSubtile.nPosY;
++                }
++                fprintf(stderr, "D2Client: framelog: t=%llu ms level=%d x=%d y=%d\n",
++                        (unsigned long long)nNowMs, nLevel, nX, nY);
++            }
++        }
++    }
++#endif
+     if (GFX_bShowUIFlag.Automap) {
+       eBorderType = Path::DrawGetTypeOfBorder();
+       if (eBorderType != 3) {

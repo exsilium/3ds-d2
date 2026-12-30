@@ -1,0 +1,9 @@
+# Frame cost, the main menu (issue #206, task 51): the opening videos skipped at 0, then the
+# menu left standing; the final "units" proving the run never entered a game ("not in a game").
+# The AOT build's lane script; pairs with tools/redivivus/scripts/cost-title.txt (the red arm32
+# run under qemu). Run in the task clone by build/cost/run-aot.sh (one-use, not committed), or
+# directly:
+#   M4_SCRIPT="$(cat tests/m4/scripts/cost-title.txt)" M4_OUT=build/m4-cost-title \
+#       scripts/docker.sh test m4 <game-dir> 70000
+0 skipvideos
+70000 units

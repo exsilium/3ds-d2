@@ -33,8 +33,13 @@ fi
 if [ -n "${AZAHAR_SDMC:-}" ]; then
     SD="$AZAHAR_SDMC"
 else
-    SD="$(dirname "$(dirname "$AZ")")"; SD="${SD%/Azahar.app/Contents}"
-    SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1)"
+    # The card of the portable copy: user/sdmc next to the binary, on macOS next to Azahar.app
+    # (where Azahar looks for it) — derived as scripts/run-game-azahar.sh derives it (proposal 77:
+    # the old glob, one path component short off macOS, found no card there).
+    case "$AZ" in
+    */Azahar.app/Contents/MacOS/*) SD="${AZ%/Azahar.app/Contents/MacOS/*}/user/sdmc" ;;
+    *) SD="$(dirname "$AZ")/user/sdmc" ;;
+    esac
 fi
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"

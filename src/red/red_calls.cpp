@@ -833,9 +833,6 @@ int32_t D2GetSkillCalc(D2UnitStrc *, int32_t, uint32_t, int32_t);
 void AddSkill(D2UnitStrc *, uint32_t, int32_t, int32_t, char *, int32_t);
 }
 namespace D2Game::GAME::SCmd { void SendSetSkillLevel(D2ClientStrc *, D2UnitStrc *, uint16_t, uint8_t, uint8_t); }
-namespace D2Client::GAME::SCmd { void SCmdConnectionState(uint8_t *, uint32_t); }
-namespace D2Net::Src::Client { uint32_t SendPacketAfterChecks(uint32_t, int32_t, char *); }
-namespace D2Net::Src::Server { int32_t SendPacketToClient(uint8_t, int32_t, char *, uint32_t); }
 namespace D2Game::GAME::Server { void SaveAllPlayers(SGAMEDATA *); }
 namespace D2Common::Txt::Cube {
 D2CubeMainTxt *GetRecipeByIndex(int32_t);

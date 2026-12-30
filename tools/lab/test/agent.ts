@@ -778,6 +778,123 @@ try {
     }
   }
 
+  // ---- an orphaned round taken up (proposal 84) ----
+  // The agent process is killed mid-round (SIGKILL: the worker survives, spawned detached). A new
+  // agent process starts, finds the round's folder with its worker still alive (worker.pid), and
+  // takes it up: the notes go on reaching the thread (once each), and the report and the round's
+  // end are sent when the worker ends — the task is not lost to "began again" or to silence.
+  {
+    const orphRoot = path.join(tmp, "orphan-root");
+    fs.mkdirSync(orphRoot, { recursive: true });
+    const made = mintToken(labRoot, "orph");
+    const fakeAgent = path.resolve(import.meta.dirname, "fake-agent.mjs");
+    const orphanWork = path.resolve(import.meta.dirname, "fake-orphan-work.mjs");
+    const lines = () => spawnSync("ps", ["axo", "command="], { encoding: "utf8" }).stdout.split("\n");
+    const workers = () => lines().filter((l) => l.includes("fake-orphan-work.mjs") && !l.includes("fake-agent.mjs")).length;
+    const orphAgents = () => lines().filter((l) => l.includes("fake-agent.mjs") && l.includes(orphRoot)).length;
+    const startOrph = () => {
+      const p = spawn(process.execPath, [fakeAgent, "--server", base, "--name", "orph", "--token-file", made.file, "--root", orphRoot, "--work", "--work-cmd", orphanWork], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      p.stdout.on("data", (d) => { out += d; });
+      p.stderr.on("data", (d) => { out += d; });
+      return { p, out: () => out };
+    };
+    const oneOrph = async (id: number) => (await j("GET", `/api/tasks/${id}`)).json;
+    const a1 = startOrph();
+    try {
+      await until("the first orphan agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "orph" && a.online), 30000);
+      const t = await j("POST", "/api/tasks", { agent: "orph", title: "An orphaned round", goal: "take notes as you go.", done_when: "It is done.", branch: "task/orphaned" });
+      const id = t.json.id as number;
+      await until("the round is working", async () => (await oneOrph(id)).task.status === "working", 30000);
+      const roundDir = await until("the round's folder has its worker pid", async () => {
+        const dir = path.join(orphRoot, "build/lab/agent/tasks");
+        let names: string[] = [];
+        try { names = fs.readdirSync(dir); } catch { return null; }
+        const n = names.find((x) => x.startsWith(`${id}-`));
+        return n && fs.existsSync(path.join(dir, n, "worker.pid")) ? path.join(dir, n) : null;
+      }, 30000) as string | null;
+      check("the round's folder has worker.pid", !!roundDir, roundDir);
+      await until("a note reaches the thread", async () => ((await oneOrph(id)).messages as any[]).some((m) => m.author === "orph" && /note one/.test(m.text)) ? true : null, 30000);
+      // (The agent process is killed: the worker, detached, keeps working.)
+      try { process.kill(a1.p.pid!, "SIGKILL"); } catch { /* gone */ }
+      await until("the first agent process is gone", async () => (orphAgents() === 0 ? true : null), 10000);
+      eq("the worker is still alive without its agent", workers() >= 1, true);
+      // (A new agent process starts and takes the round up.)
+      const a2 = startOrph();
+      try {
+        await until("the second agent takes the round up", async () => (a2.out().includes("taken up") ? true : null), 30000);
+        eq("the task is still working, not lost to began again", (await oneOrph(id)).task.status, "working");
+        const ended = await until("the round ends, sent by the agent that took it up", async () => {
+          const x = (await oneOrph(id)).task;
+          return ["done", "failed", "waiting", "cancelled"].includes(x.status) ? x : null;
+        }, 60000);
+        eq("the orphaned round ends done", ended?.status, "done");
+        const msgs = ((await oneOrph(id)).messages as any[]).filter((m) => m.author === "orph");
+        eq("each note reaches the thread once", [msgs.filter((m) => /note one/.test(m.text)).length, msgs.filter((m) => /note two/.test(m.text)).length], [1, 1]);
+        check("and the report is the thread's last message", /Done on task\/orphaned/.test(msgs.at(-1).text), msgs.at(-1).text.slice(0, 80));
+        check("the pid file is taken away once the round's end is at the lab", !fs.existsSync(path.join(roundDir!, "worker.pid")));
+        await until("the worker has ended", async () => (workers() === 0 ? true : null), 15000);
+      } finally {
+        try { a2.p.kill("SIGTERM"); } catch { /* gone */ }
+        await until("the second agent ends", async () => (orphAgents() === 0 ? true : null), 15000);
+        for (const l of lines()) if (l.includes("fake-orphan-work.mjs") || (l.includes("fake-agent.mjs") && l.includes(orphRoot))) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch { /* gone */ } }
+      }
+      eq("nothing of the orphaned round is left running", [workers(), orphAgents()], [0, 0]);
+    } finally {
+      try { a1.p.kill("SIGKILL"); } catch { /* gone */ }
+      for (const l of lines()) if (l.includes("fake-orphan-work.mjs") || (l.includes("fake-agent.mjs") && l.includes(orphRoot))) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch { /* gone */ } }
+    }
+
+    // (A round whose worker ended while no agent was alive: the folder is made by hand — its
+    // worker.pid holds a dead pid — and a starting agent sends its files and its end now.)
+    {
+      const lateRoot = path.join(tmp, "late-root");
+      const madeL = mintToken(labRoot, "late");
+      const tk = (await open(madeL.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "late", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const t = await j("POST", "/api/tasks", { agent: "late", title: "A round ended while no one watched", goal: "g", done_when: "d", branch: "task/late-round" });
+      const id = t.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "late" }, tk);   // (takes the task, and dies before starting its worker)
+      eq("the task is taken", (await j("GET", `/api/tasks/${id}`)).json.task.status, "working");
+      const dir = path.join(lateRoot, "build/lab/agent/tasks", `${id}-hand`);
+      fs.mkdirSync(dir, { recursive: true });
+      const dead = spawn(process.execPath, ["-e", ""]);   // (a pid that is dead by now)
+      await new Promise((r) => dead.on("exit", r));
+      fs.writeFileSync(path.join(dir, "worker.pid"), `${dead.pid}\n`);
+      fs.writeFileSync(path.join(dir, "NOTES.md"), "a note written before the end.\n\n");
+      fs.writeFileSync(path.join(dir, "REPORT.md"), "Done on task/late-round, ended while no agent was alive.\n");
+      fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ branch: "task/late-round", commit: "f".repeat(40), commits: 1, pushed: true }));
+      const late = startAgent({ server: base, name: "late", token: madeL.token, root: lateRoot, described: machine("late", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {} });
+      try {
+        const ended = await until("the dead round's end is sent", async () => {
+          const x = (await j("GET", `/api/tasks/${id}`)).json.task;
+          return ["done", "failed"].includes(x.status) ? x : null;
+        }, 30000);
+        eq("the round whose worker ended unsent ends done", ended?.status, "done");
+        const msgs = ((await j("GET", `/api/tasks/${id}`)).json.messages as any[]).filter((m) => m.author === "late");
+        check("its note and its report reach the thread", msgs.some((m) => /a note written before the end/.test(m.text)) && /ended while no agent was alive/.test(msgs.at(-1).text), msgs.map((m) => m.text.slice(0, 40)));
+        check("the pid file is taken away once the end is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
+      } finally { await late.stop(); }
+    }
+
+    // (A round taken up after the silence failure writes on in its thread, as its end is taken.)
+    {
+      const madeS = mintToken(labRoot, "late2");
+      const tk = (await open(madeS.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "late2", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const t = await j("POST", "/api/tasks", { agent: "late2", title: "Taken up after the silence", goal: "g", done_when: "d", branch: "task/late-silent" });
+      const id = t.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "late2" }, tk);
+      // (The lab marked it failed for the agent's silence while its worker still ran.)
+      const db = openDb(path.join(tmp, "lab.db"));
+      db.prepare("UPDATE tasks SET status = 'failed', ended = ?, error = 'the agent went silent' WHERE id = ?").run(Math.floor(Date.now() / 1000), id);
+      db.close();
+      eq("a note after the silence failure is taken", (await j("POST", "/api/agent/late2/board", { thread: `task-${id}`, text: "the round goes on without its agent." }, tk)).status, 200);
+      await fetch(`${base}/api/agent/late2/tasks/${id}/file?path=REPORT.md&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${tk}` }, body: "Done, brought late.\n" });
+      eq("and its end, brought late, is taken", (await j("POST", `/api/agent/late2/tasks/${id}/done`, { code: 0 }, tk)).json.status, "done");
+    }
+  }
+
   // ---- a commit's test lanes on the agent (#210) ----
   const tests = (more: Record<string, unknown>) => j("POST", "/api/tests", { agent: "far", commit: "0123abc", ...more });
   const tjob = async (id: number, q = "") => (await j("GET", `/api/tests/${id}${q}`)).json;

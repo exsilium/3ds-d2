@@ -394,6 +394,20 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
     machine): its trap ends the tmux session, the log's tail and itself, so nothing of the round
     is left running. An update is taken only when the agent has no work — never between its
     taking a task and starting on it, and never under a running round.
+  - *An orphaned round is taken up* (#224, proposal 84): if the agent process dies mid-round (a
+    crash, a kill — not a cancel, which ends the round by design), `work.sh` survives, spawned
+    detached in a process group and session of its own, and the coding agent keeps working in its
+    tmux session, but nobody is left to relay its notes or to send its report. `work.sh` writes
+    its pid in the round's folder (`worker.pid`), and the lab's agent writes the same file around
+    the run and takes it away only once the round's end is at the lab — so a pid file still there
+    at an agent's start means a round whose end was never brought to the lab. The starting agent
+    takes such a round up: a worker still alive (checked by pid and by its command line naming the
+    work command, against a pid reused by another process) has its notes relayed on from where the
+    last agent's relay ended (`notes-sent`, kept in the folder, so no note goes twice), its files
+    sent as they are made, the lab asked meanwhile whether to stop (a cancel ends the worker's
+    process group), and its end sent when the worker ends; a worker already ended has its files
+    and its end sent now. The lab takes what comes late after a silence failure, in the thread as
+    at the round's end, and the task is not lost to "began again" while its worker keeps working.
 - **A commit the lanes do not test:** a followed branch's new commit is given no test lanes when every file that differs from the last commit tested is the lab's own (`tools/lab/`), a document (`docs/`, a top-level `.md` or `.txt`, the licence) or an issue template; the Tests page says so. The next commit that changes more is set against the same last tested one, so nothing is passed over, and where what changed cannot be said the lanes are run.
 - **Updates:** an agent with no work that is not at the lab's commit pulls its checkout and starts again by itself, told once for each commit of the lab's (**updates by itself** on its card on the Agents page: on unless turned off; **Update it** asks at once). The lab's own server is started again from the Agents page, on its own machine: **Start it again** on the code its checkout has, or **Pull, and start it again** (`POST /api/lab/update`); it closes, and starts again on the same cure the agent has (`tools/lab/src/restart.ts`): the process a terminal or a service started becomes the one thin waiter, the working process runs under it and is started again in place at every update — never a waiter under a waiter, so no old process is left behind and the chain does not grow with the updates — and its agents ask for new sessions by themselves. If a commit breaks the agents so that they cannot update, they are pulled and started by hand.
 - **The chief's wait:** `node tools/lab/src/chief.ts wait [--timeout <seconds>]` ends as soon as the lab has something for its chief (a task that ended or waits for a decision, an agent's proposal, the owner's decision on one, the owner's word in a thread), printing it, and remembers where it got to (`build/lab/chief-cursor`). `GET /api/chief/wait?since=<n>&timeout=<s>` is what it asks.

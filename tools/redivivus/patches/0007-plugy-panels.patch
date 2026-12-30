@@ -9,7 +9,20 @@
  #include "Source/D2Client/UI/ui.h"
  #include "Source/D2CMP/D2CMP.h"
  #include "Source/D2CMP/Pallete.h"
-@@ -673,7 +676,12 @@
+@@ -664,7 +667,11 @@
+ void __stdcall InputStatScreenMouseDown(D2UIMouseMsgStrc * pMsg) {
+     int32_t nMouseX = pMsg->uLParam.sMousePos.nMouseX;
+     int32_t nMouseY = pMsg->uLParam.sMousePos.nMouseY;
+-    if (nMouseX >= Inv::gnPanelOffsetX + 0x80 && nMouseX <= Inv::gnPanelOffsetX + 0xa0 && nMouseY >= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x5c && nMouseY <= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x3c) {
++    if (
++#if defined(__3DS__)
++        !RedStatsPage() &&
++#endif
++        nMouseX >= Inv::gnPanelOffsetX + 0x80 && nMouseX <= Inv::gnPanelOffsetX + 0xa0 && nMouseY >= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x5c && nMouseY <= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x3c) {
+       gbUIStatScreenMouseDown = 1;
+       pMsg->bHandled = 1;
+       pMsg->dwResult = 0;
+@@ -673,7 +680,12 @@
        return;
      }
      if (nMouseX >= Inv::gnPanelOffsetX && nMouseX <= ScreenSizeX / 2 - 1 && nMouseY >= Inv::gnPanelOffsetY && nMouseY <= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x31) {
@@ -22,7 +35,17 @@
        if (D2Common::Stats::StatsEx::GetUnitStat(pPlayer, UNITSTAT_statpts, 0)) {
          for (int nBtnIdx = 0; nBtnIdx < (int)_countof(gaStatScreenButtons); nBtnIdx++) {
            if (nMouseY > gaStatScreenButtons[nBtnIdx].nY + Inv::gnPanelOffsetY + Inv::ScreenSizeY - 0x1f6 && nMouseY < gaStatScreenButtons[nBtnIdx].nY + Inv::gnPanelOffsetY + Inv::ScreenSizeY - 0x1e0 && nMouseX > gaStatScreenButtons[nBtnIdx].nX + Inv::gnPanelOffsetX && nMouseX < gaStatScreenButtons[nBtnIdx].nX + Inv::gnPanelOffsetX + 0x28) {
-@@ -709,7 +717,12 @@
+@@ -704,12 +716,21 @@
+     int32_t nMouseY = pMsg->uLParam.sMousePos.nMouseY;
+     Cursor::UIHandleCursorMouseUp(pMsg);
+     gbUIStatScreenMouseDown = 0;
+-    if (nMouseX >= Inv::gnPanelOffsetX + 0x80 && nMouseX <= Inv::gnPanelOffsetX + 0xa0 && nMouseY >= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x5c && nMouseY <= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x3c) {
++    if (
++#if defined(__3DS__)
++        !RedStatsPage() &&
++#endif
++        nMouseX >= Inv::gnPanelOffsetX + 0x80 && nMouseX <= Inv::gnPanelOffsetX + 0xa0 && nMouseY >= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x5c && nMouseY <= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x3c) {
+       SetUIFlag(UI_STATSCREEN, UI_RESET, 0);
        return;
      }
      if (nMouseX >= Inv::gnPanelOffsetX && nMouseX <= ScreenSizeX / 2 - 1 && nMouseY >= Inv::gnPanelOffsetY && nMouseY <= Inv::ScreenSizeY + Inv::gnPanelOffsetY - 0x31) {
@@ -35,7 +58,7 @@
        if (D2Common::Stats::StatsEx::GetUnitStat(pPlayer, UNITSTAT_statpts, 0)) {
          int nScreenSizeY = Inv::ScreenSizeY;
          for (int nBtnIdx = 0; nBtnIdx < (int)_countof(gaStatScreenButtons); nBtnIdx++) {
-@@ -1333,6 +1346,15 @@
+@@ -1333,6 +1354,15 @@
          D2Win::Src::D2WinFont::SetAndReturnLastFont(nPrevFont);
        }
      }
@@ -94,7 +117,7 @@
  }
  
  // 1.14d mac: 000ebc27
-@@ -1740,7 +1752,11 @@
+@@ -1833,7 +1845,11 @@
        GAME::Game::ClearQueuedClicks();
        pMsg->bHandled = 1;
        pMsg->dwResult = 0;

@@ -100,7 +100,9 @@ bool host_path(const std::string &guest, bool write, std::string &host)
             host = path;
             return true;
         }
-        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6") {
+        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6" ||
+            path == "PlugY/UnassignStatsBtns.dc6" || path == "PlugY/UnassignSkillsBtns.dc6" ||
+            path == "PlugY/EmptyPage.dc6" || path == "PlugY/StatsBackground.dc6") {
             host = base + path;
             return write || access(host.c_str(), F_OK) == 0;
         }

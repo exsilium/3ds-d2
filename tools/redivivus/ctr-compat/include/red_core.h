@@ -23,6 +23,7 @@ void RedOnLoading(void *ch);
 int RedClientUpdate(void *packet);
 int RedServerUpdate(void *ch, uint32_t command);
 int RedCarry(void *ch, void *item, uint32_t id, uint32_t page);
+int RedStatsPage(void);
 void RedStatsDraw(void);
 void *RedStatsClick(void *msg, int down);
 void RedSkillsDraw(void);

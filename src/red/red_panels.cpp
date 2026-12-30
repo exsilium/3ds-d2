@@ -27,6 +27,8 @@ void red::install_panels(game::SecondScreen &ss)
     configure();
 }
 
+int RedStatsPage(void) { return plugy::pages_shown(); }
+
 void RedStatsDraw(void)
 {
     configure();

@@ -46,7 +46,9 @@ void SetShopPageFromNpc(uint8_t byPage);
 void GetItemName(D2UnitStrc *pUnit, uint16_t *wBuffer, int nSize);
 }   // namespace D2Client::UI::Inv
 
+namespace D2Game::GAME::Server { void sFreeUnusedItemsPeriodic(::SGAMEDATA *); }
 namespace D2Client::UI::Waypoint {
+void sSetWaypointArea(int32_t);
 // Source/D2Client/UI/Waypoint.cpp:282, __stdcall.
 void PopulateList();
 }   // namespace D2Client::UI::Waypoint
@@ -306,21 +308,7 @@ uint32_t call_GetUnitStat(uint32_t, uint32_t, const uint32_t *args, uint32_t nar
 
 }   // namespace
 
-// The table guest_call looks up. Two of the controls map's thirteen functions are NOT here,
-// because they are static in their file and cannot be called from another — each needs a line
-// in tools/redivivus/patches, and neither is worked around here:
-//
-// - 0x0049C760 sSetWaypointArea (Waypoint.cpp:218, `static void sSetWaypointArea(int32_t nAct)`).
-//   The port sets EAX to the act and pushes nothing (d2_walk.cpp:78-80) — Game.exe's original
-//   took the act in EAX — so even un-static'd, the wrapper could not receive the act: the Call
-//   signature carries only ECX, EDX and the pushed words, and the port puts the act in none of
-//   them. The call site must pass it in a carried register as well.
-// - 0x0052D310 sFreeUnusedItemsPeriodic (Server.cpp:1246, `static void
-//   sFreeUnusedItemsPeriodic(::SGAMEDATA *pGamee)`). The port's call site keeps the game pointer
-//   in EDI (gold_pickup.cpp's on_frame), which the Call signature does not carry either — the
-//   same change is needed. (gold_pickup.cpp is not among the red build's units yet,
-//   tools/redivivus/ctr-project.cmake's list, so both gold-pickup wrappers below are dormant
-//   until it is.)
+// Calls needing EAX or EDI go through the full CPU below.
 const Call calls[] = {
     {0x00462D00u, &call_ClickMap},
     {0x00466FE0u, &call_ClearSelectedUnit},
@@ -428,6 +416,8 @@ bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result
     result = 0;
     if (va == red_key_entry) { result = GetKeyState(a[0]); return true; }
     switch (va) {
+    case 0x49c760: D2Client::UI::Waypoint::sSetWaypointArea(cpu.reg(d2rt::R_EAX)); break;
+    case 0x52d310: D2Game::GAME::Server::sFreeUnusedItemsPeriodic((SGAMEDATA *)cpu.reg(d2rt::R_EDI)); break;
     // The source hook precedes the original call, including its extra filename argument.
     case 0x532240: case 0x555600: case 0x40b480: break;
     case 0x407050: result = Fog::Source::SFile::FOG_GetSavePath((char *)x, y); break;

@@ -82,10 +82,22 @@ Stats &stats()
 }
 uint64_t last_prof_report_us() { return 0; }
 
+// The game asked to end (the session, when HOME's "close" or the power button says so): its
+// window's close, which its own loop acts on.
+void request_exit(uint32_t) { red_request_quit(); }
+
+// The game's files around a trip to the HOME menu. The AOT build closes its own there and opens
+// them again; this core's are the game's own layer's, which keeps them open: nothing is done,
+// and the card is not to be taken out while the game is suspended.
+void suspend_files() {}
+void resume_files() {}
+
 bool take_input_message(InputMessage &m) { return red_take_input_message(&m.message, &m.wparam, &m.lparam) != 0; }
 
 // A file of the game's, by the name the game has for it ("d2video.mpq", "data\\local\\video\\..."),
 // as a path on the card: in the game's folder, whatever the case of its letters there.
+// (Video and archive lookups are logged: docs/red-parity.md row D9 — which path a
+// cinematic's file took, loose or from an archive by the port's own MPQ reader.)
 bool host_path(const std::string &guest, bool write, std::string &host)
 {
     // Fog returns a Windows path rooted at the card. Only accept files directly
@@ -106,6 +118,9 @@ bool host_path(const std::string &guest, bool write, std::string &host)
         }
     }
     if (write) return false;
+    const bool trace = guest.size() > 4 && (strcasecmp(guest.c_str() + guest.size() - 4, ".mpq") == 0 ||
+                                             guest.find("video") != std::string::npos ||
+                                             guest.find("Video") != std::string::npos);
     std::string dir = "/3ds/3ds-d2/game";
     size_t at = 0;
     while (at < guest.size()) {
@@ -115,15 +130,16 @@ bool host_path(const std::string &guest, bool write, std::string &host)
         at = end + 1;
         if (part.empty()) continue;
         DIR *d = opendir(dir.c_str());
-        if (!d) return false;
+        if (!d) { if (trace) logf("red: host_path %s: no %s", guest.c_str(), dir.c_str()); return false; }
         std::string found;
         while (struct dirent *e = readdir(d))
             if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
         closedir(d);
-        if (found.empty()) return false;
+        if (found.empty()) { if (trace) logf("red: host_path %s: no %s in %s", guest.c_str(), part.c_str(), dir.c_str()); return false; }
         dir += "/" + found;
     }
     host = dir;
+    if (trace) logf("red: host_path %s -> %s", guest.c_str(), host.c_str());
     return true;
 }
 

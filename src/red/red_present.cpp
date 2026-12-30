@@ -7,6 +7,7 @@
 // What the presentation asks of the app around it (its Hooks) is answered with nothing yet:
 // the bottom screen's view, screenshots, the INFO tab's figures, the 3D mode's depth tags, and
 // what the AOT build does on its guest's account at each frame.
+#include "app/ctr_session.h"
 #include "app/ctr_present.h"
 
 #include <3ds.h>
@@ -34,8 +35,8 @@ void start()
     h.copycheck_changed = [](uint32_t) {};
     h.stage_bottom = red::stage_bottom;
     h.draw_bottom_view = red::draw_bottom_view;
-    h.take_shot_request = [] { return false; };
-    h.save_shot = [](const present::StagedShot &) {};
+    h.take_shot_request = session::take_shot_request;
+    h.save_shot = session::save_shot;
     h.show_stats = red::show_stats;
     h.after_stage = [](const rt::Frame &, uint64_t, uint64_t, uint64_t, uint64_t) {};
     h.advance_guest_clock = [](uint32_t) {};

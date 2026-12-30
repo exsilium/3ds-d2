@@ -4,7 +4,11 @@
 #pragma once
 #include "app/ctr_present.h"
 
-namespace game { class SecondScreen; }
+namespace game {
+class Osk;
+class SecondScreen;
+}   // namespace game
+
 namespace red {
 void install_stash(game::SecondScreen &screen);
 void present(const rt::Frame &f);                                     // a frame to the presentation (red_present.cpp)
@@ -13,4 +17,6 @@ void before_stage(const rt::Frame &f);                                // the fra
 void stage_bottom(const rt::Frame &f);                                // the presentation's hooks
 present::BottomDraw draw_bottom_view(const present::BottomFrame &frame);
 void show_stats(float fps, float draw_ms, float worst_ms);            // the INFO tab's figures, once a second
+game::SecondScreen &second_screen();                                 // the red build's objects (red_app.cpp),
+game::Osk &keyboard();                                                // for the session's start (red_main.cpp)
 }   // namespace red

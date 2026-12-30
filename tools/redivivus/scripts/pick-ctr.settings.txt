@@ -1,0 +1,4 @@
+play=gold,items,itemlist
+skillpad=1
+padcontrols=1
+aimtrace=1

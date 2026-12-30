@@ -1,0 +1,15 @@
+# C2: the 4 ms pad history (issue #206, docs/red-parity.md row C2).
+# red_app.cpp's setup() calls input::start_input_sampler(), which starts
+# the thread that reads the pad every 4 ms into PadHistory (ctr_input.cpp's
+# input_main). The log line "input: the pad read every 4 ms on its own
+# thread" (or "read at the message pump" when no core is free) is the
+# evidence the sampler started. This script only skips the opening videos
+# and quits; the line is in game.log from the first pump.
+# (A physical press shorter than a frame being replayed needs a real
+# button; autoplay and .input.txt both bypass physical sampling, so that
+# half of the row is not shown by a script.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 shot pad-sampler.bmp
+30000 quit

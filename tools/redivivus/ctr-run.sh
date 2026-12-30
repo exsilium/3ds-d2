@@ -40,7 +40,7 @@ fi
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)
-if [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; then
+if [ -z "${RED_KEEP_SESSION:-}" ] && { [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; }; then
     old="$ROOT/build/azahar-old/$(date +%Y%m%d-%H%M%S)-red"; mkdir -p "$old"
     mv "$logs/game.log" "$logs/stderr.txt" "$old"/ 2>/dev/null || true
 fi
@@ -59,6 +59,13 @@ st="$SD/3ds/3ds-d2/settings.txt"
 [ ! -f "$st" ] || [ -f "$st.aside" ] || mv "$st" "$st.aside"
 rm -f "$st"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.settings.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.settings.txt" "$st"
+# (And the last run's log with the reports kept on the card: a run that was ended here before the
+# game closed is a session that did not end in order, which the next start keeps as a report and
+# asks a person about. RED_KEEP_SESSION=1 leaves both, to show that very thing.)
+rp="$SD/3ds/3ds-d2/reports"
+if [ -z "${RED_KEEP_SESSION:-}" ]; then
+    [ ! -d "$rp" ] || [ -d "$rp.aside" ] || mv "$rp" "$rp.aside"
+fi
 rm -f "$red/input.txt"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.input.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.input.txt" "$red/input.txt"
 # (The characters are the AOT build's folder's too, so nothing there is removed but the one the
@@ -120,6 +127,10 @@ cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"
 cp "$st" "$out/settings-after.txt" 2>/dev/null || true
 rm -f "$st"; [ ! -f "$st.aside" ] || mv "$st.aside" "$st"
+if [ -z "${RED_KEEP_SESSION:-}" ]; then
+    [ ! -d "$rp" ] || { ls "$rp" > "$out/reports-kept.txt" 2>/dev/null; rm -rf "$rp"; }
+    [ ! -d "$rp.aside" ] || mv "$rp.aside" "$rp"
+fi
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
 for f in "$red"/screens-*.raw; do
     [ -f "$f" ] || continue

@@ -1,0 +1,18 @@
+54000 expect level1
+58000 circle 70 -140
+70000 circle 140 70
+73000 circle 0 140
+74000 circle 150 -50
+81500 circle 0 0
+82500 expect level2
+93000 circle -130 65
+100000 circle 0 0
+111000 circle 130 -65
+118000 circle 0 0
+129000 circle -130 65
+136000 circle 0 0
+147000 circle 130 -65
+154000 circle 0 0
+165000 circle -130 65
+172000 circle 0 0
+181000 expect level1

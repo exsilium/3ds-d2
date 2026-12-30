@@ -158,13 +158,18 @@ static void vm_leave(void) {
                (unsigned long)(reserved * 4), (unsigned long)(committed * 4), (unsigned long)(vm_pages * 4), (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10));
     }
 }
+static unsigned malloc_sample_max;
+
 /* The arena's figures, in KiB, for the port's INFO tab (include/red_core.h). */
 void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most, unsigned* arena, unsigned* malloc_used, unsigned* heap) {
     struct mallinfo m = mallinfo();
+    vm_enter();
     *reserved = (unsigned)(vm_reserved * 4); *committed = (unsigned)(vm_committed * 4); *reserved_most = (unsigned)(vm_reserved_most * 4);
     *arena = (unsigned)(vm_pages * 4);
     *malloc_used = (unsigned)((m.uordblks - vm_pages * PAGE) >> 10);
     *heap = (unsigned)(__ctru_heap_size >> 10);
+    if (*malloc_used > malloc_sample_max) malloc_sample_max = *malloc_used;
+    vm_leave();
 }
 void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
     (void)offset;
@@ -459,6 +464,7 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
 /* What the run used, said at its end: the C library's heap and the game's arena. */
 void red_end_say(void) {
     struct mallinfo m = mallinfo();
+    printf("red: peak sampled malloc beside arena %u KiB\n", malloc_sample_max);
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
 #ifdef RED_PROF

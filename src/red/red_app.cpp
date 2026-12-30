@@ -265,6 +265,18 @@ void before_stage(const rt::Frame &f)
 
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
+    static int previous = -1;
+    static uint64_t sampled;
+    const int level = game::player_level();
+    const uint64_t now_ms = osGetTime();
+    if (level != previous || now_ms - sampled >= 250) {
+        unsigned reserved, committed, most, arena, used, heap;
+        red_memory(&reserved, &committed, &most, &arena, &used, &heap);
+        if (level != previous)
+            std::printf("red: area %d reserved %u committed %u malloc %u KiB\n", level, reserved, committed, used);
+        previous = level;
+        sampled = now_ms;
+    }
     game::automap_frame(f.pixels, f.width, f.height, f.stride);
     game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
 }

@@ -1,0 +1,10 @@
+# New Barbarian on an empty card. The walk assumes a southeast bridge.
+# Check the area lines as the map varies with the seed.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+30000 click 400 330
+33000 type Tester
+37000 click 690 555
+190000 quit

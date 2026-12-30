@@ -371,11 +371,20 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       // The issue it is for is its guidance: as it reads now, kept with the task and given to the
       // worker with it. (Where it cannot be asked for, the number alone.)
       const seen = issue != null ? lookIssue(issue) : null;
+      // (Everything that can refuse is checked before anything is written — proposal 89, as a
+      // resume does (proposal 70): a create that is refused leaves no row. The proposals it names
+      // are checked here, and tied once the row is in.)
+      const props = (Array.isArray(b.proposals) ? (b.proposals as unknown[]).slice(0, 20) : []).map((p) => Number(p));
+      for (const p of props) {
+        const pr = proposalRow(p);
+        if (!pr) throw new Refused(404, `no proposal ${p}`);
+        if (pr.status !== "accepted") throw new Refused(409, `proposal ${p} is ${pr.status}: a task is given for one that is accepted`);
+      }
       const id = Number(db.prepare("INSERT INTO tasks (created, title, goal, scope, done_when, branch, base, issue, issue_title, issue_url, issue_text, agent, turns, minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(core.now(), title, goal, scope, done_when, b.branch, base, issue, seen?.title ?? null, seen?.url ?? null, seen ? scrub(seen.text) : null, agent, turns, minutes).lastInsertRowid);
       add(`task-${id}`, b.as === "owner" ? "owner" : "chief", `Task ${id} for ${agent}, on ${b.branch} (from ${base})${issue ? `, for #${issue}` : ""}: ${title}`);
       // (Given for proposals, where it says so: each is tied to it.)
-      for (const p of Array.isArray(b.proposals) ? (b.proposals as unknown[]).slice(0, 20) : []) tie(Number(p), id, b.as === "owner" ? "owner" : "chief");
+      for (const p of props) tie(p, id, b.as === "owner" ? "owner" : "chief");
       return shown(row(id)!);
     },
     cancel(id) {

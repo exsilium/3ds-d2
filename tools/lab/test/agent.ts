@@ -681,6 +681,9 @@ try {
       const after = (await list()).find((p) => p.id === lab.id);
       check("a task given for it is tied to it, and said in its thread", given.status === 200 && after.tasks.length === 1 && after.tasks[0].id === given.json.id && after.tasks[0].agent === "near" && ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text.includes(`Task ${given.json.id} is given for this`), after);
       eq("a task is not given for one that was declined, nor tied to a task that is not", [(await task({ agent: "near", branch: "feature/from-a-declined", proposals: [port.id] })).status, (await follow(lab.id, { task: 99999 })).status], [409, 404]);
+      // (Proposal 89: the refusal is checked before anything is written — no row is left behind
+      // for a later poll to take, as one was before.)
+      eq("and the refused create leaves no task row behind", ((await j("GET", "/api/tasks")).json as any[]).filter((t) => t.branch === "feature/from-a-declined").length, 0);
       const built = await follow(lab.id, { built: true, note: "In commit abc1234.", as: "chief" });
       eq("said built, with a word on it", [built.json.built > 0, built.json.built_note, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text], [true, "In commit abc1234.", "Built. In commit abc1234."]);
       await j("POST", `/api/tasks/${given.json.id}/cancel`, {});

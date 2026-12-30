@@ -117,7 +117,7 @@ export function waitRows(w: FloorAnswer["waits"]): WaitRow[] {
   const tasks = [...w.tasks].sort((a, b) => (a.status === "waiting" ? 0 : 1) - (b.status === "waiting" ? 0 : 1) || b.id - a.id);
   return [
     ...proposals.map((p) => ({ kind: "proposal" as const, id: p.id, title: p.title,
-      word: p.author === "chief" ? "the chief's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
+      word: p.author === "chief" ? "the chief's own" : p.author === "owner" ? "the owner's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
       who: p.about === "lab" ? "the lab" : "3ds-d2", href: `#/board/proposal-${p.id}` })),
     ...tasks.map((t) => ({ kind: "task" as const, id: t.id, title: t.title,
       word: t.status === "waiting" ? "waits for an answer" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),

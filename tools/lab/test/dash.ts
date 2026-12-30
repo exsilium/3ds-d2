@@ -277,10 +277,10 @@ for (const f of webFiles) {
     machineRows(answer).map((x: any) => x.name), ["idle-one", "far", "wait-one", "off-one"]);
 
   eq("what waits: passed to the owner first, then with the chief, then tasks waiting and failed",
-    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab", author: "far" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2", author: "far" }, { id: 3, title: "P three", status: "escalated", about: "lab", author: "chief" }],
+    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab", author: "far" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2", author: "far" }, { id: 3, title: "P three", status: "escalated", about: "lab", author: "chief" }, { id: 6, title: "P six", status: "escalated", about: "lab", author: "owner" }],
       tasks: [{ id: 4, title: "T failed", status: "failed", agent: "far" }, { id: 5, title: "T waiting", status: "waiting", agent: "idle-one" }] })
       .map((x: any) => [x.kind, x.id, x.word, x.who, x.href]),
-    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 3, "the chief's own", "the lab", "#/board/proposal-3"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
+    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 3, "the chief's own", "the lab", "#/board/proposal-3"], ["proposal", 6, "the owner's own", "the lab", "#/board/proposal-6"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
      ["task", 5, "waits for an answer", "idle-one", "#/tasks/5"], ["task", 4, "failed", "far", "#/tasks/4"]]);
   eq("nothing waits gives no rows", waitRows({ proposals: [], tasks: [] }), []);
 

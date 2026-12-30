@@ -98,11 +98,11 @@ export function roundUsage(dir: string, round: number): RoundUsage | null {
 }
 export interface Work {
   proposals(): Proposal[];
-  /** A proposal made: by an agent (its name), or from the lab's own machine by the owner or the chief. One of the same author and title that waits is not made twice. A proposal of the chief's is with the owner from its making. */
+  /** A proposal made: by an agent (its name), or from the lab's own machine by the owner or the chief. One of the same author and title that waits is not made twice. A proposal of the chief's or the owner's is with the owner from its making. */
   propose(author: string, b: Record<string, unknown>): Proposal;
   /** A task given for a proposal, or a proposal said to be built (by the chief or the owner, from the lab's own machine). */
   follow(id: number, b: Record<string, unknown>): Proposal;
-  /** Decided, from the lab's own machine: the chief accepts or declines one that waits, or passes it to the owner; the owner accepts or declines any that is not decided. No one decides a proposal of their own. */
+  /** Decided, from the lab's own machine: the chief accepts or declines an agent's that waits, or passes it to the owner; the owner accepts or declines any that is not decided, their own included — the owner's word is the last. The chief decides no proposal of its own or of the owner's. */
   decide(id: number, b: Record<string, unknown>): Proposal;
   threads(): ThreadMark[];
   thread(name: string): { thread: string; messages: Message[] } & ThreadIssue;
@@ -523,9 +523,9 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const task = num(b.task, "task"), issue = num(b.issue, "issue") ?? (task ? row(task)?.issue ?? null : null);
       const same = db.prepare("SELECT * FROM proposals WHERE author = ? AND title = ? AND status IN ('proposed', 'escalated')").get(author, title) as unknown as ProposalRow | undefined;
       if (same) return shownProposal(same);
-      // (A proposal of the chief's is with the owner from its making: the state the lab has for
-      // one passed to the owner. No one decides a proposal of their own — see decide below.)
-      const status = author === "chief" ? "escalated" : "proposed";
+      // (A proposal of the chief's or the owner's is with the owner from its making: the state the
+      // lab has for one passed to the owner. The chief decides neither — see decide below.)
+      const status = author === "chief" || author === "owner" ? "escalated" : "proposed";
       const id = Number(db.prepare("INSERT INTO proposals (created, author, session, about, title, text, task, issue, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(core.now(), author, calling.get(author) ?? null, about, title, text, task, issue, status).lastInsertRowid);
       if (author !== "chief") tell("proposal", `proposal-${id}`, `${author} proposes, for ${about === "lab" ? "the lab" : "3ds-d2"}: ${title}`);
@@ -554,9 +554,12 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const decision = b.decision === "accept" || b.decision === "decline" || b.decision === "escalate" ? b.decision : null;
       if (!decision) throw new Refused(400, "decision: accept, decline or escalate");
       if (p.status === "accepted" || p.status === "declined") throw new Refused(409, `proposal ${id} is ${p.status}`);
-      // (No one decides a proposal of their own: a proposal of the chief's is the owner's to
-      // decide, and the owner's own is not the owner's to decide either.)
-      if (by === p.author) throw new Refused(409, `proposal ${id} is ${by}'s own: no one decides a proposal of their own`);
+      // (The owner's word is the last on every proposal: the owner decides any that is not
+      // decided, their own included. The rule against deciding one's own is the chief's alone:
+      // the chief does not decide a proposal the chief wrote, nor one the owner wrote — both are
+      // with the owner from their making. An agent's proposal the chief decides as before.)
+      if (by === "chief" && p.author === "chief") throw new Refused(409, `proposal ${id} is the chief's own: the chief does not decide a proposal of its own`);
+      if (by === "chief" && p.author === "owner") throw new Refused(409, `proposal ${id} is the owner's: with the owner from its making`);
       // (What was passed to the owner is the owner's: the chief does not take it back.)
       if (by === "chief" && p.status === "escalated") throw new Refused(409, `proposal ${id} is with the owner`);
       if (by === "owner" && decision === "escalate") throw new Refused(400, "decision: the owner accepts or declines");

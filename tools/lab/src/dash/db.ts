@@ -317,6 +317,11 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec("ALTER TABLE sessions ADD COLUMN arena_address TEXT");
   },
+  // The lanes a followed commit is given, by what it changed (proposal 88): why a job has the
+  // lanes it has, kept with it and shown beside it on the Tests page.
+  (db) => {
+    db.exec("ALTER TABLE test_jobs ADD COLUMN lane_note TEXT");
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

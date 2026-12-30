@@ -11,6 +11,8 @@ interface Job {
   started: number | null; ended: number | null; exit_status: number | null; error: string | null;
   results: LaneResult[]; passed: number; failed: number; all_passed: boolean;
   auto: string | null; since: { id: number; commit: string; changed: { lane: string; was: string; now: string }[] } | null;
+  /** Why these lanes: the rule that chose them by what the commit changed; null: the usual ones. */
+  lane_note: string | null;
 }
 interface Followed { branch: string; agent: string | null; head: string | null; checked: number | null; error: string | null; play_s: number | null; skipped?: { commit: string; files: number } | null }
 interface Detail { job: Job; lane: string | null; log: string[] }
@@ -30,6 +32,10 @@ function verdict(j: Job): HTMLElement {
 function changedSince(j: Job): (HTMLElement | string)[] {
   return (j.since?.changed ?? []).flatMap((c) => [" ", h("span", { class: `chip st ${c.now === "pass" ? "st-done" : "st-failed"}`, title: `${c.lane} ${c.was === "pass" ? "passed" : c.was} at ${j.since!.commit.slice(0, 12)} (#${j.since!.id}), and ${c.now === "pass" ? "passes" : c.now === "fail" ? "fails" : `is ${c.now}`} here` },
     `${c.lane}: ${c.was} → ${c.now}`)]);
+}
+// Why a job has the lanes it has: the rule that chose them by what the commit changed (proposal 88).
+function laneNote(j: Job): HTMLElement | null {
+  return j.lane_note ? h("span", { class: "chip", title: "The lanes were chosen by the files that differ from the last commit tested (the table in tools/lab/src/lanes.ts)" }, j.lane_note) : null;
 }
 
 export async function testsPage(arg: string): Promise<HTMLElement> {
@@ -102,7 +108,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
         h("th", { class: "n" }, "Asked"), h("th", { class: "n" }, "Took", h("small", null, "m:ss")), h("th", null, ""))),
       h("tbody", null, list.map((j) => h("tr", { class: open?.id === j.id ? "on" : "" },
         h("td", null, h("a", { class: "name", href: `#/tests/${j.id}`, onclick: (e: Event) => { e.preventDefault(); open = { id: j.id, lane: null }; history.replaceState(null, "", `#/tests/${j.id}`); void refresh(); } }, `#${j.id}${j.label ? ` ${j.label}` : ""}`)),
-        h("td", null, verdict(j), changedSince(j)),
+        h("td", null, verdict(j), changedSince(j), laneNote(j) ? [" ", laneNote(j)] : null),
         h("td", null, j.agent),
         h("td", { class: "mono" }, j.commit_asked.slice(0, 12)),
         h("td", null, j.results.map((r) => [laneChip(r, () => { open = { id: j.id, lane: r.lane }; void refresh(); }), " "])),
@@ -125,7 +131,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
     const j = d.job;
     const box = h("pre", { class: "logbox mono", tabIndex: 0 }, d.log.length ? d.log.join("\n") : "Nothing of it has come yet.");
     openBox.replaceChildren(h("section", { class: "card", style: "margin-top:8px" },
-      h("header", null, h("h3", null, `#${j.id}${j.label ? ` ${j.label}` : ""}`), verdict(j), h("span", { class: "dim" }, `${j.agent} · ${j.commit_asked}`), h("span", { class: "spacer" }),
+      h("header", null, h("h3", null, `#${j.id}${j.label ? ` ${j.label}` : ""}`), verdict(j), laneNote(j), h("span", { class: "dim" }, `${j.agent} · ${j.commit_asked}`), h("span", { class: "spacer" }),
         h("button", { type: "button", onclick: () => { open = null; history.replaceState(null, "", "#/tests"); void refresh(); } }, "Close")),
       j.error ? h("div", { class: "error" }, j.error) : null,
       j.since ? h("header", null, h("span", { class: "dim" }, `Against ${j.since.commit.slice(0, 12)} (#${j.since.id}) on ${j.agent}: `, j.since.changed.length ? "" : "every lane came out the same"), changedSince(j)) : null,

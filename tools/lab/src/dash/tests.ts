@@ -12,7 +12,7 @@ import { AGENT_NAME, COMMIT, tailLines } from "./experiments.ts";
 import type { Core } from "./experiments.ts";
 import { putFile, SILENT_S } from "./agents.ts";
 import { Refused } from "./refused.ts";
-import { LANES, LANE_NAMES, readResults } from "../lanes.ts";
+import { LANES, LANE_NAMES, readResults, usualLanes } from "../lanes.ts";
 import type { LaneResult } from "../lanes.ts";
 
 export interface TestsRow {
@@ -21,6 +21,8 @@ export interface TestsRow {
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null;
   /** The branch it was queued for by the lab itself (follow.ts); null: asked for by hand. */
   auto: string | null;
+  /** Why these lanes: the rule of the table (src/lanes.ts) that chose them; null: the usual ones, or asked by hand. */
+  lane_note: string | null;
 }
 /** A job of a followed branch set against the one before it on the same machine: the lanes that came out otherwise. */
 export interface Since { id: number; commit: string; changed: { lane: string; was: string; now: string }[] }
@@ -41,11 +43,13 @@ export interface Tests {
   /** Whether the one it runs is to stop: cancelled here, or not its own any more. */
   stopAsked(agent: string, id: number): boolean;
   /**
-   * A followed branch is at this commit: its usual lanes queued for an agent, unless they were
+   * A followed branch is at this commit: its lanes queued for an agent, unless they were
    * already. One of the branch's that still waits is for a commit overtaken, and is dropped.
+   * `choice` is what the files that differ from the last commit tested give, by the table in
+   * src/lanes.ts (follow.ts works it out); none: the usual lanes, as before.
    */
-  follow(branch: string, commit: string, agent: string | null): { id: number | null; agent: string | null; why: string | null };
-  /** The commit the branch's last tests job was for, or nothing where it has had none. */
+  follow(branch: string, commit: string, agent: string | null, choice?: { lanes: string[]; note: string | null }): { id: number | null; agent: string | null; why: string | null };
+  /** The commit the branch's last tests job that ran was for, or nothing where it has had none. */
   lastFollowed(branch: string): string | null;
   /** The agent began again: one it ran has ended there without a word. */
   lost(agent: string): void;
@@ -167,21 +171,28 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
       const r = row(id);
       return !r || r.agent !== agent || r.status === "cancelled";
     },
-    follow(branch, commit, agent) {
+    follow(branch, commit, agent, choice) {
       if (db.prepare("SELECT id FROM test_jobs WHERE auto = ? AND commit_asked = ? LIMIT 1").get(branch, commit)) return { id: null, agent: null, why: null };
       // The machine: the one named, or one that runs tests jobs, those heard from last first.
       const rows = db.prepare("SELECT name, can, last_seen FROM agents WHERE local = 0 ORDER BY last_seen DESC").all() as { name: string; can: string; last_seen: number }[];
       const able = rows.filter((a) => { try { return (JSON.parse(a.can) as { tests?: boolean }).tests === true; } catch { return false; } });
       const to = agent ? able.find((a) => a.name === agent) : able[0];
       if (!to) return { id: null, agent: null, why: agent ? `${agent} is not an agent that runs tests jobs` : "no agent that runs tests jobs has registered" };
+      const asked = choice?.lanes ?? usualLanes();
+      if (!asked.length || asked.some((l) => !LANE_NAMES.includes(l))) return { id: null, agent: null, why: "the lanes the changed files give are not lanes this lab knows" };
+      // (A queued job of the branch's is for a commit overtaken: dropped, and the newer commit's
+      // job is set against the last commit actually tested, so one run covers both.)
       db.prepare("DELETE FROM test_jobs WHERE auto = ? AND status = 'queued'").run(branch);
-      const lanes = LANES.filter((l) => l.usual).map((l) => l.name);
-      const id = Number(db.prepare("INSERT INTO test_jobs (created, label, agent, commit_asked, lanes, auto) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(core.now(), `${branch} at ${commit.slice(0, 12)}`, to.name, commit, JSON.stringify(lanes), branch).lastInsertRowid);
+      const lanes = LANE_NAMES.filter((l) => asked.includes(l));   // each once, in the order they run
+      const id = Number(db.prepare("INSERT INTO test_jobs (created, label, agent, commit_asked, lanes, auto, lane_note) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(core.now(), `${branch} at ${commit.slice(0, 12)}`, to.name, commit, JSON.stringify(lanes), branch, choice?.note ?? null).lastInsertRowid);
       return { id, agent: to.name, why: null };
     },
     lastFollowed(branch) {
-      return (db.prepare("SELECT commit_asked FROM test_jobs WHERE auto = ? ORDER BY id DESC LIMIT 1").get(branch) as { commit_asked: string } | undefined)?.commit_asked ?? null;
+      // (The last commit actually tested: a job that ran to an end, done or failed. One still
+      // queued or running has tested nothing yet, and the next commit's lanes are chosen by what
+      // differs from this one, so that nothing is passed over.)
+      return (db.prepare("SELECT commit_asked FROM test_jobs WHERE auto = ? AND status IN ('done', 'failed') ORDER BY id DESC LIMIT 1").get(branch) as { commit_asked: string } | undefined)?.commit_asked ?? null;
     },
     lost(agent) {
       for (const r of db.prepare("SELECT id FROM test_jobs WHERE status = 'running' AND agent = ?").all(agent) as { id: number }[])

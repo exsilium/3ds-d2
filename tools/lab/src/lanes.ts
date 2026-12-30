@@ -41,6 +41,54 @@ export const LANES: Lane[] = [
 ];
 export const LANE_NAMES = LANES.map((l) => l.name);
 
+// ---- the lanes a followed commit is given, by what it changed (proposal 88) ----
+// What the test lanes do not test: the lab itself, the documents, and the repository's own
+// top-level texts.
+const UNTESTED_FILES = /^(tools\/lab\/|docs\/|[^/]+\.(md|txt)$|LICENSE[^/]*$|\.github\/ISSUE_TEMPLATE\/)/;
+// The red build's own files and its documents (docs/red-*.md, docs/redivivus.md): nothing the
+// AOT build compiles is among them.
+const RED_FILES = /^(src\/red\/|tools\/redivivus\/|docs\/red[^/]*\.md$)/;
+// The port's own files, which the lanes build or run.
+const PORT_FILES = /^(src\/runtime\/|src\/game\/|src\/app\/|src\/plugy\/|tests\/|scripts\/|\.github\/workflows\/)/;
+
+export interface LaneRule {
+  /** Every file of the commit must match this for the row to apply. */
+  files: RegExp;
+  /** The lanes given, in the order they run; "usual": all the usual lanes, as before. */
+  lanes: string[] | "usual";
+  /** Why, shown beside the job on the Tests page; null: nothing to say. */
+  note: string | null;
+}
+/**
+ * The lanes a followed commit is given, by the files that differ from the last commit tested.
+ * One table, in order: a commit is given the first row that every one of its files matches. A
+ * commit that matches no row but the last — a mixed one, or files the table does not name — is
+ * given the usual lanes, as before. The red row stands before the untested one: a commit of the
+ * red build's documents alone is given the red lane and cia, not none.
+ */
+export const LANE_RULES: LaneRule[] = [
+  { files: RED_FILES, lanes: ["cia", "red"], note: "red and cia: only the red build's files changed" },
+  { files: UNTESTED_FILES, lanes: [], note: "no lanes: only the lab's own files or the documents changed" },
+  { files: PORT_FILES, lanes: "usual", note: null },
+  { files: /./, lanes: "usual", note: null },
+];
+
+/** The usual lanes, in the order they run. */
+export const usualLanes = (): string[] => LANES.filter((l) => l.usual).map((l) => l.name);
+
+/**
+ * The lanes and the note for a commit's changed files, by the table above; null where what
+ * changed cannot be said (no files, or the diff could not be had): the usual lanes, with no note.
+ */
+export function lanesForFiles(files: string[] | null): { lanes: string[]; note: string | null } | null {
+  if (!files || !files.length) return null;
+  for (const r of LANE_RULES) {
+    if (!files.every((f) => r.files.test(f))) continue;
+    return { lanes: r.lanes === "usual" ? usualLanes() : r.lanes, note: r.note };
+  }
+  return { lanes: usualLanes(), note: null };
+}
+
 export type LaneState = "waiting" | "running" | "pass" | "fail" | "not run";
 export interface LaneResult { lane: string; state: LaneState; seconds: number | null; code: number | null; line: string }
 

@@ -30,15 +30,17 @@ const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${
 
 // (The branch the lab follows is where this says: nothing is asked of a remote here.)
 let branchAt: string | null = null;
-// (...and what differs between two of its commits: nothing is asked of git either.)
+// (...and what differs between two of its commits: nothing is asked of git either. diffFrom says
+// which commit a diff was asked from, so a test can see what a job was set against.)
 let branchChanged: string[] | null = ["src/game/d2_native.cpp"];
+let diffFrom: string | null = null;
 // (The lab's first package, #224: a file of this test's, as a machine's own would be.)
 const seedFile = path.join(tmp, "first-package.md");
 fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
 // (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, and its server started again.)
 let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
 const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
-  follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async () => branchChanged, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
+  follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async (from: string) => { diffFrom = from; return branchChanged; }, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
   const r = await fetch(base + p, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -867,6 +869,7 @@ try {
   branchAt = c3;
   await dash.follow!.check();
   eq("of two commits that came while the agent was busy, the newest waits", (await autos()).map((t) => [t.commit_asked, t.status]), [[c1, "done"], [c3, "queued"]]);
+  eq("the newer commit's job is set against the last commit actually tested, not the overtaken one", diffFrom, c1);
   await j("POST", `/api/tests/${hold.json.id}/cancel`, {});
   const a3 = (await autos())[1];
   const a3d = await tended(a3.id);
@@ -904,6 +907,31 @@ try {
     branchAt = "c".repeat(40);
     await dash.follow!.check();
     eq("where what changed cannot be said, the lanes are run", (await autos()).some((t) => t.commit_asked === "c".repeat(40)), true);
+    branchChanged = ["src/game/d2_native.cpp"];
+  }
+
+  // ---- the lanes follow what changed (proposal 88): the red build's files alone, and a mixed commit ----
+  // (The agent is held at a slow job while the commits come, so the jobs wait and can be read.)
+  {
+    const hold2 = await tests({ commit: "5100abc", lanes: ["host"], label: "holds the agent for the lane rules" });
+    await until("the agent is at the holding job", async () => (await tjob(hold2.json.id))?.job.status === "running", 60000);
+    branchChanged = ["src/red/red_automap.cpp", "tools/redivivus/patches/001-x.patch", "docs/red-parity.md"];
+    branchAt = "d".repeat(40);
+    await dash.follow!.check();
+    const red = (await autos()).find((t) => t.commit_asked === "d".repeat(40));
+    eq("a commit of the red build's files alone is given the red lane and cia, with the why kept beside it",
+      red ? [red.lanes, red.lane_note, red.status] : null, [["cia", "red"], "red and cia: only the red build's files changed", "queued"]);
+    branchChanged = ["src/red/x.cpp", "src/game/y.cpp"];
+    branchAt = "e".repeat(40);
+    await dash.follow!.check();
+    const now = await autos();
+    const mixed = now.find((t) => t.commit_asked === "e".repeat(40));
+    check("a mixed commit is given the usual lanes, with no why beside it",
+      !!mixed && mixed.lanes.includes("aot") && mixed.lanes.includes("host") && mixed.lane_note === null, mixed);
+    eq("the overtaken commit's queued job is replaced by the newer one", now.some((t) => t.commit_asked === "d".repeat(40)), false);
+    eq("and the newer one's lanes are set against the last commit actually tested, not the overtaken one", diffFrom === "d".repeat(40), false);
+    await j("POST", `/api/tests/${mixed!.id}/cancel`, {});
+    await j("POST", `/api/tests/${hold2.json.id}/cancel`, {});
     branchChanged = ["src/game/d2_native.cpp"];
   }
 

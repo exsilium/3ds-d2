@@ -15,7 +15,8 @@ Patch `0006-plugy-seams.patch` attaches S1–S25 and B1–B6. The stub rows have
 separate address on red. The network transfer at S26–S40 remains unattached.
 `src/red/red_app.cpp` installs the two shared native groups after loading settings.
 `red_stash.cpp` reads the page options again at character load. The build also
-links `extras.cpp` for the buttons' embedded pictures and leaves its installer off.
+links `extras.cpp`, `world_event.cpp` and `uber_quest.cpp` and installs them
+(task 31, patch 0008; the next section).
 
 `red_native.cpp` registers callbacks by name and checks their argument counts.
 `game::apply_sites` succeeds without writing code. Each hook declared in `red_core.h`
@@ -67,6 +68,73 @@ the main menu returned. Check that log line as well as the menu result.
 
 The remaining sections describe the original map and proposed division.
 The source hooks above supersede the corresponding estimates.
+
+## Extras, the World Event and the Uber Quest on red
+
+Patch `0008-plugy-extras.patch` (on top of 0001–0006 alone; 0007 is another
+task's) attaches E1–E30, W1–W4 and U1–U6. `src/red/red_extras.cpp` and
+`src/red/red_events.cpp` are the adapters the hooks call; `red_app.cpp`
+installs them beside the stash's after loading settings. `src/plugy`'s three
+files are compiled unchanged, as the stash's are.
+
+- The AOT build's flag bytes at 0x6cbfe0–0x6cbfe8 are the port's own array
+  `red_plugy_flags[9]` here (the `006CBFE0` row in `red_globals.txt`, the
+  `red_key_entry` pattern): the unchanged `extras.cpp` writes them through the
+  stand-in CPU (`extras_frame`, `inventory_native`) and the hooks read them
+  through `RedPlugyFlag(which)`. The install writes them at once, so no hook
+  reads them unset.
+- The runes count and table pointer (0x96ca98/0x96ca9c) are one record: the
+  `0096CA98` row spans both fields (`D2RunesTxtTableStrc`). The experience
+  table's store (0x96c8a8) has no row and is refused; the patched source
+  stores the pointer itself before the hook, and the native edits the rows
+  through the pointer it is given in EAX.
+- Init order: the data tables compile when a game is created, after the
+  install, so the table hooks (E17, E18, E22) reach their natives directly.
+  The adapters still keep a table met before the install and hand it over at
+  the install, and do the game's own work until then.
+- E15/E16 are two calls (`RedLevelStats`, `RedLevelSkills`), one per native,
+  where the map's grouping allowed one hook for both. E19 replaces the read
+  call in `ParsePresetsOfDrlgFile` for every .ds1; the native filters by name
+  and falls through to the game's read. E27 asks `RedModFile`/`RedModFilePath`
+  before `GetFileBlockEntry`; a name that is a Game.exe address rather than a
+  real pointer is refused (logged "not named in the red build yet") and the
+  game opens the file its own way. U1–U5 are way-1 body replacements
+  (`#if defined(__3DS__)` in the function) calling the port's natives; W3's
+  native calls the game's look-up through the `0x52e860` wrapper. The
+  file-local `sSpawnMonsterInternal` and `sParseInputItem` have C wrappers in
+  the patch (`RedSpawnSuperUnique`, `RedCompileCubeInput`, 0006's pattern),
+  reached from `red_calls.cpp`.
+- Some file opens reach the E27 hook with a name that is a Game.exe address
+  (seen in the runs' logs as refused 63-byte reads); which call paths hand
+  those over is not isolated yet. Nothing changes behaviour: the native
+  answers 0 and the game opens the file from the archives.
+
+Checking them, as the stash's runs (same disposable card, same fixture,
+`CTR_RUN_OUT` a different directory each time; the script's clock and the
+autoplay's drift apart under emulation, about 1.2–1.3 to one, so the shots
+span the window rather than one guessed moment):
+
+```sh
+RED_SCREENS=150 CTR_RUN_OUT="$PWD/build/redivivus/ctr/extras" tools/redivivus/ctr-run.sh 360 extras-ctr
+RED_SCREENS=150 CTR_RUN_OUT="$PWD/build/redivivus/ctr/bigstash" tools/redivivus/ctr-run.sh 360 bigstash-ctr
+RED_SCREENS=150 CTR_RUN_OUT="$PWD/build/redivivus/ctr/events" tools/redivivus/ctr-run.sh 360 events-ctr
+```
+
+`extras-ctr` (settings `stash,ilvl,lifemana,regenmap,cowportal,nihlathak,
+ladder,fullexp,cain,shiftlimit,skillpts,nobnet`) kept frames with the life and
+mana numbers over the globes and "Item Level: 6" in a ring's popup, the stash
+panel open at Personal Page 1; the log carried the first-run line of each hook
+that ran. `bigstash-ctr` (`stash,bigstash,ilvl,lifemana`) logged "the stash is
+ten squares by ten", the panel flag read on, and "plugy\\tradestash.dc6 is
+opened from beside the saves", and kept the panel ten by ten in PlugY's own
+picture. `events-ctr` (`stash,worldevent,uber`) entered a normal game with
+both on: the log's lines from the game look-up (W3), client join (W4) and room
+init (U6) hooks, and the World Event's own line at the join ("1176 Stones of
+Jordan sold, the event at 1194 (item flags 0041, id 522, unique 123)"), its
+item compiled through the patched cube-input wrapper. No scripted game reached
+the cow portal, Nihlathak, points-a-level, shift-limit or Battle.net hooks,
+and the World Event itself and the Uber portals were not played; /players has
+no row and its write is refused.
 
 ## Counts
 

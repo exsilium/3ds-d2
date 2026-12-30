@@ -6,6 +6,7 @@
 
 namespace game { class SecondScreen; }
 namespace red {
+void install_panels(game::SecondScreen &screen);
 void install_stash(game::SecondScreen &screen);
 void present(const rt::Frame &f);                                     // a frame to the presentation (red_present.cpp)
 void frame_size(int width, int height);                               // each frame's, from RedPresent

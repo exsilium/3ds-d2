@@ -116,6 +116,7 @@ void setup()
         settings::setup(ss, sh);
         settings::load();
         red::install_stash(g_ss);
+        red::install_panels(g_ss);
     }
     bottom::setup({&g_ss, &g_osk});
     {

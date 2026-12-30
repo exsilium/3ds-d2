@@ -31,6 +31,8 @@
 007C54A8 9216 9216 gaGroundItemLabels
 # d2_menus.cpp: the game's own menu (Escape).
 007BC938 4 4 gnEscMenuSelectedIndex
+# d2_menus.cpp follows these two native pointers. The menu header's count
+# and spacing (006bd588/006bd58c in one ELF) move at link time.
 007BC93C 4 4 gpEscMenuItemCount
 007BC940 4 4 gpEscMenuCurrentTable
 
@@ -266,7 +268,6 @@
 # src/red/red_calls.cpp, not data rows.
 #
 # Other candidates for features not installed here:
-# - 0x724A48 (panel_ui.cpp's kStatButtons): the character page's stat-button array — probable.
 # - 0x96CA98/0x96CA9C (extras.cpp's kRunesCount/kRunesTable): D2Common::DATATBLS::ItemTbls::
 #   nTxtRunesSize — probable.
 # - 0x96C8A8 (extras.cpp's kExperienceTable): D2Common::DATATBLS::MonsterTbls::sgtDataTable.
@@ -295,3 +296,6 @@
 007BB638 514 514 D2Client::UI::Chat::gwszChatInputText
 007BB5E8 4 4 gnChatInputTextLength
 006CC45C 4 4 red_key_entry
+
+# Four packed stat buttons in char.cpp, 14 bytes each.
+00724A48 56 56 gaStatScreenButtons

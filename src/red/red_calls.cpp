@@ -395,6 +395,32 @@ namespace Storm { int SMsgBreakHandlerChain(void *); }
 namespace Fog::Source::SFile { int FOG_GetSavePath(char *, size_t); }
 namespace D2CMP::SRC::CelCmp { void FixupPointersAndPrepare(DC6 *, DC6 **, char *, int32_t, int32_t, char *); }
 
+struct D2SkillStrc;
+struct D2CubeMainTxt;
+struct D2ItemTypesTxt;
+struct D2GemsTxt;
+struct D2RunesTxtTableStrc;
+struct D2RunesTxt;
+namespace D2Common::Skills {
+int GetSkillLevel(D2UnitStrc *, D2SkillStrc *, BOOL);
+int32_t D2GetSkillCalc(D2UnitStrc *, int32_t, uint32_t, int32_t);
+void AddSkill(D2UnitStrc *, uint32_t, int32_t, int32_t, char *, int32_t);
+}
+namespace D2Game::GAME::SCmd { void SendSetSkillLevel(D2ClientStrc *, D2UnitStrc *, uint16_t, uint8_t, uint8_t); }
+namespace D2Game::GAME::Server { void SaveAllPlayers(SGAMEDATA *); }
+namespace D2Common::Txt::Cube {
+D2CubeMainTxt *GetRecipeByIndex(int32_t);
+int32_t GetRecipeCount();
+}
+namespace D2Common::ITEMS::Items { D2ItemTypesTxt *GetLine(int32_t); }
+namespace D2Common::DATATBLS::ItemTbls {
+D2GemsTxt *GemsGetLine(int32_t);
+D2RunesTxtTableStrc *GetRuneTableSize();
+D2RunesTxt *GetRunewordTxtRecord(int32_t);
+}
+namespace D2Lang::StrTable::strtable { uint16_t *GetStringByKey(uint8_t *); }
+namespace D2gfx::D2GFX { void DrawSolidRectEx(int32_t, int32_t, int32_t, int32_t, uint8_t, uint32_t); }
+
 int16_t GetKeyState(int);
 volatile uint32_t red_key_entry = 0x6cc45c;
 
@@ -446,6 +472,22 @@ bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result
     case 0x629da0: result = GetItemDataFileIndex((D2UnitStrc *)a[0]); break;
     case 0x6335f0: result = uintptr_t(D2Common::DATATBLS::ItemTbls::ItemsGetLine(a[0])); break;
     case 0x55ca40: result = RedDuplicate((void *)a[0], (void *)cpu.reg(d2rt::R_EBX), (void *)cpu.reg(d2rt::R_EAX)); break;
+    // Panel points, extra pages and chat. The stat formatter takes its output in ESI.
+    case 0x4833e0: result = uintptr_t(RedCharStats(x)); break;
+    case 0x647280: D2Common::Skills::AddSkill((D2UnitStrc *)a[0], a[1], a[2], a[3], (char *)a[4], a[5]); break;
+    case 0x6442a0: result = D2Common::Skills::GetSkillLevel((D2UnitStrc *)a[0], (D2SkillStrc *)a[1], a[2]); break;
+    case 0x646ca0: result = D2Common::Skills::D2GetSkillCalc((D2UnitStrc *)a[0], a[1], a[2], a[3]); break;
+    case 0x53c4a0: D2Game::GAME::SCmd::SendSetSkillLevel((D2ClientStrc *)x, (D2UnitStrc *)y, a[0], a[1], a[2]); break;
+    case 0x52ca10: D2Game::GAME::Server::SaveAllPlayers((SGAMEDATA *)x); break;
+    case 0x4e4d80: result = RedPrintStat((void *)a[0], (void *)a[1], a[2], a[3], a[4], (uint16_t *)cpu.reg(d2rt::R_ESI)); break;
+    case 0x524e20: result = uintptr_t(D2Lang::StrTable::strtable::GetStringByKey((uint8_t *)x)); break;
+    case 0x639cb0: result = uintptr_t(D2Common::DATATBLS::ItemTbls::GetRuneTableSize()); break;
+    case 0x639d60: result = uintptr_t(D2Common::DATATBLS::ItemTbls::GetRunewordTxtRecord(a[0])); break;
+    case 0x555c90: result = uintptr_t(GetLine(x)); break;
+    case 0x6372c0: result = uintptr_t(D2Common::DATATBLS::ItemTbls::GemsGetLine(a[0])); break;
+    case 0x4f6300: D2gfx::D2GFX::DrawSolidRectEx(a[0], a[1], a[2], a[3], a[4], a[5]); break;
+    case 0x66a1b0: result = uintptr_t(D2Common::Txt::Cube::GetRecipeByIndex(a[0])); break;
+    case 0x66a200: result = D2Common::Txt::Cube::GetRecipeCount(); break;
     case 0x463dd0: result = uintptr_t(D2Client::UNIT::Player::GetPlayerUnitUI()); break;
     case 0x454600: result = uintptr_t(D2Client::UI::ui::GetBuySellBtnDC6()); break;
     case 0x455f20: result = D2Client::UI::ui::SetUIFlag(x, y, a[0]); break;

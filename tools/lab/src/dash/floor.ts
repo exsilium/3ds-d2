@@ -58,8 +58,12 @@ export interface FloorAnswer {
   now: number; from: number;
   /** The machines that take tasks (an agent beside the lab with a coding agent). */
   machines: FloorMachine[];
-  /** The lab's own machine, and what it runs now. */
-  host: { name: string; running: FloorRun[] };
+  /** The lab's own machine, and what it runs now. could_not_update: its own last update refused
+   * (the new code did not come up on a spare port), and the old server stays on its code. */
+  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+  /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it.
+   * Null: no update is waiting. */
+  update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
   /** What waits for a decision: proposals not decided, tasks failed or waiting for an answer. */
   waits: { proposals: FloorWaitProposal[]; tasks: FloorWaitTask[] };
   /** Tasks ended in the last 24 hours, and the day's sum by machine. */
@@ -83,7 +87,11 @@ function roundCostSoFar(dir: string | null): { input: number; output: number } |
   return c ? { input: c.input, output: c.output } : null;
 }
 
-export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number }): FloorAnswer {
+export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number;
+  /** An update asked to wait, holding now (the server's own state). */
+  updateWaiting?: () => { since: number; limit_s: number; held_by: string[] } | null;
+  /** The lab's own last update, as lab-update.json has it (for its refused why). */
+  labUpdated?: () => unknown }): FloorAnswer {
   const now = o.now, from = now - FLOOR_DAY_S, localName = o.localName;
   const agents = db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[];
 
@@ -184,5 +192,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     return { machine: name, local, spans };
   });
 
-  return { now, from, machines, host: { name: localName, running }, waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
+  return { now, from, machines, host: { name: localName, running, could_not_update: (o.labUpdated?.() as { refused?: string } | null)?.refused ?? null },
+    update_waiting: o.updateWaiting?.() ?? null,
+    waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
 }

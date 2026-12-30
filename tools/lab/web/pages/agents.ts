@@ -18,7 +18,9 @@ interface TaskMark { id: number; title: string; agent: string; status: string }
 interface Made { name: string; file: string; fingerprint: string }
 interface TestsMark { id: number; agent: string | null; status: string; commit_asked?: string | null }
 interface SessionKept { id: string; agent: string; opened: number; last: number; ended: number | null; commit_at: string | null }
-interface Lab { started_on: string | null; head: string | null; stale: boolean; can_restart: boolean; root?: string; branch?: string | null; address?: string; port?: number; updated: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean } | null }
+interface Lab { started_on: string | null; head: string | null; stale: boolean; can_restart: boolean; root?: string; branch?: string | null; address?: string; port?: number;
+  updated: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean; refused?: string; waited_s?: number; at_limit?: boolean; held_by?: string[] } | null;
+  update_waiting?: { since: number; limit_s: number; held_by: string[] } | null }
 const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
 
 /** The word for an agent with nothing running, in its card's status line (#224): an agent beside
@@ -75,12 +77,15 @@ export async function agentsPage(): Promise<HTMLElement> {
   const own = tk.own;
   const act = async (f: () => Promise<unknown>) => { try { await f(); } catch (e) { said = (e as Error).message; } again(); };
   const tokenOf = (name: string) => tk.tokens.find((t) => t.name === name);
-  // The lab started again: asked, then waited for until it answers on its new code.
-  const restartLab = async (pull: boolean) => {
+  // The lab started again: asked, then waited for until it answers on its new code. Asked to
+  // wait, the call is held until nothing would be disturbed, or its limit.
+  const restartLab = async (pull: boolean, wait = false) => {
     try {
-      const u = await api<{ ok: boolean; said: string; restarts: boolean }>("/api/lab/update", { pull, restart: true });
+      const u = await api<{ ok: boolean; said: string; restarts: boolean; refused?: string; waited_s?: number; at_limit?: boolean; held_by?: string[] }>("/api/lab/update", { pull, restart: true, ...(wait ? { wait: true } : {}) });
+      if (u.refused) { said = `The lab was not started again: the new code did not come up on a spare port: ${u.refused}. It stays on the code it has.`; again(); return; }
       if (!u.restarts) { said = `The lab was not started again: ${u.said}`; again(); return; }
-      said = "The lab is starting again…";
+      said = u.at_limit ? `The lab went ahead at the limit (waited ${u.waited_s ?? 0} s; still: ${(u.held_by ?? []).join(", ")}): it is starting again…`
+        : u.waited_s ? `The lab waited ${u.waited_s} s until nothing would be disturbed, and is starting again…` : "The lab is starting again…";
       for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 1500)); try { await api("/api/meta"); said = "The lab has started again."; break; } catch { /* not yet */ } }
     } catch (e) { said = (e as Error).message; }
     again();
@@ -195,11 +200,17 @@ export async function agentsPage(): Promise<HTMLElement> {
     h("div", { class: `agent-lab${lab.stale ? " stale" : ""}` },
       h("div", null, h("b", null, "The lab's server"), " runs ", h("span", { class: "mono" }, lab.started_on ?? "?"),
         lab.stale ? [", and its checkout is at ", h("span", { class: "mono" }, lab.head ?? "?"), ": it runs older code than it has."] : ", its checkout's commit.",
-        lab.updated ? h("div", { class: `dim${lab.updated.ok ? "" : " error"}` }, `Last update ${when(lab.updated.at)}: ${lab.updated.ok ? (lab.updated.from === lab.updated.to ? `nothing new (${lab.updated.said})` : `${lab.updated.from} → ${lab.updated.to}`) : `failed: ${lab.updated.said}`}`) : null),
+        lab.updated ? h("div", { class: `dim${lab.updated.ok && !lab.updated.refused ? "" : " error"}` },
+          lab.updated.refused
+            ? `could not update: ${lab.updated.refused} — the server stays on the code it has (asked ${when(lab.updated.at)})`
+            : `Last update ${when(lab.updated.at)}: ${lab.updated.ok ? (lab.updated.from === lab.updated.to ? `nothing new (${lab.updated.said})` : `${lab.updated.from} → ${lab.updated.to}`) : `failed: ${lab.updated.said}`}${lab.updated.at_limit ? ` (went ahead at the limit: ${(lab.updated.held_by ?? []).join(", ")})` : ""}`) : null),
+      lab.update_waiting ? h("div", { class: "dim" }, `an update waits: ${lab.update_waiting.held_by.join(", ") || "nothing"} — it goes ahead when nothing would be disturbed, or in at most ${lab.update_waiting.limit_s} s`) : null,
       own && lab.can_restart ? h("div", { class: "row" },
-        h("button", { type: "button", class: lab.stale ? "primary" : "chip", title: "This server ends and begins again on the code its checkout has now: the page is gone for a few seconds, and the agents ask for new sessions by themselves",
+        h("button", { type: "button", class: lab.stale ? "primary" : "chip", title: "This server ends and begins again on the code its checkout has now: the page is gone for a few seconds, and the agents ask for new sessions by themselves. The new code is started on a spare port first; one that does not come up is refused, and this server stays on the code it has.",
           onclick: () => { if (window.confirm("Start the lab's server again on its checkout's code? The page is gone for a few seconds.")) void restartLab(false); } }, "Start it again"),
-        h("button", { type: "button", class: "chip", title: "git pull --ff-only in the lab's checkout first", onclick: () => { if (window.confirm("Pull the lab's checkout and start its server again?")) void restartLab(true); } }, "Pull, and start it again")) : null));
+        h("button", { type: "button", class: "chip", title: "git pull --ff-only in the lab's checkout first", onclick: () => { if (window.confirm("Pull the lab's checkout and start its server again?")) void restartLab(true); } }, "Pull, and start it again"),
+        h("button", { type: "button", class: "chip", title: "Held until nothing would be disturbed — no upload in flight, no agent between taking a task and starting on it, no work of the host's own running — or at most two minutes, and then it goes ahead and says so. The Floor shows an update that waits.",
+          onclick: () => { if (window.confirm("Pull the lab's checkout and start its server again when nothing would be disturbed (at most two minutes)?")) void restartLab(true, true); } }, "Pull, and start it again when nothing is disturbed")) : null));
   // (Machines with a token that have not come yet.)
   const waiting = tk.tokens.filter((t) => !agents.some((a) => a.name === t.name));
   const waitingCard = (t: TokenMark) => h("section", { class: "card agent-card is-waiting" },

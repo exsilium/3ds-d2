@@ -35,9 +35,11 @@ let branchChanged: string[] | null = ["src/game/d2_native.cpp"];
 // (The lab's first package, #224: a file of this test's, as a machine's own would be.)
 const seedFile = path.join(tmp, "first-package.md");
 fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
-// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, and its server started again.)
+// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, its server
+// started again, and the check that the new code comes up on a spare port before it does.)
 let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+let labCheck = { ok: true, said: "" };
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, checkStart: async () => ({ ok: labCheck.ok, said: labCheck.said }), issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async () => branchChanged, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -740,6 +742,60 @@ try {
       const asIs = await j("POST", "/api/lab/update", { pull: false, restart: true });
       await new Promise((r) => setTimeout(r, 600));
       eq("started again on the checkout as it is, with no pull", [asIs.json.restarts, labRestarts], [true, 2]);
+    }
+
+    // ---- the lab's new code is started on a spare port before the server starts again on it (#224) ----
+    {
+      labCheck = { ok: false, said: "SyntaxError: Unexpected token ';'" };
+      const before = labRestarts;
+      const u3 = await j("POST", "/api/lab/update", { pull: false, restart: true });
+      eq("a new code that does not come up is refused", [u3.json.restarts, u3.json.refused, labRestarts], [false, "SyntaxError: Unexpected token ';'", before]);
+      eq("and the lab says why", (await j("GET", "/api/meta")).json.lab.updated.refused, "SyntaxError: Unexpected token ';'");
+      eq("and the Floor shows the host as could not update", (await j("GET", "/api/floor")).json.host.could_not_update, "SyntaxError: Unexpected token ';'");
+      labCheck = { ok: true, said: "" };
+    }
+
+    // ---- an update that waits until nothing would be disturbed (#224) ----
+    {
+      // (Working tasks left over from the hand-driven sections above would hold a waiting update;
+      // they are cancelled first, so what holds the waits below is only what is set up here.)
+      for (const t of (await j("GET", "/api/tasks")).json as any[]) if (t.status === "working") await j("POST", `/api/tasks/${t.id}/cancel`, {});
+      // (A machine spoken for by hand, with a task taken and not started.)
+      const madeH = mintToken(labRoot, "hold");
+      const tk = (await open(madeH.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "hold", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const give = async (branch: string) => (await j("POST", "/api/tasks", { agent: "hold", title: "Held work", goal: "g", done_when: "d", branch })).json.id as number;
+      const a = await give("task/held-a");
+      await j("POST", "/api/agent/poll", { name: "hold" }, tk);   // (takes task a: working, its round folder empty)
+      eq("a taken task whose round has not started", (await j("GET", `/api/tasks/${a}`)).json.task.status, "working");
+      // (An upload in flight: worker.log coming in slowly, in chunks.)
+      const slow = new ReadableStream({ async start(c) {
+        for (const chunk of ["fake worker: task", " held\n", "more\n"]) { c.enqueue(chunk); await new Promise((r) => setTimeout(r, 900)); }
+        c.close();
+      } });
+      const uploading = fetch(`${base}/api/agent/hold/tasks/${a}/file?path=worker.log&offset=0`,
+        { method: "PUT", headers: { authorization: `Bearer ${tk}` }, body: slow, duplex: "half" } as RequestInit);
+      await new Promise((r) => setTimeout(r, 400));   // (the upload is in flight now)
+      const waiting = j("POST", "/api/lab/update", { pull: false, restart: true, wait: true, limit: 15 });
+      await new Promise((r) => setTimeout(r, 800));
+      const mid = (await j("GET", "/api/floor")).json;
+      check("the Floor shows the update waiting, with what holds it", !!mid.update_waiting && mid.update_waiting.held_by.some((h: string) => /upload/.test(h)) && mid.update_waiting.held_by.some((h: string) => /between taking task/.test(h)), mid.update_waiting);
+      eq("a second update while one waits is refused", (await j("POST", "/api/lab/update", { pull: false })).status, 409);
+      const u = await waiting;
+      await uploading;
+      await new Promise((r) => setTimeout(r, 600));
+      check("the update went ahead once nothing would be disturbed", u.json.at_limit === false && u.json.waited_s >= 1 && u.json.restarts === true, u.json);
+      eq("and the lab started again", labRestarts, 3);
+      // (At the limit it goes ahead and says what held it.)
+      const b = await give("task/held-b");
+      await j("POST", "/api/agent/poll", { name: "hold" }, tk);
+      const t0 = Date.now();
+      const u2 = await j("POST", "/api/lab/update", { pull: false, restart: true, wait: 2 });
+      check("at the limit it goes ahead and says what held it", u2.json.at_limit === true && u2.json.held_by.some((h: string) => /between taking task/.test(h)) && Date.now() - t0 >= 1500, u2.json);
+      eq("a limit outside the range", (await j("POST", "/api/lab/update", { wait: true, limit: 999 })).status, 400);
+      // (Cleanup: the held tasks are cancelled.)
+      await j("POST", `/api/tasks/${a}/cancel`, {});
+      await j("POST", `/api/tasks/${b}/cancel`, {});
     }
 
     // A thread and the issue it adds to.

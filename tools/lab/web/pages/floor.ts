@@ -29,7 +29,9 @@ export interface FloorRun { kind: "experiment" | "tests"; id: number; target: st
 export interface FloorAnswer {
   now: number; from: number;
   machines: FloorMachine[];
-  host: { name: string; running: FloorRun[] };
+  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+  /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it. */
+  update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
   waits: { proposals: { id: number; title: string; status: string; about: string }[]; tasks: { id: number; title: string; status: string; agent: string }[] };
   today: { tasks: { id: number; title: string; agent: string; branch: string; status: string; created: number; started: number | null; ended: number;
     cost: { input: number; output: number } | null }[];
@@ -133,6 +135,13 @@ export function hostRows(host: FloorAnswer["host"]): { word: string; href: strin
   }));
 }
 
+/** An update asked to wait, holding now, as a line of words; null: none is waiting. */
+export function updateWaitingWord(w: FloorAnswer["update_waiting"], now: number): string | null {
+  if (!w) return null;
+  const held = w.held_by.length ? w.held_by.join(", ") : "nothing";
+  return `an update waits: ${held} — it goes ahead when nothing would be disturbed, or in at most ${w.limit_s} s (asked ${ago(w.since, now)})`;
+}
+
 /** A count of tokens as it is read: 4.3M, 71k (as the Tasks page reads them). */
 const tok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
@@ -210,6 +219,7 @@ export async function floorPage(): Promise<HTMLElement> {
   const idle = rows.filter((r) => r.idle).length;
   const atWork = rows.filter((r) => r.state === "working" || r.state === "tests" || r.state === "experiment").length;
   const couldNot = rows.filter((r) => r.couldNotUpdate).length;
+  const waitingWord = updateWaitingWord(a.update_waiting, a.now);
 
   // ---- the machines ----
   const machineTable = h("table", { class: "floor-machines" },
@@ -233,7 +243,8 @@ export async function floorPage(): Promise<HTMLElement> {
   const hostLine = h("div", { class: "floor-host" },
     h("span", { class: "dot is-own" }), h("span", { class: "mono" }, a.host.name),
     h("span", { class: "dim" }, "the lab's host — takes no tasks; runs now:"),
-    host.length ? host.map((r) => h("a", { class: "chip", href: r.href }, r.word)) : h("span", { class: "dim" }, "nothing"));
+    host.length ? host.map((r) => h("a", { class: "chip", href: r.href }, r.word)) : h("span", { class: "dim" }, "nothing"),
+    a.host.could_not_update ? h("span", { class: "task-badge is-failed", title: "The lab's own last update was refused: the new code did not come up on a spare port, and the server stays on the code it has" }, `could not update: ${a.host.could_not_update}`) : null);
 
   // ---- what waits for a decision ----
   const waitsCard = h("section", { class: "card pkg floor-waits" },
@@ -294,9 +305,11 @@ export async function floorPage(): Promise<HTMLElement> {
         idle ? h("span", { class: "task-badge floor-idle-badge" }, `${idle} idle: nothing to do, nothing queued`) : null,
         atWork ? h("span", { class: "task-badge is-working" }, h("i", null, "●"), `${atWork} at work`) : null,
         waits.length ? h("span", { class: "task-badge is-waiting" }, h("i", null, "?"), `${waits.length} waiting for a decision`) : null,
-        couldNot ? h("span", { class: "task-badge is-failed", title: "Machines whose last update was refused: the new checkout did not start, and they stay on the code they have" }, `${couldNot} could not update`) : null),
+        couldNot ? h("span", { class: "task-badge is-failed", title: "Machines whose last update was refused: the new checkout did not start, and they stay on the code they have" }, `${couldNot} could not update`) : null,
+        waitingWord ? h("span", { class: "task-badge is-waiting", title: waitingWord }, "an update waits") : null),
       h("span", { class: "spacer" }),
       h("span", { class: "dim" }, "updates by itself")),
+    waitingWord ? h("div", { class: "card pkg note" }, waitingWord) : null,
     rows.length ? machineTable : h("div", { class: "card empty" }, "No machine takes tasks yet."),
     hostLine,
     waitsCard,

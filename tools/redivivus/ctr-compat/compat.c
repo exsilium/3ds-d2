@@ -465,10 +465,11 @@ void red_end_say(void) {
  * on its side). tools/redivivus/ctr-run.sh makes pictures of them. */
 /* (The bottom screen is drawn in the buffer not shown, where it has two: the port says which it
  * drew last, and that one is written.) */
-static const void* red_bottom_last;
-void red_bottom_shown(const void* buffer) { red_bottom_last = buffer; }
-static void red_screens(void* arg) {
-    svcSleepThread((s64)(intptr_t)arg * 1000000000LL);
+static u64 capture_at;
+void red_bottom_shown(const void* red_bottom_last) {
+    // Capture on the drawing thread, after SDL has set up both buffers.
+    if (!capture_at || svcGetSystemTick() < capture_at || !red_bottom_last) return;
+    capture_at = 0;
     static const char* name[] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw", RED_DIR "/screens-right.raw" };
     const int count = gfxIs3D() ? 3 : 2;
     for (int i = 0; i < count; i++) {
@@ -478,16 +479,18 @@ static void red_screens(void* arg) {
         if (i == 1 && red_bottom_last) fb = (u8*)red_bottom_last;
         u32 head[3] = { w, h, (u32)gfxGetScreenFormat(screen) };
         size_t bpp = head[2] == GSP_RGBA8_OES ? 4 : head[2] == GSP_BGR8_OES ? 3 : 2;
-        FILE* f = fopen(name[i], "wb");
-        if (!f || !fb) { if (f) fclose(f); continue; }
-        fwrite(head, 4, 3, f); fwrite(fb, 1, (size_t)w * h * bpp, f); fclose(f);
+        size_t bytes = (size_t)w * h * bpp;
+        FILE* f = fb && bytes ? fopen(name[i], "wb") : NULL;
+        int ok = f && fwrite(head, sizeof head, 1, f) == 1 && fwrite(fb, 1, bytes, f) == bytes;
+        if (f && fclose(f)) ok = 0;
+        if (!ok) printf("red: could not capture %s\n", name[i]);
     }
 }
 static void red_screens_start(void) {
     FILE* f = fopen(RED_DIR "/screens.txt", "r");
     int secs = 0;
     if (!f) return;
-    if (fscanf(f, "%d", &secs) == 1 && secs > 0) threadCreate(red_screens, (void*)(intptr_t)secs, 0x4000, 0x31, -2, true);
+    if (fscanf(f, "%d", &secs) == 1 && secs > 0) capture_at = svcGetSystemTick() + (u64)secs * SYSCLOCK_ARM11;
     fclose(f);
 }
 /* The game's own video settings, where the player has not chosen: the cheaper ones the AOT

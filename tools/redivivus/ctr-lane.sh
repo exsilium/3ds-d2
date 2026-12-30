@@ -76,10 +76,16 @@ restore_save() {
 }
 trap restore_save EXIT
 
-# Put a character from the lab's saves into the card's save folder.
+# Put a character from the lab's saves into the card's save folder: the first save folder under
+# <saves-dir> that holds a .d2s - any of them does for load-ctr.
 put_character() {
-    local from="$saves_dir/BeforeCh1End/save/Diablo II/Save"
-    [ -d "$from" ] || { echo "ctr-lane: no character in $from" >&2; return 1; }
+    local from="" d
+    for d in "$saves_dir"/*/save/"Diablo II"/Save; do
+        [ -d "$d" ] || continue
+        ls "$d"/*.d2s >/dev/null 2>&1 || continue
+        from="$d"; break
+    done
+    [ -n "$from" ] || { echo "ctr-lane: no save folder with a .d2s under $saves_dir" >&2; return 1; }
     mkdir -p "$save_card"
     cp -R "$from"/. "$save_card/" 2>/dev/null || true
     ls "$save_card"/*.d2s >/dev/null 2>&1 || { echo "ctr-lane: no .d2s copied to $save_card" >&2; return 1; }

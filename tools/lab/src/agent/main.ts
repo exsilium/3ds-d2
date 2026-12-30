@@ -733,45 +733,9 @@ export function startAgent(o: AgentOpts): Running {
 }
 
 // ---- starting again after an update (#224) ----
-// Node cannot replace its own process image, so an agent that has updated itself starts a new
-// process of the same command line, with the new code. The process a terminal or a service
-// started does not end: it becomes the one thin waiter, and the working process runs under it,
-// started again in place at every update — never a waiter under a waiter, so the chain of
-// processes does not grow with the updates. The waiter holds nothing of the agent's (its loop
-// has ended) and passes on what the working process does: its output (the child shares the
-// waiter's stdio), the signals the waiter is given, and its exit status. A process already under
-// a waiter waits for nothing: on an update it ends with the status below, and its waiter starts
-// the next working process in its place.
-const AGAIN = 75;   // the exit status that says "start me again" (EX_TEMPFAIL)
-const UNDER_WAITER = "LAB_AGENT_UNDER_WAITER";
-
-/** How this process starts itself again after an update (#224); see above. */
-export function selfRestart(): () => void {
-  // Under a waiter: end with the "start me again" status, and the waiter above starts the next
-  // working process in this one's place.
-  if (process.env[UNDER_WAITER]) return () => process.exit(AGAIN);
-  return () => {
-    // This process becomes the one thin waiter. The signal handlers it started with (its
-    // graceful stop) are replaced: a waiter only passes signals on to the working process.
-    let child: ChildProcess | null = null, stopping = false;
-    for (const sig of ["SIGINT", "SIGTERM"] as const) {
-      process.removeAllListeners(sig);
-      process.on(sig, () => { stopping = true; try { child?.kill(sig); } catch { /* gone */ } });
-    }
-    const spawnNext = (): void => {
-      const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, [UNDER_WAITER]: "1" } });
-      child = next;
-      next.on("error", (e) => { console.error(`[agent] the process to start again did not start: ${e.message}`); process.exit(1); });
-      next.on("exit", (code, signal) => {
-        if (code === AGAIN && !stopping) { spawnNext(); return; }   // the working process, started again in place
-        child = null;
-        if (signal) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }   // end as it ended
-        process.exit(stopping ? 0 : code ?? 0);
-      });
-    };
-    spawnNext();
-  };
-}
+// In src/restart.ts, shared with the lab's own server (src/dash/server.ts), which had the same
+// trouble of old processes left behind before it took the same cure.
+export { selfRestart } from "../restart.ts";
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2), opt: Record<string, string> = {};

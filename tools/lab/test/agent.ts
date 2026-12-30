@@ -353,6 +353,53 @@ try {
     }
   }
 
+  // ---- the lab's own server, started again, leaves no chain of old processes behind (#224) ----
+  // A real server process of the test's own (test/fake-server.mjs: the same startServer and the
+  // same restartOnUpdate as the command line's entry), told to update twice through
+  // POST /api/lab/update. Its processes are counted by their command line, which is this test's
+  // own file: nothing else on the machine matches it, and nothing else on the machine is ended.
+  {
+    const fakeServer = path.resolve(import.meta.dirname, "fake-server.mjs");
+    const serverRoot = path.join(tmp, "server-chain");
+    fs.mkdirSync(serverRoot, { recursive: true });
+    const procs = () => spawnSync("ps", ["axo", "pid=,ppid=,command="], { encoding: "utf8" }).stdout.split("\n")
+      .filter((l) => l.includes(fakeServer))
+      .map((l) => { const f = l.trim().split(/\s+/); return { pid: Number(f[0]), ppid: Number(f[1]) }; });
+    let out = "";
+    const top = spawn(process.execPath, [fakeServer, "--db", path.join(tmp, "server-chain.db"), "--root", serverRoot], { stdio: ["ignore", "pipe", "pipe"] });
+    top.stdout.on("data", (d) => { out += d; });
+    top.stderr.on("data", (d) => { out += d; });
+    const waiter = top.pid;
+    // Where the latest generation listens, from its own line (the port is the system's own, 0),
+    // and how many generations have printed one.
+    const portNow = () => { const m = [...out.matchAll(/fake-server: http:\/\/127\.0\.0\.1:(\d+)\//g)]; return m.length ? Number(m[m.length - 1][1]) : 0; };
+    const generations = () => (out.match(/fake-server: http/g) ?? []).length;
+    const meta = async () => { try { const r = await fetch(`http://127.0.0.1:${portNow()}/api/meta`); return r.ok ? await r.json() : null; } catch { return null; } };
+    const update = async () => { try { const r = await fetch(`http://127.0.0.1:${portNow()}/api/lab/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); return await r.json(); } catch { return null; } };
+    try {
+      await until("the chain server answers", async () => ((await meta()) ? true : null), 30000);
+      eq("one process before any update", procs().length, 1);
+      const u1 = await update();
+      check("the lab is told it starts again", u1?.restarts === true, u1);
+      const two1 = await until("two processes after one update: the waiter and the working one", async () => { const p = procs(); return p.length === 2 ? p : null; }, 30000);
+      check("the process the test started is still there, as the waiter", !!two1?.some((p) => p.pid === waiter), two1);
+      check("the working process runs under the waiter, not under another waiter", !!two1?.some((p) => p.pid !== waiter && p.ppid === waiter), two1);
+      const working1 = two1?.find((p) => p.pid !== waiter)?.pid;
+      await until("the one started again answers", async () => (generations() >= 2 && (await meta()) ? true : null), 30000);
+      const u2 = await update();
+      check("the lab is told it starts again a second time", u2?.restarts === true, u2);
+      const two2 = await until("still two processes after two updates", async () => { const p = procs(); return p.length === 2 && generations() >= 3 ? p : null; }, 30000);
+      eq("a server told to update twice has the same number of processes as after one", two2?.length, two1?.length);
+      check("the waiter is the same process, and the working one is a new one under it",
+        !!two2?.some((p) => p.pid === waiter) && !!two2?.some((p) => p.pid !== waiter && p.pid !== working1 && p.ppid === waiter), two2);
+    } finally {
+      try { top.kill("SIGTERM"); } catch { /* gone */ }
+      const gone = await until("the whole chain ends when the waiter is asked to stop", async () => (procs().length === 0 ? true : null), 15000);
+      if (!gone) for (const p of procs()) { try { process.kill(p.pid, "SIGKILL"); } catch { /* gone */ } }
+      eq("nothing of the server chain is left running", procs().length, 0);
+    }
+  }
+
   // ---- the message board and the tasks (#224) ----
   {
     const task = (more: Record<string, unknown> = {}) => j("POST", "/api/tasks", { agent: "far", title: "One thing", goal: "Do the one thing.", done_when: "It is done.", branch: "task/one-thing", ...more });

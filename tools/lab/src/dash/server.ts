@@ -5,13 +5,14 @@
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
 import fs from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import crypto from "node:crypto";
 import path from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
+import { selfRestart } from "../restart.ts";
 import { DEFAULT_DB, REPO_ROOT, SCHEMA_VERSION, editSession, getEvents, getSession, getWindows, listSessions, openDb, parseArgs } from "./db.ts";
 import type { SessionRow } from "./db.ts";
 import { WINDOW_COLUMNS } from "./parse.ts";
@@ -847,6 +848,24 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
   });
 }
 
+/** The command line's way of starting the server again on an update (#224), with the same cure
+ * task 33 gave the agent (src/restart.ts): the server closed first (its experiment ended, its
+ * port freed), then this process started again — under a waiter it ends with the "start me again"
+ * status and the waiter above starts the next working process in its place, so no old process is
+ * left behind and the chain does not grow with the updates; else it becomes the one thin waiter,
+ * and whoever started the lab, a terminal or a service, still has the process it started. One at
+ * a time: two asks must not start two. */
+export function restartOnUpdate(getSelf: () => { close: () => Promise<void> } | null): () => void {
+  const again = selfRestart();
+  let restarting = false;
+  return () => {
+    if (restarting) return;
+    restarting = true;
+    console.log("lab dashboard: starting again on the checkout's code");
+    void (getSelf()?.close() ?? Promise.resolve()).then(() => again());
+  };
+}
+
 if (import.meta.main) {
   const { opts } = parseArgs(process.argv.slice(2), ["allow-remote-control", "no-give-game"]);
   const port = opts.port ? Number(opts.port) : 4780;
@@ -858,18 +877,10 @@ if (import.meta.main) {
   const play = opts["follow-play"] != null ? Number(opts["follow-play"]) : undefined;
   if (play != null && (!Number.isInteger(play) || play < 30 || play > 14400)) { console.error("--follow-play: seconds in Azahar for each commit, 30 to 14400"); process.exit(2); }
   const follow = opts.follow ? { branch: opts.follow, agent: opts["follow-agent"], everyMs: every * 1000, playSeconds: play } : undefined;
-  // Started again (#224): this server closed, then a new process of the same command line on the
-  // code the checkout has now, this one staying only to wait for it and to end as it ends (so
-  // whoever started the lab, a terminal or a service, still has it).
+  // Started again (#224): restartOnUpdate above — this server closed, then this process started
+  // again on the code the checkout has now, as src/restart.ts does (the same cure the agent has).
   let self: { close: () => Promise<void> } | null = null;
-  const restart = () => {
-    console.log("lab dashboard: starting again on the checkout's code");
-    void (self?.close() ?? Promise.resolve()).then(() => {
-      const next = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
-      for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { try { next.kill(sig); } catch { /* gone */ } });
-      next.on("exit", (code) => process.exit(code ?? 0));
-    });
-  };
+  const restart = restartOnUpdate(() => self);
   startServer({ port, db: opts.db, host: opts.host, allowRemoteControl: !!opts["allow-remote-control"], giveGame: !opts["no-give-game"], sessionCmd: opts["session-cmd"], follow, restart }).then(
     (d) => {
       self = d;

@@ -12,6 +12,26 @@
 extern "C" {
 #endif
 
+/* PlugY's single-player stash. The last two calls reach file-local game functions. */
+int RedLoad(void *ch);
+void RedSave(void *game, void *ch, int trade, int check);
+void RedUnplaced(void *game, void *item);
+void RedFreeData(void *pool, void *data);
+void *RedNext(void *ch, void *item, int server);
+void *RedUpdateItem(void *game, void *ch, uint32_t type, uint32_t id);
+void RedOnLoading(void *ch);
+int RedClientUpdate(void *packet);
+int RedServerUpdate(void *ch, uint32_t command);
+int RedCarry(void *ch, void *item, uint32_t id, uint32_t page);
+int RedInStash(void *item);
+void *RedSetItem(void *p, int first);
+void *RedStashButtons(void);
+void RedPageName(void *text, uint32_t x, uint32_t y, uint32_t colour, uint32_t flag);
+int RedStashClick(void *msg, int down);
+void RedStashFrame(void *game);
+void RedQueuePacket(void *client, uint8_t *bytes, uint32_t size);
+int RedDuplicate(void *item, void *bin, void *first);
+
 /* ---- the game to the port ---- */
 
 /* The game's finished frame, from its video driver (patches/0005): 8 bits a pixel with a

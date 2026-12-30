@@ -249,8 +249,6 @@ uint32_t call_DrawGetTypeOfBorder(uint32_t, uint32_t, const uint32_t *, uint32_t
 // ---- round 4 (task 24): guest.h's calls -------------------------------------------------
 // The five functions src/plugy/guest.h names for calling the game from a native. All confirmed
 // through the .cpp.map files' paramStorage: the argument places below are the source's own.
-// src/plugy is not among the red build's units yet (tools/redivivus/ctr-project.cmake's list),
-// so these wrappers are dormant until it is — the same state the gold-pickup wrappers are in.
 
 // 0x005531C0, guest.h's kGetClient: the unit's NetClient. CONFIRMED: the port sets ECX to the
 // unit, EDX to the file (0) and pushes the line (0) (guest.h's fast_call); the fastcall takes
@@ -339,7 +337,7 @@ const Call calls[] = {
     {0x0045AC90u, &call_DrawPlayersAndParty},
     {0x0045AD60u, &call_AutomapDraw},
     {0x0045AE90u, &call_DrawGetTypeOfBorder},
-    // Round 4 (task 24): guest.h's calls. Dormant until src/plugy is among the red build's units.
+    // Round 4 (task 24): guest.h's calls.
     {0x005531C0u, &call_UnitGetClient},
     {0x00622E70u, &call_GetInventoryGoldLimit},
     {0x006272B0u, &call_AddUnitStat},
@@ -348,3 +346,120 @@ const Call calls[] = {
 };
 const size_t calls_count = sizeof calls / sizeof calls[0];
 }   // namespace red
+
+#include "red_core.h"
+#include "runtime/cpu.h"
+#include "runtime/rt_host.h"
+#include <cstdio>
+#include <cstdlib>
+
+struct D2InventoryStrc;
+struct D2ItemsTxt;
+struct D2StatListExStrc;
+struct D2GfxDataStrc;
+struct D2GamePalShiftGreenBloodStrc;
+struct DC6;
+namespace D2Common::INVENTORY::Inventory {
+D2UnitStrc *GetFirstItem(D2InventoryStrc *);
+D2UnitStrc *GetNextItem(D2UnitStrc *);
+D2UnitStrc *RemoveItem(D2InventoryStrc *, D2UnitStrc *);
+BOOL PlaceItemAtCoords(D2InventoryStrc *, D2UnitStrc *, int32_t, int32_t, int32_t, int32_t, uint8_t);
+}
+namespace D2Common::ITEMS::Items {
+uint8_t GetContainingInventoryPage(D2UnitStrc *);
+int GetItemQuality(D2UnitStrc *);
+int GetItemDataFileIndex(D2UnitStrc *);
+int32_t SerializeItem(D2UnitStrc *, uint8_t *, size_t, D2StatListExStrc *, BOOL, BOOL);
+}
+namespace D2Common::DATATBLS::ItemTbls { D2ItemsTxt *ItemsGetLine(uint32_t); }
+namespace D2Game::PLAYER::PlayerSave {
+int PlrSaveLoadItemListFromStream(SGAMEDATA *, D2UnitStrc *, uint8_t *, uint32_t, int32_t, int32_t, uint32_t *);
+}
+namespace D2Win::Src::D2WinFont {
+int32_t DrawText0(uint16_t *);
+void TextTooltipSetAttributes(uint16_t *, int32_t, int32_t, int32_t, int32_t);
+void D2WinFontDrawText(uint16_t *, int32_t, int32_t, int32_t, BOOL);
+int32_t SetAndReturnLastFont(int32_t);
+}
+namespace D2Client::UNIT::Player { D2UnitStrc *GetPlayerUnitUI(); }
+namespace D2Client::UI::ui {
+DC6 *GetBuySellBtnDC6();
+DWORD SetUIFlag(uint32_t, uint32_t, DWORD);
+}
+namespace D2Client::Sound { int SoundPlaySound(uint32_t, D2UnitStrc *, int32_t, int32_t, int32_t); }
+namespace D2Lang::StrTable::strtable { uint16_t *GetLocaleString(uint16_t); }
+namespace D2gfx::D2GFX {
+BOOL DrawImage(D2GfxDataStrc *, int32_t, int32_t, int32_t, uint32_t, D2GamePalShiftGreenBloodStrc *);
+}
+namespace Storm { int SMsgBreakHandlerChain(void *); }
+namespace Fog::Source::SFile { int FOG_GetSavePath(char *, size_t); }
+namespace D2CMP::SRC::CelCmp { void FixupPointersAndPrepare(DC6 *, DC6 **, char *, int32_t, int32_t, char *); }
+
+int16_t GetKeyState(int);
+volatile uint32_t red_key_entry = 0x6cc45c;
+
+// PlugY's loose pictures live beside the saves. The archive loader searches the MPQs.
+static DC6 *button_image(char *name)
+{
+    std::string path;
+    if (!rt::host_path(std::string(name) + ".dc6", false, path)) return nullptr;
+    FILE *file = std::fopen(path.c_str(), "rb");
+    if (!file) return nullptr;
+    std::fseek(file, 0, SEEK_END);
+    long size = std::ftell(file);
+    std::rewind(file);
+    auto *data = size > 0 ? (DC6 *)std::malloc(size) : nullptr;
+    bool ok = data && std::fread(data, 1, size, file) == size_t(size);
+    std::fclose(file);
+    if (!ok) { std::free(data); return nullptr; }
+    DC6 *dc6 = nullptr;
+    D2CMP::SRC::CelCmp::FixupPointersAndPrepare(data, &dc6, name, 0, -1, name);
+    return dc6;
+}
+
+namespace red {
+// The packet queue and carry check also use EDI and EBX/EAX.
+bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result)
+{
+    using namespace D2Common::INVENTORY::Inventory;
+    using namespace D2Common::ITEMS::Items;
+    using namespace D2Win::Src::D2WinFont;
+    const auto x = cpu.reg(d2rt::R_ECX), y = cpu.reg(d2rt::R_EDX);
+    result = 0;
+    if (va == red_key_entry) { result = GetKeyState(a[0]); return true; }
+    switch (va) {
+    // The source hook precedes the original call, including its extra filename argument.
+    case 0x532240: case 0x555600: case 0x40b480: break;
+    case 0x407050: result = Fog::Source::SFile::FOG_GetSavePath((char *)x, y); break;
+    case 0x40b380: result = uintptr_t(std::calloc(1, x)); break;
+    case 0x40b3c0: std::free((void *)x); break;
+    case 0x63b2c0: result = uintptr_t(GetFirstItem((D2InventoryStrc *)a[0])); break;
+    case 0x63dfa0: result = uintptr_t(GetNextItem((D2UnitStrc *)a[0])); break;
+    case 0x628250: result = GetContainingInventoryPage((D2UnitStrc *)a[0]); break;
+    case 0x63ad90: result = uintptr_t(RemoveItem((D2InventoryStrc *)a[0], (D2UnitStrc *)a[1])); break;
+    case 0x63bcc0: result = PlaceItemAtCoords((D2InventoryStrc *)a[0], (D2UnitStrc *)a[1], a[2], a[3], a[4], a[5], a[6]); break;
+    case 0x5335e0: result = D2Game::PLAYER::PlayerSave::PlrSaveLoadItemListFromStream(
+        (SGAMEDATA *)x, (D2UnitStrc *)y, (uint8_t *)a[0], a[1], a[2], a[3], (uint32_t *)a[4]); break;
+    case 0x6313e0: result = SerializeItem((D2UnitStrc *)a[0], (uint8_t *)a[1], a[2], (D2StatListExStrc *)a[3], a[4], a[5]); break;
+    case 0x53b280: RedQueuePacket((void *)cpu.reg(d2rt::R_EDI), (uint8_t *)a[0], a[1]); break;
+    case 0x627e70: result = GetItemQuality((D2UnitStrc *)a[0]); break;
+    case 0x629da0: result = GetItemDataFileIndex((D2UnitStrc *)a[0]); break;
+    case 0x6335f0: result = uintptr_t(D2Common::DATATBLS::ItemTbls::ItemsGetLine(a[0])); break;
+    case 0x55ca40: result = RedDuplicate((void *)a[0], (void *)cpu.reg(d2rt::R_EBX), (void *)cpu.reg(d2rt::R_EAX)); break;
+    case 0x463dd0: result = uintptr_t(D2Client::UNIT::Player::GetPlayerUnitUI()); break;
+    case 0x454600: result = uintptr_t(D2Client::UI::ui::GetBuySellBtnDC6()); break;
+    case 0x455f20: result = D2Client::UI::ui::SetUIFlag(x, y, a[0]); break;
+    case 0x524a30: result = uintptr_t(D2Lang::StrTable::strtable::GetLocaleString(x)); break;
+    case 0x4788b0: result = uintptr_t(button_image((char *)x)); break;
+    case 0x4f6480: result = D2gfx::D2GFX::DrawImage((D2GfxDataStrc *)a[0], a[1], a[2], a[3], a[4], (D2GamePalShiftGreenBloodStrc *)a[5]); break;
+    case 0x502320: D2WinFontDrawText((uint16_t *)x, y, a[0], a[1], a[2]); break;
+    case 0x502280: TextTooltipSetAttributes((uint16_t *)x, y, a[0], a[1], a[2]); break;
+    case 0x501820: result = DrawText0((uint16_t *)x); break;
+    case 0x502ef0: result = SetAndReturnLastFont(x); break;
+    case 0x4b9a00: result = D2Client::Sound::SoundPlaySound(x, (D2UnitStrc *)y, a[0], a[1], a[2]); break;
+    case 0x420290: result = Storm::SMsgBreakHandlerChain((void *)a[0]); break;
+    default: return false;
+    }
+    return true;
+}
+}

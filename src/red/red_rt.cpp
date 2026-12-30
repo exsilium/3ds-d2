@@ -23,6 +23,8 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
 #include <cstring>
 #include <dirent.h>
 #include <string>
@@ -86,6 +88,23 @@ bool take_input_message(InputMessage &m) { return red_take_input_message(&m.mess
 // as a path on the card: in the game's folder, whatever the case of its letters there.
 bool host_path(const std::string &guest, bool write, std::string &host)
 {
+    // Fog returns a Windows path rooted at the card. Only accept files directly
+    // under the configured save directory, and the port's own loose pictures.
+    std::string path = guest;
+    for (char &ch : path) if (ch == '\\') ch = '/';
+    if (path.compare(0, 3, "C:/") == 0) path.erase(0, 2);
+    const char *save = std::getenv("D2_SAVE_DIR");
+    if (save && *save) {
+        const std::string base = std::string(save) + "/";
+        if (path.compare(0, base.size(), base) == 0 && path.find('/', base.size()) == std::string::npos) {
+            host = path;
+            return true;
+        }
+        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6") {
+            host = base + path;
+            return write || access(host.c_str(), F_OK) == 0;
+        }
+    }
     if (write) return false;
     std::string dir = "/3ds/3ds-d2/game";
     size_t at = 0;
@@ -162,6 +181,8 @@ uint32_t guest_call(d2rt::Cpu &c, uint32_t va, std::initializer_list<uint32_t> a
 {
     for (size_t i = 0; i < red::calls_count; i++)
         if (red::calls[i].exe == va) return red::calls[i].call(c.reg(d2rt::R_ECX), c.reg(d2rt::R_EDX), args.begin(), (uint32_t)args.size());
+    uint32_t result;
+    if (red::stash_call(c, va, args.begin(), result)) return result;
     logf("red: a call of Game.exe's %08lx: not named in the red build yet", (unsigned long)va);
     return 0;
 }

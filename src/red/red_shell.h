@@ -4,7 +4,9 @@
 #pragma once
 #include "app/ctr_present.h"
 
+namespace game { class SecondScreen; }
 namespace red {
+void install_stash(game::SecondScreen &screen);
 void present(const rt::Frame &f);                                     // a frame to the presentation (red_present.cpp)
 void frame_size(int width, int height);                               // each frame's, from RedPresent
 void before_stage(const rt::Frame &f);                                // the frame to those that read it (the automap)

@@ -28,7 +28,7 @@ export interface FloorAnswer {
   now: number; from: number;
   machines: FloorMachine[];
   host: { name: string; running: FloorRun[] };
-  waits: { proposals: { id: number; title: string; status: string; about: string }[]; tasks: { id: number; title: string; status: string; agent: string }[] };
+  waits: { proposals: { id: number; title: string; status: string; about: string; author: string }[]; tasks: { id: number; title: string; status: string; agent: string }[] };
   today: { tasks: { id: number; title: string; agent: string; branch: string; status: string; created: number; started: number | null; ended: number;
     cost: { input: number; output: number } | null }[];
     by_machine: { agent: string; tasks: number; done: number; failed: number; seconds: number; input: number; output: number; costed: number }[] };
@@ -111,7 +111,7 @@ export function waitRows(w: FloorAnswer["waits"]): WaitRow[] {
   const tasks = [...w.tasks].sort((a, b) => (a.status === "waiting" ? 0 : 1) - (b.status === "waiting" ? 0 : 1) || b.id - a.id);
   return [
     ...proposals.map((p) => ({ kind: "proposal" as const, id: p.id, title: p.title,
-      word: p.status === "escalated" ? "passed to the owner" : "with the chief",
+      word: p.author === "chief" ? "the chief's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
       who: p.about === "lab" ? "the lab" : "3ds-d2", href: `#/board/proposal-${p.id}` })),
     ...tasks.map((t) => ({ kind: "task" as const, id: t.id, title: t.title,
       word: t.status === "waiting" ? "waits for an answer" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),

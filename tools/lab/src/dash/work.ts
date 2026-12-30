@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import { Refused } from "./refused.ts";
 import { putFile, SILENT_S } from "./agents.ts";
-import { readCost } from "../kinds.ts";
+import { readCost, readMark } from "../kinds.ts";
 import type { Core } from "./experiments.ts";
 
 export const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
@@ -32,6 +32,8 @@ export const REPORT_MOST = 400000;
 export const TURNS = { least: 1, most: 300, usual: 60 };
 /** The most time a round's coding agent takes, in minutes: an hour unless said, ten hours at most (a task that runs lanes waits for them). */
 export const MINUTES = { least: 5, most: 600, usual: 60 };
+/** A view round's own limits (#224): a few turns, a few minutes — it is advice, not a task. */
+export const VIEW_TURNS = 15, VIEW_MINUTES = 5;
 const SILENT = "the agent went silent";
 
 export interface Message { id: number; thread: string; author: string; text: string; created: number; /** The agent's session that wrote it (#224); none for the owner and the chief. */ session: string | null }
@@ -72,7 +74,18 @@ export interface Proposal {
   thread: string; messages: number;
   /** What became of it once accepted: the tasks given for it, and whether it is built (when, and a word on it). */
   tasks: { id: number; status: string; title: string; agent: string }[]; built: number | null; built_note: string | null;
+  /** The agents' word on it, where it is the chief's (#224): each view asked, advice only. */
+  views: ProposalView[];
+  /** The agents with a coding agent that have not answered yet; empty where views are not gathered. */
+  awaiting: string[];
 }
+/** An agent's view of a proposal of the chief's (#224): its answer, its coding agent's kind and model where known, and what the round cost. */
+export interface ProposalView {
+  agent: string; status: string; stance: string | null; text: string | null;
+  kind: string | null; model: string | null; created: number; usage: RoundUsage | null;
+}
+/** What an agent is given to answer with its coding agent: the proposal's words and the small round's limits. */
+export interface ViewJob { proposal: number; title: string; text: string; about: string; turns: number; minutes: number }
 /** What a round of a task cost its coding agent: tokens as its own count has them, and its time apart from the time its commands ran. */
 export interface RoundUsage { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null;
   /** The kind of coding agent that ran the round (vibe, codex), and its command with its version, as the round's folder says. */
@@ -120,6 +133,13 @@ export interface Work {
   done(agent: string, id: number, b: Record<string, unknown>): { status: string };
   /** A worker's message, in the thread of a task of its own. */
   say(agent: string, b: Record<string, unknown>): Message;
+  // ---- the agents' word on a proposal of the chief's (#224) ----
+  /** A view of a proposal of the chief's, asked of this agent between its tasks: none where one waits for it, or none is waiting. */
+  viewFor(agent: string): ViewJob | null;
+  /** Whether the view round it runs is to stop: the proposal was decided meanwhile. */
+  viewStopAsked(agent: string, proposal: number): boolean;
+  viewFile(agent: string, proposal: number, rel: string, offset: number, bytes: Buffer): { size: number };
+  viewDone(agent: string, proposal: number, b: Record<string, unknown>): { status: string };
   stop(): void;
 }
 
@@ -183,10 +203,28 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   // What the chief is to be told of: written as it happens, read by the chief's wait.
   const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
-  type ProposalRow = Omit<Proposal, "thread" | "messages" | "tasks">;
-  const shownProposal = (p: ProposalRow): Proposal => ({ ...p, thread: `proposal-${p.id}`,
-    messages: (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`proposal-${p.id}`) as { n: number }).n,
-    tasks: db.prepare("SELECT t.id, t.status, t.title, t.agent FROM proposal_tasks l JOIN tasks t ON t.id = l.task WHERE l.proposal = ? ORDER BY t.id").all(p.id) as unknown as Proposal["tasks"] });
+  type ProposalRow = Omit<Proposal, "thread" | "messages" | "tasks" | "views" | "awaiting">;
+  interface ViewRow { id: number; proposal: number; agent: string; session: string | null; status: string; stance: string | null; text: string | null; kind: string | null; model: string | null; usage: string | null; out_dir: string | null; asked: number; answered: number | null; error: string | null }
+  const viewRow = (proposal: number, agent: string) => db.prepare("SELECT * FROM proposal_views WHERE proposal = ? AND agent = ?").get(proposal, agent) as unknown as ViewRow | undefined;
+  const shownProposal = (p: ProposalRow): Proposal => {
+    // The agents' word, where it is gathered (a proposal of the chief's): each view asked, and
+    // the agents with a coding agent that have not answered yet.
+    const views: ProposalView[] = (db.prepare("SELECT * FROM proposal_views WHERE proposal = ? ORDER BY id").all(p.id) as unknown as ViewRow[]).map((v) => {
+      let usage: RoundUsage | null = null;
+      try { usage = v.usage ? (JSON.parse(v.usage) as RoundUsage) : null; } catch { /* none kept */ }
+      return { agent: v.agent, status: v.status, stance: v.stance, text: v.text, kind: v.kind, model: v.model, created: v.answered ?? v.asked, usage };
+    });
+    const answered = new Set(views.filter((v) => v.status === "answered").map((v) => v.agent));
+    const awaiting = p.author === "chief"
+      ? (db.prepare("SELECT name, can FROM agents WHERE local = 0").all() as { name: string; can: string }[])
+        .filter((a) => { try { return (JSON.parse(a.can) as { work?: boolean }).work === true; } catch { return false; } })
+        .map((a) => a.name).filter((n) => !answered.has(n))
+      : [];
+    return { ...p, thread: `proposal-${p.id}`,
+      messages: (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`proposal-${p.id}`) as { n: number }).n,
+      tasks: db.prepare("SELECT t.id, t.status, t.title, t.agent FROM proposal_tasks l JOIN tasks t ON t.id = l.task WHERE l.proposal = ? ORDER BY t.id").all(p.id) as unknown as Proposal["tasks"],
+      views, awaiting };
+  };
   const proposalRow = (id: number) => db.prepare("SELECT * FROM proposals WHERE id = ?").get(id) as unknown as ProposalRow | undefined;
   // (A task is given for proposals: tied to each, and said in each one's thread.)
   const tie = (proposal: number, task: number, by: string) => {
@@ -536,6 +574,66 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (!r || r.agent !== agent) throw new Refused(404, `thread: a task of ${agent}'s own`);
       if (r.status !== "working") throw new Refused(409, `task ${id} is ${r.status}: a worker writes in its thread while it works on it`);
       return add(thread, agent, clean(words(b.text, "text", MESSAGE_MOST), "text"));
+    },
+    // ---- the agents' word on a proposal of the chief's (#224) ----
+    viewFor(agent) {
+      // The oldest proposal of the chief's that waits for the owner and this agent has not been
+      // asked about. (The caller asks only an agent with a coding agent and no task waiting.)
+      const p = db.prepare("SELECT * FROM proposals WHERE author = 'chief' AND status = 'escalated' AND id NOT IN (SELECT proposal FROM proposal_views WHERE agent = ?) ORDER BY id LIMIT 1").get(agent) as unknown as ProposalRow | undefined;
+      if (!p) return null;
+      const dir = path.join(core.root, "build/lab/views", String(p.id), agent);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      db.prepare("INSERT INTO proposal_views (proposal, agent, session, out_dir, asked) VALUES (?, ?, ?, ?, ?)").run(p.id, agent, calling.get(agent) ?? null, dir, core.now());
+      return { proposal: p.id, title: p.title, text: p.text, about: p.about, turns: VIEW_TURNS, minutes: VIEW_MINUTES };
+    },
+    viewStopAsked(agent, proposal) {
+      const v = viewRow(proposal, agent);
+      if (!v || v.status !== "asked") return true;
+      // (The owner may decide before all have answered: a decided proposal ends the round.)
+      const p = db.prepare("SELECT status FROM proposals WHERE id = ?").get(proposal) as { status: string } | undefined;
+      return !p || p.status !== "escalated";
+    },
+    viewFile(agent, proposal, rel, offset, bytes) {
+      // (A file with the lab's token in it is not kept: it is never written anywhere.)
+      for (const s of o.secrets?.() ?? []) if (s.length >= 16 && bytes.includes(s)) throw new Refused(400, "the file holds the lab's token, which is never written anywhere");
+      const v = viewRow(proposal, agent);
+      if (!v) throw new Refused(404, `no view of proposal ${proposal} asked of ${agent}`);
+      if (v.status !== "asked") throw new Refused(409, `the view of proposal ${proposal} is ${v.status}`);
+      return putFile(v.out_dir!, rel, offset, bytes);
+    },
+    viewDone(agent, proposal, b) {
+      const v = viewRow(proposal, agent);
+      if (!v) throw new Refused(404, `no view of proposal ${proposal} asked of ${agent}`);
+      if (v.status !== "asked") throw new Refused(409, `the view of proposal ${proposal} is ${v.status}`);
+      const code = Number.isInteger(b.code) ? (b.code as number) : null;
+      const fail = (error: string) => {
+        db.prepare("UPDATE proposal_views SET status = 'failed', answered = ?, error = ? WHERE id = ?").run(core.now(), error.slice(0, 400), v.id);
+        return { status: "failed" };
+      };
+      if (typeof b.problem === "string" && b.problem) return fail(`on ${agent}: ${b.problem.slice(0, 400)}`);
+      // The answer is read from the round's folder here, as a task's report is.
+      const answer = read(v.out_dir, "ANSWER.md");
+      if (!answer) return fail(`on ${agent}: the worker left no answer (status ${code ?? "none"})`);
+      // The stance is the answer's first word; the cost is read from the folder, as a task's round's.
+      const stance = /^\s*(for|against|unsure)\b/i.exec(answer)?.[1].toLowerCase() ?? null;
+      let usage: RoundUsage | null = null, kind: string | null = null;
+      try {
+        usage = roundUsage(v.out_dir!, 1);
+        const mark = readMark(v.out_dir!);
+        if (typeof mark?.kind === "string") kind = mark.kind;
+      } catch { /* its folder says nothing of it */ }
+      if (!kind) {
+        // (The machine's own spec names its coding agent, where the round's folder does not.)
+        try {
+          const spec = JSON.parse((db.prepare("SELECT spec FROM agents WHERE name = ?").get(agent) as { spec: string }).spec) as { worker?: { kind?: unknown } };
+          if (typeof spec.worker?.kind === "string") kind = spec.worker.kind;
+        } catch { /* none said */ }
+      }
+      db.prepare("UPDATE proposal_views SET status = 'answered', stance = ?, text = ?, kind = ?, model = ?, usage = ?, answered = ? WHERE id = ?")
+        .run(stance, answer, kind, usage?.model ?? null, usage ? JSON.stringify(usage) : null, core.now(), v.id);
+      tell("proposal-view", `proposal-${proposal}`, `${agent} gives its view on proposal ${proposal}: ${stance ?? "no stance said"}.`);
+      return { status: "answered" };
     },
     stop() { clearInterval(watch); },
   };

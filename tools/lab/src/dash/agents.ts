@@ -25,7 +25,7 @@ import type { Core, Experiment } from "./experiments.ts";
 import type { Tests, TestsJob } from "./tests.ts";
 import { Refused } from "./refused.ts";
 import type { PackageHeld, PackageText, Packages } from "./package.ts";
-import type { TaskJob, Work } from "./work.ts";
+import type { TaskJob, ViewJob, Work } from "./work.ts";
 import { CHARACTER, PROFILE_NAME, ownProfilesDir } from "./solo.ts";
 
 export const PROTOCOL = 1;
@@ -81,7 +81,7 @@ export interface Agents {
   secrets(): string[];
   register(b: Record<string, unknown>): { name: string; protocol: number; silent_s: number };
   /** An agent asks: its job if it has none, and whether the one it runs is to stop. */
-  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean; auto?: string; drop?: number[]; task?: TaskJob | null };
+  poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean; auto?: string; drop?: number[]; task?: TaskJob | null; view?: ViewJob | null };
   /** An agent is asked to pull its checkout and start again (#224): told the next time it has no work. */
   askUpdate(name: string): { asked: number };
   /** What an agent says of an update it was asked for: it starts again after saying it, where it can. */
@@ -451,6 +451,8 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       if (b.running_tests != null) return { job: null, cancel: tests ? tests.stopAsked(name, Number(b.running_tests)) : true };
       // (A task its coding agent works on, #224: the same.)
       if (b.running_task != null) return { job: null, cancel: work ? work.stopAsked(name, Number(b.running_task)) : true };
+      // (A view round on a proposal of the chief's, #224: the same; a decided proposal ends it.)
+      if (b.running_view != null) return { job: null, cancel: work ? work.viewStopAsked(name, Number(b.running_view)) : true };
       if (b.running != null) {
         const e = core.row(Number(b.running));
         // (One it does not know of any more, removed here meanwhile, is to stop as well.)
@@ -498,7 +500,10 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
         // No experiment and no lanes: a task for its coding agent (#224), if it has one. Given with
         // the package's versions, which it brings up to date before it starts on it.
         const task = !t && (can as { work?: boolean }).work && work ? work.take(name) : null;
-        return { job: null, cancel: false, tests: t, package: packages?.held(name), task, drop };
+        // No task either: a view of a proposal of the chief's (#224), asked between its pieces of
+        // work and never in place of a task that waits — a task comes first.
+        const view = !t && !task && (can as { work?: boolean }).work && work ? work.viewFor(name) : null;
+        return { job: null, cancel: false, tests: t, package: packages?.held(name), task, view, drop };
       }
       const dir = core.folder(next);
       fs.mkdirSync(dir, { recursive: true });

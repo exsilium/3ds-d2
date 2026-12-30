@@ -31,6 +31,7 @@ const SESSION_SH = path.resolve(HERE, "../../scripts/session.sh");
 const PACKAGE_SH = path.resolve(HERE, "../../scripts/package-at.sh");
 const TESTS_SH = path.resolve(HERE, "../../scripts/tests-at.sh");
 const WORK_SH = path.resolve(HERE, "../../scripts/work.sh");
+const VIEW_SH = path.resolve(HERE, "../../scripts/view.sh");
 
 interface Job {
   id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
@@ -60,6 +61,8 @@ export interface AgentOpts {
   pollMs?: number; syncMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
+  /** The runner of a view round in place of scripts/view.sh (LAB_VIEW_CMD says the same). */
+  viewCmd?: string;
   /** How this agent starts again after it has updated itself (#224); the command line's is selfRestart below. None: it says so and runs on as it is. */
   restart?: () => void;
   /** The commit this agent's process began on, in place of asking git (a test's). */
@@ -400,6 +403,8 @@ export function startAgent(o: AgentOpts): Running {
   // scripts/work.sh is given the folder, the task's number, its branch, the branch it is cut
   // from and the most turns: words, each looked at here and again by the script.
   interface TaskJob { minutes?: number; issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
+  /** A view of a proposal of the chief's (#224): its words, and the small round's limits. */
+  interface ViewJob { proposal: number; title: string; text: string; about: string; turns: number; minutes: number }
   async function runTask(job: TaskJob, want?: { common: number; own: number }): Promise<void> {
     const dir = path.join(root, "build/lab/agent/tasks", `${job.id}-${Date.now().toString(36)}`);
     const send = sender(job.id, "tasks");
@@ -481,6 +486,59 @@ export function startAgent(o: AgentOpts): Running {
         if (fs.existsSync(dir)) await send([dir], true);
         // (A coding agent that ends with another status has still said what it did, where it left a report.)
         const d = await call("POST", mine(job.id, "done", "tasks"), { code: st.code, signal: st.signal, problem: st.problem });
+        log(`${what}: ${d.status}`);
+        return;
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status === 404 || status === 409) { log(`${what}: the lab no longer wants it (${(e as Error).message})`); return; }
+        if (stopped && attempt >= 2) { log(`${what}: not brought to the lab (${(e as Error).message}); its files are in ${dir}`); return; }
+        await sleep(Math.min(30000, 2000 * (attempt + 1)));
+      }
+    }
+  }
+
+  // ---- a view of a proposal of the chief's (#224) ----
+  // A small round between this machine's tasks, never in place of one: the proposal's words and a
+  // short prompt go into a folder, scripts/view.sh runs the coding agent there (in the folder
+  // itself, not in a clone and not in this checkout), and the answer it leaves in ANSWER.md goes
+  // to the lab with the round's files. It is advice: nothing is decided by it.
+  async function runView(job: ViewJob, want?: { common: number; own: number }): Promise<void> {
+    const dir = path.join(root, "build/lab/agent/views", `${job.proposal}-${Date.now().toString(36)}`);
+    const send = sender(job.proposal, "views");
+    const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
+    const what = `view of proposal ${job.proposal}`;
+    log(`${what}: "${job.title}"`);
+    try {
+      if (!Number.isInteger(job.proposal) || job.proposal < 1) throw new Error("proposal: its number");
+      if (!Number.isInteger(job.turns) || job.turns < 1 || job.turns > 300) throw new Error("turns: 1 to 300");
+      if (!Number.isInteger(job.minutes) || job.minutes < 5 || job.minutes > 600) throw new Error("minutes: 5 to 600");
+      if (want) await takePackage(want);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "PROMPT.md"), [
+        `You are a worker of this project's lab, on the machine ${os.hostname().split(".")[0]}.`, "",
+        "The chief has written a proposal of its own. It is the owner's to decide, and before that",
+        "each agent with a coding agent is asked for its view. This round is that asking: a few",
+        "minutes, a few turns, and it is advice only — nothing is decided by it, and no work is",
+        "done in it.", "",
+        `The proposal, for ${job.about === "lab" ? "the lab" : "3ds-d2"}:`, "",
+        `**${job.title}**`, "",
+        job.text, "",
+        `Answer in a few lines, in ANSWER.md in this folder (${dir}):`, "",
+        "- the first word: for, against or unsure,",
+        "- why,",
+        "- what you would change.", "",
+        "Change nothing and build nothing: this is not a task. Do not start work, and write no",
+        "report and no proposal of your own.", "",
+      ].join("\n"));
+      await driveOne({ program: o.viewCmd ?? process.env.LAB_VIEW_CMD ?? VIEW_SH, args: [dir, String(job.proposal), String(job.turns), String(job.minutes)], dir, said: "worker.log", st, send: () => send([dir]), running: { running_view: job.proposal }, what });
+    } catch (e) {
+      st.problem = (e as Error).message;
+      log(`${what}: ${st.problem}`);
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (fs.existsSync(dir)) await send([dir], true);
+        const d = await call("POST", mine(job.proposal, "done", "views"), { code: st.code, signal: st.signal, problem: st.problem });
         log(`${what}: ${d.status}`);
         return;
       } catch (e) {
@@ -708,6 +766,13 @@ export function startAgent(o: AgentOpts): Running {
           busy = true;
           // (The package first, inside the task's own run: if it cannot be taken the task is told so.)
           try { await runTask(a.task as TaskJob, a.package as { common: number; own: number } | undefined); } finally { busy = false; clonesSaid = 0; }
+          continue;
+        }
+        // A view of a proposal of the chief's (#224): between the machine's tasks, never in place
+        // of one — the lab gives it only where no task waits.
+        if (a.view) {
+          busy = true;
+          try { await runView(a.view as ViewJob, a.package as { common: number; own: number } | undefined); } finally { busy = false; }
           continue;
         }
         if (a.package) await takePackage(a.package as { common: number; own: number });

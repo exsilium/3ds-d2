@@ -272,10 +272,10 @@ for (const f of webFiles) {
     machineRows(answer).map((x: any) => x.name), ["idle-one", "far", "wait-one", "off-one"]);
 
   eq("what waits: passed to the owner first, then with the chief, then tasks waiting and failed",
-    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2" }],
+    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab", author: "far" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2", author: "far" }, { id: 3, title: "P three", status: "escalated", about: "lab", author: "chief" }],
       tasks: [{ id: 4, title: "T failed", status: "failed", agent: "far" }, { id: 5, title: "T waiting", status: "waiting", agent: "idle-one" }] })
       .map((x: any) => [x.kind, x.id, x.word, x.who, x.href]),
-    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
+    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 3, "the chief's own", "the lab", "#/board/proposal-3"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
      ["task", 5, "waits for an answer", "idle-one", "#/tasks/5"], ["task", 4, "failed", "far", "#/tasks/4"]]);
   eq("nothing waits gives no rows", waitRows({ proposals: [], tasks: [] }), []);
 
@@ -881,8 +881,8 @@ await dash.close();
     eq("the host, and what it runs now", [f.json.host.name, f.json.host.running.map((r: any) => [r.kind, r.id, r.target, r.label])],
       ["host-one", [["experiment", 9, "lane", "host lane run"]]]);
     eq("what waits: the undecided proposals, and the failed task",
-      [f.json.waits.proposals.map((p: any) => [p.id, p.status, p.title]), f.json.waits.tasks.map((t: any) => [t.id, t.status, t.agent])],
-      [[[1, "proposed", "A proposal waiting"], [2, "escalated", "Passed to the owner"]], [[4, "failed", "off-one"]]]);
+      [f.json.waits.proposals.map((p: any) => [p.id, p.status, p.title, p.author]), f.json.waits.tasks.map((t: any) => [t.id, t.status, t.agent])],
+      [[[1, "proposed", "A proposal waiting", "far"], [2, "escalated", "Passed to the owner", "chief"]], [[4, "failed", "off-one"]]]);
     eq("today: the tasks ended in the last 24 hours, with the cost where it is known",
       f.json.today.tasks.map((t: any) => [t.id, t.status, t.branch, t.cost]),
       [[3, "done", "task/t3", { input: 1500000, output: 42000 }], [4, "failed", "task/t4", null]]);

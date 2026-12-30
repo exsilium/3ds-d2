@@ -39,7 +39,7 @@ export interface FloorMachine {
 }
 /** What the lab's host runs now: an experiment (its target: lane, azahar, console) or a tests job. */
 export interface FloorRun { kind: "experiment" | "tests"; id: number; target: string | null; label: string }
-export interface FloorWaitProposal { id: number; title: string; status: string; about: string }
+export interface FloorWaitProposal { id: number; title: string; status: string; about: string; author: string }
 export interface FloorWaitTask { id: number; title: string; status: string; agent: string }
 export interface FloorDoneTask {
   id: number; title: string; agent: string; branch: string; status: string;
@@ -126,7 +126,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
 
   // ---- what waits for a decision ----
   const waits = {
-    proposals: db.prepare("SELECT id, title, status, about FROM proposals WHERE status IN ('proposed', 'escalated') ORDER BY id").all() as FloorWaitProposal[],
+    proposals: db.prepare("SELECT id, title, status, about, author FROM proposals WHERE status IN ('proposed', 'escalated') ORDER BY id").all() as FloorWaitProposal[],
     tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting') ORDER BY id DESC").all() as FloorWaitTask[],
   };
 

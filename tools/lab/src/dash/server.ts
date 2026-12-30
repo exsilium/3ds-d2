@@ -418,6 +418,14 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       agents.seen(name);
       return work.propose(name, await json());
     }
+    // A view of a proposal of the chief's, and its end (#224): the round's files, as a task's.
+    if ((m = /^\/api\/agent\/([^/]+)\/views\/(\d+)\/(file|done)$/.exec(p))) {
+      const name = agents.known(m[1]), id = Number(m[2]);
+      agents.seen(name);
+      if (m[3] === "file" && req.method === "PUT")
+        return work.viewFile(name, id, url.searchParams.get("path") ?? "", Number(url.searchParams.get("offset") ?? 0), await raw(req, 8 << 20));
+      if (m[3] === "done" && post) return work.viewDone(name, id, await json());
+    }
     if ((m = /^\/api\/agent\/([^/]+)\/board$/.exec(p)) && post) {
       const name = agents.known(m[1]);
       agents.seen(name);

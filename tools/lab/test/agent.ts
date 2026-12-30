@@ -124,7 +124,7 @@ try {
 
   // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
   let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
-  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
+  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
   agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
@@ -623,6 +623,57 @@ try {
       const marks = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${lab.id}`);
       eq("its thread on the board has its title and its state", [marks.title, marks.status], [lab.title, "accepted"]);
       eq("and a proposal for an issue has that issue as its thread's", ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${mine.json.id}`).issue, 224);
+
+      // The agents' word on a proposal of the chief's (#224): asked of an idle agent between its
+      // tasks, never in place of one that waits; kept with the proposal, with the round's cost;
+      // the owner decides, before all have answered where it likes.
+      {
+        const mineDone = await decide(mine.json.id, { decision: "accept" });
+        eq("the owner decides a proposal of the chief's", [mineDone.status, mineDone.json.status, mineDone.json.decided_by], [200, "accepted", "owner"]);
+        const p1 = await j("POST", "/api/proposals", { about: "lab", title: "The chief's own proposal", text: "Words of the chief's own.", as: "chief" });
+        eq("a new proposal of the chief's is with the owner from its making", p1.json.status, "escalated");
+        const id1 = p1.json.id as number;
+        // A hand-driven machine of the test's own, "viewer": no agent loop runs for it.
+        const vMade = mintToken(labRoot, "viewer");
+        const vToken = (await open(vMade.token)).json.token as string;
+        eq("viewer registers with a coding agent", (await j("POST", "/api/agent/register", { name: "viewer", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, vToken)).status, 200);
+        const vPoll = (more: Record<string, unknown> = {}) => j("POST", "/api/agent/poll", { name: "viewer", ...more }, vToken);
+        // A task waiting for viewer comes first: no view in its place.
+        const vt = await task({ agent: "viewer", branch: "task/viewer-task", title: "Viewer task" });
+        const withTask = await vPoll();
+        eq("a view is not asked in place of a task that waits", [withTask.json.task?.id, withTask.json.view], [vt.json.id, null]);
+        await j("POST", `/api/tasks/${vt.json.id}/cancel`, {});
+        const idle = await vPoll();
+        eq("a view is asked of an idle agent, with the small round's own limits", [idle.json.view?.proposal, idle.json.view?.turns, idle.json.view?.minutes], [id1, 15, 5]);
+        // (The round, driven by hand: the answer and the round's cost, as the coding agent leaves them.)
+        const put = (name: string, text: string) => fetch(`${base}/api/agent/viewer/views/${id1}/file?path=${encodeURIComponent(name)}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${vToken}` }, body: text });
+        eq("the round's files go to the lab", (await put("ANSWER.md", "for\n\nSound as far as it goes.\n")).status, 200);
+        await put("worker.json", JSON.stringify({ kind: "vibe", command: "vibe", version: "3.0.0-fake", started: Date.now() - 5000, ended: Date.now() }));
+        await put("vibe/export.json", JSON.stringify({ usage: { input_tokens: 8000, cached_input_tokens: 6000, output_tokens: 900 }, steps: 2, started_at: new Date(Date.now() - 5000).toISOString(), ended_at: new Date().toISOString(), config: { active_model: "a-model" } }));
+        await put("stream.jsonl", JSON.stringify({ type: "effect", createdAt: 1000, updatedAt: 6000 }) + "\n");
+        eq("the answer ends the round", (await j("POST", `/api/agent/viewer/views/${id1}/done`, { code: 0 }, vToken)).json.status, "answered");
+        // The looping agent (far) is asked too, between its work, and answers with the fake runner.
+        const shown1 = await until("far gives its view on the chief's proposal", async () => {
+          const p = (await list()).find((x) => x.id === id1);
+          return p?.views.some((v: any) => v.agent === "far" && v.status === "answered") ? p : null;
+        }, 30000);
+        const views = shown1?.views ?? [];
+        const far1 = views.find((v: any) => v.agent === "far"), viewer1 = views.find((v: any) => v.agent === "viewer");
+        check("the views are kept with the proposal: the agent, its coding agent's kind and model, the stance, the answer and the round's cost",
+          !!far1 && far1.stance === "for" && far1.kind === "vibe" && far1.model === "a-model" && far1.text.includes("sound as far as it goes") && far1.usage?.input === 8000 &&
+          !!viewer1 && viewer1.stance === "for" && viewer1.kind === "vibe" && viewer1.model === "a-model" && viewer1.text.includes("Sound as far as it goes") && viewer1.usage?.input === 8000, views);
+        eq("which agents have not answered yet: the hand-driven one that never polls", shown1?.awaiting, ["near"]);
+        const events = (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events as any[];
+        check("the chief is told when a view arrives", events.some((e) => e.kind === "proposal-view" && e.ref === `proposal-${id1}`), events.map((e) => e.kind));
+        // The owner may decide before all have answered.
+        const p2 = await j("POST", "/api/proposals", { about: "lab", title: "Another of the chief's", text: "More words.", as: "chief" });
+        const id2 = p2.json.id as number;
+        eq("a view is asked of the idle agent for the new proposal too", (await vPoll()).json.view?.proposal, id2);
+        const yes2 = await decide(id2, { decision: "accept" });
+        eq("the owner decides before all have answered", [yes2.status, yes2.json.status, yes2.json.decided_by], [200, "accepted", "owner"]);
+        eq("a decided proposal is asked of no one else", (await vPoll()).json.view, null);
+        eq("and a view round on it is told to stop", (await vPoll({ running_view: id2 })).json.cancel, true);
+      }
     }
 
     // What the chief is told of, and its wait.
@@ -749,7 +800,7 @@ try {
     const log2: string[] = [];
     let agent2: ReturnType<typeof startAgent> | null = null;
     try {
-      agent2 = startAgent({ server: base2, name: "ender", token: made2.token, root: far2, described: machine("ender", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa", workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: (l) => log2.push(l) });
+      agent2 = startAgent({ server: base2, name: "ender", token: made2.token, root: far2, described: machine("ender", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa", workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"), log: (l) => log2.push(l) });
       await until("the second agent registers", async () => (await j2("GET", "/api/agents")).json?.some((a: any) => a.name === "ender" && a.online));
       const t9 = await j2("POST", "/api/tasks", { agent: "ender", title: "A round through a session", goal: "take notes as you go, then wait for the lab to start again.", done_when: "It is done.", branch: "task/round-session" });
       const id9 = t9.json.id as number;

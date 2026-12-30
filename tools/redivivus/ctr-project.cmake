@@ -50,6 +50,10 @@ target_compile_options(redivivus_ctr_port PRIVATE -w)
 # (The report's unit is told the build's name, its version and where reports go by a header
 # ctr-build.sh writes, as the AOT build's makefile tells it by -D; libjpeg and zlib are the
 # toolchain's own.)
+# The game's sockets: the port's own core and its streams over local wireless (src/red/red_net.cpp
+# hands the layer's calls to them).
+list(APPEND _port_units "${_port_root}/src/runtime/rt_net_core.cpp" "${_port_root}/src/runtime/rt_net_link.cpp")
+target_sources(redivivus_ctr_port PRIVATE "${_port_root}/src/runtime/rt_net_core.cpp" "${_port_root}/src/runtime/rt_net_link.cpp")
 list(APPEND _port_units "${_port_root}/src/game/report.cpp")
 target_sources(redivivus_ctr_port PRIVATE "${_port_root}/src/game/report.cpp")
 set_source_files_properties("${_port_root}/src/app/ctr_report.cpp" PROPERTIES COMPILE_OPTIONS "-include;${_port_root}/build/redivivus/ctr/gen/red-report.h")

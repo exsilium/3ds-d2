@@ -12,10 +12,10 @@
 | F Sound | 0 | 1 | 1 | 1 | 0 | 3 |
 | G Saves | 1 | 0 | 1 | 1 | 0 | 3 |
 | H PlugY | 0 | 0 | 0 | 6 | 0 | 6 |
-| I Network | 0 | 0 | 0 | 2 | 2 | 4 |
+| I Network | 1 | 1 | 0 | 2 | 0 | 4 |
 | J Test hooks | 2 | 0 | 0 | 2 | 0 | 4 |
 | K Other | 2 | 0 | 1 | 0 | 0 | 3 |
-| **Total** | 18 | 11 | 6 | 19 | 2 | 56 |
+| **Total** | 19 | 12 | 6 | 19 | 0 | 56 |
 
 ### Remaining work in dependency order
 
@@ -123,10 +123,10 @@ Checked at `737103a` against the [3DS runs](redivivus.md#what-a-3ds-build-needs)
 
 | Row | Feature | Where it lives | Attached today | The red build today | To attach |
 | --- | --- | --- | --- | --- | --- |
-| I1 | TCP/IP games between consoles over Wi-Fi | `src/runtime/rt_shims_net.cpp` | nothing of the game's code (the runtime serves the game's own Winsock calls) | **not determined** — Patch 0003 adapts socket calls, but no host and join run establishes TCP/IP play. | small initial check — host and join on two consoles. Size any socket changes from that result. |
+| I1 | TCP/IP games between consoles over Wi-Fi | `src/runtime/rt_shims_net.cpp` | nothing of the game's code (the runtime serves the game's own Winsock calls) | **working** — The game's sockets on the red build are the port's own core (`src/runtime/rt_net_core.cpp`, divided out of the AOT build's shim and used by both), reached from the layer's socket calls (patch 0010, `src/red/red_net.cpp`). net-host-ctr hosts a TCP/IP game in Azahar: the menu shows the machine's address, the server listens on 4000, the host's own client is joined inside the process, the character stands in the camp and leaves by the menu. A second player joining is not shown. | small — a join shown: a red build joining a game hosted by the AOT lane's container (`NET_HOST_ONLY=1 scripts/docker.sh test net`), and one joined by it; then two consoles. |
 | I2 | Local wireless with no access point: the stream layer over UDS, the console list on the bottom screen | `src/runtime/rt_net_link.cpp`, `src/app/ctr_uds.cpp` | nothing of the game at all (a host carrier under the socket shims) | nothing | large: the carrier is app-side and reusable, but it sat under runtime shims red does not have; re-express under the layer's sockets; deps I1, B1 |
 | I3 | A network game's GAMEPLAY rows and the hello line beside the game's port | `src/runtime/rt_shims_net.cpp`, `src/runtime/rt_net_link.cpp`, `docs/network.md` | nothing of the game at all | nothing | medium; deps I1, H6 |
-| I4 | No sleep and no HOME while a socket is live | `src/app/ctr_game.cpp` (net_hold_service) | nothing of the game at all | **not determined** — No port socket hold runs in the service hook. HOME and sleep during a live game are untested. | small — test during and after a connection, then share net_hold_service with a live-socket callback (A7, I1). |
+| I4 | No sleep and no HOME while a socket is live | `src/app/ctr_game.cpp` (net_hold_service) | nothing of the game at all | **attached but not shown** — The session's hold reads the core's count of live sockets (`src/red/red_main.cpp`); the hosted run logs "network game: sleep and the HOME menu are off until it is left" and "…are back" at its end. HOME pressed during a network game is not shown. | small — press HOME in a hosted game on a console or in Azahar by hand. |
 
 ## Autoplay and test hooks
 

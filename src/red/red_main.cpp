@@ -11,6 +11,7 @@
 #include "app/ctr_report.h"
 #include "app/ctr_session.h"
 #include "red/red_shell.h"
+#include "runtime/rt_host.h"
 
 #include <3ds.h>
 #include <sys/iosupport.h>
@@ -116,7 +117,7 @@ extern "C" int __wrap_main(int argc, char **argv)
     session::Hooks h;
     h.bot_port_log = [](const char *) {};
     h.crash_report = crash_report;
-    h.net_sockets_open = [] { return (uint32_t)0; };
+    h.net_sockets_open = [] { return rt::net_sockets_open(); };   // (no HOME, no sleep while a game is on the network)
     h.trace_writes_service = [] {};
     session::setup(shell, h);
     bottom::setup({&red::second_screen(), &red::keyboard()});

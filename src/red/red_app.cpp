@@ -40,6 +40,10 @@
 
 #include "red_core.h"
 
+namespace tls {
+int console_sockets_acquire();   // ctr_tls.cpp
+}   // namespace tls
+
 namespace {
 
 game::Controls g_controls;
@@ -140,6 +144,14 @@ void setup()
     }
     settings::apply_controls();
     session::install_apt_hook();
+    // The network, as the AOT build brings it up (ctr_game.cpp): the socket service and its buffer
+    // are taken at the first socket the game asks for, the TCP/IP menu's.
+    rt::net_enable(true, settings::knobs().net_trace, [] {
+        const int r = tls::console_sockets_acquire();
+        if (r)
+            session::logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
+        return r == 0;
+    });
     load_autoplay();
     input::start_input_sampler();   // the pad every 4 ms on another core: a press shorter than a pump is kept
 }

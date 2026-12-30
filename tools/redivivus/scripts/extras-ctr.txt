@@ -11,6 +11,6 @@
 75000 shot extras-b.bmp
 85000 shot extras-c.bmp
 95000 shot extras-d.bmp
-105000 shot extras-e.bmp
+99000 shot extras-e.bmp
 115000 shot extras-f.bmp
 135000 quit

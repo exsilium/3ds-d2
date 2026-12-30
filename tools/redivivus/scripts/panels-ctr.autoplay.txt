@@ -3,7 +3,8 @@
 30000 tapuntil ingame 690 555
 # Close the hireling panel if the initial click opened it.
 40000 tap 288 400
-42000 tap 255 421
+41000 touchbtn tab:keys
+42000 touchbtn keys:character
 44000 expect ui2
 45000 press Y
 46000 hover 300 300
@@ -16,7 +17,8 @@
 83000 expect ui2
 87000 press START
 87300 release START
-89000 tap 297 421
+88000 touchbtn tab:keys
+89000 touchbtn keys:skills
 91000 expect ui4
 92000 hover 595 32
 # Only the first click, to show the confirmation.
@@ -31,7 +33,8 @@
 103000 type /page 2
 107000 touchbtn key:ok
 108000 wait bottom:!keyboard
-110000 tap 255 421
+109000 touchbtn tab:keys
+110000 touchbtn keys:character
 112000 expect ui2
 120000 press START
 120300 release START

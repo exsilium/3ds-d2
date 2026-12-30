@@ -3,7 +3,7 @@
 # and quits. The character is Exile (dist/save/BeforeCh2End), into Lut Gholein
 # (Act 2 town), 60 s standing and 60 s walking, as the AOT build's
 # tests/m4/scripts/red-speed.txt does.
-# (The quit is at 170 s of the game's clock: with -finstrument-functions the
+# (The quit is at 200 s of the game's clock: with -finstrument-functions the
 # game runs at about half its speed, so ctr-run.sh is given 400 s of wall time.)
 # (The two opening videos, which the port's player now plays, skipped by a right click each: on
 # the menu after them a right click does nothing.)
@@ -12,4 +12,4 @@
 9000 click 400 300 right
 30000 shot rs-list.bmp
 80000 shot rs-ingame.bmp
-170000 quit
+200000 quit

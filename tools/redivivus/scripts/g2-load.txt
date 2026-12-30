@@ -1,0 +1,10 @@
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+65000 shot bigstash-a.bmp
+75000 shot bigstash-b.bmp
+85000 shot bigstash-c.bmp
+95000 shot bigstash-d.bmp
+105000 shot bigstash-e.bmp
+115000 shot bigstash-f.bmp
+135000 quit

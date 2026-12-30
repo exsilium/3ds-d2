@@ -30,6 +30,7 @@
 #include "game/osk.h"
 #include "game/second_screen.h"
 #include "game/depth_tags.h"
+#include "plugy/stash.h"
 #include "red/red_shell.h"
 #include "runtime/cpu.h"
 #include "runtime/rt_host.h"
@@ -99,7 +100,7 @@ void setup()
     h.map_places = [](game::Pad &, bool, bool, uint64_t) {};
     h.apply_controls = settings::apply_controls;
     h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
-    h.notices = [] {};
+    h.notices = [] { g_ss.set_notice(plugy::take_load_notice()); };
     h.request_shot = session::request_shot;
     h.shot_result = session::shot_result;
     h.controls_cost = [](uint64_t, size_t) {};

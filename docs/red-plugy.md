@@ -39,6 +39,38 @@ returns through EAX. This keeps both stash files and the guest helpers unchanged
   nearby unit and missed the stash. With the server-created units it found
   the bank (object class 267) on the same save.
 
+## Testing the load refusal (G2)
+
+Patch 0006 calls RedUnplaced (S4) before the game frees an item it cannot
+place. RedLoad (S1) passes the shared failure result back to the loader.
+The notices callback in `red_app.cpp` gives `plugy::take_load_notice()` to
+the bottom screen, as in the AOT build. Patch 0008 supplies the big grid.
+The test leaves stash pages off so that the item is in the character file.
+
+After building the ELF, run
+
+```sh
+RED_SCREENS=68 tools/redivivus/ctr-run.sh --fixture "$GAME_DIR" g2-store g2-load g2-refuse
+```
+
+The runner prints the suite directory under `build/redivivus/ctr`. It links
+the game directory into a fresh portable card, creates Tester with `world`,
+then reuses that card for the scripts in order. It discards the card on
+exit. Set `FIXTURE_SECONDS` to change the 180-second limit per run.
+The same mode accepts other scripts, for example `--fixture "$GAME_DIR" pick-ctr`.
+
+In the printed directory check the following.
+
+- `0-world/inventory.bmp` shows the starter scrolls. In `1-g2-store` and
+  `2-g2-load` look through `bigstash-*.bmp` for the Scroll of Identify in
+  column nine, row five. Both scripts should pass four checks and return to menus.
+- `3-g2-refuse/game.log` should report one item with no place and pass two menu
+  checks. `screens-bottom.bmp` should say Tester was not loaded and explain
+  how to turn on the big stash, restart and move the item.
+- Run `cmp 2-g2-load/save.sha256 3-g2-refuse/save.sha256`. The two sorted
+  lists of relative paths and file hashes must match. This checks file
+  contents and membership, excluding timestamps.
+
 ## Panels and chat on red
 
 Patch `0007-plugy-panels.patch` and `src/red/red_panels.cpp` attach the

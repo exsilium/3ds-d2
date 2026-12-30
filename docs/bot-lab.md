@@ -415,6 +415,16 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
     process group), and its end sent when the worker ends; a worker already ended has its files
     and its end sent now. The lab takes what comes late after a silence failure, in the thread as
     at the round's end, and the task is not lost to "began again" while its worker keeps working.
+  - *A stopped run takes its Docker containers with it* (proposal 85): a run's containers (a lane
+    through `scripts/docker.sh`, say) belong to the daemon, not to its process group, so a cancel
+    or the agent stopping leaves them running orphaned — once two containers from a stopped run
+    compiled in the same build directory as a new run. The agent snapshots `docker ps` around each
+    run it drives and, where the run is stopped, stops the containers of its own images
+    (`3ds-d2/*:<D2_IMAGE_TAG>`, its name as the tag) that were not running when the run began;
+    another agent's containers, under its own tag, are never touched, and one already running when
+    the run began is not the run's and is left alone. A round taken up after the agent's own death
+    (proposal 84) has no before-snapshot: every container of the agent's tag is that round's own
+    and all are stopped with it.
 - **The lanes follow what changed:** a followed branch's new commit is given the lanes the one
   table in `tools/lab/src/lanes.ts` gives for the files that differ from the last commit tested:
   none for a commit of the lab's own (`tools/lab/`) or the documents alone, the red lane and

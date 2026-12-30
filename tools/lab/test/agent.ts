@@ -956,6 +956,48 @@ try {
     }
   }
 
+  // ---- the Docker containers a stopped run started are stopped with it (proposal 85) ----
+  // A run's containers are the daemon's, not its process group's: cancelled from the lab, the run
+  // is ended and the containers it started — found by snapshotting `docker ps` around it, by this
+  // agent's own image tag — are stopped with it; one already running when the run began is not
+  // its own and is left alone. The daemon here is the test's own, not the machine's.
+  {
+    const dockFar = path.join(tmp, "docker-far");
+    fs.mkdirSync(dockFar, { recursive: true });
+    const made = mintToken(labRoot, "dockerly");
+    const running = new Set<string>(["preexisting0000"]);
+    const stoppedIds: string[][] = [];
+    const docker = { running: () => new Set(running), stop: (ids: string[]) => { stoppedIds.push([...ids]); for (const id of ids) running.delete(id); } };
+    const logD: string[] = [];
+    let agentD: ReturnType<typeof startAgent> | null = null;
+    try {
+      agentD = startAgent({ server: base, name: "dockerly", token: made.token, root: dockFar, described: machine("dockerly", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"), docker, log: (l) => logD.push(l) });
+      await until("the docker agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "dockerly" && a.online));
+      const t = await j("POST", "/api/tasks", { agent: "dockerly", title: "A slow round with a container", goal: "be slow", done_when: "It is done.", branch: "task/docker-slow" });
+      const id = t.json.id as number;
+      const oneD = async () => (await j("GET", `/api/tasks/${id}`)).json;
+      // (The worker's log says the worker is running: the run's snapshot of the containers was
+      // taken before it started, so what the test adds now is the run's own.)
+      const workerLog = await until("the round's worker is running", async () => {
+        const dir = path.join(dockFar, "build/lab/agent/tasks");
+        let names: string[] = [];
+        try { names = fs.readdirSync(dir); } catch { return null; }
+        const n = names.find((x) => x.startsWith(`${id}-`));
+        if (!n) return null;
+        try { return fs.readFileSync(path.join(dir, n, "worker.log"), "utf8").includes("fake worker") ? true : null; } catch { return null; }
+      }, 30000);
+      check("the round's worker log is there", !!workerLog);
+      running.add("startedmidround0");
+      eq("the task is cancelled while it works", (await j("POST", `/api/tasks/${id}/cancel`, {})).json.task.status, "cancelled");
+      const saw = await until("the run's container is stopped with it", async () => (stoppedIds.length ? true : null), 30000);
+      check("the container the run started is stopped, and the one already running is left alone", !!saw && stoppedIds.length === 1 && stoppedIds[0].join() === "startedmidround0" && running.has("preexisting0000"), [stoppedIds, [...running]]);
+      check("it is said in the agent's log", logD.some((l) => l.includes("Docker container") && l.includes("stopped with it") && l.includes("startedmidro")), logD);
+      await until("the agent is free again", async () => (agentD!.idle() ? true : null), 40000);
+    } finally {
+      if (agentD) await agentD.stop();
+    }
+  }
+
   // ---- an orphaned round taken up (proposal 84) ----
   // The agent process is killed mid-round (SIGKILL: the worker survives, spawned detached). A new
   // agent process starts, finds the round's folder with its worker still alive (worker.pid), and

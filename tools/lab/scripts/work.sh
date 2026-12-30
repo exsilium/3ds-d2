@@ -50,6 +50,11 @@ dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}" minutes="$
 case "$branch$base" in *..*) echo "work.sh: no .. in a branch's name" >&2; exit 2 ;; esac
 dir="$(cd "$dir" && pwd)"
 [ -f "$dir/TASK.md" ] && [ -f "$dir/PACKAGE.md" ] || { echo "work.sh: $dir has no TASK.md and PACKAGE.md"; exit 2; }
+# The round's worker pid (proposal 84): an agent that starts again while this script still runs
+# takes the round up — its notes relayed, its report sent when it ends. The lab's agent writes the
+# same file around the run and takes it away once the round's end is at the lab; while it is
+# there, the round's end has not been brought to the lab.
+echo $$ > "$dir/worker.pid"
 
 . "$ROOT/tools/lab/scripts/at-common.sh"
 clone="$ROOT/build/lab/agent/work/task-$id"

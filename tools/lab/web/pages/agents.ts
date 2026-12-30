@@ -2,7 +2,14 @@
 // from, its session, its checkout, what it can run (lanes, the emulator, the tests, tasks) and
 // the coding agent it has for tasks, its machine, and its token (by fingerprint). Under them, how
 // a new one is brought in, with its token made here: from the lab's own machine alone.
-import { api, h, mss, when } from "../lib.ts";
+//
+// The lab's own machine is not among them (#224): it is the lab's host and is shown as that, in a
+// block of its own apart from the agents' list (hostLines below) — the folder the lab runs from,
+// its checkout's branch and commit, the address and port it serves, and what it does for the lab.
+// It takes no tasks, no coding agent is named for it, and it has no "asks for work" or task
+// status. Where a lane or an experiment is given to a machine (the Experiments page's form) the
+// host still is; where a task is (the Tasks page's form, taskWorkers in lib.ts) it is not.
+import { api, h, mss, when, taskWorkers } from "../lib.ts";
 import type { Agent } from "../lib.ts";
 
 interface TokenMark { name: string; fingerprint: string; made: number; sessions: number }
@@ -11,15 +18,33 @@ interface TaskMark { id: number; title: string; agent: string; status: string }
 interface Made { name: string; file: string; fingerprint: string }
 interface TestsMark { id: number; agent: string | null; status: string; commit_asked?: string | null }
 interface SessionKept { id: string; agent: string; opened: number; last: number; ended: number | null; commit_at: string | null }
-interface Lab { started_on: string | null; head: string | null; stale: boolean; can_restart: boolean; updated: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean } | null }
+interface Lab { started_on: string | null; head: string | null; stale: boolean; can_restart: boolean; root?: string; branch?: string | null; address?: string; port?: number; updated: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean } | null }
 const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
 
-/** The word for a machine with nothing running, in its card's status line (#224): an agent beside
- * the lab asks for work; the lab's own machine runs the lab's lanes and experiments and takes no
- * tasks — a task is for an agent on another (POST /api/tasks answers 409 for it). */
-export function idleWord(a: { local: boolean; online: boolean }): string {
-  if (!a.online) return "–";
-  return a.local ? "idle: runs the lab's lanes and experiments, takes no tasks" : "idle: asks for work";
+/** The word for an agent with nothing running, in its card's status line (#224): an agent beside
+ * the lab asks for work. The lab's own machine has no card — it is the host, in a block of its
+ * own (hostLines below) — so it has no word here. */
+export function idleWord(a: { online: boolean }): string {
+  return a.online ? "idle: asks for work" : "–";
+}
+
+/** The lab's host as /api/meta gives it (#224): the lab's own machine, which is not an agent. */
+export interface LabHost {
+  root: string; branch: string | null; head: string | null; started_on: string | null;
+  stale: boolean; address: string; port: number;
+}
+/** The lines of the host's block on the Agents page (#224): that it is the host and not an agent
+ * and takes no tasks, the folder the lab runs from, its checkout's branch and commit, the address
+ * and port it serves, and what it does for the lab. Plain words, so the block is tested without a
+ * browser. */
+export function hostLines(host: LabHost): [string, string][] {
+  return [
+    ["What it is", "the lab's host: the machine the lab runs on. It is not an agent and takes no tasks — a task is for an agent on another machine."],
+    ["The folder the lab runs from", host.root],
+    ["Its checkout", host.branch || host.head ? `${host.branch ?? "?"} @ ${host.head ?? "?"}` : "not known (the folder is not a git checkout)"],
+    ["It serves", `${host.address}:${host.port}`],
+    ["What it does for the lab", "runs the lanes (tests), Azahar runs and experiments, and sends to a console"],
+  ];
 }
 
 let newName = "";
@@ -69,8 +94,8 @@ export async function agentsPage(): Promise<HTMLElement> {
   const card = (a: Agent): HTMLElement => {
     const s = a.spec, can = a.can as { targets?: string[]; why_not?: Record<string, string>; tests?: boolean; work?: boolean };
     const token = tokenOf(a.name);
-    const state = a.local ? "own" : a.online ? "online" : !token ? "out" : "silent";
-    const word = { own: "the lab's own machine", online: "connected", silent: `not heard from since ${ago(a.last_seen)}`, out: "put out: it has no token" }[state];
+    const state = a.online ? "online" : !token ? "out" : "silent";
+    const word = { online: "connected", silent: `not heard from since ${ago(a.last_seen)}`, out: "put out: it has no token" }[state];
     const working = tasks.filter((t) => t.agent === a.name && t.status === "working");
     // (A commit's test lanes it runs, and what waits for it: a machine does one thing at a time.)
     const lanes = testJobs.filter((t) => (t.agent ?? localName) === a.name && t.status === "running");
@@ -80,7 +105,7 @@ export async function agentsPage(): Promise<HTMLElement> {
     const fact = (k: string, v: HTMLElement | string | null) => (v ? h("div", { class: "fact" }, h("small", null, k), h("div", null, v)) : null);
     const whyNot = Object.entries(can.why_not ?? {}).filter(([, v]) => v);
     const buttons: HTMLElement[] = [];
-    if (!a.local && own) {
+    if (own) {
       buttons.push(a.update_asked
         ? h("span", { class: "chip st-running" }, "asked to update")
         : h("button", { type: "button", class: "chip", disabled: !a.online, title: "Its checkout pulled, and the agent started again on what came", onclick: () => void act(() => api(`/api/agents/${a.name}/update`, {})) }, "Update it"));
@@ -124,11 +149,11 @@ export async function agentsPage(): Promise<HTMLElement> {
       // The coding agent, where it has one: what a task is worked on with.
       s.worker ? h("div", { class: "agent-ai" }, h("span", { class: "agent-ai-mark" }, "AI"),
         h("div", null, h("b", null, wname), h("span", { class: "mono dim" }, ` ${s.worker.version ?? ""}`),
-          h("div", { class: "dim" }, a.local ? "On this machine; tasks are given to an agent beside the lab, not to the lab itself." : "Takes tasks: works on a branch of its own and reports in the task's thread.")))
+          h("div", { class: "dim" }, "Takes tasks: works on a branch of its own and reports in the task's thread.")))
         : h("div", { class: "agent-ai none" }, h("span", { class: "agent-ai-mark" }, "AI"), h("div", { class: "dim" }, can.why_not?.work ?? "No coding agent found on it (LAB_WORKER names vibe or codex): it takes experiments and tests, not tasks.")),
       h("div", { class: "ables" },
         able(targets.includes("lane"), "lanes", can.why_not?.lane), able(targets.includes("azahar"), "Azahar", can.why_not?.azahar),
-        able(targets.includes("console"), "console", can.why_not?.console ?? "the console is the lab's own machine's"), able(!!can.tests || a.local, "tests"), able(!!can.work && !a.local, "tasks", a.local ? "given to an agent beside the lab" : can.why_not?.work)),
+        able(targets.includes("console"), "console", can.why_not?.console ?? "the console is the lab's own machine's"), able(!!can.tests, "tests"), able(!!can.work, "tasks", can.why_not?.work)),
       whyNot.length ? h("ul", { class: "agent-why dim" }, whyNot.map(([k, v]) => h("li", null, h("b", null, k), `: ${v}`))) : null,
       h("div", { class: "task-facts" },
         fact("Checkout", s.repo?.commit ? h("span", null, h("span", { class: "mono" }, `${s.repo.branch ?? "?"} @ ${s.repo.commit}`), s.repo.dirty ? h("span", { class: "chip" }, "changed files") : null,
@@ -142,8 +167,8 @@ export async function agentsPage(): Promise<HTMLElement> {
         fact("Bench", s.bench?.single_ms ? `${s.bench.single_ms} ms` : null),
         fact("Baseline", a.baseline?.frames_median != null ? h("span", null, `${a.baseline.frames_median} frames/window`, a.baseline_stale ? h("span", { class: "chip st-failed" }, "of another machine") : null) : null),
         fact("Saves", s.saves?.length ? `${s.saves.length}` : null),
-        fact("Registered", a.local ? null : when(a.registered)),
-        fact("Token", a.local ? "none needed" : token ? h("span", null, h("span", { class: "mono" }, token.fingerprint), h("span", { class: "dim" }, ` · made ${when(token.made)} · ${token.sessions} live ${token.sessions === 1 ? "session" : "sessions"}`)) : h("span", { class: "error" }, "none: it cannot call"))),
+        fact("Registered", when(a.registered)),
+        fact("Token", token ? h("span", null, h("span", { class: "mono" }, token.fingerprint), h("span", { class: "dim" }, ` · made ${when(token.made)} · ${token.sessions} live ${token.sessions === 1 ? "session" : "sessions"}`)) : h("span", { class: "error" }, "none: it cannot call"))),
       // The task clones it holds: how much of its disk, and which tasks'.
       a.clones?.list.length ? h("div", { class: "agent-clones" }, h("b", null, `Task clones: ${gb(a.clones.list.reduce((n, c) => n + c.bytes, 0))}`),
         a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Nothing is in it alone (no commit the remote has not, no changed file): nothing is lost with the clone. Dropped from the task's page." : "It holds work that is nowhere else: commits not pushed, or changed files. Dropped from the task's page." }, `task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · work not pushed"}`))) : null,
@@ -154,17 +179,24 @@ export async function agentsPage(): Promise<HTMLElement> {
           h("table", null, h("tbody", null, mine.map((x) => h("tr", null, h("td", null, h("span", { class: "chip session" }, x.id)), h("td", null, when(x.opened)),
             h("td", { class: "dim" }, x.ended ? `to ${when(x.ended)}` : x.id === a.session ? "now" : `last heard ${when(x.last)}`), h("td", { class: "mono dim" }, x.commit_at ?? "")))))) : null;
       })(),
-      a.local && lab ? h("div", { class: `agent-lab${lab.stale ? " stale" : ""}` },
-        h("div", null, h("b", null, "The lab's server"), " runs ", h("span", { class: "mono" }, lab.started_on ?? "?"),
-          lab.stale ? [", and its checkout is at ", h("span", { class: "mono" }, lab.head ?? "?"), ": it runs older code than it has."] : ", its checkout's commit.",
-          lab.updated ? h("div", { class: `dim${lab.updated.ok ? "" : " error"}` }, `Last update ${when(lab.updated.at)}: ${lab.updated.ok ? (lab.updated.from === lab.updated.to ? `nothing new (${lab.updated.said})` : `${lab.updated.from} → ${lab.updated.to}`) : `failed: ${lab.updated.said}`}`) : null),
-        own && lab.can_restart ? h("div", { class: "row" },
-          h("button", { type: "button", class: lab.stale ? "primary" : "chip", title: "This server ends and begins again on the code its checkout has now: the page is gone for a few seconds, and the agents ask for new sessions by themselves",
-            onclick: () => { if (window.confirm("Start the lab's server again on its checkout's code? The page is gone for a few seconds.")) void restartLab(false); } }, "Start it again"),
-          h("button", { type: "button", class: "chip", title: "git pull --ff-only in the lab's checkout first", onclick: () => { if (window.confirm("Pull the lab's checkout and start its server again?")) void restartLab(true); } }, "Pull, and start it again")) : null) : null,
       a.updated ? h("p", { class: `dim${a.updated.ok ? "" : " error"}` }, `Last update ${when(a.updated.at)}: ${a.updated.ok ? (a.updated.from === a.updated.to ? `already at ${a.updated.to}` : `${a.updated.from} → ${a.updated.to}`) : `failed: ${a.updated.said}`}`) : null,
       buttons.length ? h("div", { class: "row" }, buttons) : null);
   };
+  // The lab's host (#224): the lab's own machine, shown as the host in a block of its own apart
+  // from the agents' list — not a card among them. No coding agent is named for it (Vibe may be
+  // installed on the host, but nothing can be given to it there, so naming it misleads), and no
+  // "asks for work" or task status: it takes no tasks, and the block says so plainly.
+  const hostBlock = (name: string, host: LabHost, lab: Lab): HTMLElement => h("section", { class: "card agent-card is-own host-card" },
+    h("header", null, h("span", { class: "dot is-own" }), h("h3", null, name), h("span", { class: "dim" }, "the lab's host — not an agent")),
+    h("div", { class: "task-facts" }, hostLines(host).map(([k, v]) => h("div", { class: "fact" }, h("small", null, k), h("div", null, v)))),
+    h("div", { class: `agent-lab${lab.stale ? " stale" : ""}` },
+      h("div", null, h("b", null, "The lab's server"), " runs ", h("span", { class: "mono" }, lab.started_on ?? "?"),
+        lab.stale ? [", and its checkout is at ", h("span", { class: "mono" }, lab.head ?? "?"), ": it runs older code than it has."] : ", its checkout's commit.",
+        lab.updated ? h("div", { class: `dim${lab.updated.ok ? "" : " error"}` }, `Last update ${when(lab.updated.at)}: ${lab.updated.ok ? (lab.updated.from === lab.updated.to ? `nothing new (${lab.updated.said})` : `${lab.updated.from} → ${lab.updated.to}`) : `failed: ${lab.updated.said}`}`) : null),
+      own && lab.can_restart ? h("div", { class: "row" },
+        h("button", { type: "button", class: lab.stale ? "primary" : "chip", title: "This server ends and begins again on the code its checkout has now: the page is gone for a few seconds, and the agents ask for new sessions by themselves",
+          onclick: () => { if (window.confirm("Start the lab's server again on its checkout's code? The page is gone for a few seconds.")) void restartLab(false); } }, "Start it again"),
+        h("button", { type: "button", class: "chip", title: "git pull --ff-only in the lab's checkout first", onclick: () => { if (window.confirm("Pull the lab's checkout and start its server again?")) void restartLab(true); } }, "Pull, and start it again")) : null));
   // (Machines with a token that have not come yet.)
   const waiting = tk.tokens.filter((t) => !agents.some((a) => a.name === t.name));
   const waitingCard = (t: TokenMark) => h("section", { class: "card agent-card is-waiting" },
@@ -224,14 +256,19 @@ export async function agentsPage(): Promise<HTMLElement> {
 
   const said_ = said;
   said = "";
-  const allClones = agents.flatMap((a) => a.clones?.list ?? []);
+  const others = agents.filter((a) => !a.local);   // the lab's own machine is not among them: it is the host, below
+  const allClones = others.flatMap((a) => a.clones?.list ?? []);
   const clonesAll = allClones.reduce((n, c) => n + c.bytes, 0), clonesLoose = allClones.filter((c) => !c.pushed).reduce((n, c) => n + c.bytes, 0);
-  const online = agents.filter((a) => a.online && !a.local).length, withAi = agents.filter((a) => !a.local && (a.can as { work?: boolean }).work).length;
+  const online = others.filter((a) => a.online).length, withAi = taskWorkers(others).length;
+  // The host's block, where the meta answer gives what it needs (#224).
+  const host = lab && localName && lab.root != null && lab.address != null && lab.port != null
+    ? hostBlock(localName, { root: lab.root, branch: lab.branch ?? null, head: lab.head, started_on: lab.started_on, stale: lab.stale, address: lab.address, port: lab.port }, lab)
+    : null;
   const root = h("div", { class: "agents-page" },
     h("div", { class: "head" }, h("h1", null, "Agents"),
       h("div", { class: "task-pills" },
         h("span", { class: "task-badge is-done" }, h("i", null, "●"), `${online} connected`),
-        h("span", { class: "task-badge" }, `${agents.filter((a) => !a.local).length} known`),
+        h("span", { class: "task-badge" }, `${others.length} known`),
         h("span", { class: "task-badge is-working" }, `${withAi} with a coding agent`),
         clonesAll ? h("span", { class: `task-badge${clonesLoose ? " is-waiting" : ""}`, title: "The clones of tasks on the agents' machines: one whose branch was pushed is removed by itself; one that was not is dropped from its task's page" },
           `task clones: ${gb(clonesAll)}${clonesLoose ? `, ${gb(clonesLoose)} with work not pushed` : ""}`) : null,
@@ -241,7 +278,8 @@ export async function agentsPage(): Promise<HTMLElement> {
         onclick: () => void act(async () => { for (const a of behind) await api(`/api/agents/${a.name}/update`, {}); }) }, `Update the ${behind.length} not at the lab's commit`) : null,
       h("a", { class: "chip", href: "#/package" }, "what they are given: the package →")),
     said_ ? h("div", { class: "card pkg note error" }, said_) : null,
-    h("div", { class: "agent-cards" }, agents.map(card), waiting.map(waitingCard)),
+    host,
+    h("div", { class: "agent-cards" }, others.map(card), waiting.map(waitingCard)),
     guide);
   // Looked at again every ten seconds while nothing is being written.
   const timer = setInterval(() => {

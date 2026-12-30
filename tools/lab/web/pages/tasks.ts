@@ -6,7 +6,7 @@
 // open, with its course, what is waited for, its thread as a conversation, and what its worker's
 // session says as it goes. It is looked at again every few seconds and changed where it has
 // changed: nothing that is being read or written is moved.
-import { api, h, mss, when } from "../lib.ts";
+import { api, h, mss, when, taskWorkers } from "../lib.ts";
 import type { Agent } from "../lib.ts";
 import { md } from "../md.ts";
 import { avatar, first, talk } from "../talk.ts";
@@ -80,7 +80,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   const own = meta0.own ?? meta0.control;
   let tasks = await api<Task[]>("/api/tasks");
   const agents = await api<Agent[]>("/api/agents");
-  const workers = agents.filter((a) => !a.local && (a.can as { work?: boolean }).work);
+  const workers = taskWorkers(agents);
   const openId = /^\d+$/.test(arg) ? Number(arg) : 0;
   let open: Detail | null = null;
   if (openId) { try { open = await api<Detail>(`/api/tasks/${openId}?tail=400`); } catch { /* no such task: the cards alone */ } }

@@ -75,6 +75,8 @@ export interface DashOpts {
   giveGame?: boolean;
   /** The commit the lab's checkout is at (12 characters), in place of asking git (a test's). */
   head?: () => string | null;
+  /** The branch the lab's checkout is on, in place of asking git (a test's). */
+  branch?: () => string | null;
   /** The lab's own checkout pulled, in place of git (a test's). */
   pull?: () => { ok: boolean; from: string; to: string; said: string };
   /** How this server is started again on the code its checkout has now (the command line's own way; none: it is not). */
@@ -136,6 +138,19 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     return headSeen.commit;
   });
   const startedOn = head();
+  // The checkout's branch, for the host's block on the Agents page (#224).
+  let branchSeen = { at: 0, branch: null as string | null };
+  const branch = opts.branch ?? (() => {
+    if (Date.now() - branchSeen.at > 5000) {
+      const r = git("rev-parse", "--abbrev-ref", "HEAD");
+      const b = r.status === 0 ? r.stdout.trim() : "";
+      branchSeen = { at: Date.now(), branch: b && b !== "HEAD" && b.length <= 80 ? b : null };
+    }
+    return branchSeen.branch;
+  });
+  // What this server serves, for the host's block (#224): the address it was started on and the
+  // port it bound (known once it listens).
+  const served = { address: opts.host ?? "127.0.0.1", port: opts.port ?? 4780 };
   const labUpdateFile = path.join(experiments.core.root, "build/lab/lab-update.json");
   const labPull = opts.pull ?? (() => {
     const from = head() ?? "";
@@ -148,7 +163,8 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     let updated: unknown = null;
     try { updated = JSON.parse(fs.readFileSync(labUpdateFile, "utf8")); } catch { /* never */ }
     const now = head();
-    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated };
+    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated,
+      root: experiments.core.root, branch: branch(), address: served.address, port: served.port };
   };
   let closing = false;
   const agents = startAgents(db, experiments.core, tests, packages, work, { giveGame: opts.giveGame !== false, head });
@@ -816,6 +832,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     server.once("error", reject);
     server.listen(opts.port ?? 4780, opts.host ?? "127.0.0.1", () => {
       experiments.begin();
+      served.port = (server.address() as AddressInfo).port;
       resolve({
         server,
         port: (server.address() as AddressInfo).port,

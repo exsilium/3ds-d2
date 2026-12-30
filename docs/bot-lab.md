@@ -236,7 +236,14 @@ LAB_WORKER=codex node tools/lab/src/agent/main.ts --server http://<the lab>:4780
     from, its session, its checkout, what it can run, the coding agent it has with its kind and
     version, its token's fingerprint) and has the steps for a new one, with **Make its token**,
     **New token**, **Rename** and **Put it out**: from the lab's own machine alone, and never
-    showing a token.
+    showing a token. The lab's own machine is not listed among the agents: it is shown as the
+    lab's **host**, in a block of its own apart from the agents' list — that it is the host, the
+    folder the lab runs from, its checkout's branch and commit, the address and port it serves,
+    and what it does for the lab (the lanes (tests), Azahar runs and experiments, sending to a
+    console). The block says plainly that it takes no tasks; no coding agent is named for it
+    (nothing can be given to it there), and it has no "asks for work" or task status. Where a
+    lane or an experiment is given to a machine (the Experiments page's form) the host is still
+    among them; where a task is (the Tasks page's form) it is not.
   - *Who calls is what the token says.* A name in a call that is not the token's own is refused:
     one machine cannot take another's work, write in its threads or end its tasks.
   - *What a session did says so:* a message in a thread, a task and an experiment each record the

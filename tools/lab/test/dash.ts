@@ -185,14 +185,34 @@ for (const f of webFiles) {
   }
 }
 
-// The Agents page's word for a machine with nothing running (#224): the lab's own machine runs
-// the lab's lanes and experiments and takes no tasks, so it is not shown as asking for work.
+// The Agents page's word for an agent with nothing running (#224), and the host's block: the
+// lab's own machine is not listed among the agents — it is the host, in a block of its own.
 {
-  const { idleWord } = await import("../web/pages/agents.ts");
-  eq("an agent beside the lab, idle and online, asks for work", idleWord({ local: false, online: true }), "idle: asks for work");
-  eq("the lab's own machine, idle and online: it runs the lab's lanes and experiments and takes no tasks",
-    idleWord({ local: true, online: true }), "idle: runs the lab's lanes and experiments, takes no tasks");
-  eq("a machine not heard from says nothing of the kind", [idleWord({ local: false, online: false }), idleWord({ local: true, online: false })], ["–", "–"]);
+  const { idleWord, hostLines } = await import("../web/pages/agents.ts");
+  eq("an agent beside the lab, idle and online, asks for work", idleWord({ online: true }), "idle: asks for work");
+  eq("a machine not heard from says nothing of the kind", idleWord({ online: false }), "–");
+  const lines = hostLines({ root: "/lab/checkout", branch: "development", head: "abcdef123456", started_on: "abcdef123456", stale: false, address: "127.0.0.1", port: 4780 });
+  const text = lines.map(([k, v]) => `${k}: ${v}`).join("\n");
+  check("the host's block says it is the host and takes no tasks", /the lab's host/.test(text) && /takes no tasks/.test(text), text);
+  eq("the host's block gives the folder the lab runs from", lines[1], ["The folder the lab runs from", "/lab/checkout"]);
+  check("the host's block gives its checkout's branch and commit", text.includes("development @ abcdef123456"), text);
+  check("the host's block gives the address and port it serves", text.includes("127.0.0.1:4780"), text);
+  check("the host's block says what it does for the lab: lanes (tests), Azahar runs and experiments, a console",
+    /lanes \(tests\)/.test(text) && /Azahar runs and experiments/.test(text) && /console/.test(text), text);
+  check("the host's block names no coding agent and no asking for work", !/coding agent|Vibe|Codex|asks for work/i.test(text), text);
+  const nolab = hostLines({ root: "/lab/checkout", branch: null, head: null, started_on: null, stale: false, address: "0.0.0.0", port: 4780 });
+  check("a host whose folder is no git checkout says so", nolab[2][1].includes("not known"), nolab[2]);
+}
+
+// The Tasks page's form offers the agents with a coding agent, and not the lab's host (#224).
+{
+  const { taskWorkers } = await import("../web/lib.ts");
+  const list: any[] = [
+    { name: "labmac", local: true, can: { work: true, targets: ["lane", "azahar", "console"] } },
+    { name: "far", local: false, can: { work: true } },
+    { name: "lanes-only", local: false, can: { work: false, targets: ["lane"] } },
+  ];
+  eq("the form's machines: the agents with a coding agent, and not the host", taskWorkers(list).map((a) => a.name), ["far"]);
 }
 
 // ---- the server ----
@@ -237,6 +257,8 @@ const post = async (p: string, body: unknown, headers: Record<string, string> = 
 try {
   const meta = await get("/api/meta");
   check("GET /api/meta", meta.status === 200 && meta.json.schema === SCHEMA_VERSION && meta.json.metrics.some((m: any) => m.key === "frames" && m.better === "higher"), meta.json);
+  // The lab's host, for the Agents page's block (#224): the folder the lab runs from and what it serves.
+  eq("meta: the host's folder, address and port", [meta.json.lab?.root, meta.json.lab?.address, meta.json.lab?.port], [tmp, "127.0.0.1", dash.port]);
 
   const list = await get("/api/sessions");
   const want = 1 + (long ? 1 : 0) + (emu ? 1 : 0);

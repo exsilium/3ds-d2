@@ -1,0 +1,16 @@
+# The red build with PlugY's extras on (issue #206, task 31): the life and mana numbers over
+# their globes, an item's level in its popup (the stash's item hovered, not clicked), and the
+# log's lines for every hook that runs. The two opening videos skipped by a right click each.
+# The shots span the window the autoplay holds the stash panel open: this script's clock and
+# the autoplay's drift apart under emulation (measured about 1.2-1.3 to one), so several
+# frames are kept across it rather than one at a guessed moment.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+65000 shot extras-a.bmp
+75000 shot extras-b.bmp
+85000 shot extras-c.bmp
+95000 shot extras-d.bmp
+105000 shot extras-e.bmp
+115000 shot extras-f.bmp
+135000 quit

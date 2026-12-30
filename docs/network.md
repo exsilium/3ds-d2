@@ -10,9 +10,11 @@ Game.exe 1.14d uses TCP alone, from WS2_32 by ordinal: `socket`, `bind`, `listen
 - **Joining.** The client connects once to ask about the game, closes, and connects again once a character is chosen. Its save goes to the host in packets of 0x6c (255 bytes of it each), and the host sends it back at each save in 0xb3.
 - **Leaving.** At Save and Exit Game the host sets its network thread's stop flag and waits two seconds for it, then frees the server's memory whether or not the thread ended. The thread ends by `ExitThread`.
 
-## The sockets (`src/runtime/rt_shims_net.cpp`)
+## The sockets (`src/runtime/rt_net_core.cpp`, `src/runtime/rt_shims_net.cpp`)
 
 `rt::net_enable` makes the game's sockets the host's (libctru's soc:U on the console, POSIX in the lane). The socket service and its 1 MiB buffer are taken at the first socket the game asks for.
+
+The sockets and all the port adds to them are `rt_net_core` (`rt::net`): the table by the game's handle, the connection inside the process, the streams' ends, the hello, the count of live sockets, the trace and the counts. It knows nothing of a guest: handles, the host's `sockaddr_in`, the host's buffers, and a value with Winsock's error for each call; the clock, the log and the wait inside a call are given to it (`rt::net::Host`). `rt_shims_net.cpp` is the compiled Game.exe's side of it: the 31 WS2_32 entry points, their arguments read from the guest and their results written back, the guest's last error, and the wait (`wait_guest`).
 
 - A host socket never blocks. A call the game means to block asks without waiting and gives up the core between tries.
 - **A wait inside a shim.** A sleep asked of the scheduler from a shim only marks the thread; it leaves the core when the shim returns. Under the compiled code's CPU a waiting call switches away from inside the shim (`cpu_aot_yield_inside`) and goes on when the scheduler runs the thread again. Without it a `select` of 100 ms made its tries at once: 7,200 host calls a second, the server's thread on the core seven seconds of every ten, and the two seconds at Save and Exit Game not enough for it to see its stop flag (a data abort on a New 3DS XL).

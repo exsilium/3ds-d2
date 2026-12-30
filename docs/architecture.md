@@ -381,6 +381,7 @@ The game's own log reports the environment the runtime presents:
 | `rt_shims_user32.cpp` | window activation on `ShowWindow` (the game needs `WM_ACTIVATEAPP`), virtual-key state fed by `rt::set_key`, a single-buffer `wsprintfA` for its per-frame UI text, clipboard, monitor and placement |
 | `rt_shims_misc.cpp` | GDI DIB sections, DC selection, color tables and blits feeding `present`. Bink/Smack fail to open (unused: cinematics are played natively, [cinematics.md](cinematics.md)). Signature checks report "not signed". Also `timeGetTime` and `SHGetFolderPathA`. |
 | `rt_shims_net.cpp` | WS2_32/WSOCK32 by ordinal and name, for an offline host: names resolve to loopback and sockets fail with "network down". DirectSound reports "no driver" until an ndsp sink exists. |
+| `rt_net_core.cpp` | the game's sockets when the network is on ([network.md](network.md)), with no guest in them: `rt_shims_net.cpp` reads the guest's arguments and writes its results. |
 
 ARMv6 patch 0022 makes the CPUID leaf-1 EDX bits a run-time setting (`wx86_set_cpuid1_edx`). The 3DS host reports FPU|CMOV only, so the game never runs SSE code that the ARM11 would have to emulate (§3a).
 

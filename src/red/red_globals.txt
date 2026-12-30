@@ -254,3 +254,41 @@
 # - 0x6CB640 (kCapturing): no red equivalent by design — the port's own flag in Game.exe's
 #   .text slack; in the red build it is a variable in the port's own code, read by the
 #   sDrawUnitMarker hook.
+
+# ---- round 4 (task 24): the PlugY map ----------------------------------------------------
+# docs/red-plugy.md is the map. guest.h's two data addresses need no new row:
+# - 0x7A6A70 (kClientPlayerVa): already a row — D2Client::UNIT::CUnit::pPlayerUnit.
+# - 0x744304 (kDataTablesVa): already a row — D2Common::ITEMS::Items::sgptDataTable.
+# guest.h's struct offsets (kUnitType etc.) are offsets inside structures, not roots; they stay
+# valid on 32-bit ARM and need no row. Its five function addresses are call wrappers in
+# src/red/red_calls.cpp, not data rows.
+#
+# The data addresses used across src/plugy beyond guest.h are listed in docs/red-plugy.md as
+# proposed rows for when each file is divided (src/plugy is not among the red build's units
+# yet, tools/redivivus/ctr-project.cmake's list). None is added here: the files that read them
+# are not compiled, and a wrong row would silently answer zeros. The candidates, with their
+# confidence (per the round-2 rules):
+# - 0x7A6AAC/0x7A6AB0 (ui.h's kMouseY/kMouseX): D2Client::UI::Path mouse globals — probable.
+# - 0x7A2858/0x7A285C (ui.h's kWindowStartX/kNegWindowStartY): D2Client::UI::ui panel offsets —
+#   probable.
+# - 0x7C8CB8 (ui.h's kResolutionVa): D2Client::UI::ui resolution flag — probable.
+# - 0x7BB638/0x7BB5E8 (stash_ui.cpp's kInputCommand/kInputCommandLen): D2Client::UI::Chat input
+#   buffer and length — probable.
+# - 0x7BCE34..0x7BCE9C (stash_ui.cpp's kStashMarks): the stash-button-held marks — uncertain,
+#   no name isolated; the red build's hooks return early instead, so these may not be needed.
+# - 0x724A48 (panel_ui.cpp's kStatButtons): the character page's stat-button array — probable.
+# - 0x96CA98/0x96CA9C (extras.cpp's kRunesCount/kRunesTable): D2Common::DATATBLS::ItemTbls::
+#   nTxtRunesSize — probable.
+# - 0x96C8A8 (extras.cpp's kExperienceTable): D2Common::DATATBLS::MonsterTbls::sgtDataTable.
+#   pTxtExperience — probable.
+# - 0x883D70 (extras.cpp's kPlayersVa): the /players number — uncertain, no name isolated;
+#   should become a call of CommandPlayersX (0x535780) instead of a write.
+# - 0x7A05C4 (stash.cpp's kClientCharName): the client's character-name global — probable.
+#
+# No red equivalent by design:
+# - 0x6CBFE0..0x6CBFE8 (extras.cpp's kFlags/kFlagBigStash): the port's own flag bytes in .text
+#   slack; in the red build they are the port's own variables, read by the hooks.
+# - 0x6CBF80/0x6CBF90 (the TradeStash path strings): data in .text slack; string literals in
+#   the port's own code.
+# - 0x6CC45C (ui.h's kGetKeyStateAt): an import slot for GetKeyState; the port calls the
+#   layer's own key-state through the boundary.

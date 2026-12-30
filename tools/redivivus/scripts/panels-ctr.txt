@@ -1,0 +1,36 @@
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+50000 shot panels-50.bmp
+55000 shot panels-55.bmp
+60000 shot panels-60.bmp
+65000 shot panels-65.bmp
+70000 shot panels-70.bmp
+75000 shot panels-75.bmp
+80000 shot panels-80.bmp
+85000 shot panels-85.bmp
+90000 shot panels-90.bmp
+95000 shot panels-95.bmp
+100000 shot panels-100.bmp
+105000 shot panels-105.bmp
+106000 shot panels-106.bmp
+108000 shot panels-108.bmp
+110000 shot panels-110.bmp
+112000 shot panels-112.bmp
+114000 shot panels-114.bmp
+116000 shot panels-116.bmp
+118000 shot panels-118.bmp
+120000 shot panels-120.bmp
+122000 shot panels-122.bmp
+124000 shot panels-124.bmp
+126000 shot panels-126.bmp
+128000 shot panels-128.bmp
+130000 shot panels-130.bmp
+132000 shot panels-132.bmp
+135000 shot panels-135.bmp
+140000 shot panels-140.bmp
+145000 shot panels-145.bmp
+150000 shot panels-150.bmp
+165000 shot panels-165.bmp
+180000 shot panels-180.bmp
+185000 quit

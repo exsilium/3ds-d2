@@ -1,0 +1,42 @@
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+# Close the hireling panel if the initial click opened it.
+40000 tap 288 400
+42000 tap 255 421
+44000 expect ui2
+45000 press Y
+46000 hover 300 300
+53000 tap 140 95
+61000 release Y
+63000 tap 140 95
+71000 tap 154 352
+# Previous overlaps the character sheet close button at its centre.
+79000 tap 135 400
+83000 expect ui2
+87000 press START
+87300 release START
+89000 tap 297 421
+91000 expect ui4
+92000 hover 595 32
+# Only the first click, to show the confirmation.
+94000 tap 595 32
+99000 press START
+99300 release START
+101000 press R
+101200 press SELECT
+101500 release SELECT
+101700 release R
+102000 wait bottom:keyboard
+103000 type /page 2
+107000 touchbtn key:ok
+108000 wait bottom:!keyboard
+110000 tap 255 421
+112000 expect ui2
+120000 press START
+120300 release START
+122000 press START
+122300 release START
+124000 expect ui9
+126000 tap 320 200
+138000 expect menus

@@ -7,7 +7,7 @@
 # Sound needs <sdmc>/3ds/dspfirm.cdc, copied from dist/dspfirm.cdc when it is there.
 #
 #   scripts/run-game-azahar.sh [--install <game-dir>] [--save <dir>] [--autoplay <file> | --no-autoplay] [--keep-reports] [--no-build]
-#                              [--cia <file>] [--system-azahar]
+#                              [--cia <file>] [--system-azahar] [--timeout <seconds>]
 #
 #   --no-build         the newest dist/cia/3ds-d2-aot-*.cia as it is
 #   --cia <file>       that CIA, not built
@@ -20,6 +20,14 @@
 #                      move to build/azahar-old/<time>/ first: a session Azahar was closed on
 #                      never ended in order, and the next start would stop on its report screen
 #                      (which scripted input can't answer)
+#   --timeout <s>      close Azahar this many seconds after the game is started, however it is doing
+#
+# While Azahar runs, the card's game.log is watched from where this run left it: a line that says
+# the game has ended ("FATAL: ...", "crash: ...", "fatal exit(", "stopped on an internal error",
+# "session: closed") closes the Azahar this run started and ends the script, so a build that dies
+# early does not leave Azahar open until someone kills it by hand (issue #219's launches). The
+# script's status is 0 for a clean "session: closed", 1 for a fatal line or --timeout, and
+# Azahar's own when it closes on its own.
 #
 # Azahar is the project's own portable copy (scripts/fetch-azahar.sh, fetched on
 # first use into build/azahar/<version>/, its SD card in user/sdmc next to the
@@ -31,7 +39,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { echo "run-game-azahar.sh: $*" >&2; exit 1; }
 
-install="" save="" autoplay="" no_autoplay=0 build=1 system=0 cia="" keep_reports=0
+install="" save="" autoplay="" no_autoplay=0 build=1 system=0 cia="" keep_reports=0 timeout=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --install) install="$2"; shift 2 ;;
@@ -41,11 +49,13 @@ while [ $# -gt 0 ]; do
     --keep-reports) keep_reports=1; shift ;;
     --no-build) build=0; shift ;;
     --cia) cia="$2"; build=0; shift 2 ;;
+    --timeout) timeout="$2"; shift 2 ;;
     --3dsx) die "--3dsx: the .3dsx was the Box86 build of the app, which is gone (issue #205); the CIA is what runs" ;;
     --system-azahar) system=1; shift ;;
     *) die "unknown argument $1" ;;
     esac
 done
+[[ -z "$timeout" || "$timeout" =~ ^[0-9]+$ ]] || die "--timeout wants a number of seconds"
 
 windows=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
@@ -218,4 +228,59 @@ app="$(ls -t "$content"/*.app 2>/dev/null | head -1)"
 [ -n "$app" ] || die "the CIA did not install (no $content/*.app)"
 echo "installed: $app"
 [ "$windows" = 1 ] && app="$(cygpath -w "$app")"
-run_azahar "$app"
+
+# Azahar is started in the background and watched, not exec'd: a build that dies early (FATAL, a
+# crash) leaves Azahar open otherwise, and the run hangs until someone kills it by hand (the
+# launches issue #219 is about). The card's game.log is watched from where this run left it; a
+# line that says the game has ended closes the Azahar this run started, and --timeout caps the run.
+close_mine() {
+    # The Azahar this run started, and no other: on Linux and Windows the child is Azahar itself;
+    # on macOS `open` started it, found by the file it was started on in its command line (an
+    # instance of another run of the same title would match too: one run of a title at a time).
+    case "$AZ" in
+    */Azahar.app/Contents/MacOS/*)
+        local pat pids
+        pat="$(printf '%s' "$app" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+        pids="$(pgrep -f "$pat" 2>/dev/null || true)"
+        [ -z "$pids" ] || kill $pids 2>/dev/null || true
+        for _ in 1 2 3 4 5; do sleep 1; [ -z "$(pgrep -f "$pat" 2>/dev/null)" ] && break; done
+        pids="$(pgrep -f "$pat" 2>/dev/null || true)"
+        [ -z "$pids" ] || kill -9 $pids 2>/dev/null || true
+        ;;
+    *)
+        kill "$runner" 2>/dev/null || true
+        for _ in 1 2 3 4 5; do sleep 1; kill -0 "$runner" 2>/dev/null || break; done
+        kill -9 "$runner" 2>/dev/null || true
+        ;;
+    esac
+}
+
+log="$SD/logs/game.log"
+logsize=0; [ -f "$log" ] && logsize=$(wc -c < "$log" | tr -d ' ')
+began=$(date +%s)
+run_azahar "$app" &
+runner=$!
+trap close_mine EXIT   # the script killed takes its Azahar with it, as when it exec'd it
+why="" code=0
+while kill -0 "$runner" 2>/dev/null; do
+    sleep 1
+    if [ -f "$log" ]; then
+        line="$(tail -c +$((logsize + 1)) "$log" 2>/dev/null | grep -E '^(FATAL: |crash: )|fatal exit\(|stopped on an internal error|^session: closed' | tail -1 || true)"
+        if [ -n "$line" ]; then
+            why="$line"
+            case "$line" in session:\ closed*) code=0 ;; *) code=1 ;; esac
+            break
+        fi
+    fi
+    if [ -n "$timeout" ] && [ $(( $(date +%s) - began )) -ge "$timeout" ]; then
+        why="--timeout $timeout s reached"; code=1; break
+    fi
+done
+if [ -n "$why" ]; then
+    close_mine
+    wait "$runner" 2>/dev/null || true
+    echo "run-game-azahar.sh: Azahar closed: $why" >&2
+    exit $code
+fi
+# Azahar closed on its own: its status is the run's, as when the script exec'd it.
+wait "$runner" 2>/dev/null || exit $?

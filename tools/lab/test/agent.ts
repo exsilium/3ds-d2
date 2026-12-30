@@ -606,6 +606,9 @@ try {
       eq("the owner's word is the last", [yes.json.status, yes.json.decided_by, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).map((m) => m.author)], ["accepted", "owner", ["far", "chief", "owner"]]);
       const mine = await j("POST", "/api/proposals", { about: "lab", title: "The lab pulls itself", text: "As its agents do.", issue: 224, as: "chief" });
       eq("the chief and the owner propose too, from the lab's own machine", [mine.status, mine.json.author, (await j("POST", "/api/proposals", { about: "garden", title: "x", text: "y" })).status, (await j("POST", "/api/proposals", { about: "lab", title: `the token ${token}`, text: "y" })).status], [200, "chief", 400, 400]);
+      eq("a proposal of the chief's is with the owner from its making", mine.json.status, "escalated");
+      const own = await decide(mine.json.id, { decision: "accept", as: "chief" });
+      eq("the chief's decision on its own proposal is refused, and says why", [own.status, /own/.test(own.json?.error ?? "")], [409, true]);
       eq("an agent proposes for itself alone, with its session's token", [(await j("POST", "/api/agent/far/proposals", { about: "lab", title: "One more", text: "Words." }, token)).json.author, (await j("POST", "/api/agent/near/proposals", { about: "lab", title: "As another", text: "Words." }, token)).status, (await fetch(`${base}/api/agent/far/proposals`, { method: "POST", body: "{}" })).status], ["far", 403, 401]);
       // What became of an accepted one: a task given for it, and built.
       const follow = (id: number, b: unknown) => j("POST", `/api/proposals/${id}/follow`, b);

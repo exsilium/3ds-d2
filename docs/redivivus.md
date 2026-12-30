@@ -126,10 +126,13 @@ DOWN from row 2 of 3, then UP from row 4 of 5 and DOWN from row 3 of 5.
 The two ui9 checks alone only say Escape stayed open.
 
 `tools/redivivus/ctr-run.sh 95 quit-ctr` asks the title window to close.
-Patch 0008 traces message removal, dispatch, the application loop and
-teardown to stderr.txt. The last line on the tested ELF was
-`red: releasing sound`. The session exit handler did not run. The runner
-still has to stop the emulator on timeout.
+Patch 0013 traces message dispatch, the application loop and sound
+teardown in `stderr.txt`. The game sound thread joins before the driver
+closes. SDL then joins its playback thread, which can still be waiting
+for a completed buffer. The red build gives that wait a 50 ms timeout
+so SDL checks shutdown again. Both title quit and `load-input-ctr` after
+save-and-exit reached `red: sound: driver released` and the session
+handler. Check `session: closed` in `game.log`.
 
 For the 3D options row, both eye captures and the D2Uni draw hooks, see
 [the red stereo map](red-3d.md). The bottom-touch lane's R+SELECT

@@ -26,6 +26,7 @@
 #include "runtime/guest_thread.h"
 #include "runtime/guest_thread_ctx.h"
 #include "runtime/host_clock.h"
+#include "runtime/rt_cpu_aot.h"
 #include "runtime/rt_host.h"
 
 #include <algorithm>
@@ -582,8 +583,17 @@ RemapCheck g_remap_check[18] = {{"Dc6Remap", 0x00607e20, 7},    {"Dc6RemapB", 0x
                                {"SkillLevel", 0x00644180, 7},         {"UnitRelation", 0x00465c60, 6}};
 
 // Before the hooks go in: the trampolines copy the originals' first bytes.
+// CpuAot (issue #206): the image is unchanged, so the game's own code is the
+// compiled function at the original's address (direct_fn bypasses the native
+// bound to it); no x86 trampoline is written, which the dispatcher could not
+// run.
 bool install_remap_check(Cpu &c)
 {
+    if (d2rt::cpu_is_aot(c)) {
+        for (int k = 0; k < 18; k++)
+            g_remap_check[k].tramp = g_remap_check[k].orig;
+        return true;
+    }
     const uint32_t at = rt::va_alloc(0x1000, 0x00607e20);
     if (!at)
         return false;
@@ -3100,8 +3110,18 @@ uint32_t current_unlock(Cpu &c)
 // the native code takes also runs the original, from a trampoline in .text's
 // zero slack, on the same input, and logs where the results differ. The
 // native result is the one kept. Not in line (guest_call).
+//
+// CpuAot (issue #206): the image is unchanged, so the game's own code is the
+// compiled function at the original's address (direct_fn bypasses the native
+// bound to it); the g_check_* targets are the originals, not the trampolines,
+// which the dispatcher could not run.
 constexpr uint32_t kCheckTouch = 0x006cb7e0, kCheckPath = 0x006cb7f0, kCheckLookup = 0x006cb800,
                    kCheckCurrent = 0x006cb810, kCheckEnd = 0x006cb820;
+// The originals the kCheck* trampolines copy their first bytes from.
+constexpr uint32_t kCheckTouchOrig = 0x005ff5b0, kCheckPathOrig = 0x005fe610,
+                   kCheckLookupOrig = 0x0052e860, kCheckCurrentOrig = 0x0052f6e0;
+uint32_t g_check_touch = kCheckTouch, g_check_path = kCheckPath,
+         g_check_lookup = kCheckLookup, g_check_current = kCheckCurrent;
 uint32_t g_check_calls[4], g_check_bad[4];
 
 void check_count(int k, bool bad, const char *name)
@@ -3125,7 +3145,7 @@ uint32_t cache_touch_checked(Cpu &c)
     for (int i = 0; i < 5; i++)
         if (at[i])
             std::memcpy(before[i], H(at[i]), len[i]);
-    rt::guest_call(c, kCheckTouch, {});
+    rt::guest_call(c, g_check_touch, {});
     for (int i = 0; i < 5; i++)
         if (at[i])
             std::memcpy(orig[i], H(at[i]), len[i]);
@@ -3150,7 +3170,7 @@ uint32_t sprite_path_checked(Cpu &c)
     if (!*H(name) || type == 3 || type == 4 || type == 6 || (U32(kUseDcc) && U32(kLocaleChanged)))
         return sprite_path(c);
     const uint32_t flags = U32(info + 0x44);
-    const uint32_t r0 = rt::guest_call(c, kCheckPath, {name});
+    const uint32_t r0 = rt::guest_call(c, g_check_path, {name});
     char s0[1025];
     for (uint32_t i = 0; i < sizeof s0 && (s0[i] = (char)*H(out + i)) != 0; i++) {
     }
@@ -3217,7 +3237,7 @@ uint32_t locked_lookup_checked(Cpu &c)
     const uint32_t id = c.reg(R_ECX);
     if (!lookup_native(id))
         return locked_lookup(c);
-    const uint32_t e0 = rt::guest_call(c, kCheckLookup, {});
+    const uint32_t e0 = rt::guest_call(c, g_check_lookup, {});
     const EntryLock l0 = entry_lock(e0);
     undo_lookup(e0);
     const uint32_t r = locked_lookup(c);
@@ -3231,7 +3251,7 @@ uint32_t current_lookup_checked(Cpu &c)
     if (!section_free(kCurLock) || !lookup_native(id))
         return current_lookup(c);
     const uint32_t before = U32(kCurEntry);
-    const uint32_t e0 = rt::guest_call(c, kCheckCurrent, {}), stored0 = U32(kCurEntry);
+    const uint32_t e0 = rt::guest_call(c, g_check_current, {}), stored0 = U32(kCurEntry);
     const EntryLock l0 = entry_lock(e0);
     undo_lookup(e0);
     put32(kCurEntry, before);
@@ -3242,8 +3262,18 @@ uint32_t current_lookup_checked(Cpu &c)
 
 // The trampolines: each original's first instructions (the ones its hook's
 // jmp covers), then a jmp to the rest.
+// CpuAot (issue #206): the image is unchanged, so no trampoline is written;
+// the check targets become the originals' addresses, whose compiled code
+// direct_fn runs, bypassing the native bound to each.
 bool install_check(Cpu &c)
 {
+    if (d2rt::cpu_is_aot(c)) {
+        g_check_touch = kCheckTouchOrig;
+        g_check_path = kCheckPathOrig;
+        g_check_lookup = kCheckLookupOrig;
+        g_check_current = kCheckCurrentOrig;
+        return true;
+    }
     uint8_t slack[kCheckEnd - kCheckTouch];
     static const uint8_t kZero[sizeof slack] = {};
     if (!c.read(kCheckTouch, slack, sizeof slack) || std::memcmp(slack, kZero, sizeof slack))

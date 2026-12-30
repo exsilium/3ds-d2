@@ -12,6 +12,12 @@
 extern "C" {
 #endif
 
+/* Depth tags. A pass marks portraits (1) or weather (2) for its lifetime. */
+void red_depth_present(int level);
+void red_depth_pass(int pass, int active);
+void red_depth_cel(uint8_t *frame, uint8_t *dst, int x, int left, int right,
+                   uint32_t pitch, int skip, int rows);
+
 /* PlugY's single-player stash. The last two calls reach file-local game functions. */
 int RedLoad(void *ch);
 void RedSave(void *game, void *ch, int trade, int check);

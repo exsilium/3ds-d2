@@ -27,6 +27,7 @@
 #include "game/item_pick.h"
 #include "game/osk.h"
 #include "game/second_screen.h"
+#include "game/depth_tags.h"
 #include "red/red_shell.h"
 #include "runtime/rt_host.h"
 
@@ -187,6 +188,36 @@ void frame_size(int width, int height)
 
 void before_stage(const rt::Frame &f)
 {
+    static const u8 model = [] {
+        u8 value = 0xff;
+        if (R_SUCCEEDED(cfguInit())) {
+            if (R_FAILED(CFGU_GetSystemModel(&value))) value = 0xff;
+            cfguExit();
+        }
+        return value;
+    }();
+    auto &opt = present::options();
+    const bool asked = (g_ss.port_options() & game::kPortStereo) != 0;
+    const bool stereo = asked && model != CFG_MODEL_2DS && model != CFG_MODEL_N2DSXL;
+    static bool warned;
+    if (asked && !stereo && !warned) {
+        warned = true;
+        std::puts("top screen: 3D unavailable on this console");
+    }
+    const int mode = g_ss.stereo_mode(), most = g_ss.stereo_max();
+    if (stereo != opt.stereo || (stereo && (mode != opt.stereo_mode || most != opt.stereo_max))) {
+        if (stereo)
+            std::printf("top screen: 3D depth %d (%s), max %d, slider %u%%\n", mode,
+                        game::kStereoModeNames[mode], most, (unsigned)(osGet3DSliderState() * 100 + 0.5f));
+        else
+            std::puts("top screen: 3D off");
+    }
+    opt.stereo_mode = mode;
+    opt.stereo_max = most;
+    opt.wide = !stereo && model != CFG_MODEL_2DS && (g_ss.port_options() & game::kPortWide);
+    opt.stereo = stereo;
+    red_depth_present(stereo && game::stereo_uses_tags(mode) ? (mode == game::kStereoFull ? 2 : 1) : 0);
+
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
     game::automap_frame(f.pixels, f.width, f.height, f.stride);
@@ -207,7 +238,13 @@ void show_stats(float fps, float draw_ms, float worst_ms)
 {
     stats::show_stats(fps, draw_ms, worst_ms);
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
-    if (n++ % 10 == 0) std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms\n", fps, draw_ms, worst_ms);
+    if (n++ % 10 == 0) {
+        uint32_t worlds, calls, runs;
+        game::depth_tags_stats(worlds, calls, runs);
+        if (worlds) std::printf("red: depth: %lu worlds, %lu draws, %lu runs\n",
+                                (unsigned long)worlds, (unsigned long)calls, (unsigned long)runs);
+        std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms\n", fps, draw_ms, worst_ms);
+    }
 }
 
 }   // namespace red

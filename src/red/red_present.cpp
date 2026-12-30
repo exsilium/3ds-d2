@@ -4,10 +4,8 @@
 // presentation takes it from there as it does for the AOT build (src/app/ctr_present.cpp): the
 // stretch to the top screen, the render thread on the New 3DS's third core, the frame's pacing.
 //
-// What the presentation asks of the app around it (its Hooks) is answered with nothing yet:
-// the bottom screen's view, screenshots, the INFO tab's figures, the 3D mode's depth tags, and
-// what the AOT build does on its guest's account at each frame.
 #include "app/ctr_present.h"
+#include "game/depth_tags.h"
 
 #include <3ds.h>
 
@@ -28,7 +26,7 @@ void start()
     present::Hooks h;
     h.guest_frame = [](const rt::Frame &) {};
     h.before_stage = [](const rt::Frame &f, uint64_t, present::PhaseMarks &) { red::before_stage(f); };
-    h.take_depth_tags = [](game::StereoTags &, bool) { return false; };
+    h.take_depth_tags = game::depth_tags_take;
     h.arm_renderer_guard = [] { return false; };   // the frame is copied at once: the game draws the next into the same buffer
     h.lift_renderer_guard = [] {};
     h.copycheck_changed = [](uint32_t) {};

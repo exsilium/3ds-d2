@@ -1,0 +1,1 @@
+play=stash,ilvl,lifemana,regenmap,cowportal,nihlathak,ladder,fullexp,cain,shiftlimit,skillpts,nobnet

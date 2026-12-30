@@ -1,0 +1,15 @@
+# The red build with PlugY's big stash on (issue #206, task 31): the stash panel open, ten
+# squares by ten with PlugY's own picture (TradeStash.dc6 written beside the saves), and the
+# log's lines (the inventory table's hook, the panel flag read, the mod file opened from disk).
+# The shots span the window the autoplay holds the stash panel open (the two clocks drift, see
+# extras-ctr.txt), so several frames are kept across it.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+65000 shot bigstash-a.bmp
+75000 shot bigstash-b.bmp
+85000 shot bigstash-c.bmp
+95000 shot bigstash-d.bmp
+105000 shot bigstash-e.bmp
+115000 shot bigstash-f.bmp
+135000 quit

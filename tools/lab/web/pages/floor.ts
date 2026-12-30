@@ -15,7 +15,9 @@ export interface FloorMachine {
   name: string; online: boolean;
   worker: { kind: string | null; command: string | null; version: string | null } | null;
   task: { id: number; title: string; issue: number | null; issue_url: string | null; started: number; minutes: number; round: number;
-    last: { author: string; text: string; created: number } | null } | null;
+    last: { author: string; text: string; created: number } | null;
+    /** The round's cost so far, as its folder says it; null: not known yet. */
+    cost: { input: number; output: number } | null } | null;
   queued: { id: number; title: string }[];
   tests: { id: number; commit_asked: string; label: string; started: number | null } | null;
   tests_queued: number;
@@ -65,6 +67,7 @@ export interface MachineRow {
   progress: string | null; // a working task: how long it has run of the time it was given
   clockFrom: number | null; // (the progress counted on by the page's tick)
   minutes: number | null;
+  cost: string | null;      // the running round's cost so far, where its folder says it
   lastNote: string | null; // the task's last thread message: who, its first line, how long ago
   queued: { id: number; title: string }[];   // the tasks queued behind it, in order
 }
@@ -86,6 +89,7 @@ export function machineRow(m: FloorMachine, now: number): MachineRow {
     progress: m.task ? `${mss(now - m.task.started)} of ${m.task.minutes} min` : null,
     clockFrom: m.task ? m.task.started : null,
     minutes: m.task ? m.task.minutes : null,
+    cost: m.task?.cost ? `${tok(m.task.cost.input)} in · ${tok(m.task.cost.output)} out` : null,
     lastNote: m.task?.last ? `${m.task.last.author}: ${short(firstLine(m.task.last.text))} · ${ago(m.task.last.created, now)}` : null,
     queued: m.queued,
   };
@@ -212,7 +216,8 @@ export async function floorPage(): Promise<HTMLElement> {
       h("td", null, r.idle
         ? h("span", { class: "task-badge floor-idle-badge", title: "Connected, with nothing to do and nothing queued: work can be given to it" }, "idle: nothing to do, nothing queued")
         : r.href ? h("a", { href: r.href }, r.at) : r.at || h("span", { class: "dim" }, "–"),
-        r.progress ? [" ", clockEl(r)] : null),
+        r.progress ? [" ", clockEl(r)] : null,
+        r.cost ? [" · ", h("span", { title: "What this round has cost its coding agent so far, in tokens read and written, as the round's folder says it" }, r.cost)] : null),
       h("td", null, r.queued.length
         ? r.queued.map((q) => h("div", null, h("a", { href: `#/tasks/${q.id}` }, `#${q.id} ${q.title}`)))
         : h("span", { class: "dim" }, "–")),

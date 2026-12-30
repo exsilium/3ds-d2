@@ -1,13 +1,16 @@
 // The Floor page's answer (#224): the whole lab at a glance, assembled in one call from what the
 // lab already keeps — the agents, the tasks and their threads, the tests jobs, the experiments,
 // the proposals. The page (web/pages/floor.ts) draws it and makes its rows with pure functions
-// tested without a browser; this side only reads and says what is kept.
+// tested without a browser; this side only reads and says what is kept. A working task's round
+// cost so far is read from its round's folder, as a round's end reads it (src/kinds.ts) — the
+// worker's files arrive there as they are made.
 //
 // What is kept is what is shown: a task's started and ended are its last round's (earlier rounds
 // are not kept apart), so a task's span in the timeline is its last round's, and how long it took
 // in today's work is ended minus started (minus created, where it never started). A machine is
 // online as /api/agents says it: heard from in the last minute.
 import type { DatabaseSync } from "node:sqlite";
+import { readCost } from "../kinds.ts";
 
 /** A stretch of a machine's time inside the timeline's window: at a task, a tests job or an experiment. */
 export interface FloorSpan { from: number; to: number; kind: "task" | "tests" | "experiment"; ref: number }
@@ -15,6 +18,8 @@ export interface FloorTaskLast { author: string; text: string; created: number }
 export interface FloorWorkingTask {
   id: number; title: string; issue: number | null; issue_url: string | null;
   started: number; minutes: number; round: number; last: FloorTaskLast | null;
+  /** The round's cost so far, as its folder says it; null: not known yet (a Vibe round's export is written only when the round ends). */
+  cost: { input: number; output: number } | null;
 }
 /** A machine that takes tasks, as the floor shows it. */
 export interface FloorMachine {
@@ -67,6 +72,14 @@ const parse = <T>(text: unknown, fallback: T): T => {
   try { return typeof text === "string" && text ? (JSON.parse(text) as T) : fallback; } catch { return fallback; }
 };
 
+/** The running round's cost so far, read from its folder as a round's end reads it (src/kinds.ts);
+ * null where the folder says nothing yet. */
+function roundCostSoFar(dir: string | null): { input: number; output: number } | null {
+  if (!dir) return null;
+  const c = readCost(dir);
+  return c ? { input: c.input, output: c.output } : null;
+}
+
 export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number }): FloorAnswer {
   const now = o.now, from = now - FLOOR_DAY_S, localName = o.localName;
   const agents = db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[];
@@ -91,6 +104,9 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
       task: t ? {
         id: t.id as number, title: t.title as string, issue: (t.issue as number | null) ?? null, issue_url: (t.issue_url as string | null) ?? null,
         started: t.started as number, minutes: t.minutes as number, round: t.round as number, last,
+        // (Known while the round runs where its kind's own record carries the tokens — Codex's
+        // events — and not yet where they are written only when it ends — Vibe's export.)
+        cost: roundCostSoFar((t.out_dir as string | null) ?? null),
       } : null,
       queued: db.prepare("SELECT id, title FROM tasks WHERE agent = ? AND status = 'offered' ORDER BY id").all(name) as { id: number; title: string }[],
       tests: (db.prepare("SELECT id, commit_asked, label, started FROM test_jobs WHERE agent = ? AND status = 'running' ORDER BY id DESC LIMIT 1").get(name) as { id: number; commit_asked: string; label: string; started: number | null } | undefined) ?? null,

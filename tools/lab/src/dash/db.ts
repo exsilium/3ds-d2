@@ -317,6 +317,36 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
   (db) => {
     db.exec("ALTER TABLE sessions ADD COLUMN arena_address TEXT");
   },
+  // The lanes a followed commit is given, by what it changed (proposal 88): why a job has the
+  // lanes it has, kept with it and shown beside it on the Tests page.
+  (db) => {
+    db.exec("ALTER TABLE test_jobs ADD COLUMN lane_note TEXT");
+  },
+  // The agents' word on a proposal of the chief's (#224): each agent with a coding agent is asked
+  // for its view between its tasks, and the views are kept with the proposal, advice only. A row
+  // is made when the view is asked and filled when the answer comes; what the round cost its
+  // coding agent is kept as a task's round's is.
+  (db) => {
+    db.exec(`
+      CREATE TABLE proposal_views (
+        id INTEGER PRIMARY KEY,
+        proposal INTEGER NOT NULL,
+        agent TEXT NOT NULL,                     -- the machine asked
+        session TEXT,                            -- the agent's session that was asked
+        status TEXT NOT NULL DEFAULT 'asked',   -- asked, answered, failed
+        stance TEXT,                             -- for, against, unsure; null: none said
+        text TEXT,                               -- the answer, a few lines
+        kind TEXT,                               -- the coding agent's kind, where known
+        model TEXT,                              -- its model, where known
+        usage TEXT,                              -- JSON: what the round cost (a task's RoundUsage)
+        out_dir TEXT,                            -- the round's folder here
+        asked INTEGER NOT NULL,
+        answered INTEGER,
+        error TEXT,
+        UNIQUE (proposal, agent)
+      );
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

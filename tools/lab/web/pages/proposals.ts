@@ -12,6 +12,10 @@ interface Proposal {
   task: number | null; issue: number | null; status: string; decided_by: string | null; decided: number | null; reason: string | null;
   thread: string; messages: number;
   tasks: { id: number; status: string; title: string; agent: string }[]; built: number | null; built_note: string | null;
+  /** The agents' word, where it is the chief's: each view asked, advice only. */
+  views: { agent: string; status: string; stance: string | null; text: string | null; kind: string | null; model: string | null; created: number; usage: { input: number; output: number } | null }[];
+  /** The agents with a coding agent that have not answered yet. */
+  awaiting: string[];
 }
 /** Where an accepted one stands: built, in work (a task of its is not ended), or not yet given to anyone. */
 const stage = (p: Proposal) => (p.built ? "built" : p.tasks.some((t) => ["offered", "working", "waiting"].includes(t.status)) ? "work" : p.tasks.length ? "came" : "open");
@@ -28,6 +32,10 @@ const reasons = new Map<number, string>();
 const WORD: Record<string, string> = { proposed: "with the chief", escalated: "waits for you", accepted: "accepted", declined: "declined" };
 const BADGE: Record<string, string> = { proposed: "offered", escalated: "waiting", accepted: "done", declined: "failed" };
 const ICON: Record<string, string> = { proposed: "◌", escalated: "?", accepted: "✓", declined: "✕" };
+
+/** A coding agent's name by its kind, as the Floor page words it. */
+const kindWord = (kind: string | null, model: string | null) =>
+  `${kind === "codex" ? "OpenAI Codex" : kind === "vibe" ? "Mistral Vibe" : kind ?? "a coding agent"}${model ? ` (${model})` : ""}`;
 
 export async function proposalsPage(): Promise<HTMLElement> {
   const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -48,9 +56,18 @@ export async function proposalsPage(): Promise<HTMLElement> {
       h("header", null, h("span", { class: `chip about-${p.about === "lab" ? "lab" : "port"}` }, p.about === "lab" ? "the lab" : "3ds-d2"), h("span", { class: "task-id" }, `#${p.id}`),
         h("span", { class: `task-badge is-${BADGE[p.status]}` }, h("i", null, ICON[p.status]), WORD[p.status] ?? p.status), h("span", { class: "spacer" }), h("span", { class: "dim" }, when(p.created))),
       h("h3", null, p.title),
-      h("div", { class: "task-last" }, avatar(p.author), h("span", null, h("b", null, p.author), p.session ? h("span", { class: "chip session" }, p.session) : null,
+      h("div", { class: "task-last" }, avatar(p.author), h("span", null, h("b", null, p.author), p.author === "chief" ? h("span", { class: "chip", title: "A proposal of the chief's own: with the owner from its making, and no one decides a proposal of their own" }, "the chief's own") : null, p.session ? h("span", { class: "chip session" }, p.session) : null,
         p.task ? [" · from ", h("a", { href: `#/tasks/${p.task}` }, `task ${p.task}`)] : null, p.issue ? [" · adds to ", h("span", { class: "chip issue" }, `#${p.issue}`)] : null)),
       md(p.text),
+      p.author === "chief" && (p.views.length || p.awaiting.length) ? h("div", { class: "proposal-views" },
+        h("div", { class: "dim" }, "The agents' word, asked of each agent with a coding agent between its tasks — advice only: nothing is decided by it, and nothing counts the views into a result:"),
+        p.views.map((v) => h("div", { class: "proposal-view" },
+          h("b", null, v.agent), " ",
+          h("span", { class: "dim" }, kindWord(v.kind, v.model)),
+          v.status === "answered" ? null : h("span", { class: "dim" }, ` · ${v.status}`),
+          v.stance ? [" ", h("span", { class: `chip st ${v.stance === "for" ? "st-done" : v.stance === "against" ? "st-failed" : ""}`, title: "for, against or unsure" }, v.stance)] : null,
+          v.text ? md(v.text) : null)),
+        p.awaiting.length ? h("div", { class: "dim" }, `Not answered yet: ${p.awaiting.join(", ")}`) : null) : null,
       p.decided_by ? h("div", { class: `proposal-word by-${p.decided_by}` }, avatar(p.decided_by),
         h("div", null, h("b", null, p.status === "escalated" ? "The chief passed it to you" : `${p.decided_by === "chief" ? "The chief" : "The owner"} ${p.status}`), h("span", { class: "dim" }, ` · ${when(p.decided ?? 0)}`), p.reason ? md(p.reason) : null)) : null,
       p.tasks.length ? h("div", { class: "row" }, h("small", { class: "dim" }, "Given as"), p.tasks.map((t) => h("a", { class: `task-badge is-${t.status}`, href: `#/tasks/${t.id}`, title: `${t.title} (${t.agent})` }, `task ${t.id}: ${t.status}`))) : null,
@@ -102,10 +119,10 @@ export async function proposalsPage(): Promise<HTMLElement> {
         h("span", { class: "task-badge is-done" }, h("i", null, "✓"), `${shown.filter((p) => stage(p) === "built" && p.status === "accepted").length} built`), h("span", { class: "task-badge" }, `${count("declined")} declined`)),
       h("div", { class: "board-tabs" }, tab("", `All ${all.length}`), tab("lab", `the lab ${all.filter((p) => p.about === "lab").length}`), tab("3ds-d2", `3ds-d2 ${all.filter((p) => p.about === "3ds-d2").length}`)),
       h("span", { class: "spacer" }), formOpen ? null : h("button", { type: "button", class: "primary", disabled: !own, onclick: () => { formOpen = true; again(); } }, "+ A proposal")),
-    h("p", { class: "dim" }, "An agent that sees something the lab or the port should have proposes it, and does not build it. The chief accepts or declines, or passes it to you; your word is the last, here, on any that is not decided."),
+    h("p", { class: "dim" }, "An agent that sees something the lab or the port should have proposes it, and does not build it. The chief accepts or declines, or passes it to you; your word is the last, here, on any that is not decided. A proposal of the chief's own is yours from its making, with the agents' word gathered first: each agent with a coding agent is asked for its view between its tasks, and the views are shown here as advice — you may decide before all have answered. No one decides a proposal of their own."),
     said_ ? h("div", { class: "card pkg note error" }, said_) : null,
     formOpen ? formCard : null,
-    group("Wait for you", " the chief passed these on: yours to decide", shown.filter((p) => p.status === "escalated")),
+    group("Wait for you", " yours to decide — the chief passed these on, or wrote them itself", shown.filter((p) => p.status === "escalated")),
     group("With the chief", " not looked at yet", shown.filter((p) => p.status === "proposed")),
     group("Accepted, not yet given to anyone", " the chief makes a task of each when an agent is free for it, or builds it itself; a task can be made here too", shown.filter((p) => p.status === "accepted" && stage(p) === "open")),
     group("Accepted, in work", " a task of its is offered, worked on or waits", shown.filter((p) => p.status === "accepted" && stage(p) === "work")),

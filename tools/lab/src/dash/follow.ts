@@ -4,6 +4,7 @@
 //   node src/dash/server.ts ... --follow development [--follow-agent <name>] [--follow-every <seconds>] [--follow-play <seconds>]
 import { execFile } from "node:child_process";
 import { REPO_ROOT } from "./db.ts";
+import { lanesForFiles } from "../lanes.ts";
 import type { Tests } from "./tests.ts";
 import type { Experiments } from "./experiments.ts";
 
@@ -43,8 +44,8 @@ export async function remoteHead(branch: string): Promise<string | null> {
   }
 }
 
-/** What the test lanes do not test: the lab itself, the documents, and the repository's own top-level texts. */
-export const UNTESTED = /^(tools\/lab\/|docs\/|[^/]+\.(md|txt)$|LICENSE[^/]*$|\.github\/ISSUE_TEMPLATE\/)/;
+/** What the test lanes do not test is one row of the table in src/lanes.ts (LANE_RULES), which
+ * says the lanes a commit is given by the files that differ from the last commit tested. */
 const filesBetween = (branch: string) => (from: string, to: string) => new Promise<string[] | null>((done) => {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=10" };
   // (The two commits are had first: the lab's own checkout may be behind the branch.)
@@ -68,21 +69,25 @@ export function startFollow(tests: Tests, now: () => number, o: FollowOpts, expe
       if (!h || !/^[0-9a-f]{40}$/.test(h)) { st.error = `the remote has no branch ${o.branch}`; return; }
       st.head = h;
       st.error = null;
-      // A commit that changes nothing the lanes test is given none (#224): where every file
-      // that differs from the last commit tested is the lab's own or a document. The next
-      // commit that changes more is set against the same last tested one, so nothing is passed over.
+      // A commit's lanes are chosen by the files that differ from the last commit tested
+      // (proposal 88), by the one table in src/lanes.ts: a commit of the lab's own files or the
+      // documents alone is given none, one of the red build's files alone the red lane and cia,
+      // and one that changes more the usual lanes. The next commit that changes more is set
+      // against the same last tested one, so nothing is passed over.
       if (st.skipped?.commit === h) return;
       const last = tests.lastFollowed(o.branch);
+      let choice: { lanes: string[]; note: string | null } | null = null;
       if (last && last !== h) {
         const files = await changed(last, h).catch(() => null);
-        if (files && files.length && files.every((f) => UNTESTED.test(f))) {
-          st.skipped = { commit: h, files: files.length };
-          o.log?.(`${o.branch} is at ${h.slice(0, 12)}: no lanes for it (${files.length} files since ${last.slice(0, 12)}, all the lab's or the documents')`);
+        choice = lanesForFiles(files);
+        if (choice && !choice.lanes.length) {
+          st.skipped = { commit: h, files: files?.length ?? 0 };
+          o.log?.(`${o.branch} is at ${h.slice(0, 12)}: no lanes for it (${files?.length ?? 0} files since ${last.slice(0, 12)}, all the lab's or the documents')`);
           return;
         }
       }
       st.skipped = null;
-      const made = tests.follow(o.branch, h, o.agent ?? null);
+      const made = tests.follow(o.branch, h, o.agent ?? null, choice ?? undefined);
       if (made.id != null) { st.queued = made.id; o.log?.(`${o.branch} is at ${h.slice(0, 12)}: tests job ${made.id} for ${made.agent}`); }
       else if (made.why) st.error = made.why;
       if (o.playSeconds && experiments) {

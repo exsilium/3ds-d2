@@ -101,6 +101,14 @@ GAMERT := $(filter-out cpu_box86.cpp,$(RTFULL))
 GAMEOBJ := $(GAMECPUOBJ) $(addprefix $(OUT)/rt/,$(GAMERT:.cpp=.o)) $(addprefix $(OUT)/m3/,$(M3SRC:.cpp=.o)) \
            $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_present.o $(OUT)/game/ctr_input.o $(OUT)/game/ctr_settings.o $(OUT)/game/ctr_bottom.o $(OUT)/game/ctr_stats.o $(OUT)/game/ctr_session.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_video_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o $(OUT)/runner/ctr_stubs.o
 
+# The app's own objects (src/app/ctr_*.cpp), without the runtime, the game
+# code or the AOT C: a fast compile check for app-side changes (proposal 35,
+# issue #206). Built through `scripts/docker.sh test app-compile`; no link, so
+# no AOT C and no Game.exe needed.
+APPOBJ := $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_present.o $(OUT)/game/ctr_input.o $(OUT)/game/ctr_audio.o \
+          $(OUT)/game/ctr_video_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o \
+          $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o
+
 # AOT=<dir> (scripts/docker.sh package-cia with D2_AOT_BUILD=1): the AOT
 # spike's C, generated there from the user's Game.exe (issue #113,
 # tools/aot/), in the game app. aot.cfg relinks the app when it changes.
@@ -118,7 +126,11 @@ $(OUT)/aot.cfg: FORCE
 # each part takes gcc about 1 GB, too many for the app's -j8).
 aot-objs: $(AOTOBJ)
 
-.PHONY: all clean FORCE aot-objs
+# The app's own objects alone (proposal 35, issue #206): a fast compile check
+# for app-side changes, without the AOT C, the runtime or a link.
+app-objs: $(APPOBJ)
+
+.PHONY: all clean FORCE aot-objs app-objs
 
 # The compile flags: when they change (PROF_COUNTERS joining every build),
 # every object is built again instead of old and new ones linked together.
@@ -215,7 +227,7 @@ $(OUT)/tls.bin: $(OUT)/tls/tls_module.elf $(ROOT)/src/tls/pack_module.py
 	python3 -I $(ROOT)/src/tls/pack_module.py $< $@
 $(OUT)/game/ctr_game_cia.o: $(ROOT)/src/app/ctr_game.cpp $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
-$(OUT)/game/ctr_present.o: $(ROOT)/src/app/ctr_present.cpp $(ROOT)/src/app/ctr_present.h $(ROOT)/src/game/stereo.h $(ROOT)/src/game/stereo_draw.h $(ROOT)/src/runtime/rt_host.h $(ROOT)/src/runtime/rt_layout.h
+$(OUT)/game/ctr_present.o: $(ROOT)/src/app/ctr_present.cpp $(ROOT)/src/app/ctr_present.h $(ROOT)/src/game/stereo.h $(ROOT)/src/game/stereo_draw.h $(ROOT)/src/runtime/rt_frame.h
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
 # The app's input (issue #206): the pad's sampling and the controls' turn, a unit that knows nothing of the guest.
 $(OUT)/game/ctr_input.o: $(ROOT)/src/app/ctr_input.cpp $(ROOT)/src/app/ctr_input.h $(ROOT)/src/app/ctr_present.h $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)

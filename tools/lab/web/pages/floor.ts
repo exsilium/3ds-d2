@@ -13,9 +13,13 @@ import { api, h, mss, when } from "../lib.ts";
 export interface FloorSpan { from: number; to: number; kind: "task" | "tests" | "experiment"; ref: number }
 export interface FloorMachine {
   name: string; online: boolean;
+  /** The last update refused: the new checkout did not start, and the agent stays on its code. */
+  could_not_update: string | null;
   worker: { kind: string | null; command: string | null; version: string | null } | null;
   task: { id: number; title: string; issue: number | null; issue_url: string | null; started: number; minutes: number; round: number;
-    last: { author: string; text: string; created: number } | null } | null;
+    last: { author: string; text: string; created: number } | null;
+    /** The round's cost so far, as its folder says it; null: not known yet. */
+    cost: { input: number; output: number } | null } | null;
   queued: { id: number; title: string }[];
   tests: { id: number; commit_asked: string; label: string; started: number | null } | null;
   tests_queued: number;
@@ -25,8 +29,10 @@ export interface FloorRun { kind: "experiment" | "tests"; id: number; target: st
 export interface FloorAnswer {
   now: number; from: number;
   machines: FloorMachine[];
-  host: { name: string; running: FloorRun[] };
-  waits: { proposals: { id: number; title: string; status: string; about: string }[]; tasks: { id: number; title: string; status: string; agent: string }[] };
+  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+  /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it. */
+  update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
+  waits: { proposals: { id: number; title: string; status: string; about: string; author: string }[]; tasks: { id: number; title: string; status: string; agent: string }[] };
   today: { tasks: { id: number; title: string; agent: string; branch: string; status: string; created: number; started: number | null; ended: number;
     cost: { input: number; output: number } | null }[];
     by_machine: { agent: string; tasks: number; done: number; failed: number; seconds: number; input: number; output: number; costed: number }[] };
@@ -65,8 +71,10 @@ export interface MachineRow {
   progress: string | null; // a working task: how long it has run of the time it was given
   clockFrom: number | null; // (the progress counted on by the page's tick)
   minutes: number | null;
+  cost: string | null;      // the running round's cost so far, where its folder says it
   lastNote: string | null; // the task's last thread message: who, its first line, how long ago
   queued: { id: number; title: string }[];   // the tasks queued behind it, in order
+  couldNotUpdate: string | null;             // the last update refused: it stays on its code
 }
 
 /** A machine's row: what it is at now, and plainly idle where it is connected with nothing to do
@@ -78,6 +86,7 @@ export function machineRow(m: FloorMachine, now: number): MachineRow {
     m.tests_queued ? `${m.tests_queued} tests ${m.tests_queued === 1 ? "job" : "jobs"} queued` : ""].filter(Boolean).join(" · ");
   return {
     name: m.name, worker: workerName(m.worker), online: m.online, state, idle: state === "idle",
+    couldNotUpdate: m.could_not_update ?? null,
     at: m.task ? `task #${m.task.id}: ${m.task.title}`
       : m.tests ? `tests job #${m.tests.id}: ${m.tests.label || m.tests.commit_asked.slice(0, 12)}`
       : m.experiment ? `experiment #${m.experiment.id}: ${m.experiment.label}`
@@ -86,6 +95,7 @@ export function machineRow(m: FloorMachine, now: number): MachineRow {
     progress: m.task ? `${mss(now - m.task.started)} of ${m.task.minutes} min` : null,
     clockFrom: m.task ? m.task.started : null,
     minutes: m.task ? m.task.minutes : null,
+    cost: m.task?.cost ? `${tok(m.task.cost.input)} in · ${tok(m.task.cost.output)} out` : null,
     lastNote: m.task?.last ? `${m.task.last.author}: ${short(firstLine(m.task.last.text))} · ${ago(m.task.last.created, now)}` : null,
     queued: m.queued,
   };
@@ -107,7 +117,7 @@ export function waitRows(w: FloorAnswer["waits"]): WaitRow[] {
   const tasks = [...w.tasks].sort((a, b) => (a.status === "waiting" ? 0 : 1) - (b.status === "waiting" ? 0 : 1) || b.id - a.id);
   return [
     ...proposals.map((p) => ({ kind: "proposal" as const, id: p.id, title: p.title,
-      word: p.status === "escalated" ? "passed to the owner" : "with the chief",
+      word: p.author === "chief" ? "the chief's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
       who: p.about === "lab" ? "the lab" : "3ds-d2", href: `#/board/proposal-${p.id}` })),
     ...tasks.map((t) => ({ kind: "task" as const, id: t.id, title: t.title,
       word: t.status === "waiting" ? "waits for an answer" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),
@@ -123,6 +133,13 @@ export function hostRows(host: FloorAnswer["host"]): { word: string; href: strin
       : `a console run — experiment #${r.id}: ${r.label}`,
     href: r.kind === "tests" ? `#/tests/${r.id}` : `#/experiments/${r.id}`,
   }));
+}
+
+/** An update asked to wait, holding now, as a line of words; null: none is waiting. */
+export function updateWaitingWord(w: FloorAnswer["update_waiting"], now: number): string | null {
+  if (!w) return null;
+  const held = w.held_by.length ? w.held_by.join(", ") : "nothing";
+  return `an update waits: ${held} — it goes ahead when nothing would be disturbed, or in at most ${w.limit_s} s (asked ${ago(w.since, now)})`;
 }
 
 /** A count of tokens as it is read: 4.3M, 71k (as the Tasks page reads them). */
@@ -201,6 +218,8 @@ export async function floorPage(): Promise<HTMLElement> {
   const host = hostRows(a.host);
   const idle = rows.filter((r) => r.idle).length;
   const atWork = rows.filter((r) => r.state === "working" || r.state === "tests" || r.state === "experiment").length;
+  const couldNot = rows.filter((r) => r.couldNotUpdate).length;
+  const waitingWord = updateWaitingWord(a.update_waiting, a.now);
 
   // ---- the machines ----
   const machineTable = h("table", { class: "floor-machines" },
@@ -212,7 +231,9 @@ export async function floorPage(): Promise<HTMLElement> {
       h("td", null, r.idle
         ? h("span", { class: "task-badge floor-idle-badge", title: "Connected, with nothing to do and nothing queued: work can be given to it" }, "idle: nothing to do, nothing queued")
         : r.href ? h("a", { href: r.href }, r.at) : r.at || h("span", { class: "dim" }, "–"),
-        r.progress ? [" ", clockEl(r)] : null),
+        r.progress ? [" ", clockEl(r)] : null,
+        r.cost ? [" · ", h("span", { title: "What this round has cost its coding agent so far, in tokens read and written, as the round's folder says it" }, r.cost)] : null,
+        r.couldNotUpdate ? h("div", null, h("span", { class: "task-badge is-failed", title: "The last update was refused: the new checkout did not start, and the agent stays on the code it has" }, `could not update: ${r.couldNotUpdate}`)) : null),
       h("td", null, r.queued.length
         ? r.queued.map((q) => h("div", null, h("a", { href: `#/tasks/${q.id}` }, `#${q.id} ${q.title}`)))
         : h("span", { class: "dim" }, "–")),
@@ -222,7 +243,8 @@ export async function floorPage(): Promise<HTMLElement> {
   const hostLine = h("div", { class: "floor-host" },
     h("span", { class: "dot is-own" }), h("span", { class: "mono" }, a.host.name),
     h("span", { class: "dim" }, "the lab's host — takes no tasks; runs now:"),
-    host.length ? host.map((r) => h("a", { class: "chip", href: r.href }, r.word)) : h("span", { class: "dim" }, "nothing"));
+    host.length ? host.map((r) => h("a", { class: "chip", href: r.href }, r.word)) : h("span", { class: "dim" }, "nothing"),
+    a.host.could_not_update ? h("span", { class: "task-badge is-failed", title: "The lab's own last update was refused: the new code did not come up on a spare port, and the server stays on the code it has" }, `could not update: ${a.host.could_not_update}`) : null);
 
   // ---- what waits for a decision ----
   const waitsCard = h("section", { class: "card pkg floor-waits" },
@@ -282,9 +304,12 @@ export async function floorPage(): Promise<HTMLElement> {
         h("span", { class: "task-badge" }, `${rows.length} ${rows.length === 1 ? "machine" : "machines"} taking tasks`),
         idle ? h("span", { class: "task-badge floor-idle-badge" }, `${idle} idle: nothing to do, nothing queued`) : null,
         atWork ? h("span", { class: "task-badge is-working" }, h("i", null, "●"), `${atWork} at work`) : null,
-        waits.length ? h("span", { class: "task-badge is-waiting" }, h("i", null, "?"), `${waits.length} waiting for a decision`) : null),
+        waits.length ? h("span", { class: "task-badge is-waiting" }, h("i", null, "?"), `${waits.length} waiting for a decision`) : null,
+        couldNot ? h("span", { class: "task-badge is-failed", title: "Machines whose last update was refused: the new checkout did not start, and they stay on the code they have" }, `${couldNot} could not update`) : null,
+        waitingWord ? h("span", { class: "task-badge is-waiting", title: waitingWord }, "an update waits") : null),
       h("span", { class: "spacer" }),
       h("span", { class: "dim" }, "updates by itself")),
+    waitingWord ? h("div", { class: "card pkg note" }, waitingWord) : null,
     rows.length ? machineTable : h("div", { class: "card empty" }, "No machine takes tasks yet."),
     hostLine,
     waitsCard,

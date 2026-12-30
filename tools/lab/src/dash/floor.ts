@@ -1,13 +1,16 @@
 // The Floor page's answer (#224): the whole lab at a glance, assembled in one call from what the
 // lab already keeps — the agents, the tasks and their threads, the tests jobs, the experiments,
 // the proposals. The page (web/pages/floor.ts) draws it and makes its rows with pure functions
-// tested without a browser; this side only reads and says what is kept.
+// tested without a browser; this side only reads and says what is kept. A working task's round
+// cost so far is read from its round's folder, as a round's end reads it (src/kinds.ts) — the
+// worker's files arrive there as they are made.
 //
 // What is kept is what is shown: a task's started and ended are its last round's (earlier rounds
 // are not kept apart), so a task's span in the timeline is its last round's, and how long it took
 // in today's work is ended minus started (minus created, where it never started). A machine is
 // online as /api/agents says it: heard from in the last minute.
 import type { DatabaseSync } from "node:sqlite";
+import { readCost } from "../kinds.ts";
 
 /** A stretch of a machine's time inside the timeline's window: at a task, a tests job or an experiment. */
 export interface FloorSpan { from: number; to: number; kind: "task" | "tests" | "experiment"; ref: number }
@@ -15,10 +18,15 @@ export interface FloorTaskLast { author: string; text: string; created: number }
 export interface FloorWorkingTask {
   id: number; title: string; issue: number | null; issue_url: string | null;
   started: number; minutes: number; round: number; last: FloorTaskLast | null;
+  /** The round's cost so far, as its folder says it; null: not known yet (a Vibe round's export is written only when the round ends). */
+  cost: { input: number; output: number } | null;
 }
 /** A machine that takes tasks, as the floor shows it. */
 export interface FloorMachine {
   name: string; online: boolean;
+  /** The last update refused: the new checkout did not start, and the agent stays on the code it
+   * has — shown as "could not update: <why>"; null: none. */
+  could_not_update: string | null;
   /** Its coding agent, as its spec says it (kind, command, version); null: none named. */
   worker: { kind: string | null; command: string | null; version: string | null } | null;
   /** The task it is at now; null: none. */
@@ -34,7 +42,7 @@ export interface FloorMachine {
 }
 /** What the lab's host runs now: an experiment (its target: lane, azahar, console) or a tests job. */
 export interface FloorRun { kind: "experiment" | "tests"; id: number; target: string | null; label: string }
-export interface FloorWaitProposal { id: number; title: string; status: string; about: string }
+export interface FloorWaitProposal { id: number; title: string; status: string; about: string; author: string }
 export interface FloorWaitTask { id: number; title: string; status: string; agent: string }
 export interface FloorDoneTask {
   id: number; title: string; agent: string; branch: string; status: string;
@@ -50,8 +58,12 @@ export interface FloorAnswer {
   now: number; from: number;
   /** The machines that take tasks (an agent beside the lab with a coding agent). */
   machines: FloorMachine[];
-  /** The lab's own machine, and what it runs now. */
-  host: { name: string; running: FloorRun[] };
+  /** The lab's own machine, and what it runs now. could_not_update: its own last update refused
+   * (the new code did not come up on a spare port), and the old server stays on its code. */
+  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+  /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it.
+   * Null: no update is waiting. */
+  update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
   /** What waits for a decision: proposals not decided, tasks failed or waiting for an answer. */
   waits: { proposals: FloorWaitProposal[]; tasks: FloorWaitTask[] };
   /** Tasks ended in the last 24 hours, and the day's sum by machine. */
@@ -67,7 +79,19 @@ const parse = <T>(text: unknown, fallback: T): T => {
   try { return typeof text === "string" && text ? (JSON.parse(text) as T) : fallback; } catch { return fallback; }
 };
 
-export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number }): FloorAnswer {
+/** The running round's cost so far, read from its folder as a round's end reads it (src/kinds.ts);
+ * null where the folder says nothing yet. */
+function roundCostSoFar(dir: string | null): { input: number; output: number } | null {
+  if (!dir) return null;
+  const c = readCost(dir);
+  return c ? { input: c.input, output: c.output } : null;
+}
+
+export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number;
+  /** An update asked to wait, holding now (the server's own state). */
+  updateWaiting?: () => { since: number; limit_s: number; held_by: string[] } | null;
+  /** The lab's own last update, as lab-update.json has it (for its refused why). */
+  labUpdated?: () => unknown }): FloorAnswer {
   const now = o.now, from = now - FLOOR_DAY_S, localName = o.localName;
   const agents = db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[];
 
@@ -87,10 +111,14 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     machines.push({
       name,
       online: now - (r.last_seen as number) <= 60,
+      could_not_update: parse<{ refused?: string } | null>(r.updated, null)?.refused ?? null,
       worker: w ? { kind: w.kind ?? null, command: w.command ?? null, version: w.version ?? null } : null,
       task: t ? {
         id: t.id as number, title: t.title as string, issue: (t.issue as number | null) ?? null, issue_url: (t.issue_url as string | null) ?? null,
         started: t.started as number, minutes: t.minutes as number, round: t.round as number, last,
+        // (Known while the round runs where its kind's own record carries the tokens — Codex's
+        // events — and not yet where they are written only when it ends — Vibe's export.)
+        cost: roundCostSoFar((t.out_dir as string | null) ?? null),
       } : null,
       queued: db.prepare("SELECT id, title FROM tasks WHERE agent = ? AND status = 'offered' ORDER BY id").all(name) as { id: number; title: string }[],
       tests: (db.prepare("SELECT id, commit_asked, label, started FROM test_jobs WHERE agent = ? AND status = 'running' ORDER BY id DESC LIMIT 1").get(name) as { id: number; commit_asked: string; label: string; started: number | null } | undefined) ?? null,
@@ -110,7 +138,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
 
   // ---- what waits for a decision ----
   const waits = {
-    proposals: db.prepare("SELECT id, title, status, about FROM proposals WHERE status IN ('proposed', 'escalated') ORDER BY id").all() as FloorWaitProposal[],
+    proposals: db.prepare("SELECT id, title, status, about, author FROM proposals WHERE status IN ('proposed', 'escalated') ORDER BY id").all() as FloorWaitProposal[],
     tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting') ORDER BY id DESC").all() as FloorWaitTask[],
   };
 
@@ -164,5 +192,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     return { machine: name, local, spans };
   });
 
-  return { now, from, machines, host: { name: localName, running }, waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
+  return { now, from, machines, host: { name: localName, running, could_not_update: (o.labUpdated?.() as { refused?: string } | null)?.refused ?? null },
+    update_waiting: o.updateWaiting?.() ?? null,
+    waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
 }

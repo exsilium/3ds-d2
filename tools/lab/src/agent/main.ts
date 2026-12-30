@@ -8,7 +8,9 @@
 // What the lab can tell an agent is a job in words (a profile's name, a target, a time, a character,
 // a commit): never a command. The profile is one of this checkout's own. The game's files are this
 // machine's own: where it has none it is given the lab's at its start, over the same calls as the
-// save folders (LAB_FETCH_GAME=0: not), and it sends them nowhere.
+// save folders (LAB_FETCH_GAME=0: not), and it sends them nowhere. The bot's submodules are
+// fetched where they are missing, as on the lab's own machine (LAB_FETCH_SUBMODULES=0: not). On a
+// Mac, GNU sed is installed where it is missing (LAB_INSTALL_GNU_SED=0: not).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
@@ -29,6 +31,7 @@ const SESSION_SH = path.resolve(HERE, "../../scripts/session.sh");
 const PACKAGE_SH = path.resolve(HERE, "../../scripts/package-at.sh");
 const TESTS_SH = path.resolve(HERE, "../../scripts/tests-at.sh");
 const WORK_SH = path.resolve(HERE, "../../scripts/work.sh");
+const VIEW_SH = path.resolve(HERE, "../../scripts/view.sh");
 
 interface Job {
   id: number; target: string; profile: string; mode: string; seconds: number; runs: number;
@@ -51,15 +54,24 @@ export interface AgentOpts {
   fetchSaves?: boolean;
   /** Whether the game's own files are fetched from the lab where this machine has none (false: --no-fetch-game). */
   fetchGame?: boolean;
+  /** Whether the bot's submodules are fetched where they are missing (false: LAB_FETCH_SUBMODULES=0). */
+  fetchSubmodules?: boolean;
+  /** Whether GNU sed is installed on a Mac where it is missing (false: LAB_INSTALL_GNU_SED=0). */
+  installGnuSed?: boolean;
   pollMs?: number; syncMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
+  /** The runner of a view round in place of scripts/view.sh (LAB_VIEW_CMD says the same). */
+  viewCmd?: string;
   /** How this agent starts again after it has updated itself (#224); the command line's is selfRestart below. None: it says so and runs on as it is. */
   restart?: () => void;
   /** The commit this agent's process began on, in place of asking git (a test's). */
   startedOn?: string;
   /** The update itself in place of "git pull --ff-only" in the checkout (a test's). */
   pull?: () => { ok: boolean; from: string; to: string; said: string };
+  /** The check that the checkout's new code starts, before this process starts again on it (#224);
+   * the command line's is checkEntryStart below. A test's own in place of it. */
+  checkStart?: () => { ok: boolean; said: string };
   log?: (line: string) => void;
 }
 export interface Running { stop(): Promise<void>; idle(): boolean }
@@ -78,6 +90,14 @@ export function startAgent(o: AgentOpts): Running {
   const root = path.resolve(o.root ?? REPO_ROOT);
   const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
   const log = o.log ?? ((l: string) => console.log(`[agent] ${l}`));
+  // The bot's submodules are fetched at register where they are missing (below), unless said not
+  // to: LAB_FETCH_SUBMODULES=0, for a test that starts this entry in a clone where work.sh leaves
+  // them out — a fetch its timeout kills mid-way would leave them half-initialized (proposal 69).
+  const fetchSubmodules = o.fetchSubmodules ?? (process.env.LAB_FETCH_SUBMODULES !== "0");
+  // GNU sed is installed on a Mac where it is missing (register, below), unless said not to:
+  // LAB_INSTALL_GNU_SED=0, for a test that starts this entry — a test must not install a package
+  // on the machine it runs on (proposal 76).
+  const installGnuSed = o.installGnuSed ?? (process.env.LAB_INSTALL_GNU_SED !== "0");
   const base = o.server.replace(/\/+$/, "");
   // The Docker images this agent's work builds and runs are tagged with its own name
   // (scripts/docker.sh, D2_IMAGE_TAG): a machine may run two agents, each in a checkout of its
@@ -86,6 +106,8 @@ export function startAgent(o: AgentOpts): Running {
   if (!o.described && !process.env.D2_IMAGE_TAG) process.env.D2_IMAGE_TAG = imageTag(o.name);
   let stopped = false, busy = false;
   let child: ChildProcess | null = null;
+  /** The worker of a round this agent took up after its own death (proposal 84), to be ended with it. */
+  let workerPid: number | null = null;
 
   // This machine's token is shown to the lab once, for a session of this process's own (#224):
   // every call carries the session's token, and what this agent does there says which session
@@ -99,7 +121,7 @@ export function startAgent(o: AgentOpts): Running {
     if (session?.id !== j.session) log(`session ${j.session}`);
     session = { id: j.session, token: j.token };
   }
-  async function call(method: string, p: string, body?: unknown, raw?: Buffer, again = true): Promise<any> {
+  async function call(method: string, p: string, body?: unknown, raw?: Buffer, tries = 3): Promise<any> {
     if (!session) await openSession();
     const res = await fetch(base + p, {
       method,
@@ -107,8 +129,10 @@ export function startAgent(o: AgentOpts): Running {
       body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
       signal: AbortSignal.timeout(60000),
     });
-    // (The session was not known any more: another, and the call once more.)
-    if (res.status === 401 && again) { session = null; return call(method, p, body, raw, false); }
+    // (The session was not known any more — the lab started again, say: another is asked for by
+    // itself and the call made again, a few times, for a lab starting again repeatedly. A refused
+    // machine token throws from openSession above and is not retried here.)
+    if (res.status === 401 && tries > 1) { session = null; return call(method, p, body, raw, tries - 1); }
     const text = await res.text();
     let json: any = null;
     try { json = JSON.parse(text); } catch { /* not the lab's answer */ }
@@ -202,7 +226,7 @@ export function startAgent(o: AgentOpts): Running {
     // The bot's submodules, which an ordinary clone leaves out: checked out here, as the lab's
     // own machine has them (from where the repository names, nothing of the lab's).
     const last = (e: unknown) => String((e as { stderr?: Buffer }).stderr ?? (e as Error).message).trim().split("\n").pop();
-    if (!o.described && !hasKolbot()) {
+    if (!o.described && fetchSubmodules && !hasKolbot()) {
       log("the bot's submodules are not checked out: fetching third_party/kolbot and third_party/d2bs (a few minutes the first time)");
       try {
         execFileSync("git", ["-C", REPO_ROOT, "submodule", "update", "--init", "--checkout", "third_party/kolbot", "third_party/d2bs"], { stdio: ["ignore", "ignore", "pipe"], timeout: 1800000 });
@@ -214,7 +238,7 @@ export function startAgent(o: AgentOpts): Running {
     // kolbot-SoloPlay is a submodule of kolbot's own (the profiles that play a character from the
     // game's start): asked for at every start it is missing at, not only with kolbot's own first
     // fetch (an agent had kolbot and not this, and a character's run ended at its start).
-    if (!o.described && hasKolbot() && !hasSoloPlay()) {
+    if (!o.described && fetchSubmodules && hasKolbot() && !hasSoloPlay()) {
       log("kolbot-SoloPlay is not checked out: fetching it");
       try {
         execFileSync("git", ["-C", path.join(REPO_ROOT, "third_party/kolbot"), "submodule", "update", "--init", "--checkout", "d2bs/kolbot/libs/SoloPlay"], { stdio: ["ignore", "ignore", "pipe"], timeout: 1800000 });
@@ -226,11 +250,13 @@ export function startAgent(o: AgentOpts): Running {
     // GNU sed on a Mac, which the emulator's script needs (a Mac's own sed is another): where
     // Homebrew is there it is asked for it, as the submodules are fetched above. No more than
     // that is installed for a machine: Homebrew itself, Node and Docker are the owner's to put
-    // there, and Homebrew asks for no password for a package.
+    // there, and Homebrew asks for no password for a package. LAB_INSTALL_GNU_SED=0 leaves it
+    // uninstalled, as a test's spawned entry says: a test must not install a package (proposal 76).
     if (!o.described && process.platform === "darwin") {
       const has = (cmd: string) => { try { execFileSync("sh", ["-c", `command -v ${cmd}`], { stdio: "ignore" }); return true; } catch { return false; } };
       if (!has("gsed")) {
-        if (!has("brew")) log("GNU sed is not installed and neither is Homebrew: the emulator's script will not run here (brew install gnu-sed, once Homebrew is there)");
+        if (!installGnuSed) log("GNU sed is not installed: left uninstalled (LAB_INSTALL_GNU_SED=0), and the emulator's script will not run here");
+        else if (!has("brew")) log("GNU sed is not installed and neither is Homebrew: the emulator's script will not run here (brew install gnu-sed, once Homebrew is there)");
         else {
           log("GNU sed is not installed: asking Homebrew for it (brew install gnu-sed)");
           try {
@@ -263,7 +289,7 @@ export function startAgent(o: AgentOpts): Running {
       for (const d of list) {
         const r = rel ? `${rel}/${d.name}` : d.name;
         if (d.isDirectory()) walk(dir, r, out);
-        else if (d.isFile() && REL.test(r) && d.name !== "pid") out.push(r);
+        else if (d.isFile() && REL.test(r) && !["pid", "worker.pid", "notes-sent"].includes(d.name)) out.push(r);
       }
     };
     async function one(dir: string, rel: string, last: boolean): Promise<void> {
@@ -307,12 +333,15 @@ export function startAgent(o: AgentOpts): Running {
   // What a program this agent starts is given of its own surroundings: all but the lab's token.
   const childEnv = (): NodeJS.ProcessEnv => { const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root }; delete e.LAB_AGENT_TOKEN; return e; };
   interface Driven { problem: string | null; code: number | null; signal: string | null; cancelled: boolean }
-  async function driveOne(x: { program: string; args: string[]; dir: string; said: string; st: Driven; send: () => Promise<void>; running: Record<string, number>; what: string }): Promise<void> {
+  async function driveOne(x: { program: string; args: string[]; dir: string; said: string; st: Driven; send: () => Promise<void>; running: Record<string, number>; what: string; /** The round's worker pid file, written at the start (proposal 84). */ pidFile?: string }): Promise<void> {
     const { st } = x;
     const fd = fs.openSync(path.join(x.dir, x.said), "a");
     const node = /\.(mjs|js|ts)$/.test(x.program);
     const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: childEnv() });
     fs.closeSync(fd);
+    // (The round's worker pid, for an agent that starts again to take the round up — proposal 84.
+    // scripts/work.sh writes the same; the file is taken away once the round's end is at the lab.)
+    if (x.pidFile && c.pid) { try { fs.writeFileSync(x.pidFile, `${c.pid}\n`); } catch { /* said at the round's end */ } }
     child = c;
     st.code = null; st.signal = null;
     const over = new Promise<void>((done) => {
@@ -381,7 +410,81 @@ export function startAgent(o: AgentOpts): Running {
   // The task's words and what was said of it go into a folder with the package, and
   // scripts/work.sh is given the folder, the task's number, its branch, the branch it is cut
   // from and the most turns: words, each looked at here and again by the script.
+
+  /** A round's notes relayed to its thread, from where the last relay ended. What the worker
+   * notes as it goes (NOTES.md in the folder, a note a paragraph) is put in the task's thread
+   * while it works, by this agent: the coding agent is not given the lab's token (it is kept out
+   * of what it is started with; the token's file is on this machine all the same, and the package
+   * says it is not to be read). The offset reached is kept in the folder (notes-sent), so that an
+   * agent that takes the round up after this one died (proposal 84) does not send the notes twice. */
+  function makeRelay(dir: string, id: number): (all?: boolean) => Promise<void> {
+    let noted = 0;
+    try { noted = Number(fs.readFileSync(path.join(dir, "notes-sent"), "utf8").trim()) || 0; } catch { /* none yet */ }
+    let seen = -1;
+    return async (all = false) => {
+      let text = "";
+      try { text = fs.readFileSync(path.join(dir, "NOTES.md"), "utf8"); } catch { return; }
+      // (A paragraph is whole once a blank line follows it, or the worker has ended.)
+      // (...or, with no blank line, once the file ends a line and has not grown since the last look.)
+      const end = text.lastIndexOf("\n\n");
+      const settled = text.length === seen && text.endsWith("\n");
+      seen = text.length;
+      const upto = all || settled ? text.length : end < 0 ? 0 : end + 2;
+      if (upto <= noted) return;
+      const fresh = text.slice(noted, upto).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+      // (Each is noted as sent once it is: one the lab does not take leaves the rest for the next time.)
+      for (const note of fresh) {
+        await call("POST", `/api/agent/${encodeURIComponent(o.name)}/board`, { thread: `task-${id}`, text: note.slice(0, 4000) });
+        noted = text.indexOf(note, noted) + note.length;
+        try { fs.writeFileSync(path.join(dir, "notes-sent"), `${noted}\n`); } catch { /* kept in memory */ }
+      }
+      noted = upto;
+      try { fs.writeFileSync(path.join(dir, "notes-sent"), `${noted}\n`); } catch { /* kept in memory */ }
+    };
+  }
+
+  /** What a round leaves for the lab once its worker has ended: the notes still unsent, what it
+   * proposes, its files, and its end — tried until the lab has them. The round's pid file is
+   * taken away once its end is at the lab (or the lab wants it no more): while it is there, an
+   * agent that starts again takes the round up (proposal 84). */
+  async function finishRound(id: number, dir: string, st: Driven, send: (dirs: string[], last?: boolean) => Promise<void>, what: string): Promise<void> {
+    const relay = makeRelay(dir, id);
+    try { await relay(true); } catch { /* the report says the rest */ }
+    // What the worker thinks the lab or the port should have (PROPOSALS.md in the folder: a
+    // "## " heading a proposal, "About: lab" or "About: 3ds-d2" under it) goes to the lab as
+    // proposals: the chief's to decide, or the owner's.
+    try {
+      const text = fs.readFileSync(path.join(dir, "PROPOSALS.md"), "utf8");
+      for (const part of text.split(/^## +/m).slice(1, 11)) {
+        const [head, ...rest] = part.split("\n");
+        const body = rest.join("\n");
+        const about = /^\s*About:\s*(lab|3ds-d2)\s*$/im.exec(body)?.[1]?.toLowerCase() ?? "3ds-d2";
+        const words = body.replace(/^\s*About:.*$/im, "").trim();
+        if (!head.trim() || !words) continue;
+        try { await call("POST", `/api/agent/${encodeURIComponent(o.name)}/proposals`, { title: head.trim().slice(0, 160), text: words.slice(0, 8000), about, task: id }); log(`${what}: proposed: ${head.trim().slice(0, 80)}`); }
+        catch (e) { log(`${what}: a proposal was not taken: ${(e as Error).message}`); }
+      }
+    } catch { /* none */ }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (fs.existsSync(dir)) await send([dir], true);
+        // (A coding agent that ends with another status has still said what it did, where it left a report.)
+        const d = await call("POST", mine(id, "done", "tasks"), { code: st.code, signal: st.signal, problem: st.problem });
+        log(`${what}: ${d.status}`);
+        fs.rmSync(path.join(dir, "worker.pid"), { force: true });
+        return;
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status === 404 || status === 409) { log(`${what}: the lab no longer wants it (${(e as Error).message})`); fs.rmSync(path.join(dir, "worker.pid"), { force: true }); return; }
+        if (stopped && attempt >= 2) { log(`${what}: not brought to the lab (${(e as Error).message}); its files are in ${dir}`); return; }
+        await sleep(Math.min(30000, 2000 * (attempt + 1)));
+      }
+    }
+  }
+
   interface TaskJob { minutes?: number; issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
+  /** A view of a proposal of the chief's (#224): its words, and the small round's limits. */
+  interface ViewJob { proposal: number; title: string; text: string; about: string; turns: number; minutes: number }
   async function runTask(job: TaskJob, want?: { common: number; own: number }): Promise<void> {
     const dir = path.join(root, "build/lab/agent/tasks", `${job.id}-${Date.now().toString(36)}`);
     const send = sender(job.id, "tasks");
@@ -414,46 +517,134 @@ export function startAgent(o: AgentOpts): Running {
         ...(job.issue && job.issue_text ? ["---", "", `## The issue this task is for: #${job.issue}${job.issue_title ? `, ${job.issue_title}` : ""}`, "",
           "(The whole of what is being built, of which this task is a part. Your task is what is above: the issue says where it belongs, and is not a list of things for you to do.)", "", String(job.issue_text).slice(0, 40000), ""] : []),
       ].join("\n"));
-      // What the worker notes as it goes (NOTES.md in the folder, a note a paragraph) is put in
-      // the task's thread while it works, by this agent: the coding agent is not given the lab's
-      // token (it is kept out of what it is started with; the token's file is on this machine all
-      // the same, and the package says it is not to be read).
-      let noted = 0, seen = -1;
-      const relay = async (all = false) => {
-        let text = "";
-        try { text = fs.readFileSync(path.join(dir, "NOTES.md"), "utf8"); } catch { return; }
-        // (A paragraph is whole once a blank line follows it, or the worker has ended.)
-        // (...or, with no blank line, once the file ends a line and has not grown since the last look.)
-        const end = text.lastIndexOf("\n\n");
-        const settled = text.length === seen && text.endsWith("\n");
-        seen = text.length;
-        const upto = all || settled ? text.length : end < 0 ? 0 : end + 2;
-        if (upto <= noted) return;
-        const fresh = text.slice(noted, upto).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-        // (Each is noted as sent once it is: one the lab does not take leaves the rest for the next time.)
-        for (const note of fresh) {
-          await call("POST", `/api/agent/${encodeURIComponent(o.name)}/board`, { thread: `task-${job.id}`, text: note.slice(0, 4000) });
-          noted = text.indexOf(note, noted) + note.length;
-        }
-        noted = upto;
-      };
-      await driveOne({ program: o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH, args: [dir, String(job.id), job.branch, job.base, String(job.turns), String(Number.isInteger(job.minutes) && job.minutes! >= 5 && job.minutes! <= 600 ? job.minutes : 60)], dir, said: "worker.log", st, send: async () => { await send([dir]); await relay(); }, running: { running_task: job.id }, what });
-      try { await relay(true); } catch { /* the report says the rest */ }
-      // What the worker thinks the lab or the port should have (PROPOSALS.md in the folder: a
-      // "## " heading a proposal, "About: lab" or "About: 3ds-d2" under it) goes to the lab as
-      // proposals: the chief's to decide, or the owner's.
+      const relay = makeRelay(dir, job.id);
+      await driveOne({ program: o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH, args: [dir, String(job.id), job.branch, job.base, String(job.turns), String(Number.isInteger(job.minutes) && job.minutes! >= 5 && job.minutes! <= 600 ? job.minutes : 60)], dir, said: "worker.log", st, pidFile: path.join(dir, "worker.pid"), send: async () => { await send([dir]); await relay(); }, running: { running_task: job.id }, what });
+    } catch (e) {
+      st.problem = (e as Error).message;
+      log(`${what}: ${st.problem}`);
+    }
+    await finishRound(job.id, dir, st, send, what);
+  }
+
+  // ---- an orphaned round taken up (proposal 84) ----
+  // A round whose agent process died mid-round is orphaned: scripts/work.sh survives (spawned
+  // detached, in a process group and session of its own) and the coding agent keeps working in
+  // its tmux session, but nobody is left to relay its notes or to send its report, and the lab
+  // marks the task failed ("the agent went silent") while the worker keeps working. work.sh
+  // writes its pid in the round's folder (worker.pid) and this agent writes the same around the
+  // run, and takes the file away only once the round's end is at the lab: a file still there at
+  // this agent's start means a round whose end was not brought to the lab. One whose worker is
+  // still alive is taken up — its notes relayed, its files sent as they are made, the lab asked
+  // meanwhile whether to stop, and its end sent when the worker ends; one whose worker has
+  // already ended has its files and its end sent now.
+  const workProgram = o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH;
+  interface Orphan { id: number; dir: string; pid: number; running: boolean }
+  /** Whether a pid is a live process whose command line names the work command rounds run with
+   * (a pid reused by another process is not the round's worker). */
+  const workerAlive = (pid: number): boolean => {
+    try { process.kill(pid, 0); } catch { return false; }
+    try {
+      const line = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+      return line.includes(path.basename(workProgram));
+    } catch { return false; }
+  };
+  /** The rounds this machine left unfinished: a round folder under build/lab/agent/tasks whose
+   * pid file is still there. A live pid that is not the work command's is another process's
+   * (a pid reused): left alone. */
+  function findOrphans(): Orphan[] {
+    const tasks = path.join(root, "build/lab/agent/tasks");
+    let names: string[] = [];
+    try { names = fs.readdirSync(tasks); } catch { return []; }
+    const out: Orphan[] = [];
+    for (const n of names) {
+      const m = /^(\d+)-/.exec(n);
+      if (!m) continue;
+      const dir = path.join(tasks, n);
+      let pid = 0;
+      try { pid = Number(fs.readFileSync(path.join(dir, "worker.pid"), "utf8").trim()); } catch { continue; }
+      if (!Number.isInteger(pid) || pid <= 0) continue;
+      let alive = false;
+      try { process.kill(pid, 0); alive = true; } catch { /* ended */ }
+      if (alive && !workerAlive(pid)) continue;
+      out.push({ id: Number(m[1]), dir, pid, running: alive });
+    }
+    return out;
+  }
+  /** An orphaned round taken up: its notes relayed (from where the last agent's relay ended),
+   * its files sent as they are made, the lab asked meanwhile whether to stop — and its end sent
+   * when the worker ends. One whose worker has already ended has its files and its end sent now. */
+  async function adoptRound(x: Orphan): Promise<void> {
+    const send = sender(x.id, "tasks");
+    const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
+    const what = `task ${x.id} (taken up)`;
+    const relay = makeRelay(x.dir, x.id);
+    if (x.running) {
+      log(`${what}: an orphaned round, its worker still alive (pid ${x.pid}): taken up`);
+      workerPid = x.pid;
+      const group = (sig: NodeJS.Signals) => { try { process.kill(-x.pid, sig); } catch { /* gone */ } };
       try {
-        const text = fs.readFileSync(path.join(dir, "PROPOSALS.md"), "utf8");
-        for (const part of text.split(/^## +/m).slice(1, 11)) {
-          const [head, ...rest] = part.split("\n");
-          const body = rest.join("\n");
-          const about = /^\s*About:\s*(lab|3ds-d2)\s*$/im.exec(body)?.[1]?.toLowerCase() ?? "3ds-d2";
-          const words = body.replace(/^\s*About:.*$/im, "").trim();
-          if (!head.trim() || !words) continue;
-          try { await call("POST", `/api/agent/${encodeURIComponent(o.name)}/proposals`, { title: head.trim().slice(0, 160), text: words.slice(0, 8000), about, task: job.id }); log(`${what}: proposed: ${head.trim().slice(0, 80)}`); }
-          catch (e) { log(`${what}: a proposal was not taken: ${(e as Error).message}`); }
+        for (;;) {
+          let alive = true;
+          try { process.kill(x.pid, 0); } catch { alive = false; }
+          if (!alive) break;
+          await sleep(o.syncMs ?? 1500);
+          try {
+            await send([x.dir]);
+            await relay();
+            const a = await call("POST", "/api/agent/poll", { name: o.name, running_task: x.id });
+            if (a.cancel || stopped) {
+              st.cancelled = true;
+              log(`${what}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}: the worker is ended`);
+              group("SIGTERM");
+              setTimeout(() => { try { process.kill(x.pid, 0); group("SIGKILL"); } catch { /* gone */ } }, 5000).unref();
+            }
+          } catch (e) {
+            log(`${what}: the lab was not reached (${(e as Error).message}); the round goes on`);
+          }
         }
-      } catch { /* none */ }
+      } finally { workerPid = null; }
+      // (How the worker ended, where the round's folder says it.)
+      try { const code = Number(fs.readFileSync(path.join(x.dir, "status"), "utf8").trim()); if (Number.isInteger(code)) st.code = code; } catch { /* not said */ }
+    } else {
+      log(`${what}: an orphaned round whose worker has ended: its end is sent now`);
+    }
+    await finishRound(x.id, x.dir, st, send, what);
+  }
+
+  // ---- a view of a proposal of the chief's (#224) ----
+  // A small round between this machine's tasks, never in place of one: the proposal's words and a
+  // short prompt go into a folder, scripts/view.sh runs the coding agent there (in the folder
+  // itself, not in a clone and not in this checkout), and the answer it leaves in ANSWER.md goes
+  // to the lab with the round's files. It is advice: nothing is decided by it.
+  async function runView(job: ViewJob, want?: { common: number; own: number }): Promise<void> {
+    const dir = path.join(root, "build/lab/agent/views", `${job.proposal}-${Date.now().toString(36)}`);
+    const send = sender(job.proposal, "views");
+    const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
+    const what = `view of proposal ${job.proposal}`;
+    log(`${what}: "${job.title}"`);
+    try {
+      if (!Number.isInteger(job.proposal) || job.proposal < 1) throw new Error("proposal: its number");
+      if (!Number.isInteger(job.turns) || job.turns < 1 || job.turns > 300) throw new Error("turns: 1 to 300");
+      if (!Number.isInteger(job.minutes) || job.minutes < 5 || job.minutes > 600) throw new Error("minutes: 5 to 600");
+      if (want) await takePackage(want);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "PROMPT.md"), [
+        `You are a worker of this project's lab, on the machine ${os.hostname().split(".")[0]}.`, "",
+        "The chief has written a proposal of its own. It is the owner's to decide, and before that",
+        "each agent with a coding agent is asked for its view. This round is that asking: a few",
+        "minutes, a few turns, and it is advice only — nothing is decided by it, and no work is",
+        "done in it.", "",
+        `The proposal, for ${job.about === "lab" ? "the lab" : "3ds-d2"}:`, "",
+        `**${job.title}**`, "",
+        job.text, "",
+        `Answer in a few lines, in ANSWER.md in this folder (${dir}):`, "",
+        "- the first word: for, against or unsure,",
+        "- why,",
+        "- what you would change.", "",
+        "Change nothing and build nothing: this is not a task. Do not start work, and write no",
+        "report and no proposal of your own.", "",
+      ].join("\n"));
+      await driveOne({ program: o.viewCmd ?? process.env.LAB_VIEW_CMD ?? VIEW_SH, args: [dir, String(job.proposal), String(job.turns), String(job.minutes)], dir, said: "worker.log", st, send: () => send([dir]), running: { running_view: job.proposal }, what });
     } catch (e) {
       st.problem = (e as Error).message;
       log(`${what}: ${st.problem}`);
@@ -461,8 +652,7 @@ export function startAgent(o: AgentOpts): Running {
     for (let attempt = 0; ; attempt++) {
       try {
         if (fs.existsSync(dir)) await send([dir], true);
-        // (A coding agent that ends with another status has still said what it did, where it left a report.)
-        const d = await call("POST", mine(job.id, "done", "tasks"), { code: st.code, signal: st.signal, problem: st.problem });
+        const d = await call("POST", mine(job.proposal, "done", "views"), { code: st.code, signal: st.signal, problem: st.problem });
         log(`${what}: ${d.status}`);
         return;
       } catch (e) {
@@ -639,12 +829,25 @@ export function startAgent(o: AgentOpts): Running {
 
   const loop = (async () => {
     let registered = false;
+    let orphans: Orphan[] | null = null;
     while (!stopped) {
       try {
         // (began: this agent has just started or registered again, and runs nothing: what the lab
         // still holds as its running work ended without a word.)
         let began = false;
         if (!registered) { await register(); registered = true; began = true; }
+        // (An orphaned round taken up before anything else — proposal 84: the lab is told the
+        // round is running (running_task), and not that the agent began again with nothing, so
+        // the round is not lost to "began again" while its worker keeps working.)
+        if (began) {
+          orphans ??= findOrphans();
+          if (orphans.length) {
+            busy = true;
+            try { for (const x of orphans) await adoptRound(x); } finally { busy = false; clonesSaid = 0; }
+            began = false;
+            continue;
+          }
+        }
         // (The task clones this machine holds, said at its start and every few minutes: how large, and whether pushed.)
         const say: Record<string, unknown> = began ? { name: o.name, began: true } : { name: o.name };
         if (Date.now() - clonesSaid > 300000 && !clonesFound) void measureClones();
@@ -675,12 +878,20 @@ export function startAgent(o: AgentOpts): Running {
         }
         if (a.update) {
           const u = (o.pull ?? pull)();
+          let restarts = !!o.restart && (a.auto ? !!u.to && u.to !== startedOn : u.ok);
+          // (Before starting again on the checkout's new code, see that it starts — one bad commit
+          // must not take the agents down. A start that ends in an error of its own is a refusal:
+          // this process stays on the code it has and says so to the lab.)
+          let refused = "";
+          if (restarts) {
+            const check = (o.checkStart ?? (() => checkEntryStart(root, o.name)))();
+            if (!check.ok) { restarts = false; refused = check.said; }
+          }
           // (Asked for by the lab's owner: started again whatever came, if the pull went. By itself,
           // for not being at the lab's commit: when the code here is no longer what this process
           // began on, pulled just now or committed here since, as for an agent in the lab's own checkout.)
-          const restarts = !!o.restart && (a.auto ? !!u.to && u.to !== startedOn : u.ok);
-          log(`${a.auto ? `not at the lab's commit (${String(a.auto)}): updating by itself` : "asked to update"}: ${u.from} to ${u.to}${u.ok ? "" : " (not updated)"}: ${u.said}${restarts ? "; starting again" : u.ok ? "; not started again (no way given to): the new code is used when this agent is next started" : ""}`);
-          await call("POST", `/api/agent/${encodeURIComponent(o.name)}/updated`, { ...u, restarts });
+          log(`${a.auto ? `not at the lab's commit (${String(a.auto)}): updating by itself` : "asked to update"}: ${u.from} to ${u.to}${u.ok ? "" : " (not updated)"}: ${u.said}${restarts ? "; starting again" : refused ? `; the new checkout does not start (${refused}): staying on the code this process has` : u.ok ? "; not started again (no way given to): the new code is used when this agent is next started" : ""}`);
+          await call("POST", `/api/agent/${encodeURIComponent(o.name)}/updated`, { ...u, restarts, ...(refused ? { refused } : {}) });
           if (restarts) { again = true; stopped = true; break; }
           continue;
         }
@@ -692,10 +903,20 @@ export function startAgent(o: AgentOpts): Running {
           try { await runTask(a.task as TaskJob, a.package as { common: number; own: number } | undefined); } finally { busy = false; clonesSaid = 0; }
           continue;
         }
+        // A view of a proposal of the chief's (#224): between the machine's tasks, never in place
+        // of one — the lab gives it only where no task waits.
+        if (a.view) {
+          busy = true;
+          try { await runView(a.view as ViewJob, a.package as { common: number; own: number } | undefined); } finally { busy = false; }
+          continue;
+        }
         if (a.package) await takePackage(a.package as { common: number; own: number });
       } catch (e) {
         const status = (e as { status?: number }).status;
-        if (status === 401 || (status === 403 && !registered)) {
+        // (Only a refused machine token stops the agent — the machine is put out, or its token
+        // replaced. A call refused with 401 after its session was renewed is the lab starting
+        // again in the middle of the renewal: the next call asks for another session by itself.)
+        if ((status === 401 && (e as { machine?: boolean }).machine === true) || (status === 403 && !registered)) {
           // (A fingerprint, not the token: enough to set this machine's beside the lab's.)
           const mark = createHash("sha256").update(o.token).digest("hex").slice(0, 12);
           if (status === 403) log((e as Error).message);
@@ -709,6 +930,7 @@ export function startAgent(o: AgentOpts): Running {
           stopped = true;
           break;
         }
+        if (status === 401) log(`the lab refused a call after the session was renewed (it may be starting again): another is asked for at the next call`);
         if (status === 404 || status === 409) registered = false;   // the lab does not know this agent (any more)
         log(`${(e as Error).message}`);
         await sleep(5000);
@@ -727,6 +949,7 @@ export function startAgent(o: AgentOpts): Running {
       stopped = true;
       const c = child;
       if (c?.pid) { try { process.kill(-c.pid, "SIGTERM"); } catch { /* gone */ } }
+      if (workerPid) { try { process.kill(-workerPid, "SIGTERM"); } catch { /* gone */ } }
       await loop;
     },
   };
@@ -740,6 +963,32 @@ export function startAgent(o: AgentOpts): Running {
 // "selfRestart is not defined", which the tests' stand-in, importing it from here, never saw.)
 import { selfRestart } from "../restart.ts";
 export { selfRestart };
+
+/** The checkout's new code run far enough to see it loads, before an agent starts again on it
+ * (#224): as test/agent.ts's entry check does — the entry started against an address where no lab
+ * is, with nothing fetched and nothing installed (LAB_FETCH_GAME=0, LAB_FETCH_SUBMODULES=0,
+ * LAB_INSTALL_GNU_SED=0). A start that ends in an error of its own (ReferenceError, SyntaxError,
+ * TypeError, a name not defined) is a refusal, with the error's first line; one that gets as far
+ * as asking the lab loads. */
+export function checkEntryStart(root: string, name: string): { ok: boolean; said: string } {
+  const entry = path.join(root, "tools/lab/src/agent/main.ts");
+  if (!fs.existsSync(entry)) return { ok: false, said: "the new checkout has no tools/lab/src/agent/main.ts" };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-check-"));
+  try {
+    fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
+    const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", name.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63) || "entry-check", "--token-file", path.join(dir, "token")],
+      { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
+    const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    const own = /ReferenceError|SyntaxError|TypeError|is not defined/;
+    if (own.test(said)) {
+      const line = said.split("\n").map((l) => l.trim()).find((l) => own.test(l)) ?? "the new entry ended in an error of its own";
+      return { ok: false, said: line.slice(0, 300) };
+    }
+    return { ok: true, said: "" };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2), opt: Record<string, string> = {};

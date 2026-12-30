@@ -81,7 +81,10 @@ define RUN_GAME
 	 echo "exit status $$status"; grep -E '^\[rt\]' $(OUT)/err.txt | head -150; \
 	 echo "--- stdout:"; tail -40 $(OUT)/out.txt; echo "--- write root:"; find $(OUT)/write -type f | head -40; echo "--- shots:"; ls $(OUT)/shots; \
 	 grep -E '^\[rt\] RESULT script' $(OUT)/err.txt; \
-	 if grep -q '^\[rt\] RESULT script FAIL' $(OUT)/err.txt; then exit 4; fi   # a script's checks (autoplay.h, issue #67)
+	 if grep -q '^\[rt\] RESULT script FAIL' $(OUT)/err.txt; then exit 4; fi; \
+	 if [ -n "$$M4_SCRIPT" ] && ! grep -q '^\[rt\] RESULT script PASS' $(OUT)/err.txt; then \
+	   echo "script lane: no RESULT script PASS (the run produced no result line)"; exit 4; \
+	 fi   # a script lane without its PASS failed (proposal 27, issue #206); the plain menu run (no M4_SCRIPT) expects no RESULT line
 endef
 
 run: $(HOST)

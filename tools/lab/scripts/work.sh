@@ -50,6 +50,11 @@ dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}" minutes="$
 case "$branch$base" in *..*) echo "work.sh: no .. in a branch's name" >&2; exit 2 ;; esac
 dir="$(cd "$dir" && pwd)"
 [ -f "$dir/TASK.md" ] && [ -f "$dir/PACKAGE.md" ] || { echo "work.sh: $dir has no TASK.md and PACKAGE.md"; exit 2; }
+# The round's worker pid (proposal 84): an agent that starts again while this script still runs
+# takes the round up — its notes relayed, its report sent when it ends. The lab's agent writes the
+# same file around the run and takes it away once the round's end is at the lab; while it is
+# there, the round's end has not been brought to the lab.
+echo $$ > "$dir/worker.pid"
 
 . "$ROOT/tools/lab/scripts/at-common.sh"
 clone="$ROOT/build/lab/agent/work/task-$id"
@@ -144,9 +149,10 @@ else
     tmux kill-session -t "$session" 2>/dev/null || true
     tmux new-session -d -s "$session" -x 200 -y 50 "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
     echo "work.sh: the coding agent runs in the tmux session $session on $(hostname -s): tmux attach -r -t $session"
-    # (Stopped from outside, a cancel: the session with it.)
-    trap 'tmux kill-session -t "$session" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
     tail -n +1 -f "$dir/session.log" & tailer=$!
+    # (Stopped from outside, a cancel: the session with it, and the tailer too — nothing of the
+    # round is left running.)
+    trap 'tmux kill-session -t "$session" 2>/dev/null; kill "$tailer" 2>/dev/null; wait "$tailer" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
     while tmux has-session -t "$session" 2>/dev/null; do sleep 1; done
     sleep 1; kill $tailer 2>/dev/null; wait $tailer 2>/dev/null
     trap - TERM INT

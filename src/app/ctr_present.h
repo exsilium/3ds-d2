@@ -2,7 +2,7 @@
 //
 // Moved out of src/app/ctr_game.cpp (issue #206): everything that takes a
 // frame to the screens stands here, on its own, knowing nothing of the guest
-// (no d2rt::Cpu, no game/d2_*.h, no plugy; of the runtime only rt_host.h, for
+// (no d2rt::Cpu, no game/d2_*.h, no plugy; of the runtime only rt_frame.h, for
 // its Frame). The shell (ctr_game.cpp) hands in what the guest's account of a
 // frame needs and the options the presentation reads, as values (Options) and
 // callbacks (Hooks), and reads the presentation's counters for the INFO tab
@@ -20,7 +20,7 @@
 #ifndef D2_APP_CTR_PRESENT_H
 #define D2_APP_CTR_PRESENT_H
 
-#include "runtime/rt_host.h"   // rt::Frame: the only runtime header this unit knows
+#include "runtime/rt_frame.h"  // rt::Frame: the only runtime header this unit knows
 #include "game/stereo.h"       // game::StereoTags (platform-neutral)
 
 #include <atomic>

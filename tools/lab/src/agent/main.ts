@@ -142,6 +142,10 @@ export function startAgent(o: AgentOpts): Running {
   // their image's tag (above), so another agent's containers, under its own tag, are never touched.
   const docker: DockerContainers | null = o.docker === undefined ? (o.described ? null : dockerOwn(process.env.D2_IMAGE_TAG ?? "local")) : o.docker;
   let stopped = false, busy = false;
+  /** How many runs this agent has begun (each driveOne, and an orphaned round taken up): the
+   * second sweep a stopped run schedules (proposal 93) fires only where no run has begun since,
+   * so that a run still going is never touched by an earlier run's sweep. */
+  let runsBegun = 0;
   let child: ChildProcess | null = null;
   /** The worker of a round this agent took up after its own death (proposal 84), to be ended with it. */
   let workerPid: number | null = null;
@@ -384,6 +388,7 @@ export function startAgent(o: AgentOpts): Running {
   interface Driven { problem: string | null; code: number | null; signal: string | null; cancelled: boolean }
   async function driveOne(x: { program: string; args: string[]; dir: string; said: string; st: Driven; send: () => Promise<void>; running: Record<string, number>; what: string; /** The round's worker pid file, written at the start (proposal 84). */ pidFile?: string }): Promise<void> {
     const { st } = x;
+    runsBegun++;
     const fd = fs.openSync(path.join(x.dir, x.said), "a");
     const node = /\.(mjs|js|ts)$/.test(x.program);
     // (The containers already running when the run begins are not its own: proposal 85.)
@@ -423,8 +428,16 @@ export function startAgent(o: AgentOpts): Running {
     }
     child = null;
     // (A run that was stopped — cancelled by the lab, or the agent itself ending — takes the
-    // Docker containers it started with it: proposal 85.)
-    if (st.cancelled || stopped) stopRunContainers(x.what, containersBefore);
+    // Docker containers it started with it: proposal 85. A second sweep a few seconds later —
+    // the delay the stop already schedules for its SIGKILL — catches a container whose
+    // `docker run` client was killed mid-start and so appears in docker ps only after the
+    // first sweep: proposal 93. Where a new run has begun since, the sweep is left alone:
+    // that run's own snapshots govern its containers, and a run still going is never touched.)
+    if (st.cancelled || stopped) {
+      stopRunContainers(x.what, containersBefore);
+      const seq = runsBegun;
+      setTimeout(() => { if (runsBegun === seq) stopRunContainers(x.what, containersBefore); }, 5000).unref();
+    }
   }
 
   // ---- a commit's test lanes (#210) ----
@@ -628,6 +641,7 @@ export function startAgent(o: AgentOpts): Running {
    * its files sent as they are made, the lab asked meanwhile whether to stop — and its end sent
    * when the worker ends. One whose worker has already ended has its files and its end sent now. */
   async function adoptRound(x: Orphan): Promise<void> {
+    runsBegun++;
     const send = sender(x.id, "tasks");
     const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
     const what = `task ${x.id} (taken up)`;

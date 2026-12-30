@@ -963,7 +963,10 @@ try {
   // A run's containers are the daemon's, not its process group's: cancelled from the lab, the run
   // is ended and the containers it started — found by snapshotting `docker ps` around it, by this
   // agent's own image tag — are stopped with it; one already running when the run began is not
-  // its own and is left alone. The daemon here is the test's own, not the machine's.
+  // its own and is left alone. The daemon here is the test's own, not the machine's. A container
+  // whose `docker run` client was killed mid-start appears in docker ps only after the first
+  // sweep, so a second sweep a few seconds later stops it (proposal 93): the test's daemon adds
+  // one after the first sweep has run, and the second sweep takes it.
   {
     const dockFar = path.join(tmp, "docker-far");
     fs.mkdirSync(dockFar, { recursive: true });
@@ -995,6 +998,13 @@ try {
       const saw = await until("the run's container is stopped with it", async () => (stoppedIds.length ? true : null), 30000);
       check("the container the run started is stopped, and the one already running is left alone", !!saw && stoppedIds.length === 1 && stoppedIds[0].join() === "startedmidround0" && running.has("preexisting0000"), [stoppedIds, [...running]]);
       check("it is said in the agent's log", logD.some((l) => l.includes("Docker container") && l.includes("stopped with it") && l.includes("startedmidro")), logD);
+      // (The late container: added now, after the first sweep has run, as one whose client was
+      // killed mid-start appears only after it. The second sweep, a few seconds later, stops it.)
+      running.add("killedmidstart00");
+      const saw2 = await until("the second sweep stops the container that appeared after the first", async () => (stoppedIds.length >= 2 ? true : null), 20000);
+      check("the second sweep stops the late container, and the one already running is still left alone",
+        !!saw2 && stoppedIds.length === 2 && stoppedIds[1].join() === "killedmidstart00" && running.has("preexisting0000"), [stoppedIds, [...running]]);
+      check("the second sweep is said in the agent's log too", logD.filter((l) => l.includes("Docker container") && l.includes("stopped with it")).length === 2, logD);
       await until("the agent is free again", async () => (agentD!.idle() ? true : null), 40000);
     } finally {
       if (agentD) await agentD.stop();

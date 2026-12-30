@@ -1,10 +1,12 @@
 # Frame cost, standing in the Rogue Encampment (issue #206, task 51): the BeforeCh1End save's
 # character loaded (M4_SAVE=<a copy of the save folder, with registry.txt at its root — never
 # dist/save itself), then the pad centered at once (circle 0 0 — the pattern tests/m4/scripts/
-# red-speed.txt uses for its standing phase, so the entry click's walk order does not play out),
-# then left alone. The "units all" checkpoints every 20 s log the level (no. 1), the player's
-# mode and position: a standing scene shows a constant position across them. Pairs with
-# tools/redivivus/scripts/cost-camp.txt (the red arm32 run under qemu).
+# red-speed.txt uses for its standing phase), then left alone. The "units all" checkpoints every
+# 20 s log the level (no. 1) and the units near the player; the player's own position comes from
+# triangulating the preset lines' distances (build/cost/playerpos.py in the task clone) — a
+# standing scene shows a constant position across them (measured: still at the spawn tile
+# 4863,5653 at every checkpoint). Pairs with tools/redivivus/scripts/cost-camp.txt (the red arm32
+# run under qemu).
 #   M4_SAVE=<save copy> M4_SCRIPT="$(cat tests/m4/scripts/cost-camp.txt)" \
 #       M4_OUT=build/m4-cost-camp scripts/docker.sh test m4 <game-dir> 180000
 0 skipvideos

@@ -4,8 +4,10 @@
 # (hover moves the cursor, press A holds the left button, release A lets go) — the same
 # input the red side's Win32Posix script gives with its down/up holds (the driven run in
 # tools/redivivus/scripts/cost-moor2.txt appended them while watching its position lines).
-# The "units all" checkpoints log the level (no. 1), the player's
-# mode and position: a walking scene shows the position changing across them. Pairs with
+# The "units all" checkpoints log the level (no. 1) and the units near the player; the
+# player's own position comes from triangulating the preset lines' distances
+# (build/cost/playerpos.py in the task clone) — a walking scene shows it changing across
+# them (measured: 60-130 subtiles per hold, still after release). Pairs with
 # the red side's camp walking — the Blood Moor was not reached on either build.
 #   M4_SAVE=<save copy> M4_SCRIPT="$(cat tests/m4/scripts/cost-moor.txt)" \
 #       M4_OUT=build/m4-cost-moor scripts/docker.sh test m4 <game-dir> 180000

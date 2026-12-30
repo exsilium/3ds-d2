@@ -35,8 +35,9 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinem
 foreach(_u ctr_settings ctr_bottom ctr_stats)   # the settings file, the bottom screen's view, the INFO tab's figures
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
-# Only the stash installers are called. extras supplies plugy_picture and its embedded DC6s.
-foreach(_u stash stash_ui extras)
+# The stash, extras, World Event and Uber Quest installers are called (red_app.cpp); extras also
+# supplies plugy_picture and its embedded DC6s.
+foreach(_u stash stash_ui extras world_event uber_quest)
     list(APPEND _port_units "${_port_root}/src/plugy/${_u}.cpp")
 endforeach()
 set_source_files_properties("${_port_root}/src/plugy/extras.cpp" PROPERTIES COMPILE_OPTIONS "-Wa,-I${_port_root}")

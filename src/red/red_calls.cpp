@@ -231,6 +231,12 @@ namespace D2Net::Game::Server {
 // Server.h:37, __stdcall.
 int32_t SendPacketToClient(uint8_t, int32_t, char *, uint32_t);
 }
+namespace D2Client::GAME::Msg {
+// Msg.h:204, __stdcall: the extern entry for the client's packet sender (sD2GSSend itself keeps
+// its unit's linkage). stash.cpp's kSendToServer reaches it by 0x478350's places: EDI the size,
+// the data on the stack.
+void NET_D2GS_CLIENT_Send_Extern(uint8_t *, int32_t);
+}
 
 namespace red {
 namespace {
@@ -912,6 +918,11 @@ bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result
         (SGAMEDATA *)x, (D2UnitStrc *)y, (uint8_t *)a[0], a[1], a[2], a[3], (uint32_t *)a[4]); break;
     case 0x6313e0: result = SerializeItem((D2UnitStrc *)a[0], (uint8_t *)a[1], a[2], (D2StatListExStrc *)a[3], a[4], a[5]); break;
     case 0x53b280: RedQueuePacket((void *)cpu.reg(d2rt::R_EDI), (uint8_t *)a[0], a[1]); break;
+    // stash.cpp's kSendToServer (EDI size, stack {data}): the client's packet to the server —
+    // send_command's, for this console's PlugY commands in a network game (stash_client_frame).
+    case 0x478350:
+        D2Client::GAME::Msg::NET_D2GS_CLIENT_Send_Extern((uint8_t *)(uintptr_t)a[0], (int32_t)cpu.reg(d2rt::R_EDI));
+        break;
     // Round 5 (task 31): the calls that carry arguments in EDI/EBX and EAX, which the Call
     // signature does not carry; their wrappers are lines in patches/0008 (0006's pattern).
     case 0x5a09e0:   // world_event.cpp's and uber_quest.cpp's kSpawnSuperUnique (EDI game, EBX which; room, 0, x, y, -1, 0)

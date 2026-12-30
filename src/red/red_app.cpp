@@ -98,7 +98,16 @@ void setup()
     h.apply_controls = settings::apply_controls;
     h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
     h.notices = [] {};
-    h.request_shot = session::request_shot;
+    // Proposal 72: the autoplay's shot verb also asks the scripted run's frame capture (the
+    // Win32Posix layer's Win32Posix_TakeShotRequest), so a step takes a picture at the verified
+    // game state it reached, saved as a BMP the run's harness collects with the script's shots.
+    h.request_shot = [] {
+        session::request_shot();
+        static unsigned n = 0;
+        char path[64];
+        std::snprintf(path, sizeof path, "auto-%03u.bmp", n++);
+        RedScriptShot(path);
+    };
     h.shot_result = session::shot_result;
     h.controls_cost = [](uint64_t, size_t) {};
     input::setup(shell, h);

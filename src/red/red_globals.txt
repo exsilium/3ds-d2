@@ -308,3 +308,10 @@
 # guard string names it (ItemTbls.cpp:53). One row spans both fields, so the native's read of
 # the count and its store of the table pointer both land.
 0096CA98 8 8 D2Common::DATATBLS::ItemTbls::nTxtRunesSize
+# extras.cpp's kPlayersVa (0x883d70): the /players number. CONFIRMED — CommandPlayersX
+# (0x535780, Source/D2Game/Player/Player.cpp:763) writes PlayerCountOverride, a file-scope
+# static declared at Player.cpp:53 before the namespace block, so the row's name is its bare
+# name (the round-2 rule for a static at file scope outside any namespace). The port's
+# extras_frame writes the number here; with the row the write lands on the red build's own
+# variable and CountPlayers reads it back.
+00883D70 4 4 PlayerCountOverride

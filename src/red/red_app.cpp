@@ -116,6 +116,8 @@ void setup()
         settings::setup(ss, sh);
         settings::load();
         red::install_stash(g_ss);
+        red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
+        red::install_events(g_ss);
     }
     bottom::setup({&g_ss, &g_osk});
     {

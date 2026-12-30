@@ -164,6 +164,8 @@ export async function agentsPage(): Promise<HTMLElement> {
         fact("System", s.os?.platform ? `${s.os.platform === "darwin" ? "macOS" : s.os.platform} ${s.os.version ?? ""}` : null),
         fact("Docker", s.docker ? `${s.docker.version ?? "?"} · ${s.docker.cpus ?? "?"} CPUs` : "not running"),
         fact("Node", s.node ?? null), fact("Azahar", s.azahar?.version ?? null),
+        fact("Renderer", s.azahar?.renderer?.name ? h("span", { title: "The renderer its Azahar runs with, as its spec says it (AZAHAR_RENDERER, or the default by machine): a result from software rendering is not one from the machine's graphics" },
+          `${s.azahar.renderer.name} (graphics_api=${s.azahar.renderer.api ?? "?"})`) : null),
         fact("Bench", s.bench?.single_ms ? `${s.bench.single_ms} ms` : null),
         fact("Baseline", a.baseline?.frames_median != null ? h("span", null, `${a.baseline.frames_median} frames/window`, a.baseline_stale ? h("span", { class: "chip st-failed" }, "of another machine") : null) : null),
         fact("Saves", s.saves?.length ? `${s.saves.length}` : null),

@@ -226,14 +226,14 @@ for (const f of webFiles) {
     [workerName({ kind: "vibe", command: "vibe", version: "1" }), workerName({ kind: "codex", command: "codex", version: "1" }), workerName({ kind: null, command: "/usr/local/bin/vibe", version: null }), workerName(null)],
     ["Mistral Vibe", "OpenAI Codex", "Mistral Vibe", ""]);
 
-  const base = { online: true, worker: null, task: null, queued: [], tests: null, tests_queued: 0, experiment: null };
-  const working = { ...base, name: "far", worker: { kind: "vibe", command: "vibe", version: "1.2.3" },
+  const base = { online: true, worker: null, renderer: null, task: null, queued: [], tests: null, tests_queued: 0, experiment: null };
+  const working = { ...base, name: "far", worker: { kind: "vibe", command: "vibe", version: "1.2.3" }, renderer: "software",
     task: { id: 7, title: "A working task", issue: 224, issue_url: "https://example.invalid/224", started: now - 600, minutes: 60, round: 2, last: { author: "far", text: "Took the task.\nsecond line", created: now - 300 } },
     queued: [{ id: 8, title: "Queued one" }, { id: 9, title: "Queued two" }] };
   const r = machineRow(working as any, now);
-  eq("a working machine's row: what it is at, its progress of the time given, its last note, its queue",
-    [r.state, r.idle, r.at, r.href, r.progress, r.lastNote, r.queued.map((q: any) => q.id), r.worker],
-    ["working", false, "task #7: A working task", "#/tasks/7", "10:00 of 60 min", "far: Took the task. · 5 min ago", [8, 9], "Mistral Vibe"]);
+  eq("a working machine's row: what it is at, its progress of the time given, its last note, its queue, its renderer",
+    [r.state, r.idle, r.at, r.href, r.progress, r.lastNote, r.queued.map((q: any) => q.id), r.worker, r.renderer],
+    ["working", false, "task #7: A working task", "#/tasks/7", "10:00 of 60 min", "far: Took the task. · 5 min ago", [8, 9], "Mistral Vibe", "software"]);
   const longNote = machineRow({ ...working, task: { ...working.task, last: { author: "far", text: `${"x".repeat(200)}\nsecond line`, created: now - 300 } } } as any, now);
   eq("a long first line of a note is shown short", [longNote.lastNote!.includes("…"), longNote.lastNote!.length < 200], [true, true]);
   const idle = machineRow({ ...base, name: "idle-one" } as any, now);
@@ -790,7 +790,7 @@ await dash.close();
   const fx = openDb(fdb);
   const agent = (name: string, can: string, spec: string, lastSeen: number) =>
     fx.prepare("INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, 1, ?, ?, ?, ?)").run(name, spec, can, t0 - 90000, lastSeen);
-  agent("far", JSON.stringify({ work: true, tests: true, targets: ["lane"] }), JSON.stringify({ worker: { kind: "vibe", command: "vibe", version: "1.2.3" } }), t0);
+  agent("far", JSON.stringify({ work: true, tests: true, targets: ["lane"] }), JSON.stringify({ worker: { kind: "vibe", command: "vibe", version: "1.2.3" }, azahar: { version: "2127.1.1", renderer: { name: "software", api: 0 } } }), t0);
   agent("idle-one", JSON.stringify({ work: true }), JSON.stringify({ worker: { kind: "codex", command: "codex", version: "0.1.0" } }), t0);
   agent("off-one", JSON.stringify({ work: true }), "{}", t0 - 3600);
   agent("lanes-only", JSON.stringify({ tests: true, targets: ["lane"] }), "{}", t0);   // no coding agent: takes no tasks
@@ -828,13 +828,13 @@ await dash.close();
     const machines = f.json.machines as any[];
     eq("the machines that take tasks: not the host, not one without a coding agent", machines.map((m) => m.name).sort(), ["far", "idle-one", "off-one"]);
     const far = machines.find((m) => m.name === "far");
-    eq("the working task: title, issue, time given, round, started; the machine online, its coding agent",
-      [far.task.id, far.task.title, far.task.issue, far.task.minutes, far.task.round, far.task.started, far.online, far.worker.kind],
-      [1, "Working task", 224, 60, 2, t0 - 600, true, "vibe"]);
+    eq("the working task: title, issue, time given, round, started; the machine online, its coding agent, its renderer",
+      [far.task.id, far.task.title, far.task.issue, far.task.minutes, far.task.round, far.task.started, far.online, far.worker.kind, far.renderer],
+      [1, "Working task", 224, 60, 2, t0 - 600, true, "vibe", "software"]);
     eq("the last note in its thread", [far.task.last.author, far.task.last.text, far.task.last.created], ["far", "Took the task again (round 2).\nWorking on it.", t0 - 300]);
     eq("the tasks queued behind it, in order", far.queued.map((q: any) => [q.id, q.title]), [[2, "Queued task"], [5, "Queued again"]]);
     const idleOne = machines.find((m) => m.name === "idle-one");
-    eq("an idle machine: connected, nothing at, nothing queued", [idleOne.online, idleOne.task, idleOne.queued.length, idleOne.tests, idleOne.tests_queued, idleOne.experiment], [true, null, 0, null, 0, null]);
+    eq("an idle machine: connected, nothing at, nothing queued, no renderer said", [idleOne.online, idleOne.task, idleOne.queued.length, idleOne.tests, idleOne.tests_queued, idleOne.experiment, idleOne.renderer], [true, null, 0, null, 0, null, null]);
     eq("a machine not heard from is not online", machines.find((m) => m.name === "off-one").online, false);
     eq("the host, and what it runs now", [f.json.host.name, f.json.host.running.map((r: any) => [r.kind, r.id, r.target, r.label])],
       ["host-one", [["experiment", 9, "lane", "host lane run"]]]);

@@ -20,7 +20,7 @@ export interface Spec {
   virtual: boolean | null;          // a machine inside another (a container, a hypervisor's guest)
   node: string;
   docker: { version: string; cpus: number | null; memory_mb: number | null } | null;
-  azahar: { path: string; version: string | null } | null;
+  azahar: { path: string; version: string | null; renderer: { name: string; api: number } | null } | null;
   /** The coding agent a task is worked on with (#224): its kind (vibe, codex, or script for LAB_WORKER_SH; none for a command that is no known kind), its command, and what it says its version is. */
   worker: { kind: string | null; command: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
@@ -64,7 +64,7 @@ export function bench(): { single_ms: number; work: string } {
 
 // The project's own copy first (build/azahar/<version>/…, where scripts/measure-smoothness.sh runs
 // it from), then the usual places; AZAHAR=<path> for another.
-function azahar(): Spec["azahar"] {
+function azahar(): { path: string; version: string | null } | null {
   const own: { path: string; version: string }[] = [];
   try {
     const base = path.join(REPO_ROOT, "build/azahar");
@@ -90,6 +90,22 @@ function azahar(): Spec["azahar"] {
   let version: string | null = null;
   if (process.platform === "darwin") version = say("/usr/bin/defaults", ["read", path.join(found, "Contents/Info"), "CFBundleShortVersionString"]);
   return { path: found, version };
+}
+
+/** The renderer this machine's Azahar runs with (#224, proposal 78), as scripts/azahar-renderer.sh
+ * chooses it: AZAHAR_RENDERER=vulkan|opengl|software says it outright; not set, the default by
+ * machine — an Intel Mac (darwin, x64) the software renderer (graphics_api=0: Vulkan stalls at boot
+ * there and macOS has no OpenGL 4.3), everything else Vulkan (2), as the seed always was. The
+ * scripts that write Azahar's settings ensure the same choice on every run, so this is what a run
+ * here uses; the lab shows it beside the machine so that a result from software rendering is not
+ * taken for one from the machine's graphics. */
+function renderer(): { name: string; api: number } {
+  const APIS: Record<string, number> = { software: 0, opengl: 1, vulkan: 2 };
+  const want = process.env.AZAHAR_RENDERER;
+  if (want && want in APIS) return { name: want, api: APIS[want] };
+  return process.platform === "darwin" && process.arch === "x64"
+    ? { name: "software", api: 0 }
+    : { name: "vulkan", api: 2 };
 }
 
 /** The bot the lab runs: two submodules an ordinary clone leaves out. */
@@ -145,7 +161,7 @@ export function spec(): Spec {
     virtual,
     node: process.version,
     docker,
-    azahar: azahar(),
+    azahar: (() => { const a = azahar(); return a ? { ...a, renderer: renderer() } : null; })(),
     repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
     dspfirm: fs.existsSync(path.join(REPO_ROOT, "dist/dspfirm.cdc")),

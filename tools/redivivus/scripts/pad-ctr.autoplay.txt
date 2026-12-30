@@ -5,7 +5,12 @@
 20000 expect menus
 20000 tap 400 307
 30000 tapuntil ingame 690 555
-1000 expect bottom:map
+# (The port's settings are the AOT build's file; this run's own, pad-ctr.settings.txt, has
+# maphelp=1: the MAP tab shows the controls' help, which its corner button puts away, and the
+# run's settings-after.txt then has maphelp=0: the settings are saved.)
+1000 expect bottom:help
+1200 touchbtn help:map
+1300 wait bottom:map
 1500 touchbtn tab:keys
 1600 wait bottom:keys
 2100 touchbtn tab:info

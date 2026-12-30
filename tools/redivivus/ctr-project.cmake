@@ -32,6 +32,9 @@ list(APPEND _port_units ${_bink_units})
 list(APPEND _port_units "${_port_root}/src/app/ctr_present.cpp")   # the app's presentation: the frame to the two screens
 list(APPEND _port_units "${_port_root}/src/app/ctr_input.cpp")     # the app's input: the pad to the port's controls
 list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinematic's sound
+foreach(_u ctr_settings ctr_bottom ctr_stats)   # the settings file, the bottom screen's view, the INFO tab's figures
+    list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
+endforeach()
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
 list(FILTER _red_units EXCLUDE REGEX "/red_app\\.cpp$")   # (with the game itself, below: nothing else names it)
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})

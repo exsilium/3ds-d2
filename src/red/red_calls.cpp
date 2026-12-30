@@ -266,7 +266,7 @@ uint32_t call_UnitGetClient(uint32_t ecx, uint32_t edx, const uint32_t *args, ui
 // (Units.cpp:2687).
 uint32_t call_GetInventoryGoldLimit(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
 {
-    return (uint32_t)D2Common::Units::Units::GetInventoryGoldLimit(
+    return (uint32_t)D2Common::Units::GetInventoryGoldLimit(
         nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr);
 }
 

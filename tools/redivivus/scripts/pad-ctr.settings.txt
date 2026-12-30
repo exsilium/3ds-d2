@@ -1,0 +1,2 @@
+bottom=map
+maphelp=1

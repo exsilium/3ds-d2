@@ -53,6 +53,12 @@ ap="$SD/3ds/3ds-d2/autoplay.txt"
 [ ! -f "$ap" ] || [ -f "$ap.aside" ] || mv "$ap" "$ap.aside"
 rm -f "$ap"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.autoplay.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.autoplay.txt" "$ap"
+# (And the port's settings.txt, which both builds read and write: a run starts from the script's
+# own, <script>.settings.txt, or from none, and what was on the card is put back after.)
+st="$SD/3ds/3ds-d2/settings.txt"
+[ ! -f "$st" ] || [ -f "$st.aside" ] || mv "$st" "$st.aside"
+rm -f "$st"
+[ ! -f "$ROOT/tools/redivivus/scripts/$script.settings.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.settings.txt" "$st"
 rm -f "$red/input.txt"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.input.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.input.txt" "$red/input.txt"
 # (The characters are the AOT build's folder's too, so nothing there is removed but the one the
@@ -112,6 +118,8 @@ done
 end_mine
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"
+cp "$st" "$out/settings-after.txt" 2>/dev/null || true
+rm -f "$st"; [ ! -f "$st.aside" ] || mv "$st.aside" "$st"
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
 for f in "$red"/screens-*.raw; do
     [ -f "$f" ] || continue

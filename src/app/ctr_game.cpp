@@ -1883,13 +1883,7 @@ int main()
         game::install_automap_capture(c);   // the bottom screen's MAP tab
     };
     opt.video_audio = d2rt::audio::video_sink();
-    opt.video_event = [](const char *what) {
-        if (std::strcmp(what, "close") == 0)
-            g_ss.end_video();   // the tab as it was, with the game's next frame
-        char sys[320];
-        stats::system_line(sys, sizeof sys, std::strcmp(what, "open") ? " at video close" : " at video open");
-        session::logline(sys);
-    };
+    opt.video_event = bottom::video_event;
     opt.log = [](const char *s) {
         char line[600];
         std::snprintf(line, sizeof line, "[rt] %s", s);

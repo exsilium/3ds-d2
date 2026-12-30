@@ -4,6 +4,7 @@
 #include "app/ctr_bottom.h"
 
 #include "app/ctr_session.h"   // session::logline (the log the messages also go to)
+#include "app/ctr_stats.h"     // stats::system_line (a video's open and close in the log)
 #include "game/osk.h"
 #include "game/second_screen.h"
 
@@ -66,6 +67,15 @@ void stage(const rt::Frame &f)
     g_bottom_draw = g_shell.screen->stage(g_bottom_staged, rt::now_ms());
     if (!f.yuv[0] && g_bottom_staged.kind == game::BottomView::kKeyboard)
         g_shell.osk->clear_dirty();
+}
+
+void video_event(const char *what)
+{
+    if (std::strcmp(what, "close") == 0)
+        g_shell.screen->end_video();   // the tab as it was, with the game's next frame
+    char sys[320];
+    stats::system_line(sys, sizeof sys, std::strcmp(what, "open") ? " at video close" : " at video open");
+    session::logline(sys);
 }
 
 present::BottomDraw draw_view(const present::BottomFrame &frame)

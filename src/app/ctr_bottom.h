@@ -48,6 +48,9 @@ void setup(const Shell &shell);
 // stage_bottom hook): the first frame makes the second screen own the bottom
 // screen, a cinematic sets its panel, the view is staged. Game thread.
 void stage(const rt::Frame &f);
+// A cinematic's "open" or "close" (rt::RunOptions::video_event): at its close the bottom screen
+// has its tab again with the game's next frame; either way the system's line goes to the log.
+void video_event(const char *what);
 // The staged view drawn into the bottom screen (the presentation's
 // draw_bottom_view hook). Render thread, or the game's with no render thread.
 present::BottomDraw draw_view(const present::BottomFrame &frame);

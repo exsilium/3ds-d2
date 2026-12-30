@@ -4,6 +4,7 @@
 #include "red/red_reads.h"
 #include "runtime/rt_read_core.h"
 #include "game/frame_reads.h"
+#include "game/draw_miss.h"
 #include "game/sprites_ahead.h"
 #include "game/tiles_ahead.h"
 #include "game/sprite_headers.h"
@@ -17,6 +18,8 @@
 #include <cstdlib>
 #include <strings.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
 
 namespace {
 Thread worker;
@@ -25,6 +28,30 @@ std::atomic<bool> stop{false};
 std::atomic<uintptr_t> frame_tls{0};
 uint64_t frame_read_us;
 LightLock archives;
+
+// Use a separate file because the red build can read a different archive
+// set. If the card cannot be identified, keep headers only for this run.
+uint64_t archive_signature()
+{
+    const std::string root = "sdmc:/3ds/3ds-d2/game/";
+    DIR *dir = opendir(root.c_str());
+    if (!dir) return 0;
+    uint64_t signature = 0;
+    while (auto *entry = readdir(dir)) {
+        const char *suffix = std::strrchr(entry->d_name, '.');
+        if (!suffix || strcasecmp(suffix, ".mpq")) continue;
+        struct stat st;
+        if (stat((root + entry->d_name).c_str(), &st)) {
+            signature = 0;
+            break;
+        }
+        uint64_t tag = st.st_size;
+        for (const char *c = entry->d_name; *c; ++c) tag = tag * 131 + (unsigned char)*c;
+        signature += tag ^ (uint64_t(st.st_mtime) << 32);
+    }
+    closedir(dir);
+    return signature;
+}
 
 void drain(void *)
 {
@@ -68,7 +95,11 @@ void start_files(d2rt::Cpu &cpu)
                  (unsigned long)k.sd_model[1], (unsigned long)k.sd_model[2]);
     }
     game::install_frame_reads(cpu);
-    game::install_sprite_headers(cpu, nullptr, 0, k.sprite_headers);
+    game::set_class_ahead(k.class_ahead);
+    game::install_draw_miss(cpu, k.draw_miss);
+    const uint64_t signature = k.sprite_headers ? archive_signature() : 0;
+    game::install_sprite_headers(cpu, signature ? "sdmc:/3ds/3ds-d2/red-sprite-headers.bin" : nullptr,
+                                 signature, k.sprite_headers);
     const uint32_t bytes = k.sprite_keep_kib << 10;
     if (bytes) rt::set_sprite_keep(std::malloc(bytes), bytes);
     constexpr uint32_t size = 1u << 20;
@@ -100,12 +131,16 @@ void scan_files(bool tiles)
     d2rt::Cpu cpu;
     game::set_tile_prefetch(worker && tiles);
     game::tiles_ahead_scan(cpu);
+    // The shared poller borrows the area just below ESP for a description.
+    alignas(16) uint32_t scratch[64];
+    cpu.set_reg(d2rt::R_ESP, uintptr_t(scratch + 64));
+    game::draw_miss_frame(cpu);
 }
 
 void file_lines()
 {
     for (auto lines : {game::frame_reads_lines, game::tiles_ahead_lines,
-                       game::sprites_ahead_lines, game::sprite_headers_lines})
+                       game::sprites_ahead_lines, game::sprite_headers_lines, game::draw_miss_lines})
         for (const auto &line : lines()) std::puts(line.c_str());
 }
 }
@@ -156,4 +191,16 @@ extern "C" int RedHeader(char *name, void *record)
     frame.cpu.set_reg(d2rt::R_ECX, uintptr_t(name));
     frame.cpu.set_reg(d2rt::R_EDX, uintptr_t(record));
     return frame.invoke("SpriteHeader");
+}
+
+extern "C" int RedMiss(void *desc, unsigned site, unsigned mode)
+{
+    red::Frame frame;
+    frame.cpu.set_reg(d2rt::R_ESI, uintptr_t(desc));
+    // The caller's return address and its parent's second argument.
+    frame.cpu.set_reg(d2rt::R_EBP, uintptr_t(frame.stack));
+    frame.stack[0] = uintptr_t(frame.stack + 4);
+    frame.stack[1] = site;
+    frame.stack[7] = mode;
+    return frame.invoke("SpriteMiss");
 }

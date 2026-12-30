@@ -820,6 +820,15 @@ GuestDirectFn g_guest_direct = nullptr;
 
 void set_guest_direct(GuestDirectFn fn) { g_guest_direct = fn; }
 
+bool native_can_wait()
+{
+#ifdef D2RT_CPU_AOT
+    return true;
+#else
+    return false;
+#endif
+}
+
 uint32_t guest_call(Cpu &c, uint32_t va, std::initializer_list<uint32_t> args)
 {
     return guest_call_regs(c, va, args.begin(), (uint32_t)args.size(), nullptr);

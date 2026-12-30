@@ -407,7 +407,7 @@ test)
         # time); a timed run (AOT_MODE) one at a time unless AOT_PARALLEL=1, so the runs don't share
         # the host's cores. Each run is cut after AOT_TIMEOUT seconds (3600: side by side, Act II's
         # took over 1800 with another lane on the host).
-        if [ -z "${AOT_BIN:-}" ] && ! run_in "$HOSTTEST_IMAGE" make -j"${AOT_JOBS:-2}" -C tests/m4 host OUT="/work/$out" "${AOT_MAKE[@]}" \
+        if [ -z "${AOT_BIN:-}" ] && ! run_in "$HOSTTEST_IMAGE" make -j"${AOT_JOBS:-2}" -C tests/m4 host OUT="/work/$out" ${AOT_MAKE[@]+"${AOT_MAKE[@]}"} \
                 ${AOT_SPLIT:+AOT_SPLIT=1} > "$ROOT/$out/make.txt" 2>&1 < /dev/null; then
             echo "RESULT aot.build FAIL (see $out/make.txt)"
             grep -a "error" "$ROOT/$out/make.txt" | head -10 || true
@@ -437,24 +437,24 @@ test)
             fi
             [ -n "$RUN_NETWORK" ] || unset RUN_NETWORK
             run_in "$HOSTTEST_IMAGE" make -C tests/m4 run-built MS="$ms" OUT="/work/$dir" BIN_OUT="/work/$bin" TIMEOUT="${AOT_TIMEOUT:-3600}" \
-                "${AOT_MAKE[@]}" ${AOT_SPLIT:+AOT_SPLIT=1} > "$ROOT/$out/$name-make.txt" 2>&1 < /dev/null || true
+                ${AOT_MAKE[@]+"${AOT_MAKE[@]}"} ${AOT_SPLIT:+AOT_SPLIT=1} > "$ROOT/$out/$name-make.txt" 2>&1 < /dev/null || true
             cp "$ROOT/$dir/err.txt" "$ROOT/$out/$name.txt" 2>/dev/null || : > "$ROOT/$out/$name.txt"
         }
         game_mount="$(host_path "$(cd "$2" && pwd)")"
         prog=()
-        for r in "${runs[@]}"; do
+        for r in ${runs[@]+"${runs[@]}"}; do
             rm -f "$ROOT/$out/${r% *}/err.txt"   # no earlier run's progress
             prog+=("${r% *}|$ROOT/$out/${r% *}/err.txt|${r#* }|$ROOT/tests/m4/scripts/${r% *}.txt")
         done
-        lane_progress "${prog[@]}" & progress_pid=$!
+        lane_progress ${prog[@]+"${prog[@]}"} & progress_pid=$!
         pids=()
-        for r in "${runs[@]}"; do
+        for r in ${runs[@]+"${runs[@]}"}; do
             if [ "$par" = 1 ]; then aot_run_one "${r% *}" "${r#* }" & pids+=($!); else aot_run_one "${r% *}" "${r#* }"; fi
         done
         [ "${#pids[@]}" = 0 ] || wait "${pids[@]}"
         lane_progress_stop "$progress_pid"
         fail=0
-        for r in "${runs[@]}"; do
+        for r in ${runs[@]+"${runs[@]}"}; do
             name="${r% *}"
             last="$(grep -ah "aot check: .* since the start" "$ROOT/$out/$name.txt" | tail -1 || true)"
             differs="$(grep -ac "aot check: .* differs on its call" "$ROOT/$out/$name.txt" || true)"
@@ -493,7 +493,7 @@ test)
         hot=()
         for f in "$ROOT"/build/m4-prof/*.err; do [ -f "$f" ] && hot+=(--hot "build/m4-prof/$(basename "$f")"); done
         aot_recompiler_build
-        aot_recompile "$AOT_RECOMPILER" /aot/Game.exe --census --modes sig --out build/aot/census "${hot[@]}" ;;
+        aot_recompile "$AOT_RECOMPILER" /aot/Game.exe --census --modes sig --out build/aot/census ${hot[@]+"${hot[@]}"} ;;
     aot-explain)  # <game-dir> <va,va,...> (issue #115): why each is left to Box86, with D2_AOT_SET's summaries
         [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] && [ -n "${3:-}" ] || die "test aot-explain <game-dir> <va,...>"
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)/Game.exe"):/aot/Game.exe:ro")
@@ -602,7 +602,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     ensure_image hosttest "$HOSTTEST_IMAGE"
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     ensure_image ctrtools "$CTRTOOLS_IMAGE"
-    saved_extra=("${RUN_EXTRA[@]}"); RUN_EXTRA=()
+    saved_extra=(${RUN_EXTRA[@]+"${RUN_EXTRA[@]}"}); RUN_EXTRA=()
     run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
     # The one CIA (issue #205): 3ds-d2-aot-..., the game's code compiled ahead (CpuAot) and no Box86
     # in it. It needs <game-dir>: the recompiler reads its Game.exe.
@@ -641,7 +641,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     # The AOT parts first, AOT_JOBS at a time (2; issue #135: at -j8 cc1 ran out of Docker's 8 GB).
     [ ${#AOT_MAKE[@]} -gt 0 ] && run_in "$TOOLCHAIN_IMAGE" make -s -j"${AOT_JOBS:-2}" -C tests/cpu/ctr "${report_vars[@]}" aot-objs
     run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr "${report_vars[@]}" "../../../$ctr_out/3ds-d2-game-cia.elf" "../../../$ctr_out/tls.bin"
-    RUN_EXTRA=("${saved_extra[@]}" -e "D2_VERSION=$version" -e "D2_BUILD_ID=$bid" -e "D2_CIA_CPU=$cia_cpu" -e "D2_CIA_ELF_DIR=$ctr_out")   # the CIA's name and code
+    RUN_EXTRA=(${saved_extra[@]+"${saved_extra[@]}"} -e "D2_VERSION=$version" -e "D2_BUILD_ID=$bid" -e "D2_CIA_CPU=$cia_cpu" -e "D2_CIA_ELF_DIR=$ctr_out")   # the CIA's name and code
     # The icon, banner model and tune (packaging/cia/game_art.py), made once: the banner's
     # version line is "v1.14D".
     if [ -n "$art" ] && [ ! -d "$ROOT/build/cia/game-art-$cia_cpu" ]; then

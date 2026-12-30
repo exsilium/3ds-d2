@@ -469,14 +469,19 @@ static void red_at_exit(void) {
  * drew last, and that one is written.) */
 static const void* red_bottom_last;
 void red_bottom_shown(const void* buffer) { red_bottom_last = buffer; }
-static void red_screens(void* arg) {
-    svcSleepThread((s64)(intptr_t)arg * 1000000000LL);
-    static const char* name[2] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw" };
-    for (int i = 0; i < 2; i++) {
-        gfxScreen_t screen = i ? GFX_BOTTOM : GFX_TOP;
+// Called after drawing both eyes and before swapping. Reading from a timer
+// thread could catch a swap between the two files.
+static u64 red_capture_at;
+void red_capture_screens(void) {
+    if (!red_capture_at || osGetTime() < red_capture_at) return;
+    red_capture_at = 0;
+    static const char* name[] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw", RED_DIR "/screens-right.raw" };
+    const int count = gfxIs3D() ? 3 : 2;
+    for (int i = 0; i < count; i++) {
+        gfxScreen_t screen = i == 1 ? GFX_BOTTOM : GFX_TOP;
         u16 w = 0, h = 0;
-        u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, &w, &h);
-        if (i && red_bottom_last) fb = (u8*)red_bottom_last;
+        u8* fb = gfxGetFramebuffer(screen, i == 2 ? GFX_RIGHT : GFX_LEFT, &w, &h);
+        if (i == 1 && red_bottom_last) fb = (u8*)red_bottom_last;
         u32 head[3] = { w, h, (u32)gfxGetScreenFormat(screen) };
         size_t bpp = head[2] == GSP_RGBA8_OES ? 4 : head[2] == GSP_BGR8_OES ? 3 : 2;
         FILE* f = fopen(name[i], "wb");
@@ -488,7 +493,7 @@ static void red_screens_start(void) {
     FILE* f = fopen(RED_DIR "/screens.txt", "r");
     int secs = 0;
     if (!f) return;
-    if (fscanf(f, "%d", &secs) == 1 && secs > 0) threadCreate(red_screens, (void*)(intptr_t)secs, 0x4000, 0x31, -2, true);
+    if (fscanf(f, "%d", &secs) == 1 && secs > 0) red_capture_at = osGetTime() + (u64)secs * 1000;
     fclose(f);
 }
 /* The game's own video settings, where the player has not chosen: the cheaper ones the AOT

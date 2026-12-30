@@ -199,6 +199,7 @@ present::BottomDraw draw_bottom_view(const present::BottomFrame &frame)
 {
     const present::BottomDraw r = bottom::draw_view(frame);
     if (r.drawn) red_bottom_shown(bottom::shown_buffer());   // (for the screens' test picture)
+    red_capture_screens();
     return r;
 }
 

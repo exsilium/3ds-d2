@@ -216,6 +216,22 @@ namespace D2Game::Monster::AI::Baal {
 void ThinkBaalCrab(::SGAMEDATA *pGame, D2UnitStrc *pUnit, D2AiParamStrc *pAiParam);
 }   // namespace D2Game::Monster::AI::Baal
 
+// ---- task 59: the stash's network calls (patch 0012, S26-S40) -------------------
+// Each declared as its source declares it, in its own namespace.
+
+namespace D2Client::GAME::SCmd {
+// SCmd.h:632, __fastcall.
+void SCmdConnectionState(uint8_t *, uint32_t);
+}
+namespace D2Net::SRC::Client {
+// Client.h:337, __stdcall.
+uint32_t SendPacketAfterChecks(uint32_t, int32_t, char *);
+}
+namespace D2Net::Game::Server {
+// Server.h:37, __stdcall.
+int32_t SendPacketToClient(uint8_t, int32_t, char *, uint32_t);
+}
+
 namespace red {
 namespace {
 
@@ -679,8 +695,8 @@ uint32_t call_ThinkBaalCrab(uint32_t ecx, uint32_t edx, const uint32_t *args, ui
 }
 
 // ---- task 59: the stash's network calls (patch 0012, S26-S40) -------------------
-// The natives in src/plugy/stash.cpp call these by their Game.exe address; each declared as
-// its source declares it.
+// The natives in src/plugy/stash.cpp call these by their Game.exe address; each declared at the
+// top of this file as its source declares it.
 
 // 0x0045C850, receive_native's fall-through: the client's packet reader. CONFIRMED: the port
 // sets ECX to the packet and EDX to its size (receive_native's fast_call); the fastcall takes
@@ -696,7 +712,7 @@ uint32_t call_SCmdConnectionState(uint32_t ecx, uint32_t edx, const uint32_t *, 
 // pBytes on the stack in that order (Client.h:337, SendPacketAfterChecks).
 uint32_t call_SendPacketAfterChecks(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
 {
-    return D2Net::Src::Client::SendPacketAfterChecks(
+    return D2Net::SRC::Client::SendPacketAfterChecks(
         nargs > 0 ? args[0] : 0,
         nargs > 1 ? (int32_t)args[1] : 0,
         nargs > 2 ? (char *)(uintptr_t)args[2] : nullptr);
@@ -707,7 +723,7 @@ uint32_t call_SendPacketAfterChecks(uint32_t, uint32_t, const uint32_t *args, ui
 // pBytes, nSize on the stack in that order (Server.h:37, SendPacketToClient).
 uint32_t call_SendPacketToClient(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
 {
-    return (uint32_t)D2Net::Src::Server::SendPacketToClient(
+    return (uint32_t)D2Net::Game::Server::SendPacketToClient(
         nargs > 0 ? (uint8_t)args[0] : 0,
         nargs > 1 ? (int32_t)args[1] : 0,
         nargs > 2 ? (char *)(uintptr_t)args[2] : nullptr,

@@ -678,6 +678,42 @@ uint32_t call_ThinkBaalCrab(uint32_t ecx, uint32_t edx, const uint32_t *args, ui
     return 0;
 }
 
+// ---- task 59: the stash's network calls (patch 0012, S26-S40) -------------------
+// The natives in src/plugy/stash.cpp call these by their Game.exe address; each declared as
+// its source declares it.
+
+// 0x0045C850, receive_native's fall-through: the client's packet reader. CONFIRMED: the port
+// sets ECX to the packet and EDX to its size (receive_native's fast_call); the fastcall takes
+// pBytes in ECX and nSize in EDX (SCmd.cpp:1360, SCmdConnectionState).
+uint32_t call_SCmdConnectionState(uint32_t ecx, uint32_t edx, const uint32_t *, uint32_t)
+{
+    D2Client::GAME::SCmd::SCmdConnectionState((uint8_t *)(uintptr_t)ecx, edx);
+    return 0;
+}
+
+// 0x0052AE50, send_files_native's sender: the client's packet to the server. CONFIRMED: the
+// port pushes {size, 0, data} (send_files_native's std_call); __stdcall puts nSize, Unused,
+// pBytes on the stack in that order (Client.h:337, SendPacketAfterChecks).
+uint32_t call_SendPacketAfterChecks(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return D2Net::Src::Client::SendPacketAfterChecks(
+        nargs > 0 ? args[0] : 0,
+        nargs > 1 ? (int32_t)args[1] : 0,
+        nargs > 2 ? (char *)(uintptr_t)args[2] : nullptr);
+}
+
+// 0x0052B330, send_next_native's sender: the server's packet to a client. CONFIRMED: the port
+// pushes {0, id, data, size} (send_next_native's std_call); __stdcall puts nMode, nClientId,
+// pBytes, nSize on the stack in that order (Server.h:37, SendPacketToClient).
+uint32_t call_SendPacketToClient(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Net::Src::Server::SendPacketToClient(
+        nargs > 0 ? (uint8_t)args[0] : 0,
+        nargs > 1 ? (int32_t)args[1] : 0,
+        nargs > 2 ? (char *)(uintptr_t)args[2] : nullptr,
+        nargs > 3 ? args[3] : 0);
+}
+
 }   // namespace
 
 // Calls needing EAX or EDI go through the full CPU below.
@@ -729,6 +765,10 @@ const Call calls[] = {
     {0x005F78B0u, &call_ThinkMephisto},
     {0x005E9170u, &call_ThinkDiablo},
     {0x005FCFE0u, &call_ThinkBaalCrab},
+    // Task 59: the stash's network calls (patch 0012).
+    {0x0045C850u, &call_SCmdConnectionState},
+    {0x0052AE50u, &call_SendPacketAfterChecks},
+    {0x0052B330u, &call_SendPacketToClient},
 };
 const size_t calls_count = sizeof calls / sizeof calls[0];
 }   // namespace red
@@ -793,6 +833,9 @@ int32_t D2GetSkillCalc(D2UnitStrc *, int32_t, uint32_t, int32_t);
 void AddSkill(D2UnitStrc *, uint32_t, int32_t, int32_t, char *, int32_t);
 }
 namespace D2Game::GAME::SCmd { void SendSetSkillLevel(D2ClientStrc *, D2UnitStrc *, uint16_t, uint8_t, uint8_t); }
+namespace D2Client::GAME::SCmd { void SCmdConnectionState(uint8_t *, uint32_t); }
+namespace D2Net::Src::Client { uint32_t SendPacketAfterChecks(uint32_t, int32_t, char *); }
+namespace D2Net::Src::Server { int32_t SendPacketToClient(uint8_t, int32_t, char *, uint32_t); }
 namespace D2Game::GAME::Server { void SaveAllPlayers(SGAMEDATA *); }
 namespace D2Common::Txt::Cube {
 D2CubeMainTxt *GetRecipeByIndex(int32_t);

@@ -13,9 +13,20 @@
 # of tools/redivivus/scripts (Win32Posix's scripted run: frames kept as .bmp, clicks, quit).
 # AZAHAR=<binary> and AZAHAR_SDMC=<sdmc folder> override the portable copy and its card (a lane
 # that builds in a clone runs the main checkout's Azahar, where the game files are).
+# AZAHAR_RENDERER=vulkan|opengl|software picks the renderer this run writes into Azahar's settings
+# (scripts/azahar-renderer.sh); not set, the default by machine — an Intel Mac the software
+# renderer, everything else Vulkan.
 # CTR_RUN_OUT=<dir> puts what comes back there instead of build/redivivus/ctr/run/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$ROOT/scripts/azahar-renderer.sh"
+if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
+    # Says what this run would write into the qt-config.ini beside the emulated SD card, and starts
+    # nothing (no fetch, no Azahar).
+    azahar_renderer_dry
+    echo "target: the qt-config.ini beside the emulated SD card this run starts on"
+    exit 0
+fi
 # Azahar's update check off, for every run: one that asks about an update at its start stops on
 # the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
 # check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
@@ -63,6 +74,9 @@ fi
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
 # The update check off for this run, in the qt-config.ini beside the card this run starts on.
 no_update_check "$(dirname "$SD")/config/qt-config.ini"
+# The renderer for this run too, in the same file: AZAHAR_RENDERER says it outright, otherwise the
+# default by machine (scripts/azahar-renderer.sh).
+azahar_renderer_write "$(dirname "$SD")/config/qt-config.ini"
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)

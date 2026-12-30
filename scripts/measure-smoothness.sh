@@ -26,6 +26,7 @@
 # for comparing builds and settings with each other, not the console's own:
 # a change that evens the frames here is then checked on the console.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/azahar-renderer.sh"   # the renderer rule, named in one place
 cd "$(dirname "$0")/.."
 
 cia="" out="" seconds=270 script=tests/m4/scripts/smooth-walk.txt save=BeforeCh1End cpu=100 install="" renderer=""
@@ -40,13 +41,30 @@ while [ $# -gt 0 ]; do
     --save) save="$2"; shift 2 ;;
     --cpu) cpu="$2"; shift 2 ;;
     --install) install="$2"; shift 2 ;;
-    # Azahar's renderer from this run on: 0 software, 1 OpenGL, 2 Vulkan. Not given: as its settings have it.
+    # Azahar's renderer from this run on: 0 software, 1 OpenGL, 2 Vulkan. Not given: AZAHAR_RENDERER
+    # if set, otherwise the default by machine (scripts/azahar-renderer.sh) — an Intel Mac the
+    # software renderer, everything else Vulkan; the runner ensures it on every run. The flag wins
+    # over AZAHAR_RENDERER for the run.
     # (An Intel Mac with an AMD GPU can use neither Vulkan nor OpenGL, docs/build-and-run.md: Vulkan
     # there stood 16 minutes at its first buffer and the game never drew, a lab agent's first run.)
-    --renderer) renderer="$2"; shift 2 ;;   # the game's files into the emulated card first, where they are not yet (run-game-azahar.sh)
+    --renderer) renderer="$2"; [[ "$renderer" =~ ^[012]$ ]] || { echo "measure-smoothness.sh: --renderer is 0 (software), 1 (OpenGL) or 2 (Vulkan)" >&2; exit 2; }; shift 2 ;;   # the game's files into the emulated card first, where they are not yet (run-game-azahar.sh)
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+renderer_name=""
+[ -z "$renderer" ] || renderer_name="$(azahar_renderer_name_of "$renderer")"
+if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
+  # Says what this run would write, and measures nothing (no CIA needed, nothing started).
+  if [ -n "$renderer_name" ]; then
+    echo "host: ${AZAHAR_RENDERER_HOST:-$(uname -s):$(uname -m)}"
+    echo "renderer: $renderer_name (graphics_api=$renderer) — --renderer says it outright for this run"
+    printf 'would write into the qt-config.ini:\n[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n' "$renderer"
+  else
+    azahar_renderer_dry
+  fi
+  echo "target: the qt-config.ini beside the emulated SD card (the runner ensures it on every run)"
+  exit 0
+fi
 [ -n "$cia" ] || cia=$(ls -t dist/cia/*.cia | head -1)
 [ -n "$out" ] || out="build/smooth/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
@@ -151,7 +169,6 @@ no_update_check() {
 }
 set_cpu "$cpu"
 if [ -n "$renderer" ]; then
-  [[ "$renderer" =~ ^[012]$ ]] || { echo "measure-smoothness.sh: --renderer is 0 (software), 1 (OpenGL) or 2 (Vulkan)" >&2; exit 2; }
   if [ -f "$config" ] && grep -q '^graphics_api=' "$config"; then
     "$SED" -b -i -e "s/^graphics_api\\\\default=[a-z]*/graphics_api\\\\default=false/" -e "s/^graphics_api=[0-9]*/graphics_api=$renderer/" "$config"
   else   # no settings yet (the emulator is fetched by the runner below): its first ones, as
@@ -166,7 +183,17 @@ fi
 if [ -f "$config" ]; then no_update_check "$config"; fi
 
 echo "measuring $cia for ${seconds} s (${settings[*]:-default settings}, cpu ${cpu}%) -> $out"
-scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1 &
+# The runner ensures the renderer on every run (AZAHAR_RENDERER, or the default by machine); a
+# --renderer given here goes on as AZAHAR_RENDERER so the ensure writes the flag's value, not the
+# machine's default.
+run_runner() {
+  if [ -n "$renderer_name" ]; then
+    AZAHAR_RENDERER="$renderer_name" scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1
+  else
+    scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1
+  fi
+}
+run_runner &
 runner=$!
 # (The runner ends at once where it cannot start the game: said then, not after the run's whole time.
 # Copying the game's files into a new card is minutes, and it is alive meanwhile.)

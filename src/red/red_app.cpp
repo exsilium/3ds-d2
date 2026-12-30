@@ -22,6 +22,8 @@
 #include "game/automap.h"
 #include "game/autoplay.h"
 #include "game/controls.h"
+#include "game/sound_defer.h"
+#include "runtime/cpu.h"
 #include "game/d2_menus.h"
 #include "game/d2_state.h"
 #include "game/d2_units.h"
@@ -116,11 +118,13 @@ void setup()
         sh.set_aot_fns = [](uint32_t, uint32_t) {};
         sh.set_aot_min_us = [](double) {};
         sh.set_big_room_test = [](bool) {};
-        sh.set_sound_protect = [](bool) {};
-        sh.set_sound_limit_test = [](uint32_t) {};
+        sh.set_sound_protect = game::set_sound_protect;
+        sh.set_sound_limit_test = game::set_sound_limit_test;
         sh.draw_phases_set = [](bool) {};
         settings::setup(ss, sh);
         settings::load();
+        d2rt::Cpu reads;
+        game::install_sound_defer(reads, settings::knobs().sound_defer);
         red::install_stash(g_ss);
         red::install_panels(g_ss);
         red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
@@ -269,6 +273,7 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     stats::show_stats(fps, draw_ms, worst_ms);
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
     if (n++ % 10 == 0) {
+        for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
         uint32_t worlds, calls, runs;
         game::depth_tags_stats(worlds, calls, runs);
         if (worlds) std::printf("red: depth: %lu worlds, %lu draws, %lu runs\n",

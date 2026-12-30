@@ -1,0 +1,83 @@
+--- a/Source/D2Client/Sound/SoundHdr.cpp
++++ b/Source/D2Client/Sound/SoundHdr.cpp
+@@ -128,7 +128,12 @@
+ namespace D2Client::Sound::SoundHdr {
+ 
+ // 1.14d mac: 0009597c
+-static void sCompleteAsyncLoad(D2SoundsTxt * pSoundHdr) {
++#ifdef __3DS__
++extern "C" unsigned RedSound(const char *, void * = nullptr, unsigned = 0);
++extern "C" unsigned RedPlaying(unsigned id) { return GAME::Sound::SoundChannelFind(id) != nullptr; }
++static_assert(sizeof(D2SoundsTxt) == 0x8e && offsetof(D2SoundsTxt, nLoadState) == 0x86);
++#endif
++static void sCompleteAsyncLoad(D2SoundsTxt * pSoundHdr, bool waited = false) {
+     void* nAddress;
+     if (pSoundHdr->nLoadState != 1) {
+       Fog::Src::ErrorManager::UnrecoverableInternalErrorHalt("", Fog::Src::ErrorManager::GetInstructionPointer(), 0x40);
+@@ -141,7 +146,11 @@
+     pSoundHdr->nSoundDataBytes = nReadSize;
+     pSoundHdr->nLoadState = 2;
+     GAME::Sound::ParseStreamWavHeader(pSoundHdr);
++#ifdef __3DS__
++    RedSound("SoundLoaded", pSoundHdr, waited);
++#else
+     gnSoundAsyncLoadCount--;
++#endif
+ }
+ 
+ eD2LevelId __stdcall GetCurrentLevelId() {
+@@ -414,6 +423,9 @@
+         } while (nIdx < nTxtSoundsSize);
+       }
+ 
++#ifdef __3DS__
++      RedSound("SoundTable");
++#endif
+       gpSoundHdrGlobal = nTxtSoundsSize;
+       gnSoundIdRangeMax = 0;
+       pEnvironRow = pTxtSoundEnviron;
+@@ -566,7 +578,11 @@
+             continue;
+           }
+ 
++#ifdef __3DS__
++          if (RedSound("SoundBusy", pSound, nId)) {
++#else
+           if (GAME::Sound::SoundChannelFind(nId)) {
++#endif
+             continue;
+           }
+ 
+@@ -762,7 +778,7 @@
+     }
+ 
+     if (pSound->nLoadState == 1 && bForceSync) {
+-      sCompleteAsyncLoad(pSound);
++      sCompleteAsyncLoad(pSound, true);
+       return;
+     }
+ 
+@@ -808,7 +824,11 @@
+       gnSoundBufferBytesLoaded += nReadSize;
+       pSound->nSoundDataBytes = nReadSize;
+       UpdateLRUTimestamp(nSoundId);
++#ifdef __3DS__
++      RedSound("SoundAsked", pSound, bRespectRecency);
++#else
+       gnSoundAsyncLoadCount += 1;
++#endif
+       pSound->nLoadState = 1;
+     }
+ }
+@@ -817,7 +837,11 @@
+ void __fastcall ProcessAsyncLoads(int32_t dwTick) {
+     if (pTxtSounds) {
+       BOOL bForce = !dwTick;
++#ifdef __3DS__
++      if (!dwTick || RedSound("SoundScanDue", nullptr, dwTick)) {
++#else
+       if (!dwTick || (uint32_t)(dwTick - gdwLastSoundAsyncLoadTick) >= 0x19) {
++#endif
+         for (int nRowIndex = 1; nRowIndex <= 2933; nRowIndex++) {
+           D2SoundsTxt* pSoundRow = &pTxtSounds[nRowIndex];
+           if (!pSoundRow->nLoadState && (pSoundRow->nRefCount || pSoundRow->Cache)) {

@@ -308,3 +308,11 @@
 # guard string names it (ItemTbls.cpp:53). One row spans both fields, so the native's read of
 # the count and its store of the table pointer both land.
 0096CA98 8 8 D2Common::DATATBLS::ItemTbls::nTxtRunesSize
+
+# SoundHdr.cpp, the table and the asynchronous loader's accounting.
+007BC9A0 4 4 pTxtSounds
+007BC9A4 4 4 nTxtSoundsSize
+007BC9C0 4 4 gdwLastSoundAsyncLoadTick
+007BC9C8 4 4 gnSoundAsyncLoadCount
+007BC9CC 4 4 gnSoundBufferMaxBytes
+007BC9D0 4 4 gnSoundBufferBytesLoaded

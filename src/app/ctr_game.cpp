@@ -34,8 +34,9 @@
 // of its own, reached the same way: the settings file and what it applies
 // (ctr_settings.cpp), the bottom screen's view and the message path to it
 // (ctr_bottom.cpp), the INFO tab's figures and the heartbeat's lines about
-// the app (ctr_stats.cpp), and the session — the log, the storage, HOME and
-// sleep, the exception handler, screenshots, the reports (ctr_session.cpp).
+// the app (ctr_stats.cpp), the session — the log, the storage, HOME and
+// sleep, the exception handler, screenshots, the reports (ctr_session.cpp), and the network
+// game's hello and rows (ctr_netplay.cpp).
 // What stays here is the AOT core's own: the heap and the arena, Game.exe's
 // check, install_native and the natives' rows, run_exe, the profiler, the
 // core-2 workers, and the answers to the units' callbacks.
@@ -46,6 +47,7 @@
 #include "app/ctr_bottom.h"     // the bottom screen's view and the message path to it (issue #206)
 #include "app/ctr_stats.h"      // the INFO tab's figures and the heartbeat's app lines (issue #206)
 #include "app/ctr_session.h"    // the log, the storage, HOME, the session's start and end (issue #206)
+#include "app/ctr_netplay.h"    // the network game's hello and rows (issue #206)
 #include "app/ctr_report.h"     // the session's reports (ctr_report.cpp)
 #include "game/autoplay.h"
 #include "game/bot_port.h"
@@ -585,69 +587,11 @@ void before_stage_hook(const rt::Frame &f, uint64_t t0, present::PhaseMarks &mar
             }
         }
     }
-    {   // the GAMEPLAY page (issue #173, play_options.h): which options are on, said once at each change
-        static uint32_t said = ~0u;
-        static game::PlayNumbers said_numbers;
-        // In a network game the rows that are this console's own server's are off (kPlayNetworkOff),
-        // and said so once at each game.
-        static int said_role = 0;
-        const int role = rt::net_role();
-        const uint32_t set = g_ss.play_options();
-        const game::PlayNumbers numbers = g_ss.play_numbers();
-        // Joined to another's game: the host's rows for what the server decides (its hello), none of
-        // those if it said nothing. Hosting: this console's rows are what its own hello says.
-        static uint32_t told = ~0u, host_said = ~0u;
-        static game::PlayNumbers told_numbers;
-        if (set != told || numbers != told_numbers) {
-            told = set;
-            told_numbers = numbers;
-            rt::net_set_hello(game::play_hello(set, numbers));
-        }
-        uint32_t host_bits = 0;
-        std::string hello;
-        if (role == 2 && rt::net_peer_hello(&hello)) {
-            const bool ours = game::play_of_hello(hello, &host_bits);
-            if (host_bits != host_said || !ours) {
-                if (host_said != host_bits + (ours ? 0u : 0x80000000u))
-                    session::logline(ours ? ("network game: the host's rows: " + game::play_names(host_bits)).c_str()
-                                 : "network game: the host is not this port (no hello): PlugY's rows are off in it");
-                host_said = host_bits + (ours ? 0u : 0x80000000u);
-            }
-        } else if (role != 2) {
-            host_said = ~0u;
-        }
-        const uint32_t play = game::play_in_network(set, role, host_bits);
-        g_play_now.store(play, std::memory_order_relaxed);
-        if (role != said_role) {
-            said_role = role;
-            if (role && (set & game::kPlayNetworkOff)) {
-                session::logline(("network game (" + std::string(role == 1 ? "hosting" : "joined") + "): off until it is left: " +
-                         game::play_names(set & game::kPlayNetworkOff)).c_str());
-                g_net_rows_off.store(true, std::memory_order_relaxed);
-            }
-        }
+    {   // the GAMEPLAY page (issue #173, play_options.h): the network game's hello and rows in the
+        // app's own unit (ctr_netplay.cpp), which both cores use; the OPTIONS page's bot port row
+        // stays here, the AOT core's own.
+        netplay::step();
         bot_port_follow((g_ss.port_options() & game::kPortBotPort) != 0);
-        if (play != said || numbers != said_numbers) {
-            rt::net_link_wanted((set & game::kPlayWireless) != 0);
-            said = play;
-            said_numbers = numbers;
-            const std::string names = game::play_names(play, numbers);
-            session::logline(("gameplay options: " + (names != "-" ? names : std::string("none (the vanilla game)"))).c_str());
-            plugy::set_extras(plugy::extras_of(play, numbers.v));
-            game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
-            // (Gold left to the gold pickup while that is on, and the items' scan: for these rows, or
-            // for ZR's items with skills on the buttons.)
-            settings::apply_controls();
-            plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
-            plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
-                              (play & game::kPlayPlugySkillOneForOne) != 0);
-            plugy::set_stash_limits(numbers.v[game::kPlayOwnPages], numbers.v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
-                                    (play & game::kPlayPlugyAutoNames) != 0);
-            plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
-            plugy::set_pages((play & game::kPlayPlugyPages) != 0);
-            plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
-            plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
-        }
     }
     {   // the OPTIONS page's wide row (issue #170): the thread that draws switches the mode
         // The 3D experiment: the row's second state, and the page's two rows.
@@ -1146,6 +1090,26 @@ void bot_port_follow(bool want)
     session::logline((std::string("bot port: ") + note + " (the OPTIONS page's row; this session only)").c_str());
 }
 
+// The rows in effect applied on the AOT core's account (netplay::Hooks::apply_rows, ctr_netplay.h):
+// PlugY's rows, the gold pickup and the controls' options, as the GAMEPLAY block did here.
+void netplay_rows_applied(uint32_t play, const game::PlayNumbers &numbers)
+{
+    plugy::set_extras(plugy::extras_of(play, numbers.v));
+    game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+    // (Gold left to the gold pickup while that is on, and the items' scan: for these rows, or
+    // for ZR's items with skills on the buttons.)
+    settings::apply_controls();
+    plugy::set_stash((play & game::kPlayPlugyStash) != 0, (play & game::kPlayPlugyShared) != 0);
+    plugy::set_points((play & game::kPlayPlugyStatPoints) != 0, (play & game::kPlayPlugySkillPoints) != 0,
+                      (play & game::kPlayPlugySkillOneForOne) != 0);
+    plugy::set_stash_limits(numbers.v[game::kPlayOwnPages], numbers.v[game::kPlaySharedPages], (play & game::kPlayPlugyOpenShared) != 0,
+                            (play & game::kPlayPlugyAutoNames) != 0);
+    plugy::set_commands((play & game::kPlayPlugyCommands) != 0);
+    plugy::set_pages((play & game::kPlayPlugyPages) != 0);
+    plugy::set_world_event((play & game::kPlayPlugyWorldEvent) != 0);
+    plugy::set_uber_quest((play & game::kPlayPlugyUberQuest) != 0);
+}
+
 bool read_file(const std::string &path, std::vector<uint8_t> &out)
 {
     FILE *f = std::fopen(path.c_str(), "rb");
@@ -1630,10 +1594,17 @@ int main()
     settings::load();
     // PlugY's options that change a table as the game reads it are asked for before the game starts.
     plugy::set_extras(plugy::extras_of(g_ss.play_options(), g_ss.play_numbers().v));
-    // The big stash is read here once and changes the stash's size for the whole run: a console with it
-    // and one without do not agree about a character's stash, so no network game with it until that is
-    // settled between them (issue #178).
-    rt::net_refuse((g_ss.play_options() & game::kPlayPlugyBigStash) != 0);
+    // The network game's hello and rows (ctr_netplay.cpp, the app's own unit both cores use): the big
+    // stash's refusal said here, the hello and the rows in effect at each frame (before_stage_hook).
+    {
+        netplay::Shell ns;
+        ns.screen = &g_ss;
+        ns.play_now = &g_play_now;
+        ns.rows_off = &g_net_rows_off;
+        netplay::Hooks nh;
+        nh.apply_rows = netplay_rows_applied;
+        netplay::setup(ns, nh);
+    }
     settings::apply_controls();
     // The game's own walk (CONTROLS' "Game's walk", issue #208): asked from the pad's poll, on the game's thread.
     g_controls.set_walk_to([](int x, int y, bool run) { return g_guest_cpu && game::game_walk_to(*g_guest_cpu, x, y, run); });
@@ -1937,7 +1908,7 @@ int main()
     if (settings::knobs().bot_port)
         g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
     uds::enable();   // used when GAMEPLAY's "TCP/IP games over local wireless" is on (rt::net_link_wanted)
-    rt::net_link_wanted((g_ss.play_options() & game::kPlayWireless) != 0);
+    netplay::start();   // the wireless row's want said before the game runs (ctr_netplay.cpp)
     rt::RunResult r = rt::run_exe(std::move(exe), opt);
     uds::shutdown();
     aptSetSleepAllowed(true);   // a network game's hold (net_hold_service), should the game have ended in one

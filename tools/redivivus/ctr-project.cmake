@@ -33,8 +33,9 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_present.cpp")   # the app's p
 list(APPEND _port_units "${_port_root}/src/app/ctr_input.cpp")     # the app's input: the pad to the port's controls
 list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinematic's sound
 # The settings file, the bottom screen's view, the INFO tab's figures; the session (the log, the
-# crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports.
-foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls)
+# crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports;
+# the network game's hello and rows (ctr_netplay.cpp, issue #178).
+foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay)
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")

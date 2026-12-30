@@ -15,6 +15,7 @@
 // PANEL and ZOOM, the map's places, the notices, the profiler's rows.
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
+#include "app/ctr_netplay.h"
 #include "app/ctr_session.h"
 #include "app/ctr_settings.h"
 #include "app/ctr_stats.h"
@@ -152,6 +153,19 @@ void setup()
             session::logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
+    // The network game's hello and rows (issue #178), the app's own unit as the AOT build uses it
+    // (ctr_game.cpp): this console's rows said in its hello, the host's read when joined, the rows in
+    // effect written where the input reads them. What applying them does on this core's account: the
+    // controls' options (PlugY and the gold pickup are not this build's yet).
+    {
+        netplay::Shell ns;
+        ns.screen = &g_ss;
+        ns.play_now = &g_play_now;
+        netplay::Hooks nh;
+        nh.apply_rows = [](uint32_t, const game::PlayNumbers &) { settings::apply_controls(); };
+        netplay::setup(ns, nh);
+        netplay::start();
+    }
     load_autoplay();
     input::start_input_sampler();   // the pad every 4 ms on another core: a press shorter than a pump is kept
 }
@@ -192,6 +206,8 @@ void frame_size(int width, int height)
 
 void before_stage(const rt::Frame &f)
 {
+    // The network game's hello and rows (ctr_netplay.cpp), as ctr_game.cpp's own hook does.
+    netplay::step();
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
     game::automap_frame(f.pixels, f.width, f.height, f.stride);

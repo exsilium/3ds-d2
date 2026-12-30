@@ -5,8 +5,6 @@
 #include "game/gold_pickup.h"
 #include "plugy/stash.h"
 #include "plugy/stash_ui.h"
-#include "plugy/commands.h"
-#include "plugy/points.h"
 #include "runtime/rt_host.h"
 
 namespace {
@@ -32,12 +30,10 @@ void red::install_stash(game::SecondScreen &ss)
     configure();
 }
 
-// Network play and the other button handlers are not installed yet.
+// Network play and gold pickup are not installed yet.
 void game::set_gold_panel(uint32_t, bool) {}
 int rt::net_role() { return 0; }
 void rt::host_path_changed(const std::string &) {}
-bool plugy::points_command(d2rt::Cpu &, uint32_t, uint32_t) { return false; }
-bool plugy::commands_server(d2rt::Cpu &, uint32_t, uint32_t, uint32_t, const std::string &) { return false; }
 
 int RedLoad(void *ch)
 {

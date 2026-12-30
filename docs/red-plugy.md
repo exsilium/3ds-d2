@@ -32,11 +32,58 @@ returns through EAX. This keeps both stash files and the guest helpers unchanged
   drop path. S25 returns a valid detached item during cleanup.
 - `ServerGameLoop` drains button requests through `stash_frame`. The two
   file-local functions for packet queuing and duplicate checks have C wrappers.
-  Network gold pickup, point refunds and chat commands are inactive.
+  Network gold pickup remains inactive. Patch 0007 adds point refunds and chat.
 - The client's table at `0x7A5E70` is `ServerSideUnitHashTables` for the units
   sent by the server. With `ClientSideUnitHashTables`, autoplay could see one
   nearby unit and missed the stash. With the server-created units it found
   the bank (object class 267) on the same save.
+
+## Panels and chat on red
+
+Patch `0007-plugy-panels.patch` and `src/red/red_panels.cpp` attach the
+shared panel and chat installers after the stash. The point and command
+handlers use the same server queue as stash buttons. The adapters read
+the gameplay settings again when drawing the panels and processing chat.
+
+- P1/P2 draw at the end of `DrawStatWindowI`. P3/P4 replace the player
+  lookup in the two stat mouse handlers. Both use stack word six for the
+  message, with EBP set four words above ESP so EBP+8 reaches it on release.
+  A zero result consumes the click. While an extra page is visible,
+  its Previous button overlaps the original close button, so the two
+  handlers bypass the original close test. The four packed records of
+  `gaStatScreenButtons` supply the positions and stat IDs.
+- P5/P6 draw immediately after the call to `SkilltreeDrawSkillTree`, so
+  its early tooltip returns also reach the button. P7/P8 suppress only
+  the first three header lines in `DrawSkillsWindowII` while refunds are on.
+  P9 handles the unclaimed press in `InputSkillTreeLeftClick`. P10 replaces
+  the handler-chain break on release without a selected skill in
+  `ClickOnScreenSkillWindow`. The native performs that break once.
+- C1/C2 offer the narrow line to PlugY after the /fps check in
+  `ChatCommandProcessor`. A consumed command closes the chat box.
+- `red_calls.cpp` forwards the calls for points, pages and saving.
+  `red_rt.cpp` accepts the four panel picture paths beside the stash pictures.
+  `RedCharStats` accesses the inline class lookup and `RedPrintStat`
+  forwards ESI to the file-local stat formatter's last argument.
+
+### Checking panels and chat
+
+Use a disposable portable card with BeforeCh1End and software rendering.
+The test settings select the R layer for the keyboard and Y for Alt.
+
+```sh
+RED_SCREENS=145 CTR_RUN_OUT="$PWD/build/redivivus/ctr/panels" tools/redivivus/ctr-run.sh 345 panels-ctr
+```
+
+Check the pictures as well as the nine autoplay checks. Times vary with
+loading. Look for Strength 97 with the refund arrows, 96 with one point
+remaining, then 97. Next should show the first extra page and Previous
+should restore the character sheet. The centre of Previous is over Close.
+`red_rt.cpp` posts only button transitions as the AOT runtime does. Repeating
+a release every pump would close the sheet just restored by Previous.
+
+The skills button should ask for confirmation on one click. The script
+leaves it there. It then types `/page 2` on the keyboard and opens the
+character sheet again. The extra page should appear directly.
 
 ### Checking the stash
 

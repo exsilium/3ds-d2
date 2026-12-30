@@ -295,3 +295,18 @@
 007BB638 514 514 D2Client::UI::Chat::gwszChatInputText
 007BB5E8 4 4 gnChatInputTextLength
 006CC45C 4 4 red_key_entry
+
+# ---- round 5 (task 31): the extras', World Event's and Uber Quest's rows -------------------
+# The AOT build's flag bytes at 0x6cbfe0-0x6cbfe8 are Game.exe .text slack; in the red build
+# they are the port's own array in src/red/red_extras.cpp, which the unchanged
+# src/plugy/extras.cpp writes through the stand-in CPU (extras_frame, inventory_native) and the
+# hooks in patches/0008 read through RedPlugyFlag. A global variable keeps its plain name in
+# the link, so the row's name is the definition's (the red_key_entry pattern above). 9 bytes:
+# the seven option flags, one unused, the big stash's panel flag at +8.
+006CBFE0 9 9 red_plugy_flags
+# extras.cpp's kRunesCount/kRunesTable (0x96ca98/0x96ca9c) are the two fields of one record.
+# CONFIRMED — D2RunesTxtTableStrc (Source/D2Common/D2Common.h:3279) declares nSize at +0x00 and
+# pTable at +0x04, AllocTxtRunes stores both through it (ItemTbls.cpp:1903), and the global's
+# guard string names it (ItemTbls.cpp:53). One row spans both fields, so the native's read of
+# the count and its store of the table pointer both land.
+0096CA98 8 8 D2Common::DATATBLS::ItemTbls::nTxtRunesSize

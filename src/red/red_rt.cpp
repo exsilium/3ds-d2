@@ -22,6 +22,7 @@
 #include <3ds.h>
 
 #include <cstdarg>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
@@ -100,9 +101,39 @@ bool host_path(const std::string &guest, bool write, std::string &host)
             host = path;
             return true;
         }
-        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6") {
-            host = base + path;
-            return write || access(host.c_str(), F_OK) == 0;
+        // PlugY's own folder beside the saves (extras.cpp's panel_file, mod_file_native and
+        // plugy_picture, and patches/0008's mod-file hook). The mod-file check lowercases the
+        // name, so match each component without case, as the game-folder walk below does; a
+        // component not on the card yet takes the name as given when writing. What is not found
+        // here falls through, as before.
+        std::string lower = path;
+        for (char &ch : lower) ch = (char)tolower((unsigned char)ch);
+        if (lower == "plugy.tmp" || lower.compare(0, 6, "plugy/") == 0) {
+            std::string dir = base;
+            size_t at = 0;
+            bool ok = true;
+            while (at < path.size()) {
+                size_t end = path.find('/', at);
+                if (end == std::string::npos) end = path.size();
+                const std::string part = path.substr(at, end - at);
+                at = end + 1;
+                if (part.empty()) continue;
+                DIR *d = opendir(dir.c_str());
+                if (!d) { ok = false; break; }
+                std::string found;
+                while (struct dirent *e = readdir(d))
+                    if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
+                closedir(d);
+                if (found.empty()) {
+                    if (!write) { ok = false; break; }
+                    found = part;
+                }
+                dir += "/" + found;
+            }
+            if (ok) {
+                host = dir;
+                return write || access(host.c_str(), F_OK) == 0;
+            }
         }
     }
     if (write) return false;

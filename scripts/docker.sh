@@ -326,7 +326,7 @@ test)
         st=0
         RUN_NETWORK=bridge run_in "$HOSTTEST_IMAGE" sh -c '
             run() { [ -n "$NET_LINK" ] && { [ "$1" = host ] && export D2_NET_LINK=1 || export D2_NET_LINK=2; }
-                    M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=$NET_BIN MS=$NET_MS $NET_MAKE > /work/build/m4-net/$1.txt 2>&1; }
+                    M4_OWN_VERDICT=1 M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=$NET_BIN MS=$NET_MS $NET_MAKE > /work/build/m4-net/$1.txt 2>&1; }
             if [ -n "$NET_ADDR" ]; then   # the other side is elsewhere: this one joins it alone
                 case "$NET_ADDR" in   # a name (host.docker.internal: the machine the container runs on) is looked up here
                 *[!0-9.]*) NET_ADDR="$(getent hosts "$NET_ADDR" | cut -d" " -f1 | head -1)"; echo "test net: joining $NET_ADDR" ;;

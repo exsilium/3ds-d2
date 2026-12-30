@@ -39,7 +39,7 @@ if [ "${1:-}" = --fixture ]; then
         export AZAHAR="$card/azahar.AppImage" ;;
     *) echo "Fixture needs Azahar.app or an AppImage" >&2; exit 1 ;;
     esac
-    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=2\n' > "$card/user/config/qt-config.ini"
+    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=0\n[Miscellaneous]\ncheck_for_update_on_start\\default=false\ncheck_for_update_on_start=false\n' > "$card/user/config/qt-config.ini"
     export AZAHAR_SDMC="$card/user/sdmc"
     root="$AZAHAR_SDMC/3ds/3ds-d2"
     mkdir -p "$root"

@@ -1,0 +1,11 @@
+# The red build with PlugY's World Event and Uber Quest on (issue #206, task 31): a normal game
+# entered and left; the evidence is the log's lines from their hooks (the game look-up, the
+# client join, the rooms' init), not a played event. The shots span the game (the two clocks
+# drift, see extras-ctr.txt).
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+65000 shot events-a.bmp
+85000 shot events-b.bmp
+105000 shot events-c.bmp
+135000 quit

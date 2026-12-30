@@ -11,11 +11,11 @@
 | E Cinematics | 1 | 0 | 0 | 0 | 0 | 1 |
 | F Sound | 0 | 1 | 1 | 1 | 0 | 3 |
 | G Saves | 2 | 0 | 1 | 0 | 0 | 3 |
-| H PlugY | 3 | 0 | 0 | 3 | 0 | 6 |
+| H PlugY | 3 | 2 | 0 | 1 | 0 | 6 |
 | I Network | 1 | 1 | 0 | 2 | 0 | 4 |
 | J Test hooks | 2 | 0 | 0 | 2 | 0 | 4 |
 | K Other | 2 | 0 | 1 | 0 | 0 | 3 |
-| **Total** | 29 | 6 | 6 | 15 | 0 | 56 |
+| **Total** | 29 | 8 | 6 | 13 | 0 | 56 |
 
 ### Remaining work in dependency order
 
@@ -114,8 +114,8 @@ Checked at `737103a` against the [3DS runs](redivivus.md#what-a-3ds-build-needs)
 | --- | --- | --- | --- | --- | --- |
 | H1 | Stash pages and the shared stash, with PlugY's buttons in the stash panel; the `.d2x` and `.sss` files in PlugY's formats | `src/plugy/stash.cpp`, `stash_ui.cpp`, `guest.h` | S1–S25 and B1–B6 in [the map](red-plugy.md), patch 0006 | **working** — Single-player stash linked. Azahar moved a ring from personal page 1 to 2, saved, reloaded and found it there. The shared toggle showed Shared Page 1. | Network transfer stays under H6. Shared gold and charm rules still need play tests. |
 | H2 | PlugY's panel buttons and the character's extra pages; stat and skill points taken back | `src/plugy/panel_ui.cpp`, `pages.cpp`, `points.cpp` | P1–P10 in patch 0007 | **working** — `panels-ctr` in Azahar showed a stat refund and reassignment, Next and Previous, and the skills confirmation | Skill refund after confirmation and later pages still need checking |
-| H3 | PlugY's extras: big stash, points a level, /players, item level, life and mana, a new map, the cow portal, Nihlathak's portal, ladder rune words, full experience, Cain, the Battle.net button off | `src/plugy/extras.cpp`, `points.cpp` | 30 sites (plugy_extras) | nothing | large overall, small–medium each — call shared extras and points logic from table and gameplay hooks (A2, K3). |
-| H4 | The World Event and the Uber Quest | `src/plugy/world_event.cpp`, `uber_quest.cpp` | 10 sites (plugy_world_event 4, plugy_uber_quest 6) | nothing | medium each; deps H3's boundary work |
+| H3 | PlugY's extras: big stash, points a level, /players, item level, life and mana, a new map, the cow portal, Nihlathak's portal, ladder rune words, full experience, Cain, the Battle.net button off | `src/plugy/extras.cpp`, `points.cpp` | 30 sites (plugy_extras) | Attached by patch 0008 (E1–E30) and `src/red/red_extras.cpp`. Azahar: extras-ctr kept frames with the life and mana numbers over the globes and "Item Level: 6" in a ring's popup; bigstash-ctr the stash panel ten by ten in PlugY's own TradeStash picture, opened from beside the saves through the mod-file hook; the log carries the first-run line of each hook that ran (regen map flag on, runes/experience/inventory tables, town file, mod file, item level, life/mana flag on, big-stash flag). /players has no row: its write at 0x883D70 is refused. No scripted game reached the cow portal, Nihlathak, points-a-level, shift-limit or Battle.net hooks. | Play tests for the cow portal, Nihlathak's portal, points a level, shift limit and Battle.net off; the regen map shown by a second visit to an area; /players through a row or the CommandPlayersX call. |
+| H4 | The World Event and the Uber Quest | `src/plugy/world_event.cpp`, `uber_quest.cpp` | 10 sites (plugy_world_event 4, plugy_uber_quest 6) | Attached by patch 0008 (W1–W4, U1–U6) and `src/red/red_events.cpp`. events-ctr entered a normal game with both options on: the log's lines from the game look-up (W3), client join (W4) and room init (U6) hooks, and the World Event's own line at the join ("1176 Stones of Jordan sold, the event at 1194", its item compiled through the patched cube-input wrapper). The event itself and the Uber portals were not played. | Play tests: Stones of Jordan sold to trigger the event and the clone, the Pandemonium portals and the uber bosses' AIs. |
 | H5 | Chat commands | `src/plugy/commands.cpp`, `src/game/osk.cpp` | C1 and its stub in patch 0007 | **working** — `panels-ctr` typed `/page 2` on the keyboard and opened the extra page | Other commands untested, life and mana display depends on H3 |
 | H6 | PlugY in a network game: the host's rows, the `.d2x` with the save, commands in packet 0x3a | `src/plugy/PORTING.md`, `src/plugy/stash.cpp`, `docs/network.md` | sites, plus the runtime's packet handling | nothing | medium; deps I1, H1 |
 

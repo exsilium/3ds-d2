@@ -1,0 +1,4 @@
+bottom=map
+maphelp=0
+nettrace=1
+wireless=1

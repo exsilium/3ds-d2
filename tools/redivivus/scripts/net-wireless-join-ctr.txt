@@ -1,0 +1,37 @@
+# The red build joining a TCP/IP game over local wireless (issue #206;
+# docs/red-parity.md row I2): net-join-ctr.txt's walk with GAMEPLAY's
+# "TCP/IP games over local wireless" row on (wireless=1 in
+# net-wireless-join-ctr.settings.txt), joining at 10.255.0.1 (the host is
+# always node 1). The carrier (src/app/ctr_uds.cpp) scans for nearby
+# networks when the game connects; one found is entered, several are listed
+# on the bottom screen to choose from. Its log lines say what it found.
+# The host: another Azahar in the same multiplayer room running
+# net-wireless-host-ctr (azahar --room serves one; docs/network.md:65).
+# nettrace=1 puts each socket call in the log too.
+# (The two opening videos, which the port's player now plays, skipped by a
+# right click each: on the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 420
+24000 shot wj-1-other.bmp
+25000 click 400 332
+29000 shot wj-2-tcpip.bmp
+30000 click 400 247
+34000 shot wj-3-join.bmp
+36000 type 10.255.0.1
+40000 shot wj-4-typed.bmp
+42000 key Return
+50000 shot wj-5-after-enter.bmp
+55000 click 115 500
+60000 shot wj-6-chars.bmp
+62000 click 400 290
+65000 type Tester
+69000 shot wj-7-name.bmp
+71000 key Return
+80000 shot wj-8-after-ok.bmp
+95000 shot wj-9-ingame.bmp
+120000 shot wj-10-late.bmp
+180000 shot wj-11-later.bmp
+240000 shot wj-12-last.bmp
+260000 quit

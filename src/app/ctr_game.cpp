@@ -48,6 +48,7 @@
 #include "app/ctr_stats.h"      // the INFO tab's figures and the heartbeat's app lines (issue #206)
 #include "app/ctr_session.h"    // the log, the storage, HOME, the session's start and end (issue #206)
 #include "app/ctr_netplay.h"    // the network game's hello and rows (issue #206)
+#include "app/ctr_uds.h"        // the local wireless carrier (issue #178, issue #206)
 #include "app/ctr_report.h"     // the session's reports (ctr_report.cpp)
 #include "game/autoplay.h"
 #include "game/bot_port.h"
@@ -268,12 +269,6 @@ rt::VideoAudio *video_sink();   // ctr_video_audio.cpp
 
 namespace tls {
 int console_sockets_acquire();   // ctr_tls.cpp
-}
-namespace uds {
-void enable();     // ctr_uds.cpp
-void shutdown();
-std::vector<std::string> choice_lines();
-void choose(int row);
 }
 
 namespace {

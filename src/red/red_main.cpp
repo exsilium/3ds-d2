@@ -10,6 +10,7 @@
 #include "app/ctr_bottom.h"
 #include "app/ctr_report.h"
 #include "app/ctr_session.h"
+#include "app/ctr_uds.h"
 #include "red/red_shell.h"
 #include "runtime/rt_host.h"
 
@@ -92,6 +93,7 @@ void crash_report(const uint32_t r[16], uint32_t far)
 
 void at_end()
 {
+    uds::shutdown();   // the local wireless carrier down before anything else needs the radio
     red_end_say();
     std::fflush(stdout);
     session::remove_apt_hook();

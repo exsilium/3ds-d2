@@ -1,6 +1,11 @@
 # The red build in Azahar (issue #206; Win32Posix's scripted run, D2_POSIX_SCRIPT): a frame of
 # whatever it shows after a while, and of what follows a click where the title screen's
 # "Single Player" is. Times are the game's own milliseconds.
+# (The two opening videos, which the port's player now plays, skipped by a right click each: on
+# the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
 8000 shot shot-1.bmp
 20000 shot shot-2.bmp
 21000 click 400 307

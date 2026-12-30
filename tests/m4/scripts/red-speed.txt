@@ -1,0 +1,25 @@
+# The red build's speed beside the AOT build's (issue #206, task 21): the same
+# character (Exile, the level 36 Paladin of dist/save/BeforeCh2End) into the
+# game at Lut Gholein (Act 2 town), 60 s standing still, then 60 s walking the
+# same way. Azahar:
+#   scripts/measure-smoothness.sh --save BeforeCh2End --script tests/m4/scripts/red-speed.txt --seconds 200
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+# In the game (Lut Gholein): 60 s standing still, then 60 s of walking loops.
+45000 circle 0 0
+105000 circle 120 0
+109000 circle 0 120
+113000 circle -120 0
+117000 circle 0 -120
+121000 circle 120 120
+125000 circle -120 -120
+129000 circle 120 -120
+133000 circle -120 120
+137000 circle 120 0
+141000 circle 0 120
+145000 circle -120 0
+149000 circle 0 -120
+153000 circle 120 120
+157000 circle -120 -120
+161000 circle 0 0

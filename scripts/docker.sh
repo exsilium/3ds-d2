@@ -686,7 +686,7 @@ redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, w
     docker build -q --target redivivus-ctr -t "$REDIVIVUS_CTR_IMAGE" "$(host_path "$ROOT")" >/dev/null
     "$ROOT/tools/redivivus/source.sh"
     red_id="$(build_id)"
-    RUN_EXTRA=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}"   # (a test: tools/redivivus/cc-skip.sh)
+    RUN_EXTRA=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}" -e "RED_PROF=${RED_PROF:-}"   # (a test: tools/redivivus/cc-skip.sh; RED_PROF: the profiling hooks in compat.c)
                -e "D2_BUILD_ID=$red_id" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
     run_in "$REDIVIVUS_CTR_IMAGE" sh -c 'JOBS=${JOBS:-6} tools/redivivus/ctr-build.sh' ;;
 redivivus-ctr-cia)   # (issue #206): that ELF as a CIA of its own title (0xD2D3E, "(RED)"): dist/cia/3ds-d2-red-*.cia

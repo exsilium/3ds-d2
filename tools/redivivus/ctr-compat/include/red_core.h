@@ -40,6 +40,12 @@ void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most
 /* The bottom screen's buffer the port drew last (for the screens' test picture). */
 void red_bottom_shown(const void* buffer);
 
+/* The oldest keyboard or mouse message queued for the game, taken from its queue (for a loop of
+ * the port's own that stands where the game's would read them: the cinematics player's). Not
+ * zero: there was one. And whether the game has been asked to quit. */
+int red_take_input_message(uint32_t* message, uint32_t* wparam, uint32_t* lparam);
+int red_quit_pending(void);
+
 /* What the port has run from the pump (one function; NULL for none). */
 void red_set_pump(void (*pump)(void));
 

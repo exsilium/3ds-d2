@@ -1,6 +1,11 @@
 # From the title screen into a new game (issue #206): single player, a Barbarian named, and
 # frames of the world once it is up, standing and after a walk. For a folder with no character
 # yet (the run's own, made anew each time).
+# (The two opening videos, which the port's player now plays, skipped by a right click each: on
+# the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
 20000 click 400 307
 30000 click 400 330
 33000 type Tester

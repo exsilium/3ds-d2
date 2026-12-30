@@ -35,6 +35,8 @@
 #include "red/red_shell.h"
 #include "red_core.h"
 
+extern "C" bool RedGoldParts(uint32_t *parts, uint32_t *field, uint32_t *ok, uint32_t *cancel);
+
 namespace d2rt { namespace audio { rt::VideoAudio *video_sink(); } }
 
 namespace rt {
@@ -165,6 +167,15 @@ bool readable_for_red(uint32_t va, uint32_t n)
 
 bool guest_read(uint32_t va, void *out, uint32_t n)
 {
+    // Keep the snapshot on the heap, outside the reserved Game.exe address
+    // range. The menu reader follows the pointers until its next parts read.
+    if (va == 0x007A27A0 && n == 20) {
+        struct Dialog { uint32_t parts[5], field[21], ok[14], cancel[14]; };
+        static Dialog *dialog = new Dialog{};
+        if (!RedGoldParts(dialog->parts, dialog->field, dialog->ok, dialog->cancel)) return false;
+        std::memcpy(out, dialog->parts, sizeof dialog->parts);
+        return true;
+    }
     // A variable of the game's, by its address in Game.exe.
     for (size_t i = 0; i < red::globals_count; i++) {
         const red::Global &g = red::globals[i];

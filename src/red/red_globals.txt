@@ -187,12 +187,7 @@
 #   constant. Redivivus' name for the dword written there is the function-local static
 #   D2Client::UI::Path::DrawUpdateMouseWorldOffsets()::gnMouseWorldXBorder (Path.cpp:207), should
 #   a reader ever need it.
-# - 0x7A27A0 (the gold dialog's five parts): the port reads 20 contiguous bytes in one call, but
-#   Redivivus keeps the five pointers as separate globals (D2Client::UI::Dialog::gpDialog,
-#   D2Client::UI::ui::gpCurrentDialog, gpDialogDefaultActionCallback, gpUiGoldTransactionDialog,
-#   gpUiGoldDialogCancelButton) that no link order makes contiguous — no single source object
-#   answers the read, so no row. The red build needs the port's reader changed or the globals
-#   gathered into one object (a patch); not this task.
+# - 0x7A27A0: red_rt.cpp gathers the five gold dialog pointers through RedGoldParts.
 # - 0x7C0E54 (the NPC menu record pointer): still unpaired. The record's shape matches
 #   D2DialogStrc exactly (pCoords2 at +0x2C, nBackgroundWidth +0x34, nBackgroundHeight +0x38,
 #   nClickableCount +0x4C — Dialog.cpp's own hit-testing reads the same fields), and the menu

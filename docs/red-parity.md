@@ -113,10 +113,10 @@ Checked at `737103a` against the [3DS runs](redivivus.md#what-a-3ds-build-needs)
 | Row | Feature | Where it lives | Attached today | The red build today | To attach |
 | --- | --- | --- | --- | --- | --- |
 | H1 | Stash pages and the shared stash, with PlugY's buttons in the stash panel; the `.d2x` and `.sss` files in PlugY's formats | `src/plugy/stash.cpp`, `stash_ui.cpp`, `guest.h` | S1–S25 and B1–B6 in [the map](red-plugy.md), patch 0006 | Single-player stash linked. Azahar moved a ring from personal page 1 to 2, saved, reloaded and found it there. The shared toggle showed Shared Page 1. | Network transfer stays under H6. Shared gold and charm rules still need play tests. |
-| H2 | PlugY's panel buttons and the character's extra pages; stat and skill points taken back | `src/plugy/panel_ui.cpp`, `pages.cpp`, `points.cpp` | 10 sites (plugy_panel_ui) plus the points sites | nothing | medium–large; deps H1's boundary work, B1, C1 |
+| H2 | PlugY's panel buttons and the character's extra pages; stat and skill points taken back | `src/plugy/panel_ui.cpp`, `pages.cpp`, `points.cpp` | P1–P10 in patch 0007 | `panels-ctr` in Azahar showed a stat refund and reassignment, Next and Previous, and the skills confirmation | Skill refund after confirmation and later pages still need checking |
 | H3 | PlugY's extras: big stash, points a level, /players, item level, life and mana, a new map, the cow portal, Nihlathak's portal, ladder rune words, full experience, Cain, the Battle.net button off | `src/plugy/extras.cpp`, `points.cpp` | 30 sites (plugy_extras) | nothing | large overall, small–medium each — call shared extras and points logic from table and gameplay hooks (A2, K3). |
 | H4 | The World Event and the Uber Quest | `src/plugy/world_event.cpp`, `uber_quest.cpp` | 10 sites (plugy_world_event 4, plugy_uber_quest 6) | nothing | medium each; deps H3's boundary work |
-| H5 | Chat commands | `src/plugy/commands.cpp`, `src/game/osk.cpp` | 2 sites (plugy_commands), plus the keyboard | nothing | medium; deps B6, H1 |
+| H5 | Chat commands | `src/plugy/commands.cpp`, `src/game/osk.cpp` | C1 and its stub in patch 0007 | `panels-ctr` typed `/page 2` on the keyboard and opened the extra page | Other commands untested, life and mana display depends on H3 |
 | H6 | PlugY in a network game: the host's rows, the `.d2x` with the save, commands in packet 0x3a | `src/plugy/PORTING.md`, `src/plugy/stash.cpp`, `docs/network.md` | sites, plus the runtime's packet handling | nothing | medium; deps I1, H1 |
 
 ## Network play

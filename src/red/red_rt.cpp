@@ -44,9 +44,10 @@ namespace rt {
 void input_mouse_move(int x, int y) { red_input_mouse_move(x, y); }
 void input_button(bool right, bool down)
 {
-    // Controls reports both buttons every pump. Post only transitions,
-    // as rt_shims_user32 does, so a held click picks up an item once.
-    static bool held[2];
+    // Controls reports both states every pump. As in rt_shims_user32, post
+    // only transitions. A second release on Previous hits the close button
+    // of the character sheet that the first release just restored.
+    static bool held[2] = {};
     if (held[right] == down) return;
     held[right] = down;
     red_input_button(right, down);
@@ -122,7 +123,9 @@ bool host_path(const std::string &guest, bool write, std::string &host)
             host = path;
             return true;
         }
-        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6") {
+        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6" ||
+            path == "PlugY/UnassignStatsBtns.dc6" || path == "PlugY/UnassignSkillsBtns.dc6" ||
+            path == "PlugY/EmptyPage.dc6" || path == "PlugY/StatsBackground.dc6") {
             host = base + path;
             return write || access(host.c_str(), F_OK) == 0;
         }

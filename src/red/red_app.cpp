@@ -29,6 +29,7 @@
 #include "game/osk.h"
 #include "game/second_screen.h"
 #include "red/red_shell.h"
+#include "runtime/cpu.h"
 #include "runtime/rt_host.h"
 
 #include <3ds.h>
@@ -119,6 +120,7 @@ void setup()
         sh.draw_phases_set = [](bool) {};
         settings::setup(ss, sh);
         settings::load();
+        red::install_stash(g_ss);
     }
     {
         stats::Shell st;
@@ -153,7 +155,7 @@ void setup()
         return r == 0;
     });
     load_autoplay();
-    input::start_input_sampler();   // the pad every 4 ms on another core: a press shorter than a pump is kept
+    std::printf("red: render core at input setup: %d\n", present::render_core());
 }
 
 void pump()
@@ -167,6 +169,26 @@ void pump()
     const uint64_t now = now_ms();
     if (now - last_ms < 8 && last_ms) return;   // the pump is asked many times a frame
     last_ms = now ? now : 1;
+    // The GAMEPLAY page's rows in effect, for the input unit's item picker
+    // (ctr_input.cpp reads play_now for kPlayItemButtons, kPlayItemList,
+    // kPlayGoldPickup). Left at zero, the picker's list and gold rows never
+    // turn on however the page is set (docs/red-parity.md row C6).
+    g_play_now.store(g_ss.play_options(), std::memory_order_relaxed);
+    // The first pump can precede the first presented frame, which starts the renderer.
+    static bool tried_sampler;
+    if (!tried_sampler && present::render_core() >= 0) {
+        tried_sampler = true;
+        input::start_input_sampler();
+    }
+    static uint64_t last_scan;
+    if (now - last_scan >= 200) {
+        last_scan = now;
+        d2rt::Cpu cpu;
+        // item_scan builds each name in the 0x400 bytes below the guest ESP.
+        uint32_t scratch[0x400 / sizeof(uint32_t)];
+        cpu.set_reg(d2rt::R_ESP, (uintptr_t)(scratch + 0x400 / sizeof(uint32_t)));
+        game::item_scan(cpu, 0);   // client buckets only, no server lock in the message pump
+    }
     input::poll();
 }
 

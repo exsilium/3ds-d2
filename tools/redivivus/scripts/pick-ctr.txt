@@ -1,0 +1,15 @@
+# C6: picking items and gold up (issue #206, docs/red-parity.md row C6).
+# The autoplay beside this one (pick-ctr.autoplay.txt) enters the game,
+# opens the inventory with ZR+X, drops a starter scroll with Y, then holds ZR and picks it up
+# with the D-pad. game.log's "item pick:" lines are the evidence. This
+# script only skips the opening videos, keeps frames and quits.
+# (The settings beside this one turn on the GAMEPLAY rows: play=gold,items,
+# itemlist. red_app.cpp now feeds play_now from the page, so the picker
+# runs.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+50000 shot pick-inv.bmp
+60000 shot pick-drop.bmp
+75000 shot pick-taken.bmp
+90000 quit

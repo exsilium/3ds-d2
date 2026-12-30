@@ -1,0 +1,12 @@
+# C2: the 4 ms pad history (issue #206, docs/red-parity.md row C2).
+# The pump starts the sampler once the first frame has started the renderer.
+# Check game.log for "input: the pad read every 4 ms on its own thread".
+# With no render core the pump keeps reading the pad itself.
+# (A physical press shorter than a frame being replayed needs a real
+# button; autoplay and .input.txt both bypass physical sampling, so that
+# half of the row is not shown by a script.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 shot pad-sampler.bmp
+30000 quit

@@ -1,0 +1,5 @@
+menunav=1
+padcontrols=1
+menu_repeat_ms=150
+panel_walk_ms=0
+aimtrace=1

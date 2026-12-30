@@ -1,0 +1,10 @@
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+65000 shot stash-1.bmp
+80000 shot stash-2.bmp
+95000 shot stash-3.bmp
+110000 shot stash-4.bmp
+125000 shot stash-5.bmp
+140000 shot stash-6.bmp
+155000 quit

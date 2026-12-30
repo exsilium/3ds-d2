@@ -1,0 +1,19 @@
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+42000 units
+47000 seek bank
+48000 tapobject last ui25
+51000 expect ui25
+# The same item and empty square as tests/m4/scripts/plugy-stash-move.txt.
+57000 tap 147 240
+60000 tap 223 400
+63000 tap 90 97
+76000 tap 191 400
+80000 press START
+80200 release START
+82000 press START
+82200 release START
+84000 expect ui9
+85000 tap 320 200
+96000 expect menus

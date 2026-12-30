@@ -450,6 +450,7 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
 #define RED_DIR "/3ds/3ds-d2/red"
 /* What the run used, said at its end: the C library's heap and the game's arena. */
 static void red_at_exit(void) {
+    fprintf(stderr, "red: entering session exit handler\n");
     struct mallinfo m = mallinfo();
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
@@ -567,7 +568,7 @@ __attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     printf("3ds-d2: Diablo II on the 3DS\n");
     printf("session: start %lld build %s version %s\n", (long long)time(NULL), RED_BUILD_ID, RED_VERSION);
     printf("red: this is the RED build: the game compiled from Redivivus' source, not the AOT build's Game.exe\n");
-    atexit(red_at_exit);
+    if (atexit(red_at_exit)) fprintf(stderr, "red: cannot register session exit handler\n");
     red_screens_start();
     { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));

@@ -22,7 +22,7 @@ public:
     void *hostptr(uint32_t va, uint32_t n) const {
         return rt::readable_for_red(va, n) ? reinterpret_cast<void *>(va) : nullptr;
     }
-    void read(uint32_t va, void *out, uint32_t n) const { red_cpu_read(va, out, n); }
+    bool read(uint32_t va, void *out, uint32_t n) const { return red_cpu_read(va, out, n); }
     void write_u32(uint32_t va, uint32_t v) { red_cpu_write(va, &v, 4); }
     void regs_gp(uint32_t *out) const {
         for (int i = 0; i < 8; ++i) out[i] = regs_[i];

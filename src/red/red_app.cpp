@@ -23,7 +23,7 @@
 #include "game/autoplay.h"
 #include "game/controls.h"
 #include "game/sound_defer.h"
-#include "runtime/cpu.h"
+#include "game/storm_reads.h"
 #include "game/d2_menus.h"
 #include "game/d2_state.h"
 #include "game/d2_units.h"
@@ -44,6 +44,7 @@
 
 #include "red_core.h"
 
+namespace red { void install_reads(d2rt::Cpu &, bool, bool, uint32_t); }
 namespace tls {
 int console_sockets_acquire();   // ctr_tls.cpp
 }   // namespace tls
@@ -125,6 +126,8 @@ void setup()
         settings::load();
         d2rt::Cpu reads;
         game::install_sound_defer(reads, settings::knobs().sound_defer);
+        const auto &k = settings::knobs();
+        red::install_reads(reads, k.storm_direct, k.sound_first, k.storm_rate_kib << 10);
         red::install_stash(g_ss);
         red::install_panels(g_ss);
         red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
@@ -274,6 +277,8 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
     if (n++ % 10 == 0) {
         for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
+        if (auto count = game::storm_sound_reads())
+            std::printf("storm reads: %lu sounds given priority\n", (unsigned long)count);
         uint32_t worlds, calls, runs;
         game::depth_tags_stats(worlds, calls, runs);
         if (worlds) std::printf("red: depth: %lu worlds, %lu draws, %lu runs\n",

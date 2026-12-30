@@ -91,6 +91,31 @@ portable_user() {
     esac
 }
 
+# Azahar's update check off, for every run: one that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
+# check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
+# in bash alone — the file's own line ends (CRLF on Windows) are kept, and no tool beyond bash is
+# needed; a setting not there yet goes in as a section at the end (Qt reads a repeated group as one).
+no_update_check() {
+    local cfg="$1" line cr="" seen=0 tmp="$1.new.$$"
+    mkdir -p "$(dirname "$cfg")"
+    : > "$tmp"
+    if [ -f "$cfg" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in *$'\r') cr=$'\r'; line="${line%"$cr"}" ;; *) cr="" ;; esac
+            case "$line" in
+                check_for_update_on_start=*)          line="check_for_update_on_start=false"; seen=1 ;;
+                check_for_update_on_start\\default=*) line="check_for_update_on_start\\default=false"; seen=1 ;;
+            esac
+            printf '%s%s\n' "$line" "$cr" >> "$tmp"
+        done < "$cfg"
+    fi
+    if [ "$seen" = 0 ]; then
+        printf '[Miscellaneous]%s\ncheck_for_update_on_start=false%s\ncheck_for_update_on_start\\default=false%s\n' "$cr" "$cr" "$cr" >> "$tmp"
+    fi
+    mv "$tmp" "$cfg"
+}
+
 # Starts Azahar on <file>, and returns when it closes. On macOS through `open`
 # on the app bundle (-W waits for it, -n a new instance).
 run_azahar() {
@@ -120,6 +145,8 @@ AZ="$(find_azahar)"
 case "$AZ" in "$ROOT"/build/azahar/*) mkdir -p "$(portable_user "$AZ")/sdmc" ;; esac   # the portable copy's SD card
 SDMC="$(find_sdmc "$AZ")"
 [ -n "$SDMC" ] || die "no emulated SD card found: start Azahar once, or set AZAHAR_SDMC"
+# The update check off for this run, in the qt-config.ini beside the card this run starts on.
+no_update_check "$(dirname "$SDMC")/config/qt-config.ini"
 SD="$SDMC/3ds/3ds-d2"
 
 if [ -n "$install" ]; then

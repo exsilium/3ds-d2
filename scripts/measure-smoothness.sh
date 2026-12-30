@@ -51,11 +51,15 @@ done
 [ -n "$out" ] || out="build/smooth/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 
-# The portable copy's SD card (scripts/fetch-azahar.sh), unless AZAHAR_SDMC.
+# The portable copy's SD card (scripts/fetch-azahar.sh), unless AZAHAR_SDMC. The version is named
+# in one place only — VERSION in scripts/fetch-azahar.sh — read here as scripts/version.sh reads
+# the package's version from scripts/package-cia.sh.
+version="$(sed -n 's/^VERSION=\(.*\)$/\1/p' scripts/fetch-azahar.sh)"
+[ -n "$version" ] || { echo "measure-smoothness.sh: no VERSION in scripts/fetch-azahar.sh" >&2; exit 1; }
 case "$(uname -s)" in
-Darwin) user=build/azahar/2127.0.1/azahar-macos-universal-2127.0.1/user ;;   # next to Azahar.app
-Linux)  user=build/azahar/2127.0.1/user ;;                                 # next to the AppImage
-*)      user=build/azahar/2127.0.1/azahar-windows-msvc-2127.0.1/user ;;
+Darwin) user="build/azahar/$version/azahar-macos-universal-$version/user" ;;   # next to Azahar.app
+Linux)  user="build/azahar/$version/user" ;;                                 # next to the AppImage
+*)      user="build/azahar/$version/azahar-windows-msvc-$version/user" ;;
 esac
 sdmc="${AZAHAR_SDMC:-$user/sdmc}/3ds/3ds-d2"
 mkdir -p "$sdmc"
@@ -121,16 +125,45 @@ set_cpu() {
   "$SED" -b -i -e "s/^cpu_clock_percentage\\\\default=[a-z]*/cpu_clock_percentage\\\\default=$is_default/" \
          -e "s/^cpu_clock_percentage=[0-9]*/cpu_clock_percentage=$1/" "$config"
 }
+# Azahar's update check off, for every run: one that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
+# check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
+# in bash alone — the file's own line ends (CRLF on Windows) are kept, and no tool beyond bash is
+# needed; a setting not there yet goes in as a section at the end (Qt reads a repeated group as one).
+no_update_check() {
+  local cfg="$1" line cr="" seen=0 tmp="$1.new.$$"
+  mkdir -p "$(dirname "$cfg")"
+  : > "$tmp"
+  if [ -f "$cfg" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in *$'\r') cr=$'\r'; line="${line%"$cr"}" ;; *) cr="" ;; esac
+      case "$line" in
+        check_for_update_on_start=*)          line="check_for_update_on_start=false"; seen=1 ;;
+        check_for_update_on_start\\default=*) line="check_for_update_on_start\\default=false"; seen=1 ;;
+      esac
+      printf '%s%s\n' "$line" "$cr" >> "$tmp"
+    done < "$cfg"
+  fi
+  if [ "$seen" = 0 ]; then
+    printf '[Miscellaneous]%s\ncheck_for_update_on_start=false%s\ncheck_for_update_on_start\\default=false%s\n' "$cr" "$cr" "$cr" >> "$tmp"
+  fi
+  mv "$tmp" "$cfg"
+}
 set_cpu "$cpu"
 if [ -n "$renderer" ]; then
   [[ "$renderer" =~ ^[012]$ ]] || { echo "measure-smoothness.sh: --renderer is 0 (software), 1 (OpenGL) or 2 (Vulkan)" >&2; exit 2; }
   if [ -f "$config" ] && grep -q '^graphics_api=' "$config"; then
     "$SED" -b -i -e "s/^graphics_api\\\\default=[a-z]*/graphics_api\\\\default=false/" -e "s/^graphics_api=[0-9]*/graphics_api=$renderer/" "$config"
-  else   # no settings yet (the emulator is fetched by the runner below): its first ones
+  else   # no settings yet (the emulator is fetched by the runner below): its first ones, as
+         # fetch-azahar.sh seeds them — the renderer, and the update check off
     mkdir -p "$(dirname "$config")"
-    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n' "$renderer" >> "$config"
+    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n[Miscellaneous]\ncheck_for_update_on_start=false\ncheck_for_update_on_start\\default=false\n' "$renderer" >> "$config"
   fi
 fi
+# The update check off for this run too, where the settings file is already there (a copy fetched
+# fresh gets it from fetch-azahar.sh's seed, and the runner — run-game-azahar.sh — sets it on the
+# copy it starts either way).
+if [ -f "$config" ]; then no_update_check "$config"; fi
 
 echo "measuring $cia for ${seconds} s (${settings[*]:-default settings}, cpu ${cpu}%) -> $out"
 scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1 &

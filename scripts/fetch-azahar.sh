@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# A portable Azahar for this project only, under build/azahar/<version>/: the
-# release recorded in docs/compatibility.md, for this host (macOS, Linux, or
+# A portable Azahar for this project only, under build/azahar/<version>/: the release pinned in
+# VERSION below — the one place the version is named; scripts/measure-smoothness.sh and the lab's
+# agent (tools/lab/src/agent/spec.ts) read it from here — for this host (macOS, Linux, or
 # Windows under Git Bash). A user/ folder makes Azahar portable: its settings
 # and emulated SD card stay in it, apart from any Azahar installed on the
 # machine. Azahar looks for it next to its binary (an AppImage: next to the
@@ -14,7 +15,7 @@
 # names it; a download it does not name is recorded there (first fetch).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION=2127.0.1
+VERSION=2127.1.1
 BASE="https://github.com/azahar-emu/azahar/releases/download/$VERSION"
 DEST="$ROOT/build/azahar/$VERSION"
 SUMS="$ROOT/packaging/azahar.sha256"
@@ -76,11 +77,12 @@ case "$bin" in
 *)  user="$(dirname "$bin")/user" ;;
 esac
 mkdir -p "$user"
-# Its first settings: the Vulkan renderer. On OpenGL (Windows, AMD driver)
-# Azahar locks up at the game's first video frame; Azahar fills in the rest.
+# Its first settings: the Vulkan renderer, and the update check off (an Azahar that asks about an
+# update at its start stops on the dialog, and a scripted run stalls there). On OpenGL (Windows,
+# AMD driver) Azahar locks up at the game's first video frame; Azahar fills in the rest.
 cfg="$user/config/qt-config.ini"
 if [ ! -f "$cfg" ]; then
     mkdir -p "$(dirname "$cfg")"
-    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=2\n' > "$cfg"
+    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=2\n[Miscellaneous]\ncheck_for_update_on_start=false\ncheck_for_update_on_start\\default=false\n' > "$cfg"
 fi
 echo "$bin"

@@ -16,6 +16,30 @@
 # CTR_RUN_OUT=<dir> puts what comes back there instead of build/redivivus/ctr/run/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Azahar's update check off, for every run: one that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
+# check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
+# in bash alone — the file's own line ends (CRLF on Windows) are kept, and no tool beyond bash is
+# needed; a setting not there yet goes in as a section at the end (Qt reads a repeated group as one).
+no_update_check() {
+    local cfg="$1" line cr="" seen=0 tmp="$1.new.$$"
+    mkdir -p "$(dirname "$cfg")"
+    : > "$tmp"
+    if [ -f "$cfg" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in *$'\r') cr=$'\r'; line="${line%"$cr"}" ;; *) cr="" ;; esac
+            case "$line" in
+                check_for_update_on_start=*)          line="check_for_update_on_start=false"; seen=1 ;;
+                check_for_update_on_start\\default=*) line="check_for_update_on_start\\default=false"; seen=1 ;;
+            esac
+            printf '%s%s\n' "$line" "$cr" >> "$tmp"
+        done < "$cfg"
+    fi
+    if [ "$seen" = 0 ]; then
+        printf '[Miscellaneous]%s\ncheck_for_update_on_start=false%s\ncheck_for_update_on_start\\default=false%s\n' "$cr" "$cr" "$cr" >> "$tmp"
+    fi
+    mv "$tmp" "$cfg"
+}
 secs="${1:-90}" script="${2:-title-ctr}"
 elf="$ROOT/build/redivivus/ctr/b/diablo2.elf" cia="${3:-}"
 if [ -n "$cia" ]; then
@@ -37,6 +61,8 @@ else
     SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1)"
 fi
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
+# The update check off for this run, in the qt-config.ini beside the card this run starts on.
+no_update_check "$(dirname "$SD")/config/qt-config.ini"
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)

@@ -14,6 +14,8 @@
 #   scripts/docker.sh test settings      settings.txt rewritten keeping the lines the port doesn't own
 #   scripts/docker.sh test aim           the auto-target on A and B: cone, rules, stickiness, timers, settings
 #   scripts/docker.sh test menu          menu navigation: a flick moves the cursor a cell, round the edges, between windows
+#   scripts/docker.sh test app-compile   the app's own objects (src/app/ctr_*.cpp) compiled: fast compile feedback
+#                                        for app-side changes, no AOT C, no Game.exe, no link (proposal 35, issue #206)
 #   scripts/docker.sh test d2d [<game-dir>]   d2d's work tree and its harness's modules; with Game.exe, its cases vs our natives
 #   scripts/docker.sh test aot <game-dir> [<save-dir>]   every AOT-compiled function checked against Box86 on the lane's
 #                                        town walk and fight, and with an Act I save (dist/save/BeforeCh1End/save) Act II
@@ -247,6 +249,11 @@ test)
     aim)  run_in "$HOSTTEST_IMAGE" make -C tests/aim run ;;   # the auto-target's rules against made-up units
     menu) run_in "$HOSTTEST_IMAGE" make -C tests/menu run ;;  # menu navigation against made-up windows
     controls) run_in "$HOSTTEST_IMAGE" make -C tests/controls run ;;   # skills on the buttons, run by the pad's tilt
+    app-compile)  # the app's own objects (src/app/ctr_*.cpp) compiled, no AOT C, no Game.exe, no link
+                  # (proposal 35, issue #206): fast compile feedback for app-side changes
+        ensure_image toolchain "$TOOLCHAIN_IMAGE"
+        run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
+        run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr app-objs && echo "RESULT app-compile PASS" ;;
     d2d)  # [<game-dir>]: d2d's work tree, prepared and patched (issue #106); with the game directory
           # (mounted read-only), d2d's emulator-made cases against our natives (issue #108)
         if [ -n "${2:-}" ]; then
@@ -546,7 +553,7 @@ test)
             esac || exit 1
         done
         run_in "$HOSTTEST_IMAGE" python3 -I tools/aot/compare.py "build/aot/cmp/${sides[0]}" "build/aot/cmp/${sides[1]}" ;;
-    *)    die "test host | test x86 [golden] | test cpu [armv7|armv6] | test m3 | test report | test governor | test gameexe | test frames | test pad | test pool | test d2d [<game-dir>] | test tls | test m4 <game-dir> | test aot <game-dir> [<save-dir>] | test aot-explain <game-dir> <va,...> | test aot-census <game-dir> | test aot-left <game-dir> | test aot-compare <game-dir> <a> <b> [census] | test settings | test aim | test menu" ;;
+    *)    die "test host | test x86 [golden] | test cpu [armv7|armv6] | test m3 | test report | test governor | test gameexe | test frames | test pad | test pool | test d2d [<game-dir>] | test tls | test m4 <game-dir> | test aot <game-dir> [<save-dir>] | test aot-explain <game-dir> <va,...> | test aot-census <game-dir> | test aot-left <game-dir> | test aot-compare <game-dir> <a> <b> [census] | test settings | test aim | test menu | test app-compile" ;;
     esac
     ;;
 package)

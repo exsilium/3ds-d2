@@ -7,11 +7,12 @@ import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
 import { imageTag, startAgent } from "../src/agent/main.ts";
+import { renderer } from "../src/agent/spec.ts";
 
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
@@ -776,6 +777,40 @@ try {
       if (agent2) await agent2.stop();
       await d2.close();
     }
+  }
+
+  // ---- the renderer rule is the scripts' own, asked by the spec (#224, proposal 83) ----
+  // spec.ts asks scripts/azahar-renderer.sh instead of re-implementing the rule, so the two
+  // cannot drift: on faked hosts and with AZAHAR_RENDERER set, its answer is the helper's, and
+  // a value the helper refuses is no answer.
+  {
+    const script = path.resolve(import.meta.dirname, "../../../scripts/azahar-renderer.sh");
+    const helper = (): { name: string; api: number } | null => {
+      try {
+        const out = execFileSync("bash", ["-c", '. "$1" && n="$(azahar_renderer_name)" && printf "%s %s" "$n" "$(azahar_renderer_api "$n")"', "azahar-renderer", script], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+        const [name, api] = out.split(" ");
+        return { name, api: Number(api) };
+      } catch { return null; }
+    };
+    const withEnv = (env: Record<string, string | undefined>, f: () => void): void => {
+      const set = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+      const kept = { r: process.env.AZAHAR_RENDERER, h: process.env.AZAHAR_RENDERER_HOST };
+      set("AZAHAR_RENDERER", env.AZAHAR_RENDERER); set("AZAHAR_RENDERER_HOST", env.AZAHAR_RENDERER_HOST);
+      try { f(); } finally { set("AZAHAR_RENDERER", kept.r); set("AZAHAR_RENDERER_HOST", kept.h); }
+    };
+    const cases: [Record<string, string | undefined>, { name: string; api: number } | null][] = [
+      [{ AZAHAR_RENDERER_HOST: "Darwin:x86_64" }, { name: "software", api: 0 }],
+      [{ AZAHAR_RENDERER_HOST: "Darwin:arm64" }, { name: "vulkan", api: 2 }],
+      [{ AZAHAR_RENDERER_HOST: "Linux:x86_64" }, { name: "vulkan", api: 2 }],
+      [{ AZAHAR_RENDERER: "opengl", AZAHAR_RENDERER_HOST: "Darwin:x86_64" }, { name: "opengl", api: 1 }],
+      [{ AZAHAR_RENDERER: "software" }, { name: "software", api: 0 }],
+      [{ AZAHAR_RENDERER: "vulkan" }, { name: "vulkan", api: 2 }],
+      [{ AZAHAR_RENDERER: "bogus" }, null],
+    ];
+    for (const [env, want] of cases) withEnv(env, () => {
+      eq(`the spec's renderer for ${JSON.stringify(env)} is the rule's`, renderer(), want);
+      eq(`and the helper itself says the same for ${JSON.stringify(env)}`, helper(), want);
+    });
   }
 
   // ---- a commit's test lanes on the agent (#210) ----

@@ -93,19 +93,25 @@ function azahar(): { path: string; version: string | null } | null {
 }
 
 /** The renderer this machine's Azahar runs with (#224, proposal 78), as scripts/azahar-renderer.sh
- * chooses it: AZAHAR_RENDERER=vulkan|opengl|software says it outright; not set, the default by
+ * chooses it — the rule lives in that script alone and is asked here (proposal 83), so the two
+ * cannot drift: AZAHAR_RENDERER=vulkan|opengl|software says it outright; not set, the default by
  * machine — an Intel Mac (darwin, x64) the software renderer (graphics_api=0: Vulkan stalls at boot
  * there and macOS has no OpenGL 4.3), everything else Vulkan (2), as the seed always was. The
- * scripts that write Azahar's settings ensure the same choice on every run, so this is what a run
- * here uses; the lab shows it beside the machine so that a result from software rendering is not
- * taken for one from the machine's graphics. */
-function renderer(): { name: string; api: number } {
-  const APIS: Record<string, number> = { software: 0, opengl: 1, vulkan: 2 };
-  const want = process.env.AZAHAR_RENDERER;
-  if (want && want in APIS) return { name: want, api: APIS[want] };
-  return process.platform === "darwin" && process.arch === "x64"
-    ? { name: "software", api: 0 }
-    : { name: "vulkan", api: 2 };
+ * script reads AZAHAR_RENDERER_HOST too (a faked host, as its dry runs use). The scripts that
+ * write Azahar's settings ensure the same choice on every run, so this is what a run here uses;
+ * the lab shows it beside the machine so that a result from software rendering is not taken for
+ * one from the machine's graphics. None where the script cannot be asked (no bash, the script
+ * missing, or an AZAHAR_RENDERER it refuses). */
+export function renderer(): { name: string; api: number } | null {
+  const script = path.join(REPO_ROOT, "scripts/azahar-renderer.sh");
+  let out: string;
+  try {
+    out = execFileSync("bash", ["-c", '. "$1" && n="$(azahar_renderer_name)" && printf "%s %s" "$n" "$(azahar_renderer_api "$n")"', "azahar-renderer", script], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+  const [name, api] = out.split(" ");
+  return name && /^[0-9]+$/.test(api ?? "") ? { name, api: Number(api) } : null;
 }
 
 /** The bot the lab runs: two submodules an ordinary clone leaves out. */

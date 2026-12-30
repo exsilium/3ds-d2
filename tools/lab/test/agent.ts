@@ -11,7 +11,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
-import { imageTag, startAgent } from "../src/agent/main.ts";
+import { checkEntryStart, imageTag, startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
@@ -120,9 +120,12 @@ try {
   eq("a file the lab gives, and nothing else of its dist", [(await j("GET", "/api/agent/given/dspfirm.cdc", undefined, token)).status, (await j("GET", "/api/agent/given/secret.txt", undefined, token)).status, (await j("GET", "/api/agent/given/dspfirm.cdc")).status], [200, 404, 401]);
   eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
 
-  // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
+  // (Its own update, #224: what its pull says is the test's to give, its starting again is counted,
+  // and the check that the new checkout starts is faked ok — this root has no entry of its own;
+  // the real check is tested below, with a checkout whose entry is broken on purpose.)
   let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
-  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
+  let farCheck = { ok: true, said: "" };
+  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, checkStart: () => ({ ok: farCheck.ok, said: farCheck.said }), restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
   agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
@@ -299,6 +302,56 @@ try {
     await agent.stop();
     agent = startFar();
     await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
+  }
+
+  // ---- an update that would start the agent again on a checkout that does not start is refused (#224) ----
+  // A checkout whose entry is broken on purpose: the agent pulls, and before starting again on the
+  // new code it runs the new entry — which ends in an error of its own. It stays on the code it
+  // has, says so to the lab, and the lab shows the machine as could not update, on its card and
+  // on the Floor. One bad commit must not take the agents down.
+  {
+    const brokenRoot = path.join(tmp, "broken-checkout"), emptyRoot = path.join(tmp, "empty-checkout"), goodRoot = path.join(tmp, "good-checkout");
+    fs.mkdirSync(path.join(brokenRoot, "tools/lab/src/agent"), { recursive: true });
+    fs.writeFileSync(path.join(brokenRoot, "tools/lab/src/agent/main.ts"), "const broken = ;\n");   // (a syntax error, on purpose)
+    fs.mkdirSync(emptyRoot, { recursive: true });
+    fs.mkdirSync(path.join(goodRoot, "tools"), { recursive: true });
+    fs.symlinkSync(path.resolve(import.meta.dirname, ".."), path.join(goodRoot, "tools", "lab"));   // (the real entry, whole)
+    // (The check itself, asked directly.)
+    const bad = checkEntryStart(brokenRoot, "stuck");
+    check("a checkout whose entry is broken on purpose is refused, with the error's first line", !bad.ok && /SyntaxError/.test(bad.said), bad);
+    const none = checkEntryStart(emptyRoot, "stuck");
+    check("a checkout with no entry is refused", !none.ok && /no tools\/lab\/src\/agent\/main\.ts/.test(none.said), none);
+    // (An agent on the broken checkout, asked to update: it pulls, refuses, and stays on its code.)
+    const made = mintToken(labRoot, "stuck");
+    let stuckRestarts = 0;
+    const stuckLog: string[] = [];
+    const stuck = startAgent({ server: base, name: "stuck", token: made.token, root: brokenRoot, described: machine("stuck", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa",
+      log: (l) => stuckLog.push(l), pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }), restart: () => { stuckRestarts++; } });
+    try {
+      await until("the stuck agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "stuck" && a.online));
+      eq("asked to update", (await j("POST", "/api/agents/stuck/update", {})).status, 200);
+      const u = await until("the agent says the new checkout did not start", async () => {
+        const a = ((await j("GET", "/api/agents")).json as any[]).find((x) => x.name === "stuck");
+        return a?.updated && !a.update_asked ? a.updated : null;
+      }, 30000);
+      check("the refusal is told to the lab, with the error's first line", !!u && u.ok === true && u.restarts === false && /SyntaxError/.test(u.refused ?? ""), u);
+      eq("and the agent is not started again", stuckRestarts, 0);
+      check("and it stays on the code it has, still asking for work", stuckLog.some((l) => /the new checkout does not start/.test(l)) && ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "stuck")?.online === true, stuckLog.slice(-4));
+      const f = (await j("GET", "/api/floor")).json;
+      eq("and the Floor shows the machine as could not update", !!f.machines.find((m: any) => m.name === "stuck")?.could_not_update?.includes("SyntaxError"), true);
+      // (A checkout whose entry is whole: the real check passes, and the agent starts again.)
+      const madeG = mintToken(labRoot, "goodone");
+      let goodRestarts = 0;
+      const good = startAgent({ server: base, name: "goodone", token: madeG.token, root: goodRoot, described: machine("goodone", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa",
+        log: () => {}, pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }), restart: () => { goodRestarts++; } });
+      try {
+        await until("the good agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "goodone" && a.online));
+        await j("POST", "/api/agents/goodone/update", {});
+        await until("the real check passes and the agent starts again", async () => (goodRestarts === 1 ? true : null), 40000);
+        const ug = ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "goodone")?.updated;
+        eq("and the lab is told it starts again", [ug?.ok, ug?.restarts, ug?.refused ?? null], [true, true, null]);
+      } finally { await good.stop(); }
+    } finally { await stuck.stop(); }
   }
 
   // ---- an agent that updates itself leaves no chain of old processes behind (#224) ----

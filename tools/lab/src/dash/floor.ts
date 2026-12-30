@@ -24,6 +24,9 @@ export interface FloorWorkingTask {
 /** A machine that takes tasks, as the floor shows it. */
 export interface FloorMachine {
   name: string; online: boolean;
+  /** The last update refused: the new checkout did not start, and the agent stays on the code it
+   * has — shown as "could not update: <why>"; null: none. */
+  could_not_update: string | null;
   /** Its coding agent, as its spec says it (kind, command, version); null: none named. */
   worker: { kind: string | null; command: string | null; version: string | null } | null;
   /** The task it is at now; null: none. */
@@ -100,6 +103,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     machines.push({
       name,
       online: now - (r.last_seen as number) <= 60,
+      could_not_update: parse<{ refused?: string } | null>(r.updated, null)?.refused ?? null,
       worker: w ? { kind: w.kind ?? null, command: w.command ?? null, version: w.version ?? null } : null,
       task: t ? {
         id: t.id as number, title: t.title as string, issue: (t.issue as number | null) ?? null, issue_url: (t.issue_url as string | null) ?? null,

@@ -13,6 +13,8 @@ import { api, h, mss, when } from "../lib.ts";
 export interface FloorSpan { from: number; to: number; kind: "task" | "tests" | "experiment"; ref: number }
 export interface FloorMachine {
   name: string; online: boolean;
+  /** The last update refused: the new checkout did not start, and the agent stays on its code. */
+  could_not_update: string | null;
   worker: { kind: string | null; command: string | null; version: string | null } | null;
   task: { id: number; title: string; issue: number | null; issue_url: string | null; started: number; minutes: number; round: number;
     last: { author: string; text: string; created: number } | null;
@@ -70,6 +72,7 @@ export interface MachineRow {
   cost: string | null;      // the running round's cost so far, where its folder says it
   lastNote: string | null; // the task's last thread message: who, its first line, how long ago
   queued: { id: number; title: string }[];   // the tasks queued behind it, in order
+  couldNotUpdate: string | null;             // the last update refused: it stays on its code
 }
 
 /** A machine's row: what it is at now, and plainly idle where it is connected with nothing to do
@@ -81,6 +84,7 @@ export function machineRow(m: FloorMachine, now: number): MachineRow {
     m.tests_queued ? `${m.tests_queued} tests ${m.tests_queued === 1 ? "job" : "jobs"} queued` : ""].filter(Boolean).join(" · ");
   return {
     name: m.name, worker: workerName(m.worker), online: m.online, state, idle: state === "idle",
+    couldNotUpdate: m.could_not_update ?? null,
     at: m.task ? `task #${m.task.id}: ${m.task.title}`
       : m.tests ? `tests job #${m.tests.id}: ${m.tests.label || m.tests.commit_asked.slice(0, 12)}`
       : m.experiment ? `experiment #${m.experiment.id}: ${m.experiment.label}`
@@ -205,6 +209,7 @@ export async function floorPage(): Promise<HTMLElement> {
   const host = hostRows(a.host);
   const idle = rows.filter((r) => r.idle).length;
   const atWork = rows.filter((r) => r.state === "working" || r.state === "tests" || r.state === "experiment").length;
+  const couldNot = rows.filter((r) => r.couldNotUpdate).length;
 
   // ---- the machines ----
   const machineTable = h("table", { class: "floor-machines" },
@@ -217,7 +222,8 @@ export async function floorPage(): Promise<HTMLElement> {
         ? h("span", { class: "task-badge floor-idle-badge", title: "Connected, with nothing to do and nothing queued: work can be given to it" }, "idle: nothing to do, nothing queued")
         : r.href ? h("a", { href: r.href }, r.at) : r.at || h("span", { class: "dim" }, "–"),
         r.progress ? [" ", clockEl(r)] : null,
-        r.cost ? [" · ", h("span", { title: "What this round has cost its coding agent so far, in tokens read and written, as the round's folder says it" }, r.cost)] : null),
+        r.cost ? [" · ", h("span", { title: "What this round has cost its coding agent so far, in tokens read and written, as the round's folder says it" }, r.cost)] : null,
+        r.couldNotUpdate ? h("div", null, h("span", { class: "task-badge is-failed", title: "The last update was refused: the new checkout did not start, and the agent stays on the code it has" }, `could not update: ${r.couldNotUpdate}`)) : null),
       h("td", null, r.queued.length
         ? r.queued.map((q) => h("div", null, h("a", { href: `#/tasks/${q.id}` }, `#${q.id} ${q.title}`)))
         : h("span", { class: "dim" }, "–")),
@@ -287,7 +293,8 @@ export async function floorPage(): Promise<HTMLElement> {
         h("span", { class: "task-badge" }, `${rows.length} ${rows.length === 1 ? "machine" : "machines"} taking tasks`),
         idle ? h("span", { class: "task-badge floor-idle-badge" }, `${idle} idle: nothing to do, nothing queued`) : null,
         atWork ? h("span", { class: "task-badge is-working" }, h("i", null, "●"), `${atWork} at work`) : null,
-        waits.length ? h("span", { class: "task-badge is-waiting" }, h("i", null, "?"), `${waits.length} waiting for a decision`) : null),
+        waits.length ? h("span", { class: "task-badge is-waiting" }, h("i", null, "?"), `${waits.length} waiting for a decision`) : null,
+        couldNot ? h("span", { class: "task-badge is-failed", title: "Machines whose last update was refused: the new checkout did not start, and they stay on the code they have" }, `${couldNot} could not update`) : null),
       h("span", { class: "spacer" }),
       h("span", { class: "dim" }, "updates by itself")),
     rows.length ? machineTable : h("div", { class: "card empty" }, "No machine takes tasks yet."),

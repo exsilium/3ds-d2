@@ -4,7 +4,8 @@
 // and its pull faked. Started as: node test/fake-agent.mjs --server <lab> --name <name>
 // --token-file <file> --root <folder> [--work] [--work-cmd <file>]
 // --work: it takes tasks (can.work), with --work-cmd the runner of a task's coding agent in place
-// of scripts/work.sh.
+// of scripts/work.sh. The check that the new checkout starts is faked ok: this stand-in's root has
+// no entry of its own, and the process chain is what this test is about.
 import fs from "node:fs";
 import { startAgent, selfRestart } from "../src/agent/main.ts";
 
@@ -21,6 +22,7 @@ const a = startAgent({
   fetchSaves: false, fetchGame: false, pollMs: 150, startedOn: "aaaaaaaaaaaa",
   log: (l) => console.log(`[fake-agent] ${l}`),
   pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }),
+  checkStart: () => ({ ok: true, said: "" }),
   ...(opt["work-cmd"] ? { workCmd: opt["work-cmd"] } : {}),
   restart: selfRestart(),
 });

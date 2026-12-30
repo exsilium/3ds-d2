@@ -84,7 +84,8 @@ export interface Agents {
   poll(b: Record<string, unknown>): { job: Job | null; cancel: boolean; tests?: TestsJob | null; package?: PackageHeld; update?: boolean; auto?: string; drop?: number[]; task?: TaskJob | null };
   /** An agent is asked to pull its checkout and start again (#224): told the next time it has no work. */
   askUpdate(name: string): { asked: number };
-  /** What an agent says of an update it was asked for: it starts again after saying it, where it can. */
+  /** What an agent says of an update it was asked for: it starts again after saying it, where it can;
+   * refused: the new checkout did not start, and it stays on the code it has (#224). */
   updated(name: string, b: Record<string, unknown>): { ok: true };
   /** The package's texts for an agent (#224), which is noted as given them. */
   packageFor(name: string): { common: PackageText | null; own: PackageText | null };
@@ -415,8 +416,11 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       const n = known(name);
       seen(n);
       const word = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[^\x20-\x7e]/g, " ").slice(0, most) : "");
+      const scrub = (t: string) => secrets().reduce((s, x) => s.split(x).join("[the lab's token: taken out]"), t);
+      const refused = word(b.refused, 300);
       db.prepare("UPDATE agents SET update_asked = NULL, updated = ? WHERE name = ?").run(JSON.stringify({
-        at: core.now(), ok: b.ok === true, from: word(b.from, 40), to: word(b.to, 40), said: secrets().reduce((t, x) => t.split(x).join("[the lab's token: taken out]"), word(b.said, 300)), restarts: b.restarts === true,
+        at: core.now(), ok: b.ok === true, from: word(b.from, 40), to: word(b.to, 40), said: scrub(word(b.said, 300)), restarts: b.restarts === true,
+        ...(refused ? { refused: scrub(refused) } : {}),
       }), n);
       return { ok: true };
     },

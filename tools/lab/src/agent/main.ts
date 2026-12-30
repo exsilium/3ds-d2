@@ -66,6 +66,9 @@ export interface AgentOpts {
   startedOn?: string;
   /** The update itself in place of "git pull --ff-only" in the checkout (a test's). */
   pull?: () => { ok: boolean; from: string; to: string; said: string };
+  /** The check that the checkout's new code starts, before this process starts again on it (#224);
+   * the command line's is checkEntryStart below. A test's own in place of it. */
+  checkStart?: () => { ok: boolean; said: string };
   log?: (line: string) => void;
 }
 export interface Running { stop(): Promise<void>; idle(): boolean }
@@ -817,12 +820,20 @@ export function startAgent(o: AgentOpts): Running {
         }
         if (a.update) {
           const u = (o.pull ?? pull)();
+          let restarts = !!o.restart && (a.auto ? !!u.to && u.to !== startedOn : u.ok);
+          // (Before starting again on the checkout's new code, see that it starts — one bad commit
+          // must not take the agents down. A start that ends in an error of its own is a refusal:
+          // this process stays on the code it has and says so to the lab.)
+          let refused = "";
+          if (restarts) {
+            const check = (o.checkStart ?? (() => checkEntryStart(root, o.name)))();
+            if (!check.ok) { restarts = false; refused = check.said; }
+          }
           // (Asked for by the lab's owner: started again whatever came, if the pull went. By itself,
           // for not being at the lab's commit: when the code here is no longer what this process
           // began on, pulled just now or committed here since, as for an agent in the lab's own checkout.)
-          const restarts = !!o.restart && (a.auto ? !!u.to && u.to !== startedOn : u.ok);
-          log(`${a.auto ? `not at the lab's commit (${String(a.auto)}): updating by itself` : "asked to update"}: ${u.from} to ${u.to}${u.ok ? "" : " (not updated)"}: ${u.said}${restarts ? "; starting again" : u.ok ? "; not started again (no way given to): the new code is used when this agent is next started" : ""}`);
-          await call("POST", `/api/agent/${encodeURIComponent(o.name)}/updated`, { ...u, restarts });
+          log(`${a.auto ? `not at the lab's commit (${String(a.auto)}): updating by itself` : "asked to update"}: ${u.from} to ${u.to}${u.ok ? "" : " (not updated)"}: ${u.said}${restarts ? "; starting again" : refused ? `; the new checkout does not start (${refused}): staying on the code this process has` : u.ok ? "; not started again (no way given to): the new code is used when this agent is next started" : ""}`);
+          await call("POST", `/api/agent/${encodeURIComponent(o.name)}/updated`, { ...u, restarts, ...(refused ? { refused } : {}) });
           if (restarts) { again = true; stopped = true; break; }
           continue;
         }
@@ -887,6 +898,32 @@ export function startAgent(o: AgentOpts): Running {
 // "selfRestart is not defined", which the tests' stand-in, importing it from here, never saw.)
 import { selfRestart } from "../restart.ts";
 export { selfRestart };
+
+/** The checkout's new code run far enough to see it loads, before an agent starts again on it
+ * (#224): as test/agent.ts's entry check does — the entry started against an address where no lab
+ * is, with nothing fetched and nothing installed (LAB_FETCH_GAME=0, LAB_FETCH_SUBMODULES=0,
+ * LAB_INSTALL_GNU_SED=0). A start that ends in an error of its own (ReferenceError, SyntaxError,
+ * TypeError, a name not defined) is a refusal, with the error's first line; one that gets as far
+ * as asking the lab loads. */
+export function checkEntryStart(root: string, name: string): { ok: boolean; said: string } {
+  const entry = path.join(root, "tools/lab/src/agent/main.ts");
+  if (!fs.existsSync(entry)) return { ok: false, said: "the new checkout has no tools/lab/src/agent/main.ts" };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-check-"));
+  try {
+    fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
+    const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", name.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63) || "entry-check", "--token-file", path.join(dir, "token")],
+      { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
+    const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+    const own = /ReferenceError|SyntaxError|TypeError|is not defined/;
+    if (own.test(said)) {
+      const line = said.split("\n").map((l) => l.trim()).find((l) => own.test(l)) ?? "the new entry ended in an error of its own";
+      return { ok: false, said: line.slice(0, 300) };
+    }
+    return { ok: true, said: "" };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2), opt: Record<string, string> = {};

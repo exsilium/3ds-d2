@@ -179,7 +179,10 @@ export async function agentsPage(): Promise<HTMLElement> {
           h("table", null, h("tbody", null, mine.map((x) => h("tr", null, h("td", null, h("span", { class: "chip session" }, x.id)), h("td", null, when(x.opened)),
             h("td", { class: "dim" }, x.ended ? `to ${when(x.ended)}` : x.id === a.session ? "now" : `last heard ${when(x.last)}`), h("td", { class: "mono dim" }, x.commit_at ?? "")))))) : null;
       })(),
-      a.updated ? h("p", { class: `dim${a.updated.ok ? "" : " error"}` }, `Last update ${when(a.updated.at)}: ${a.updated.ok ? (a.updated.from === a.updated.to ? `already at ${a.updated.to}` : `${a.updated.from} → ${a.updated.to}`) : `failed: ${a.updated.said}`}`) : null,
+      a.updated ? h("p", { class: `dim${a.updated.ok && !a.updated.refused ? "" : " error"}` },
+        a.updated.refused
+          ? `could not update: ${a.updated.refused} — the agent stays on the code it has (asked ${when(a.updated.at)})`
+          : `Last update ${when(a.updated.at)}: ${a.updated.ok ? (a.updated.from === a.updated.to ? `already at ${a.updated.to}` : `${a.updated.from} → ${a.updated.to}`) : `failed: ${a.updated.said}`}`) : null,
       buttons.length ? h("div", { class: "row" }, buttons) : null);
   };
   // The lab's host (#224): the lab's own machine, shown as the host in a block of its own apart

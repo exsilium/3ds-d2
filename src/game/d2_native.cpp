@@ -3134,6 +3134,20 @@ void check_count(int k, bool bad, const char *name)
 }
 
 // The places 5ff5b0 can write: the cache, the entry, its neighbours, the tail.
+// An entry's +0x10 word is not compared: it is the GetTickCount stamp, a clock
+// read, and the check's two runs read the clock at different times by
+// construction — the game's run first, the native's after it — so when the
+// clock moves between them (a yield inside the guest_call with every thread
+// blocked, virtual time jumping to the next wait) the two stamps differ by that
+// move, not by any fault. A neighbour's stamp is written by neither run, so
+// comparing it would only catch the world moving mid-check. What is no longer
+// compared: the stamp word of the entry regions. Why that is safe: the stamp
+// exists for eviction order across calls, not for two runs of one call to
+// agree, and the native's own stamp is verified against the clock directly
+// below — in virtual time the clock cannot move inside the native's run (pure
+// C, no yield), so the stamp it wrote must be the tick read just after it.
+// Everything the routine computes from the state — the links, the flag bit, the
+// hit counter — is still compared word for word.
 uint32_t cache_touch_checked(Cpu &c)
 {
     const uint32_t cache = c.reg(R_ECX), e = c.reg(R_EDX);
@@ -3152,14 +3166,35 @@ uint32_t cache_touch_checked(Cpu &c)
     for (int i = 4; i >= 0; i--)
         if (at[i])
             std::memcpy(H(at[i]), before[i], len[i]);
+    const bool own = U32(cache + 0xc) && section_free(cache + 0x30);   // the guards cache_touch takes; no yield since the restore
     const uint32_t r = cache_touch(c);
+    const uint32_t t2 = rt::tick_ms();   // the clock just after the native's run
     bool bad = false;
     for (int i = 0; i < 5; i++)
-        if (at[i] && std::memcmp(orig[i], H(at[i]), len[i])) {
-            if (g_check_bad[0] < 20)
-                rt::logf("native check: SpriteCacheTouch(%08x, %08x) differs at %08x", cache, e, at[i]);
-            bad = true;
-        }
+        if (at[i])
+            for (uint32_t o = 0; o + 4 <= len[i]; o += 4) {
+                if (i > 0 && o == 0x10)
+                    continue;   // the stamp word: a clock read, not compared (above)
+                uint32_t b, g0, n0;
+                std::memcpy(&b, before[i] + o, 4);
+                std::memcpy(&g0, orig[i] + o, 4);
+                std::memcpy(&n0, H(at[i]) + o, 4);
+                if (g0 != n0) {
+                    if (g_check_bad[0] < 20)
+                        rt::logf("native check: SpriteCacheTouch(%08x, %08x) differs at %08x+%02x: before %08x, the game's %08x, the native's %08x",
+                                 cache, e, at[i], o, b, g0, n0);
+                    bad = true;
+                }
+            }
+    // The native's stamp against the clock itself. Virtual time only: there the
+    // clock cannot move inside the native's run, so this is exact; in real time
+    // it can move on any host thread and no exact check exists. Only when the
+    // native took its own path: otherwise the stamp is the resumed original's.
+    if (own && wx86_sched() && !rt::real_clock() && U32(e + 0x10) != t2) {
+        if (g_check_bad[0] < 20)
+            rt::logf("native check: SpriteCacheTouch(%08x, %08x) stamped %08x, the clock %08x", cache, e, U32(e + 0x10), t2);
+        bad = true;
+    }
     check_count(0, bad, "SpriteCacheTouch");
     return r;
 }

@@ -347,6 +347,19 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
       );
     `);
   },
+  // A task sent on after an interruption (task 84): the round's words say the clone was left in
+  // the middle and to look at git status first. Set when an interrupted task is offered again,
+  // read and cleared when it is taken. And quiet_since (a task, a tests job): when the agent was
+  // last heard from before it went quiet — the watch keeps it, so that the call that says the
+  // work is still running can say how long the agent was away, however many calls came in
+  // between (a note relayed, a file sent).
+  (db) => {
+    db.exec(`
+      ALTER TABLE tasks ADD COLUMN was_interrupted INTEGER;
+      ALTER TABLE tasks ADD COLUMN quiet_since INTEGER;
+      ALTER TABLE test_jobs ADD COLUMN quiet_since INTEGER;
+    `);
+  },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

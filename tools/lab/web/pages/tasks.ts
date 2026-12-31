@@ -45,9 +45,9 @@ let said = "";
 const drafts = new Map<number, string>();
 let logOpen: boolean | null = null;   // the session's log: open while it is worked on, unless said
 
-const WORD: Record<string, string> = { offered: "offered", working: "working", quiet: "not heard from", waiting: "waiting for a decision", done: "done", failed: "failed", cancelled: "cancelled" };
-const ICON: Record<string, string> = { offered: "◌", working: "●", quiet: "…", waiting: "?", done: "✓", failed: "✕", cancelled: "–" };
-const ORDER: Record<string, number> = { waiting: 0, working: 1, quiet: 1, offered: 2, failed: 3, done: 4, cancelled: 5 };
+const WORD: Record<string, string> = { offered: "offered", working: "working", quiet: "not heard from", interrupted: "interrupted", waiting: "waiting for a decision", done: "done", failed: "failed", cancelled: "cancelled" };
+const ICON: Record<string, string> = { offered: "◌", working: "●", quiet: "…", interrupted: "!", waiting: "?", done: "✓", failed: "✕", cancelled: "–" };
+const ORDER: Record<string, number> = { waiting: 0, interrupted: 0, working: 1, quiet: 1, offered: 2, failed: 3, done: 4, cancelled: 5 };
 const nowS = () => Math.floor(Date.now() / 1000);
 const live = (t: Task) => t.status === "working" || t.status === "quiet" || t.status === "offered";
 
@@ -97,7 +97,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   // ---- the head: what there is, and a task given ----
   const count = (s: string) => tasks.filter((t) => t.status === s).length;
   const pills = h("div", { class: "task-pills" });
-  const drawPills = () => pills.replaceChildren(...(["waiting", "working", "quiet", "offered", "done", "failed"] as const).filter((s) => count(s))
+  const drawPills = () => pills.replaceChildren(...(["waiting", "interrupted", "working", "quiet", "offered", "done", "failed"] as const).filter((s) => count(s))
     .map((s) => h("span", { class: `task-badge is-${s}` }, h("i", null, ICON[s]), `${count(s)} ${s === "waiting" ? (count(s) === 1 ? "waits for a decision" : "wait for a decision") : WORD[s]}`)));
   drawPills();
 
@@ -175,7 +175,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   let shownStatus = "";
   const steps = (t: Task): HTMLElement => {
     const at = t.status === "offered" ? 0 : t.status === "working" || t.status === "quiet" ? 1 : t.status === "waiting" ? 2 : 3;
-    const names = ["Given", "Worked on", t.status === "waiting" ? "A decision" : "Its answer", t.status === "failed" ? "Failed" : t.status === "cancelled" ? "Cancelled" : "Done"];
+    const names = ["Given", "Worked on", t.status === "waiting" ? "A decision" : "Its answer", t.status === "failed" ? "Failed" : t.status === "cancelled" ? "Cancelled" : t.status === "interrupted" ? "Interrupted" : "Done"];
     return h("div", { class: `task-steps is-${t.status}` }, names.map((n, i) => h("div", { class: `step${i < at ? " past" : i === at ? " now" : ""}` }, h("i", null, i < at ? "✓" : String(i + 1)), h("span", null, n))));
   };
   function drawOpen(): void {
@@ -184,9 +184,9 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
     if (t.status !== shownStatus) {
       shownStatus = t.status;
       const buttons: HTMLElement[] = [];
-      if (own && ["offered", "working", "quiet", "waiting"].includes(t.status))
+      if (own && ["offered", "working", "quiet", "interrupted", "waiting"].includes(t.status))
         buttons.push(h("button", { type: "button", onclick: () => { if (window.confirm(`Cancel task ${t.id}?`)) void act(() => api(`/api/tasks/${t.id}/cancel`, {})); } }, "Cancel"));
-      if (own && t.status === "failed")
+      if (own && (t.status === "failed" || t.status === "interrupted"))
         buttons.push(h("button", { type: "button", class: "primary", onclick: () => void act(() => api(`/api/tasks/${t.id}/resume`, {})) }, "Offer it again"));
       if (own && t.status === "done")
         buttons.push(h("button", { type: "button", title: "With a note on what was wrong or unverified, written below its thread", onclick: () => { waitBox.scrollIntoView({ block: "center" }); waitBox.querySelector("textarea")?.focus(); } }, "Send back"));
@@ -198,7 +198,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           fact("Machine", h("span", { class: "mono" }, t.agent)), fact("Branch", h("span", { class: "mono" }, t.branch)), fact("Cut from", h("span", { class: "mono" }, t.base)),
           fact("Round", String(t.round || "–")), t.session ? fact("Session", h("span", { class: "mono" }, t.session)) : null, fact("Took", clock(t)), fact("Turns, at most", String(t.turns)), fact("Time, at most", `${t.minutes ?? 60} min a round`),
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
-        t.error ? h("p", { class: t.status === "quiet" ? "dim" : "error" }, t.error) : null,
+        t.error ? h("p", { class: t.status === "quiet" || t.status === "interrupted" ? "dim" : "error" }, t.error) : null,
         (() => {
           const c = cost(t);
           if (!c) return null;

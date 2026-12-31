@@ -126,7 +126,7 @@ export function waitRows(w: FloorAnswer["waits"]): WaitRow[] {
       word: p.author === "chief" ? "the chief's own" : p.author === "owner" ? "the owner's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
       who: p.about === "lab" ? "the lab" : "3ds-d2", href: `#/board/proposal-${p.id}` })),
     ...tasks.map((t) => ({ kind: "task" as const, id: t.id, title: t.title,
-      word: t.status === "waiting" ? "waits for an answer" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),
+      word: t.status === "waiting" ? "waits for an answer" : t.status === "interrupted" ? "interrupted: its machine started again" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),
   ];
 }
 

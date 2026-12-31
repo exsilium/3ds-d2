@@ -319,7 +319,8 @@ lanes by name (`tools/lab/src/lanes.ts`: `fresh`, `host`, `x86`, `cpu`, `m3`, `r
 - The lab's own machine takes no tests job: it is the one the lanes are taken away from.
 - A job whose agent is not heard from for two minutes is **quiet**, as a task is (above): not
   failed — the run may be going on — and back to running at the agent's next call that says the
-  job is still running; the chief is told once each way.
+  job is still running; the chief is told once each way. A job that was running when its machine
+  started again is failed with "its machine started again".
 - **A branch followed:** started with `--follow development` (and `--follow-agent <name>`,
   `--follow-every <seconds>`, 300 unless said), the server asks the repository's remote where the
   branch is and queues each new commit's lanes by itself, chosen by the files that differ from
@@ -419,9 +420,29 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
     work command, against a pid reused by another process) has its notes relayed on from where the
     last agent's relay ended (`notes-sent`, kept in the folder, so no note goes twice), its files
     sent as they are made, the lab asked meanwhile whether to stop (a cancel ends the worker's
-    process group), and its end sent when the worker ends; a worker already ended has its files
-    and its end sent now. The lab takes what comes late after a silence failure, in the thread as
-    at the round's end, and the task is not lost to "began again" while its worker keeps working.
+    process group), and its end sent when the worker ends. A worker already gone — the machine
+    went down in the middle — is not ended by itself and not started again: the starting agent
+    says what it left (below), and the task becomes **interrupted**. The lab takes what comes late
+    after a silence failure, in the thread as at the round's end, and the task is not lost to
+    "began again" while its worker keeps working.
+  - *A machine that started again* (task 84): at its start the agent says what it left, for each
+    task it has traces of — the round's folder (a worker alive, taken up as above; gone; or none
+    started), the clone (`build/lab/agent/work/task-<n>`: there or not, its branch and last
+    commit, the commits no remote branch has, the uncommitted changes as a count and the files'
+    names, not their contents), and whether `REPORT.md` or `NOTES.md` were written. The lab sets
+    each task it holds as working or quiet whose worker is not alive to **interrupted** —
+    "interrupted: its machine started again; <what is in the clone>" — said in the task's thread,
+    and the chief is told once. Nothing is thrown away and nothing is started again by itself:
+    the chief or the owner offers it again (**resume**) — the worker starts in the same clone,
+    the round's `TASK.md` saying the clone was left in the middle, to look at `git status` before
+    anything else and commit what is worth keeping first — or lets it go (cancel). A tests job or
+    an experiment that was running is failed with "its machine started again", as an unfinished
+    run's result means nothing, and may be queued again by whoever asked for it. What the crash
+    left running on the machine is ended at the agent's start and said: an emulator whose command
+    line names a dead round's folder or clone (as `work.sh` ends one at a round's end), and —
+    where no live round is taken up, so none of them can be a live round's — the containers of
+    the agent's own images. An agent of an older checkout, which says it began again without
+    saying what it left, keeps the old answer: its running tasks are failed.
   - *A stopped run takes its Docker containers with it* (proposal 85): a run's containers (a lane
     through `scripts/docker.sh`, say) belong to the daemon, not to its process group, so a cancel
     or the agent stopping leaves them running orphaned — once two containers from a stopped run
@@ -462,7 +483,7 @@ A task is a goal, its scope, what done means, a branch of its own and the branch
 - **Its notes:** what it appends to `NOTES.md` in the task's folder is put in the task's thread while it works, a note a message.
 - **What comes back:** the coding agent writes `REPORT.md`, or `QUESTION.md` where a decision is not its to take, and the script writes `result.json` (the branch, its last commit, how many commits past the base, whether the remote has it). A report ends the task and is its thread's last message. A question leaves it **waiting for a decision**: the answer is written in the thread, and "Offer it again" starts the worker again with the thread in front of it. A task reported **done** whose review found the work unverified or wrong is sent back the same way, with a note on what was wrong: **Send back** beside it on the Tasks page, the note written below its thread, or `POST /api/tasks/<id>/resume` with `note` — a done task is not sent back without one. It is offered again as a failed one is: a new round on the same branch, the same clone where the agent still holds it, the note in its thread for the worker to read.
 - **Earlier tasks' reports:** a task's folder on the machine that ran it (`build/lab/agent/tasks/`, a folder `<n>-<stamp>` a round) keeps its `TASK.md`, `PACKAGE.md` and the worker's `REPORT.md`, and nothing prunes them — what is let go of is the half-GB clone (`build/lab/agent/work/task-<n>`), once its work is at the remote and its report written. The same files are sent to the lab's own machine (`build/lab/tasks/<n>/round-<k>`). Folders are per machine, so a task that ran on another machine has no folder here: a worker that needs an earlier task's report asks in its thread, and the chief reads it off the lab's machine and answers there.
-- **Its states:** offered, working, **quiet** (its agent has not been heard from for two minutes — the machine slept or the network dropped — so the round *may* be going on: not failed, shown on the Tasks page and the Floor as "its agent has not been heard from for <how long>: the round may be going on", and back to working at the agent's next call that says the task is still running, with how long it was away said in the thread; the chief is told once when it goes quiet and once when it returns), waiting for a decision, done, failed, cancelled. One agent to a branch: no second task on a branch whose first is not over. A branch is `feature/…`, `fix/…`, `docs/…` or `task/…`, never one the project is released from.
+- **Its states:** offered, working, **quiet** (its agent has not been heard from for two minutes — the machine slept or the network dropped — so the round *may* be going on: not failed, shown on the Tasks page and the Floor as "its agent has not been heard from for <how long>: the round may be going on", and back to working at the agent's next call that says the task is still running, with how long it was away said in the thread; the chief is told once when it goes quiet and once when it returns), **interrupted** (its machine started again in the middle of a round: what the agent says is in the clone is kept in the thread, and the chief or the owner sends it on or lets it go), waiting for a decision, done, failed, cancelled. One agent to a branch: no second task on a branch whose first is not over. A branch is `feature/…`, `fix/…`, `docs/…` or `task/…`, never one the project is released from.
 - `GET /api/tasks`, `GET /api/tasks/<id>`, `POST /api/tasks {agent, title, goal, scope?, done_when, branch, base?, issue?, turns?}`, `POST /api/tasks/<id>/cancel`, `POST /api/tasks/<id>/resume {note?, turns?, minutes?}` (a done task is sent back only with the note).
 
 ### The message board

@@ -1105,11 +1105,24 @@ try {
       try { process.kill(a1.p.pid!, "SIGKILL"); } catch { /* gone */ }
       await until("the first agent process is gone", async () => (orphAgents() === 0 ? true : null), 10000);
       eq("the worker is still alive without its agent", workers() >= 1, true);
+      // (The lab marked the task quiet while no agent was heard from — the machine slept, say.
+      // Done by hand here, with the quiet_since the watch would keep, to keep the timing tight:
+      // the agent that starts again takes the round up, and its call that says the task is still
+      // running brings it back to working, with how long the agent was away said in the thread.)
+      {
+        const d = openDb(path.join(tmp, "lab.db"));
+        const ago = Math.floor(Date.now() / 1000) - 300;
+        d.prepare("UPDATE tasks SET status = 'quiet', quiet_since = ? WHERE id = ?").run(ago, id);
+        d.prepare("UPDATE agents SET last_seen = ? WHERE name = 'orph'").run(ago);
+        d.close();
+      }
       // (A new agent process starts and takes the round up.)
       const a2 = startOrph();
       try {
         await until("the second agent takes the round up", async () => (a2.out().includes("taken up") ? true : null), 30000);
-        eq("the task is still working, not lost to began again", (await oneOrph(id)).task.status, "working");
+        await until("the quiet task is working again at the call that says so", async () => ((await oneOrph(id)).task.status === "working" ? true : null), 30000);
+        eq("the task is working again, not lost to began again or to quiet", (await oneOrph(id)).task.status, "working");
+        check("and the thread says how long the agent was away", ((await oneOrph(id)).messages as any[]).some((m) => m.author === "chief" && /was not heard from for 5 min/.test(m.text)), ((await oneOrph(id)).messages as any[]).map((m) => m.text.slice(0, 60)));
         const ended = await until("the round ends, sent by the agent that took it up", async () => {
           const x = (await oneOrph(id)).task;
           return ["done", "failed", "waiting", "cancelled"].includes(x.status) ? x : null;
@@ -1131,16 +1144,18 @@ try {
       for (const l of lines()) if (l.includes("fake-orphan-work.mjs") || (l.includes("fake-agent.mjs") && l.includes(orphRoot))) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch { /* gone */ } }
     }
 
-    // (A round whose worker ended while no agent was alive: the folder is made by hand — its
-    // worker.pid holds a dead pid — and a starting agent sends its files and its end now.)
+    // (A machine that started again with the round's worker gone: the folder is made by hand —
+    // its worker.pid holds a dead pid — and the starting agent says what it left. The task is
+    // interrupted, not ended by itself and not started again; offered again, the round's words
+    // say the clone was left in the middle, and the worker goes on in round 2.)
     {
       const lateRoot = path.join(tmp, "late-root");
       const madeL = mintToken(labRoot, "late");
       const tk = (await open(madeL.token)).json.token as string;
       await j("POST", "/api/agent/register", { name: "late", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
-      const t = await j("POST", "/api/tasks", { agent: "late", title: "A round ended while no one watched", goal: "g", done_when: "d", branch: "task/late-round" });
+      const t = await j("POST", "/api/tasks", { agent: "late", title: "A round left in the middle", goal: "g", done_when: "d", branch: "task/late-round" });
       const id = t.json.id as number;
-      await j("POST", "/api/agent/poll", { name: "late" }, tk);   // (takes the task, and dies before starting its worker)
+      await j("POST", "/api/agent/poll", { name: "late" }, tk);   // (takes the task, and the machine goes down before its worker ends)
       eq("the task is taken", (await j("GET", `/api/tasks/${id}`)).json.task.status, "working");
       const dir = path.join(lateRoot, "build/lab/agent/tasks", `${id}-hand`);
       fs.mkdirSync(dir, { recursive: true });
@@ -1149,17 +1164,27 @@ try {
       fs.writeFileSync(path.join(dir, "worker.pid"), `${dead.pid}\n`);
       fs.writeFileSync(path.join(dir, "NOTES.md"), "a note written before the end.\n\n");
       fs.writeFileSync(path.join(dir, "REPORT.md"), "Done on task/late-round, ended while no agent was alive.\n");
-      fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ branch: "task/late-round", commit: "f".repeat(40), commits: 1, pushed: true }));
-      const late = startAgent({ server: base, name: "late", token: madeL.token, root: lateRoot, described: machine("late", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+      const late = startAgent({ server: base, name: "late", token: madeL.token, root: lateRoot, described: machine("late", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
       try {
-        const ended = await until("the dead round's end is sent", async () => {
+        const interrupted = await until("the task is interrupted", async () => {
           const x = (await j("GET", `/api/tasks/${id}`)).json.task;
-          return ["done", "failed"].includes(x.status) ? x : null;
+          return x.status === "interrupted" ? x : null;
         }, 30000);
-        eq("the round whose worker ended unsent ends done", ended?.status, "done");
-        const msgs = ((await j("GET", `/api/tasks/${id}`)).json.messages as any[]).filter((m) => m.author === "late");
-        check("its note and its report reach the thread", msgs.some((m) => /a note written before the end/.test(m.text)) && /ended while no agent was alive/.test(msgs.at(-1).text), msgs.map((m) => m.text.slice(0, 40)));
-        check("the pid file is taken away once the end is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
+        check("interrupted, with what the agent says is there", !!interrupted && /interrupted: its machine started again; its worker is gone; the clone is not there; REPORT\.md was written; NOTES\.md was written/.test(interrupted.error ?? ""), interrupted?.error);
+        const msgs = (await j("GET", `/api/tasks/${id}`)).json.messages as any[];
+        check("said in the thread, and the chief told once", msgs.some((m) => m.author === "chief" && /machine started again in the middle of the round/.test(m.text)) && (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-interrupted" && e.ref === `task-${id}`).length === 1, msgs.map((m) => m.text.slice(0, 50)));
+        check("the pid file is taken away once the report is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
+        eq("and nothing is started again by itself", (await j("GET", `/api/tasks/${id}`)).json.task.status, "interrupted");
+        // (Offered again: the round's words say the clone was left in the middle, and the worker
+        // goes on in the same clone — round 2.)
+        eq("offered again", (await j("POST", `/api/tasks/${id}/resume`, {})).json.status, "offered");
+        const done2 = await until("the round sent on ends", async () => {
+          const x = (await j("GET", `/api/tasks/${id}`)).json.task;
+          return ["done", "failed", "waiting"].includes(x.status) ? x : null;
+        }, 40000);
+        eq("the round sent on ends done, in round 2", [done2?.status, done2?.round], ["done", 2]);
+        const round2 = fs.readdirSync(path.join(lateRoot, "build/lab/agent/tasks")).find((n) => n.startsWith(`${id}-`) && n !== `${id}-hand`);
+        check("and its TASK.md says the clone was left in the middle", !!round2 && /left in the middle — look at `git status` before anything else/.test(fs.readFileSync(path.join(lateRoot, "build/lab/agent/tasks", round2!, "TASK.md"), "utf8")), round2);
       } finally { await late.stop(); }
     }
 
@@ -1178,6 +1203,131 @@ try {
       eq("a note after the silence failure is taken", (await j("POST", "/api/agent/late2/board", { thread: `task-${id}`, text: "the round goes on without its agent." }, tk)).status, 200);
       await fetch(`${base}/api/agent/late2/tasks/${id}/file?path=REPORT.md&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${tk}` }, body: "Done, brought late.\n" });
       eq("and its end, brought late, is taken", (await j("POST", `/api/agent/late2/tasks/${id}/done`, { code: 0 }, tk)).json.status, "done");
+    }
+  }
+
+  // ---- a machine that started again: what it left is said, and the task is interrupted (task 84, part 3) ----
+  {
+    // (A hand-driven machine, "crashed": its task was taken, and the machine went down in the
+    // middle — the round's folder holds a dead worker's pid and a note, and the clone holds work
+    // that was never pushed. The agent that starts again says what is there; the task is
+    // interrupted with it said in the thread and the chief told once, and nothing is thrown away
+    // or started by itself.)
+    const crashRoot = path.join(tmp, "crash-root");
+    fs.mkdirSync(crashRoot, { recursive: true });
+    const madeC = mintToken(labRoot, "crashed");
+    const tk = (await open(madeC.token)).json.token as string;
+    await j("POST", "/api/agent/register", { name: "crashed", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+    const t = await j("POST", "/api/tasks", { agent: "crashed", title: "A crashed round", goal: "g", done_when: "d", branch: "task/crashed-one" });
+    const id = t.json.id as number;
+    await j("POST", "/api/agent/poll", { name: "crashed" }, tk);   // (takes the task)
+    // (The clone, as work.sh leaves it mid-round: two commits no remote has, and changes not committed.)
+    const clone = path.join(crashRoot, "build/lab/agent/work", `task-${id}`);
+    fs.mkdirSync(clone, { recursive: true });
+    const git = (...a: string[]) => execFileSync("git", ["-C", clone, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    execFileSync("git", ["init", "-q", "-b", "task/crashed-one", clone], { stdio: ["ignore", "pipe", "pipe"] });
+    git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "one");
+    fs.writeFileSync(path.join(clone, "a.txt"), "one\n");
+    git("add", "a.txt");
+    git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "two");
+    fs.writeFileSync(path.join(clone, "a.txt"), "one\ntwo\n");   // (not committed)
+    fs.writeFileSync(path.join(clone, "b.txt"), "new\n");         // (not added)
+    // (The round's folder, as the crash left it.)
+    const dir = path.join(crashRoot, "build/lab/agent/tasks", `${id}-crash`);
+    fs.mkdirSync(dir, { recursive: true });
+    const dead = spawn(process.execPath, ["-e", ""]);
+    await new Promise((r) => dead.on("exit", r));
+    fs.writeFileSync(path.join(dir, "worker.pid"), `${dead.pid}\n`);
+    fs.writeFileSync(path.join(dir, "NOTES.md"), "half-way note.\n\n");
+    const crashed = startAgent({ server: base, name: "crashed", token: madeC.token, root: crashRoot, described: machine("crashed", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    try {
+      const interrupted = await until("the crashed task is interrupted", async () => {
+        const x = (await j("GET", `/api/tasks/${id}`)).json.task;
+        return x.status === "interrupted" ? x : null;
+      }, 30000);
+      check("interrupted, with the clone's state said", !!interrupted && /its worker is gone; the clone is there, on task\/crashed-one at [0-9a-f]{7,12}, 2 commits not at the remote, 2 uncommitted changes \(a\.txt, b\.txt\); NOTES\.md was written/.test(interrupted.error ?? ""), interrupted?.error);
+      const msgs = (await j("GET", `/api/tasks/${id}`)).json.messages as any[];
+      check("said in the thread, and the chief told once", msgs.some((m) => m.author === "chief" && /2 commits not at the remote/.test(m.text)) && (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-interrupted" && e.ref === `task-${id}`).length === 1, msgs.map((m) => m.text.slice(0, 60)));
+      check("the pid file is taken away once the report is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
+      eq("and nothing is started again by itself: no new round folder", fs.readdirSync(path.join(crashRoot, "build/lab/agent/tasks")), [`${id}-crash`]);
+      eq("and the clone is left as it was", fs.readFileSync(path.join(clone, "a.txt"), "utf8"), "one\ntwo\n");
+    } finally {
+      await crashed.stop();
+      await j("POST", `/api/tasks/${id}/cancel`, {});
+    }
+
+    // (Back with nothing: the task was taken, and the machine has no trace of it left.)
+    const bareRoot = path.join(tmp, "bare-root");
+    fs.mkdirSync(bareRoot, { recursive: true });
+    const madeB = mintToken(labRoot, "bare");
+    const tkB = (await open(madeB.token)).json.token as string;
+    await j("POST", "/api/agent/register", { name: "bare", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tkB);
+    const tB = await j("POST", "/api/tasks", { agent: "bare", title: "A round with nothing left", goal: "g", done_when: "d", branch: "task/bare-one" });
+    const idB = tB.json.id as number;
+    await j("POST", "/api/agent/poll", { name: "bare" }, tkB);
+    const bare = startAgent({ server: base, name: "bare", token: madeB.token, root: bareRoot, described: machine("bare", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    try {
+      const x = await until("the bare task is interrupted", async () => {
+        const y = (await j("GET", `/api/tasks/${idB}`)).json.task;
+        return y.status === "interrupted" ? y : null;
+      }, 30000);
+      eq("interrupted, with nothing left of it on the machine", x?.error, "interrupted: its machine started again; nothing is left of it on the machine");
+    } finally {
+      await bare.stop();
+      await j("POST", `/api/tasks/${idB}/cancel`, {});
+    }
+
+    // (A tests job and an experiment that were running when the machine started again: failed
+    // with "its machine started again" — an unfinished run's result means nothing, and either
+    // may be queued again by whoever asked for it.)
+    const madeJ = mintToken(labRoot, "jobby");
+    const tkJ = (await open(madeJ.token)).json.token as string;
+    await j("POST", "/api/agent/register", { name: "jobby", protocol: 1, spec: {}, can: { work: true, tests: true, targets: ["lane"], why_not: {} } }, tkJ);
+    const pollJ = (more: Record<string, unknown> = {}) => j("POST", "/api/agent/poll", { name: "jobby", ...more }, tkJ);
+    const tj = await j("POST", "/api/tests", { agent: "jobby", commit: "0123abc", lanes: ["host"] });
+    const jid = tj.json.id as number;
+    await pollJ();   // (takes the job)
+    eq("the job is running", (await j("GET", `/api/tests/${jid}`)).json.job.status, "running");
+    await pollJ({ began: true });   // (the machine started again, without the job)
+    const job = (await j("GET", `/api/tests/${jid}`)).json.job;
+    eq("the job that was running is failed: its machine started again", [job.status, job.error], ["failed", "its machine started again"]);
+    const ex = await j("POST", "/api/experiments", { agent: "jobby", profile: "hammerdin-baal", target: "lane", seconds: 30, runs: 1 });
+    const eid = ex.json.id as number;
+    await pollJ();   // (takes the experiment)
+    eq("the experiment is running", (await j("GET", `/api/experiments/${eid}`)).json.experiment.status, "running");
+    await pollJ({ began: true });
+    const exp = (await j("GET", `/api/experiments/${eid}`)).json.experiment;
+    eq("the experiment that was running is failed: its machine started again", [exp.status, exp.error], ["failed", "its machine started again"]);
+
+    // (What a crash leaves running on the machine: the containers of the agent's own images, and
+    // an emulator of the dead round's clone, are ended at the start and said. The daemon and the
+    // emulator are the test's own; the emulator's command line names the dead round's clone, as
+    // a real one would.)
+    const leftRoot = path.join(tmp, "left-root");
+    fs.mkdirSync(leftRoot, { recursive: true });
+    const madeL2 = mintToken(labRoot, "leftco");
+    const idL = 4242;   // (a task number no task has: the lab holds nothing of it)
+    const dirL = path.join(leftRoot, "build/lab/agent/tasks", `${idL}-crash`);
+    const cloneL = path.join(leftRoot, "build/lab/agent/work", `task-${idL}`);
+    fs.mkdirSync(dirL, { recursive: true });
+    fs.mkdirSync(cloneL, { recursive: true });
+    const deadL = spawn(process.execPath, ["-e", ""]);
+    await new Promise((r) => deadL.on("exit", r));
+    fs.writeFileSync(path.join(dirL, "worker.pid"), `${deadL.pid}\n`);
+    const emu = spawn("bash", ["-c", `exec -a "Azahar.AppImage --card ${cloneL}" sleep 60`], { stdio: "ignore" });
+    const running = new Set<string>(["leftover0000"]);
+    const stoppedIds: string[][] = [];
+    const docker = { running: () => new Set(running), stop: (ids: string[]) => { stoppedIds.push([...ids]); for (const id of ids) running.delete(id); } };
+    const logL2: string[] = [];
+    const leftco = startAgent({ server: base, name: "leftco", token: madeL2.token, root: leftRoot, described: machine("leftco", 90), fetchSaves: false, pollMs: 150, syncMs: 250, docker, log: (l) => logL2.push(l), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    try {
+      await until("the leftover container is stopped at the start", async () => (stoppedIds.length ? true : null), 30000);
+      eq("the containers of rounds no longer alive are stopped and said", [stoppedIds[0].join(), running.size, logL2.some((l) => /at its start: 1 Docker container of rounds that are no longer alive, stopped/.test(l))], ["leftover0000", 0, true]);
+      const emuGone = await until("the emulator of the dead round is ended", async () => { try { process.kill(emu.pid!, 0); return null; } catch { return true; } }, 30000);
+      check("and the emulator of the dead round's clone is ended and said", !!emuGone && logL2.some((l) => /an emulator the round left running was ended/.test(l)), logL2);
+    } finally {
+      await leftco.stop();
+      try { process.kill(emu.pid!, "SIGKILL"); } catch { /* gone */ }
     }
   }
 
@@ -1206,10 +1356,9 @@ try {
     check("the Floor shows the machine at the quiet task", ((await j("GET", "/api/floor")).json.machines as any[]).find((m) => m.name === "quietly")?.task?.status === "quiet");
     eq("the chief is told once when it goes quiet", (await events()).filter((e) => e.kind === "task-quiet" && e.ref === `task-${id}`).length, 1);
     eq("a note while quiet is taken (the round may be going on)", (await j("POST", "/api/agent/quietly/board", { thread: `task-${id}`, text: "the network dropped; still here." }, tk)).status, 200);
-    back(150);
     eq("the call that says it is still running is not a cancel", (await pollQ({ running_task: id })).json.cancel, false);
     eq("back to working", (await oneQ(id)).task.status, "working");
-    check("the thread says how long the agent was away", ((await oneQ(id)).messages as any[]).some((m) => m.author === "chief" && /was not heard from for 2 min \d+ s; its call says the round is still running/.test(m.text)), ((await oneQ(id)).messages as any[]).map((m) => m.text.slice(0, 70)));
+    check("the thread says how long the agent was away", ((await oneQ(id)).messages as any[]).some((m) => m.author === "chief" && /was not heard from for 3 min \d+ s; its call says the round is still running/.test(m.text)), ((await oneQ(id)).messages as any[]).map((m) => m.text.slice(0, 70)));
     eq("the chief is told once when it returns", (await events()).filter((e) => e.kind === "task-back" && e.ref === `task-${id}`).length, 1);
     await pollQ({ running_task: id });
     eq("and not at every poll", (await events()).filter((e) => e.kind === "task-back" && e.ref === `task-${id}`).length, 1);
@@ -1223,7 +1372,6 @@ try {
     const qj = await until("the job goes quiet", async () => { const x = (await j("GET", `/api/tests/${jid}`)).json.job; return x.status === "quiet" ? x : null; }, 15000);
     check("the job is quiet, not failed, and says what is known", !!qj && /its agent has not been heard from for .+: the run may be going on/.test(qj.error ?? ""), qj?.error);
     eq("the chief is told once when the job goes quiet", (await events()).filter((e) => e.kind === "tests-quiet" && e.ref === `tests-${jid}`).length, 1);
-    back(150);
     eq("the call that says the job is still running is not a cancel", (await pollQ({ running_tests: jid })).json.cancel, false);
     eq("the job is running again", (await j("GET", `/api/tests/${jid}`)).json.job.status, "running");
     eq("the chief is told once when the job returns", (await events()).filter((e) => e.kind === "tests-back" && e.ref === `tests-${jid}`).length, 1);

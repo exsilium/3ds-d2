@@ -10,7 +10,9 @@
 // Only the lab's own machine makes one. Its states: offered (it waits for the agent), working
 // (the agent has taken it: its coding agent runs), quiet (its agent has not been heard from for
 // a while: the round may be going on — not failed, and back to working at the agent's next call
-// that says the task is still running), waiting (the worker asked for a decision and stopped; an
+// that says the task is still running), interrupted (its machine started again in the middle of
+// a round: what the agent says is in the clone is kept in the thread, and the chief or the owner
+// sends it on or lets it go), waiting (the worker asked for a decision and stopped; an
 // answer in its thread and "resume" offer it again), done (sent back the same way, with a note on
 // what was wrong, where the review found the work unverified), failed, cancelled.
 // What the worker leaves is in the task's folder (build/lab/tasks/<id>): what it said, its
@@ -50,8 +52,12 @@ export interface TaskRow {
   agent: string; turns: number; status: string; round: number; /** The agent's session that took it last. */ session: string | null;
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null; result: string | null;
   drop_clone: number | null; usage: string | null; minutes: number;
+  /** Set when an interrupted task is offered again, read and cleared when it is taken: the round's words say the clone was left in the middle. */
+  was_interrupted: number | null;
+  /** When the agent was last heard from before the task went quiet; null: not quiet. Kept so the call that says the round is still running can say how long the agent was away. */
+  quiet_since: number | null;
 }
-export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usage"> & {
+export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usage" | "was_interrupted" | "quiet_since"> & {
   /** What each of its rounds cost its coding agent, where the round's folder said. */
   usage: RoundUsage[];
   thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
@@ -65,6 +71,8 @@ export interface TaskJob {
   id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number;
   /** The most minutes its coding agent takes this round. */
   minutes: number;
+  /** The last round was interrupted (its machine started again in the middle of it): the clone was left in the middle, and the round's words say to look at git status first. */
+  interrupted?: boolean;
   /** The issue the task is for, as it was when the task was given: the guidance its work is part of. */
   issue_title: string | null; issue_url: string | null; issue_text: string | null;
   thread: { author: string; text: string; created: number }[];
@@ -134,6 +142,12 @@ export interface Work {
    * running goes back to working, said in its thread and to the chief. `heard` is when the agent
    * was last heard from before this call. */
   stopAsked(agent: string, id: number, heard?: number): boolean;
+  /** The agent began again and says what it left (task 84, part 3): each task of its the lab
+   * holds as working or quiet whose worker is not alive becomes interrupted — its machine
+   * started again in the middle — with what the agent says is in the clone kept in the thread,
+   * and the chief told once. An entry whose worker is alive is left alone (the agent takes that
+   * round up). Nothing is thrown away and nothing is started again by itself. */
+  began(agent: string, left: unknown): void;
   lost(agent: string): void;
   file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
   done(agent: string, id: number, b: Record<string, unknown>): { status: string };
@@ -175,7 +189,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   const folder = (id: number) => path.join(core.root, "build/lab/tasks", String(id));
   const shown = (r: TaskRow): TaskShown => {
-    const { out_dir: _o, issue_text: _t, result, usage: kept, ...rest } = r;
+    const { out_dir: _o, issue_text: _t, result, usage: kept, was_interrupted: _w, quiet_since: _q, ...rest } = r;
     let usage: RoundUsage[] = [];
     try { usage = JSON.parse(kept ?? "[]") as RoundUsage[]; } catch { /* none */ }
     let res: TaskShown["result"] = null;
@@ -189,11 +203,12 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       if (c) clone = { bytes: c.bytes, pushed: c.pushed };
     } catch { /* none said */ }
     // (While its agent is not heard from, what is known is said where the task is shown: not
-    // failed — the round may be going on.)
+    // failed — the round may be going on. The time is counted from when the agent was last heard
+    // before it went quiet, kept in quiet_since.)
     let error = r.error;
     if (r.status === "quiet") {
-      const a = db.prepare("SELECT last_seen FROM agents WHERE name = ?").get(r.agent) as { last_seen: number } | undefined;
-      error = `its agent has not been heard from for ${howLong(core.now() - (a?.last_seen ?? core.now()))}: the round may be going on`;
+      const since = r.quiet_since ?? (db.prepare("SELECT last_seen FROM agents WHERE name = ?").get(r.agent) as { last_seen: number } | undefined)?.last_seen ?? core.now();
+      error = `its agent has not been heard from for ${howLong(core.now() - since)}: the round may be going on`;
     }
     return { ...rest, error, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone, usage };
   };
@@ -216,6 +231,25 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   // What the chief is to be told of: written as it happens, read by the chief's wait.
   const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
+  /** What an agent says it left for a task, in words (task 84, part 3): the worker gone or none
+   * started, the clone there or not with its branch, last commit, commits not at the remote and
+   * uncommitted changes (their names, not their contents), and whether REPORT.md or NOTES.md
+   * were written. Nothing: the agent says nothing of the task — nothing is left of it here. */
+  interface LeftSeen { worker: string; clone: { branch: string; commit: string; unpushed: number; dirty: number; files: string[] } | null; report: boolean; notes: boolean }
+  const describeLeft = (e: LeftSeen | undefined): string => {
+    if (!e) return "nothing is left of it on the machine";
+    const parts = [e.worker === "gone" ? "its worker is gone" : "no worker was started for it"];
+    if (e.clone) {
+      const c = e.clone;
+      let s = `the clone is there, on ${c.branch || "a branch not known"} at ${c.commit || "a commit not known"}`;
+      if (c.unpushed) s += `, ${c.unpushed} commit${c.unpushed === 1 ? "" : "s"} not at the remote`;
+      if (c.dirty) s += `, ${c.dirty} uncommitted change${c.dirty === 1 ? "" : "s"}${c.files.length ? ` (${c.files.join(", ")})` : ""}`;
+      parts.push(s);
+    } else parts.push("the clone is not there");
+    if (e.report) parts.push("REPORT.md was written");
+    if (e.notes) parts.push("NOTES.md was written");
+    return parts.join("; ");
+  };
   type ProposalRow = Omit<Proposal, "thread" | "messages" | "tasks" | "views" | "awaiting">;
   interface ViewRow { id: number; proposal: number; agent: string; session: string | null; status: string; stance: string | null; text: string | null; kind: string | null; model: string | null; usage: string | null; out_dir: string | null; asked: number; answered: number | null; error: string | null }
   const viewRow = (proposal: number, agent: string) => db.prepare("SELECT * FROM proposal_views WHERE proposal = ? AND agent = ?").get(proposal, agent) as unknown as ViewRow | undefined;
@@ -293,7 +327,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       SELECT t.id, t.agent, a.last_seen FROM tasks t JOIN agents a ON a.name = t.agent
       WHERE t.status = 'working' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number; agent: string; last_seen: number }[];
     for (const r of rows) {
-      set(r.id, { status: "quiet" });
+      set(r.id, { status: "quiet", quiet_since: r.last_seen });
       tell("task-quiet", `task-${r.id}`, `Task ${r.id} on ${r.agent}: the agent has not been heard from for ${howLong(core.now() - r.last_seen)}; the round may be going on.`);
     }
   }, 5000);
@@ -410,8 +444,8 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     cancel(id) {
       const r = row(id);
       if (!r) throw new Refused(404, `no task ${id}`);
-      if (r.status === "offered" || r.status === "waiting") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled."); }
-      else if (r.status === "working" || r.status === "quiet") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
+      if (r.status === "offered" || r.status === "waiting" || r.status === "interrupted") { set(id, { status: "cancelled", ended: core.now(), quiet_since: null }); add(`task-${id}`, "chief", "Cancelled."); }
+      else if (r.status === "working" || r.status === "quiet") { set(id, { status: "cancelled", ended: core.now(), quiet_since: null }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
       else throw new Refused(409, `task ${id} is ${r.status}`);
       return { removed: false, task: shown(row(id)!) };
     },
@@ -433,15 +467,17 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         if (!Number.isInteger(turns) || turns < TURNS.least || turns > TURNS.most) throw new Refused(400, `turns: the most the worker's coding agent takes, ${TURNS.least} to ${TURNS.most}`);
       }
       const note = words(b.note, "note", 16000, false);
-      if (r.status !== "waiting" && r.status !== "failed" && r.status !== "done") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, that failed, or that is done, is offered again`);
+      if (r.status !== "waiting" && r.status !== "failed" && r.status !== "done" && r.status !== "interrupted") throw new Refused(409, `task ${id} is ${r.status}: one that waits for a decision, that failed or was interrupted, or that is done, is offered again`);
       // (A done task is sent back with a note: what the review found unverified or wrong, in its thread for the worker's next round to read.)
       if (r.status === "done" && !note) throw new Refused(400, "a done task is sent back with a note: what was wrong or unverified, in its thread");
       if (minutes != null) db.prepare("UPDATE tasks SET minutes = ? WHERE id = ?").run(minutes, id);
       if (turns != null) db.prepare("UPDATE tasks SET turns = ? WHERE id = ?").run(turns, id);
       if (note) add(`task-${id}`, b.as === "owner" ? "owner" : "chief", note);
       // (The last round's started is cleared with its ended: a task offered again is not being
-      // worked on and must not look like it is — the round's times live in its folder.)
-      set(id, { status: "offered", started: null, ended: null, error: null, exit_status: null });
+      // worked on and must not look like it is — the round's times live in its folder. A task
+      // sent on after an interruption keeps the mark, for the round's words to say the clone was
+      // left in the middle.)
+      set(id, { status: "offered", started: null, ended: null, error: null, exit_status: null, quiet_since: null, was_interrupted: r.status === "interrupted" ? 1 : null });
       return shown(row(id)!);
     },
 
@@ -470,10 +506,14 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const dir = path.join(folder(next.id), `round-${round}`);
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
-      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round, session: calling.get(agent) ?? null });
+      // (Taken up after an interruption: the round's words say the clone was left in the middle
+      // and to look at git status before anything else.)
+      const interrupted = next.was_interrupted ? true : undefined;
+      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round, session: calling.get(agent) ?? null, was_interrupted: null });
       add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
       return {
         id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns, minutes: next.minutes,
+        interrupted,
         issue_title: next.issue_title, issue_url: next.issue_url, issue_text: next.issue_text,
         thread: messages(`task-${next.id}`).map((m) => ({ author: m.author, text: m.text, created: m.created })),
       };
@@ -482,10 +522,12 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const r = row(id);
       if (!r || r.agent !== agent) return true;
       // (The agent's call says the task is still running: a quiet task is working again, and the
-      // thread says how long the agent was away. The chief is told once, not at every poll.)
-      if (r.status === "quiet" && typeof heard === "number") {
-        const away = Math.max(0, core.now() - heard);
-        set(id, { status: "working", error: null });
+      // thread says how long the agent was away — counted from when it was last heard before it
+      // went quiet (quiet_since), not from this call, which other calls may have refreshed. The
+      // chief is told once, not at every poll.)
+      if (r.status === "quiet" && (typeof heard === "number" || r.quiet_since != null)) {
+        const away = Math.max(0, core.now() - (r.quiet_since ?? heard!));
+        set(id, { status: "working", error: null, quiet_since: null });
         add(`task-${id}`, "chief", `The agent was not heard from for ${howLong(away)}; its call says the round is still running: working again.`);
         tell("task-back", `task-${id}`, `Task ${id} on ${agent}: the agent was away for ${howLong(away)}; the round goes on.`);
       }
@@ -496,6 +538,38 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
         tell("task-failed", `task-${r.id}`, `Task ${r.id} failed: ${agent} began again without it.`);
         add(`task-${r.id}`, "chief", "The agent began again without it: failed. It can be offered again.");
+      }
+    },
+    began(agent, left) {
+      // (What the agent says it left, each field looked at: it is the agent's word, kept in a
+      // thread, and never a command.)
+      const entries: (LeftSeen & { task: number })[] = (Array.isArray(left) ? left : []).slice(0, 200).map((x) => {
+        const e = (x ?? {}) as Record<string, unknown>;
+        const task = Number(e.task);
+        if (!Number.isInteger(task) || task < 1) return null;
+        const c = e.clone && typeof e.clone === "object" ? e.clone as Record<string, unknown> : null;
+        const clean = (v: unknown, most: number) => (typeof v === "string" ? v.replace(/[^\x20-\x7e]/g, "?").slice(0, most) : "");
+        return {
+          task,
+          worker: e.worker === "alive" || e.worker === "gone" ? e.worker : "none",
+          clone: c ? {
+            branch: clean(c.branch, 120),
+            commit: typeof c.commit === "string" && /^[0-9a-f]{7,40}$/.test(c.commit) ? c.commit : "",
+            unpushed: Number.isInteger(c.unpushed) ? Math.max(0, c.unpushed as number) : 0,
+            dirty: Number.isInteger(c.dirty) ? Math.max(0, c.dirty as number) : 0,
+            files: (Array.isArray(c.files) ? c.files : []).filter((f): f is string => typeof f === "string").slice(0, 20).map((f) => clean(f, 120)),
+          } : null,
+          report: e.report === true, notes: e.notes === true,
+        };
+      }).filter((x): x is LeftSeen & { task: number } => !!x);
+      for (const r of db.prepare("SELECT id FROM tasks WHERE agent = ? AND status IN ('working', 'quiet')").all(agent) as { id: number }[]) {
+        const e = entries.find((x) => x.task === r.id);
+        // (A live worker is taken up by the agent: its running_task calls say the round goes on.)
+        if (e?.worker === "alive") continue;
+        const what = describeLeft(e);
+        set(r.id, { status: "interrupted", ended: core.now(), quiet_since: null, error: scrub(`interrupted: its machine started again; ${what}`) });
+        add(`task-${r.id}`, "chief", scrub(`Its machine started again in the middle of the round: ${what}. Nothing is thrown away and nothing is started again by itself: it can be offered again, in the same clone, or let go.`));
+        tell("task-interrupted", `task-${r.id}`, `Task ${r.id} on ${agent}: interrupted — its machine started again; ${what}.`);
       }
     },
     file(agent, id, rel, offset, bytes) {

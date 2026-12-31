@@ -157,7 +157,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
   // ---- what waits for a decision ----
   const waits = {
     proposals: db.prepare("SELECT id, title, status, about, author FROM proposals WHERE status IN ('proposed', 'escalated') ORDER BY id").all() as FloorWaitProposal[],
-    tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting') ORDER BY id DESC").all() as FloorWaitTask[],
+    tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting', 'interrupted') ORDER BY id DESC").all() as FloorWaitTask[],
   };
 
   // ---- today: tasks ended in the last 24 hours, and the sum by machine ----

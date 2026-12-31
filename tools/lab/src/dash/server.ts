@@ -97,6 +97,8 @@ export interface DashOpts {
   packageCmd?: string;
   /** An issue as the project's host has it, in place of asking "gh" (a test's). */
   issue?: (n: number) => { title: string; url: string; text: string } | null;
+  /** Whether a task's branch is already merged into its base at the remote, in place of asking git in the lab's checkout (a test's). */
+  merged?: (branch: string, base: string) => boolean | null;
   /** The repository's open pull requests and their checks, in place of asking "gh" (a test's).
    * Asked at most once in five minutes either way; a failure is kept as not known. */
   prs?: () => FloorPr[] | null;
@@ -178,7 +180,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     seedFile: opts.packageSeed === undefined ? path.join(experiments.core.root, "build/lab/package/common.md") : opts.packageSeed || undefined,
     secrets: () => secrets(),
   });
-  const work = startWork(db, experiments.core, { secrets: () => secrets(), issue: opts.issue });
+  const work = startWork(db, experiments.core, { secrets: () => secrets(), issue: opts.issue, merged: opts.merged });
   // The lab's own checkout (#224): the commit it is at now, and the one this server was started
   // on. An agent that is at another updates by itself; a lab whose two differ runs older code
   // than it has, and is started again from its own machine.

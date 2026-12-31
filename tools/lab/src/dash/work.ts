@@ -25,6 +25,7 @@ import { Refused } from "./refused.ts";
 import { putFile, SILENT_S } from "./agents.ts";
 import { readCost, readMark } from "../kinds.ts";
 import { howLong } from "../time.ts";
+import { recovery, type RecoveryScan, type RecoveryTask } from "./recover.ts";
 import type { Core } from "./experiments.ts";
 
 export const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
@@ -56,8 +57,25 @@ export interface TaskRow {
   was_interrupted: number | null;
   /** When the agent was last heard from before the task went quiet; null: not quiet. Kept so the call that says the round is still running can say how long the agent was away. */
   quiet_since: number | null;
+  /** How many times the lab recovered this task by itself since the last round ended (task 85): the once-only limit. */
+  recoveries: number;
+  /** The mark set when the task is offered for a recovery, read and cleared when it is taken: JSON {at, outcome, reason, by, what}. */
+  recovery: string | null;
+  /** The last scan and the outcome chosen, kept for the Tasks page: JSON {at, outcome, reason, by, scan}. */
+  scan: string | null;
 }
-export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usage" | "was_interrupted" | "quiet_since"> & {
+/** What an agent says it left for a task, in words (task 84, part 3, with the soundness facts
+ * of task 85): the worker gone or none started, the clone there or not with its branch, last
+ * commit, commits not at the remote and uncommitted changes (their names, not their contents),
+ * and — where the agent's scan carries them — whether git answers in it, a stale index lock
+ * removed, fsck, detached, the remote reached, its tip and how far behind, and whether REPORT.md
+ * or NOTES.md were written. `scanned` false: an agent of an older checkout, whose clone entry
+ * says none of the soundness facts. */
+export interface LeftSeen { worker: string; clone: { scanned: boolean; branch: string; detached: boolean; commit: string;
+  statusOk: boolean; lockStale: boolean; lockHeld: boolean; fsckOk: boolean; fetched: boolean;
+  remoteTip: string | null; behind: number | null; unpushed: number; dirty: number; files: string[] } | null; report: boolean; notes: boolean }
+
+export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usage" | "was_interrupted" | "quiet_since" | "recoveries" | "recovery" | "scan"> & {
   /** What each of its rounds cost its coding agent, where the round's folder said. */
   usage: RoundUsage[];
   thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
@@ -65,6 +83,10 @@ export type TaskShown = Omit<TaskRow, "out_dir" | "result" | "issue_text" | "usa
   messages: number; last: { author: string; text: string; created: number } | null;
   /** Its clone on its agent's machine, as the agent last said: how large, and whether its branch is at the remote. None: there is none. */
   clone: { bytes: number; pushed: boolean } | null; drop_clone: number | null;
+  /** An earlier clone put aside when the task was started again (task 85), as the agent last said. */
+  clone_aside: { bytes: number; pushed: boolean; name: string } | null;
+  /** The last recovery of this task (task 85): the outcome chosen, its reason, by whom, and what the scan found — shown beside the three choices while it waits. */
+  recovery: { at: number; outcome: string; reason: string; by: string; scan: LeftSeen | null } | null;
 };
 /** What an agent is given of a task: its words, and what was said in its thread so far. */
 export interface TaskJob {
@@ -73,6 +95,8 @@ export interface TaskJob {
   minutes: number;
   /** The last round was interrupted (its machine started again in the middle of it): the clone was left in the middle, and the round's words say to look at git status first. */
   interrupted?: boolean;
+  /** A recovery (task 85): the lab's rule chose what becomes of the task now that its machine started again mid-round — continue in the same clone or start again from the remote — with the reason, who chose (the lab by itself, or the chief or the owner overriding), what the scan found in words, and the scan's facts. */
+  recovery?: { outcome: string; reason: string; by: string; what: string; scan: LeftSeen | null };
   /** The issue the task is for, as it was when the task was given: the guidance its work is part of. */
   issue_title: string | null; issue_url: string | null; issue_text: string | null;
   thread: { author: string; text: string; created: number }[];
@@ -142,11 +166,13 @@ export interface Work {
    * running goes back to working, said in its thread and to the chief. `heard` is when the agent
    * was last heard from before this call. */
   stopAsked(agent: string, id: number, heard?: number): boolean;
-  /** The agent began again and says what it left (task 84, part 3): each task of its the lab
-   * holds as working or quiet whose worker is not alive becomes interrupted — its machine
-   * started again in the middle — with what the agent says is in the clone kept in the thread,
+  /** The agent began again and says what it left (task 84, part 3, and the rule of task 85): for
+   * each task of its the lab holds as working or quiet whose worker is not alive, and each task
+   * the scan names, the rule in src/dash/recover.ts chooses the outcome — continue in the same
+   * clone, start again from the remote, let go, or waits for the chief or the owner (a second
+   * interruption with no round ending in between) — said in the task's thread with its reason,
    * and the chief told once. An entry whose worker is alive is left alone (the agent takes that
-   * round up). Nothing is thrown away and nothing is started again by itself. */
+   * round up). */
   began(agent: string, left: unknown): void;
   lost(agent: string): void;
   file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
@@ -181,7 +207,26 @@ function ghIssue(root: string, n: number): IssueSeen | null {
   } catch { return null; }
 }
 
-export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => string[]; issue?: (n: number) => IssueSeen | null } = {}): Work {
+/** Whether a branch is already merged into a base at the remote, as the lab's checkout has the
+ * remote's branches (task 85): merge-base --is-ancestor of refs/remotes/origin/… . No fetch here —
+ * the check runs inside the lab's calls and must not stall them — so it is as fresh as the
+ * checkout's refs are; null (a ref missing, git not answering) is not known, and the rule takes
+ * not known as not merged, the safe direction. */
+export function mergedAtRemote(root: string, branch: string, base: string): boolean | null {
+  const git = (args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: ["ignore", "pipe", "ignore"], timeout: 20000 });
+  try {
+    git(["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}^{commit}`]);
+    git(["rev-parse", "-q", "--verify", `refs/remotes/origin/${base}^{commit}`]);
+    git(["merge-base", "--is-ancestor", `refs/remotes/origin/${branch}`, `refs/remotes/origin/${base}`]);
+    return true;
+  } catch (e) {
+    return (e as { status?: number }).status === 1 ? false : null;
+  }
+}
+
+export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => string[]; issue?: (n: number) => IssueSeen | null;
+  /** Whether a task's branch is already merged into its base at the remote, in place of asking git in the lab's checkout (a test's). */
+  merged?: (branch: string, base: string) => boolean | null } = {}): Work {
   const row = (id: number) => (Number.isInteger(id) ? (db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined) : undefined);
   const set = (id: number, f: Partial<TaskRow>) => {
     const keys = Object.keys(f);
@@ -189,19 +234,27 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   const folder = (id: number) => path.join(core.root, "build/lab/tasks", String(id));
   const shown = (r: TaskRow): TaskShown => {
-    const { out_dir: _o, issue_text: _t, result, usage: kept, was_interrupted: _w, quiet_since: _q, ...rest } = r;
+    const { out_dir: _o, issue_text: _t, result, usage: kept, was_interrupted: _w, quiet_since: _q, recoveries: _rc, recovery: _rm, scan: _sc, ...rest } = r;
     let usage: RoundUsage[] = [];
     try { usage = JSON.parse(kept ?? "[]") as RoundUsage[]; } catch { /* none */ }
     let res: TaskShown["result"] = null;
     try { res = result ? JSON.parse(result) : null; } catch { /* none */ }
     const n = (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE thread = ?").get(`task-${r.id}`) as { n: number }).n;
     const last = db.prepare("SELECT author, substr(text, 1, 400) AS text, created FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 1").get(`task-${r.id}`) as { author: string; text: string; created: number } | undefined;
-    let clone: { bytes: number; pushed: boolean } | null = null;
+    let clone: { bytes: number; pushed: boolean } | null = null, cloneAside: { bytes: number; pushed: boolean; name: string } | null = null;
     try {
-      const held = JSON.parse((db.prepare("SELECT clones FROM agents WHERE name = ?").get(r.agent) as { clones: string | null } | undefined)?.clones ?? "null") as { list?: { task: number; bytes: number; pushed: boolean }[] } | null;
-      const c = held?.list?.find((x) => x.task === r.id);
+      const held = JSON.parse((db.prepare("SELECT clones FROM agents WHERE name = ?").get(r.agent) as { clones: string | null } | undefined)?.clones ?? "null") as { list?: { task: number; bytes: number; pushed: boolean; aside?: string }[] } | null;
+      const own = held?.list?.filter((x) => x.task === r.id) ?? [];
+      const c = own.find((x) => !x.aside) ?? own[0];
       if (c) clone = { bytes: c.bytes, pushed: c.pushed };
+      const a = own.find((x) => x.aside);
+      if (a?.aside) cloneAside = { bytes: a.bytes, pushed: a.pushed, name: a.aside };
     } catch { /* none said */ }
+    let rec: TaskShown["recovery"] = null;
+    try {
+      const s = r.scan ? JSON.parse(r.scan) as { at: number; outcome: string; reason: string; by: string; scan: LeftSeen | null } : null;
+      if (s && typeof s.outcome === "string") rec = { at: s.at, outcome: s.outcome, reason: s.reason, by: s.by, scan: s.scan ?? null };
+    } catch { /* none kept */ }
     // (While its agent is not heard from, what is known is said where the task is shown: not
     // failed — the round may be going on. The time is counted from when the agent was last heard
     // before it went quiet, kept in quiet_since.)
@@ -210,7 +263,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const since = r.quiet_since ?? (db.prepare("SELECT last_seen FROM agents WHERE name = ?").get(r.agent) as { last_seen: number } | undefined)?.last_seen ?? core.now();
       error = `its agent has not been heard from for ${howLong(core.now() - since)}: the round may be going on`;
     }
-    return { ...rest, error, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone, usage };
+    return { ...rest, error, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone, clone_aside: cloneAside, recovery: rec, usage };
   };
   // What a message, a task or a package must never carry: checked for what the lab itself holds.
   const clean = (text: string, what: string) => {
@@ -231,17 +284,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   // What the chief is to be told of: written as it happens, read by the chief's wait.
   const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
-  /** What an agent says it left for a task, in words (task 84, part 3, with the soundness facts
-   * of task 85): the worker gone or none started, the clone there or not with its branch, last
-   * commit, commits not at the remote and uncommitted changes (their names, not their contents),
-   * and — where the agent's scan carries them — whether git answers in it, a stale index lock
-   * removed, fsck, detached, the remote reached, its tip and how far behind, and whether REPORT.md
-   * or NOTES.md were written. Nothing: the agent says nothing of the task — nothing is left of it
-   * here. `scanned` false: an agent of an older checkout, whose clone entry says none of the
-   * soundness facts. */
-  interface LeftSeen { worker: string; clone: { scanned: boolean; branch: string; detached: boolean; commit: string;
-    statusOk: boolean; lockStale: boolean; lockHeld: boolean; fsckOk: boolean; fetched: boolean;
-    remoteTip: string | null; behind: number | null; unpushed: number; dirty: number; files: string[] } | null; report: boolean; notes: boolean }
+  /** What the agent says it left, in words for the thread (task 84, with task 85's soundness facts appended). */
   const describeLeft = (e: LeftSeen | undefined): string => {
     if (!e) return "nothing is left of it on the machine";
     const parts = [e.worker === "gone" ? "its worker is gone" : "no worker was started for it"];
@@ -312,6 +355,18 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     db.prepare("UPDATE tasks SET usage = ? WHERE id = ?").run(JSON.stringify(all), r.id);
   }
   const lookIssue = (n: number) => (o.issue ?? ((x: number) => ghIssue(core.root, x)))(n);
+  // Whether a task's branch is already merged into its base at the remote (task 85), asked at
+  // most once in five minutes for the same pair.
+  const mergedCache = new Map<string, { at: number; v: boolean | null }>();
+  const mergedOf = (branch: string, base: string): boolean | null => {
+    if (o.merged) return o.merged(branch, base);
+    const key = `${branch}\n${base}`;
+    const hit = mergedCache.get(key);
+    if (hit && core.now() - hit.at < 300) return hit.v;
+    const v = mergedAtRemote(core.root, branch, base);
+    mergedCache.set(key, { at: core.now(), v });
+    return v;
+  };
   // The issue a thread adds to: a task's thread has its task's, an issue's thread is about that
   // issue, and any other has the one it was tied to here.
   const issueOf = (thread: string): ThreadIssue => {
@@ -352,6 +407,65 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     }
   }, 5000);
   watch.unref();
+
+  // ---- a task whose machine started again mid-round: the rule's outcome applied (task 85) ----
+  // (Clone removals asked for tasks the lab no longer has a row of — let go, with nothing unique
+  // in the clone — kept here until the agent's clone list no longer has them; and the let-go said
+  // once for such a task, so a machine that starts again and again does not say it every time.)
+  const pendingDrops = new Map<string, Set<number>>();
+  const letGoSaid = new Set<string>();
+  /** The rule applied to one task whose machine started again: the outcome chosen, said in the
+   * thread, the chief told once, and the task put where the outcome puts it — offered again with
+   * the recovery's mark (continue, start again), let go (marked done where its branch is already
+   * merged, cancelled or done kept as they are), or interrupted to wait for the chief or the
+   * owner (a second interruption with no round ending in between, both said). */
+  const recoverOne = (agent: string, r: TaskRow | null, e: (LeftSeen & { task: number }) | null): void => {
+    const id = r?.id ?? e!.task;
+    const thread = `task-${id}`;
+    const now = core.now();
+    const scan: RecoveryScan | null = e ? { worker: e.worker === "alive" ? "alive" : e.worker === "gone" ? "gone" : "none", clone: e.clone, report: e.report, notes: e.notes } : null;
+    const task: RecoveryTask | null = r ? { status: r.status, branch: r.branch, base: r.base, recoveries: r.recoveries, merged: mergedOf(r.branch, r.base) } : null;
+    const { outcome, reason } = recovery(scan, task);
+    if (outcome === "leave") return;   // (no round was running: nothing to recover, nothing said)
+    const what = describeLeft(e ?? undefined);
+    const kept = JSON.stringify({ at: now, outcome, reason, by: "lab", scan: e ? { worker: e.worker, clone: e.clone, report: e.report, notes: e.notes } : null });
+    if (outcome === "continue" || outcome === "start-again") {
+      if (!r) return;   // (the rule answers let-go where there is no task)
+      // (Offered again with the recovery's mark: the agent takes it at its next call and starts
+      // the new round — in the same clone, or in a new one from the remote tip, the earlier clone
+      // put aside and not deleted. The mark is read and cleared at the take; a recovery by the lab
+      // itself spends the once-only budget there.)
+      set(r.id, { status: "offered", started: null, ended: null, error: null, exit_status: null, quiet_since: null,
+        was_interrupted: null, recovery: JSON.stringify({ at: now, outcome, reason, by: "lab", what }), scan: kept });
+      add(thread, "chief", scrub(`Its machine started again in the middle of the round: ${what}. The rule chooses to ${outcome === "continue" ? "continue in the same clone" : "start again from the remote"}: ${reason}. Offered again by itself: round ${r.round + 1} starts ${outcome === "continue" ? "in the same clone" : "in a new clone from the branch's remote tip, the earlier one put aside and not deleted"}.`));
+      tell("task-recovered", thread, `Task ${id} on ${agent}: recovered by itself — ${outcome}: ${reason}.`);
+      return;
+    }
+    if (outcome === "let-go") {
+      const unique = !!e?.clone && (e.clone.unpushed > 0 || e.clone.dirty > 0);
+      const cloneWord = unique ? "Its clone is kept on the machine: it holds work that is nowhere else." : "Its clone is let go of.";
+      if (r) {
+        // (A task still held as at work whose branch is already merged: its work is in the base — done.)
+        const wasWorking = r.status === "working" || r.status === "quiet" || r.status === "interrupted";
+        set(r.id, { ...(wasWorking ? { status: "done", ended: now, error: null } : {}), quiet_since: null, scan: kept, ...(unique ? {} : { drop_clone: 1 }) });
+        add(thread, "chief", scrub(`Its machine started again${wasWorking ? " in the middle of the round" : ""}: ${what}. ${reason}: let go — ${wasWorking ? `the task is marked done, its work being in ${r.base}` : `the task is ${r.status} at the lab`}. ${cloneWord}`));
+        tell("task-let-go", thread, `Task ${id} on ${agent}: let go — ${reason}.${unique ? " Its clone is kept: it holds work nowhere else." : ""}`);
+      } else {
+        letGoSaid.add(`${agent}:${id}`);
+        if (!unique) { const s = pendingDrops.get(agent) ?? new Set<number>(); s.add(id); pendingDrops.set(agent, s); }
+        tell("task-let-go", thread, `Task ${id} on ${agent} is not at the lab any more: let go — ${reason}.${unique ? " Its clone is kept: it holds work nowhere else." : " Its clone is asked to be removed."}`);
+      }
+      return;
+    }
+    // (waits: recovered by itself once already and no round has ended since — both interruptions
+    // said, and the chief or the owner chooses.)
+    if (!r) return;
+    let first: { at: number; outcome: string; reason: string } | null = null;
+    try { first = r.scan ? JSON.parse(r.scan) as { at: number; outcome: string; reason: string } : null; } catch { first = null; }
+    set(r.id, { status: "interrupted", ended: now, quiet_since: null, error: scrub(`interrupted: its machine started again; ${what}; ${reason}`), scan: kept });
+    add(thread, "chief", scrub(`Its machine started again in the middle of the round again: ${what}. ${reason}. Both interruptions are said here: the first ${first ? `(${new Date(first.at * 1000).toISOString().replace("T", " ").slice(0, 16)}) was recovered by itself as ${first.outcome} — ${first.reason}` : "is said above"}, and no round has ended since. The chief or the owner chooses: continue in the same clone, start again from the remote, or let go.`));
+    tell("task-interrupted", thread, `Task ${id} on ${agent}: interrupted again — ${reason} It waits for the chief or the owner.`);
+  };
 
   return {
     threads() {
@@ -464,8 +578,8 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     cancel(id) {
       const r = row(id);
       if (!r) throw new Refused(404, `no task ${id}`);
-      if (r.status === "offered" || r.status === "waiting" || r.status === "interrupted") { set(id, { status: "cancelled", ended: core.now(), quiet_since: null }); add(`task-${id}`, "chief", "Cancelled."); }
-      else if (r.status === "working" || r.status === "quiet") { set(id, { status: "cancelled", ended: core.now(), quiet_since: null }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
+      if (r.status === "offered" || r.status === "waiting" || r.status === "interrupted") { set(id, { status: "cancelled", ended: core.now(), quiet_since: null, recoveries: 0 }); add(`task-${id}`, "chief", "Cancelled."); }
+      else if (r.status === "working" || r.status === "quiet") { set(id, { status: "cancelled", ended: core.now(), quiet_since: null, recoveries: 0 }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
       else throw new Refused(409, `task ${id} is ${r.status}`);
       return { removed: false, task: shown(row(id)!) };
     },
@@ -514,9 +628,13 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     },
     drops(agent, held) {
       const asked = (db.prepare("SELECT id FROM tasks WHERE drop_clone = 1 AND agent = ?").all(agent) as { id: number }[]).map((r) => r.id);
-      if (!held) return asked;
+      // (And the removals asked for tasks the lab no longer has a row of — task 85, let go.)
+      const extra = [...(pendingDrops.get(agent) ?? [])];
+      if (!held) return [...asked, ...extra];
       for (const id of asked.filter((x) => !held.includes(x))) db.prepare("UPDATE tasks SET drop_clone = NULL WHERE id = ?").run(id);
-      return asked.filter((x) => held.includes(x));
+      const still = extra.filter((x) => held.includes(x));
+      if (still.length) pendingDrops.set(agent, new Set(still)); else pendingDrops.delete(agent);
+      return [...asked.filter((x) => held.includes(x)), ...still];
     },
     take(agent) {
       const next = db.prepare("SELECT * FROM tasks WHERE status = 'offered' AND agent = ? ORDER BY id LIMIT 1").get(agent) as unknown as TaskRow | undefined;
@@ -529,11 +647,20 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       // (Taken up after an interruption: the round's words say the clone was left in the middle
       // and to look at git status before anything else.)
       const interrupted = next.was_interrupted ? true : undefined;
-      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round, session: calling.get(agent) ?? null, was_interrupted: null });
+      // (A recovery's mark (task 85), read and cleared here: the round's words say what happened
+      // and what the rule chose. A recovery by the lab itself spends the once-only budget; the
+      // chief's or the owner's choice does not.)
+      let mark: { at: number; outcome: string; reason: string; by: string; what: string } | null = null;
+      try { mark = next.recovery ? JSON.parse(next.recovery) as typeof mark : null; } catch { mark = null; }
+      let keptScan: LeftSeen | null = null;
+      try { const s = next.scan ? JSON.parse(next.scan) as { scan?: LeftSeen } : null; keptScan = s?.scan ?? null; } catch { keptScan = null; }
+      set(next.id, { status: "working", started: core.now(), ended: null, out_dir: dir, round, session: calling.get(agent) ?? null, was_interrupted: null, recovery: null,
+        ...(mark?.by === "lab" ? { recoveries: next.recoveries + 1 } : {}) });
       add(`task-${next.id}`, agent, round === 1 ? "Taken." : `Taken again (round ${round}).`);
       return {
         id: next.id, round, title: next.title, goal: next.goal, scope: next.scope, done_when: next.done_when, branch: next.branch, base: next.base, issue: next.issue, turns: next.turns, minutes: next.minutes,
         interrupted,
+        recovery: mark ? { outcome: mark.outcome, reason: mark.reason, by: mark.by, what: mark.what, scan: keptScan } : undefined,
         issue_title: next.issue_title, issue_url: next.issue_url, issue_text: next.issue_text,
         thread: messages(`task-${next.id}`).map((m) => ({ author: m.author, text: m.text, created: m.created })),
       };
@@ -592,14 +719,26 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
           report: e.report === true, notes: e.notes === true,
         };
       }).filter((x): x is LeftSeen & { task: number } => !!x);
-      for (const r of db.prepare("SELECT id FROM tasks WHERE agent = ? AND status IN ('working', 'quiet')").all(agent) as { id: number }[]) {
+      // (Each task the lab holds as working or quiet, and each the scan names: the rule chooses
+      // what becomes of it. A live worker is taken up by the agent — its running_task calls say
+      // the round goes on — and is left alone here, as task 84 had it.)
+      const seen = new Set<number>();
+      for (const r of db.prepare("SELECT * FROM tasks WHERE agent = ? AND status IN ('working', 'quiet')").all(agent) as unknown as TaskRow[]) {
+        seen.add(r.id);
         const e = entries.find((x) => x.task === r.id);
-        // (A live worker is taken up by the agent: its running_task calls say the round goes on.)
         if (e?.worker === "alive") continue;
-        const what = describeLeft(e);
-        set(r.id, { status: "interrupted", ended: core.now(), quiet_since: null, error: scrub(`interrupted: its machine started again; ${what}`) });
-        add(`task-${r.id}`, "chief", scrub(`Its machine started again in the middle of the round: ${what}. Nothing is thrown away and nothing is started again by itself: it can be offered again, in the same clone, or let go.`));
-        tell("task-interrupted", `task-${r.id}`, `Task ${r.id} on ${agent}: interrupted — its machine started again; ${what}.`);
+        recoverOne(agent, r, e ?? null);
+      }
+      for (const e of entries) {
+        if (seen.has(e.task) || e.worker === "alive") continue;
+        const r = row(e.task);
+        if (r && r.agent !== agent) continue;   // (another agent's task: not this machine's to say)
+        // (Already said for this interruption — the task sits where the last choice put it, and a
+        // machine that starts again and again does not say it every time. A new interruption comes
+        // through the loop above, the task being working or quiet again.)
+        if (r?.scan) continue;
+        if (!r && letGoSaid.has(`${agent}:${e.task}`)) continue;
+        recoverOne(agent, r ?? null, e);
       }
     },
     file(agent, id, rel, offset, bytes) {
@@ -609,6 +748,9 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     },
     done(agent, id, b) {
       const r = mine(agent, id);
+      // (A round ended — done, failed, waiting, cancelled while it worked: the once-only recovery
+      // budget starts again from here (task 85).)
+      db.prepare("UPDATE tasks SET recoveries = 0 WHERE id = ?").run(id);
       const code = Number.isInteger(b.code) ? (b.code as number) : null;
       const thread = `task-${id}`;
       let result: string | null = null;

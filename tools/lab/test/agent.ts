@@ -41,7 +41,9 @@ fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
 // started again, and the check that the new code comes up on a spare port before it does.)
 let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
 let labCheck = { ok: true, said: "" };
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, checkStart: async () => ({ ok: labCheck.ok, said: labCheck.said }), issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), prs: () => null, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+// (Whether a task's branch is already merged into its base at the remote, as the test says it is.)
+let labMerged: ((branch: string, base: string) => boolean | null) | null = null;
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, checkStart: async () => ({ ok: labCheck.ok, said: labCheck.said }), issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), merged: (b: string, base: string) => labMerged?.(b, base) ?? null, prs: () => null, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async (from: string) => { diffFrom = from; return branchChanged; }, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -1145,9 +1147,9 @@ try {
     }
 
     // (A machine that started again with the round's worker gone: the folder is made by hand —
-    // its worker.pid holds a dead pid — and the starting agent says what it left. The task is
-    // interrupted, not ended by itself and not started again; offered again, the round's words
-    // say the clone was left in the middle, and the worker goes on in round 2.)
+    // its worker.pid holds a dead pid — and the starting agent says what it left. With no clone
+    // there the rule chooses to start again from the remote: the task is offered again by itself,
+    // and the worker goes on in round 2, in a new clone.)
     {
       const lateRoot = path.join(tmp, "late-root");
       const madeL = mintToken(labRoot, "late");
@@ -1166,25 +1168,20 @@ try {
       fs.writeFileSync(path.join(dir, "REPORT.md"), "Done on task/late-round, ended while no agent was alive.\n");
       const late = startAgent({ server: base, name: "late", token: madeL.token, root: lateRoot, described: machine("late", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
       try {
-        const interrupted = await until("the task is interrupted", async () => {
-          const x = (await j("GET", `/api/tasks/${id}`)).json.task;
-          return x.status === "interrupted" ? x : null;
-        }, 30000);
-        check("interrupted, with what the agent says is there", !!interrupted && /interrupted: its machine started again; its worker is gone; the clone is not there; REPORT\.md was written; NOTES\.md was written/.test(interrupted.error ?? ""), interrupted?.error);
-        const msgs = (await j("GET", `/api/tasks/${id}`)).json.messages as any[];
-        check("said in the thread, and the chief told once", msgs.some((m) => m.author === "chief" && /machine started again in the middle of the round/.test(m.text)) && (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-interrupted" && e.ref === `task-${id}`).length === 1, msgs.map((m) => m.text.slice(0, 50)));
-        check("the pid file is taken away once the report is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
-        eq("and nothing is started again by itself", (await j("GET", `/api/tasks/${id}`)).json.task.status, "interrupted");
-        // (Offered again: the round's words say the clone was left in the middle, and the worker
-        // goes on in the same clone — round 2.)
-        eq("offered again", (await j("POST", `/api/tasks/${id}/resume`, {})).json.status, "offered");
-        const done2 = await until("the round sent on ends", async () => {
+        // (The rule chooses start again — no clone there — and the same poll takes the offered
+        // task: round 2 runs and ends.)
+        const done2 = await until("the recovered round ends", async () => {
           const x = (await j("GET", `/api/tasks/${id}`)).json.task;
           return ["done", "failed", "waiting"].includes(x.status) ? x : null;
         }, 40000);
-        eq("the round sent on ends done, in round 2", [done2?.status, done2?.round], ["done", 2]);
+        eq("recovered by itself and ended done, in round 2", [done2?.status, done2?.round], ["done", 2]);
+        const msgs = (await j("GET", `/api/tasks/${id}`)).json.messages as any[];
+        check("the choice and its reason said in the thread", msgs.some((m) => m.author === "chief" && /The rule chooses to start again from the remote: the clone is not there/.test(m.text)), msgs.map((m) => m.text.slice(0, 60)));
+        check("the chief told once, with the outcome", (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-recovered" && e.ref === `task-${id}`).length === 1);
+        check("the dead round's pid file is taken away", !fs.existsSync(path.join(dir, "worker.pid")));
         const round2 = fs.readdirSync(path.join(lateRoot, "build/lab/agent/tasks")).find((n) => n.startsWith(`${id}-`) && n !== `${id}-hand`);
-        check("and its TASK.md says the clone was left in the middle", !!round2 && /left in the middle — look at `git status` before anything else/.test(fs.readFileSync(path.join(lateRoot, "build/lab/agent/tasks", round2!, "TASK.md"), "utf8")), round2);
+        const words = round2 ? fs.readFileSync(path.join(lateRoot, "build/lab/agent/tasks", round2, "TASK.md"), "utf8") : "";
+        check("and the round's TASK.md says what happened and where to begin", /What happened: this machine started again/.test(words) && /start again from the remote/.test(words) && /no earlier clone to put aside/.test(words), round2);
       } finally { await late.stop(); }
     }
 
@@ -1206,13 +1203,13 @@ try {
     }
   }
 
-  // ---- a machine that started again: what it left is said, and the task is interrupted (task 84, part 3) ----
+  // ---- a machine that started again: the rule chooses, and the work goes on or is let go (task 85) ----
   {
     // (A hand-driven machine, "crashed": its task was taken, and the machine went down in the
     // middle — the round's folder holds a dead worker's pid and a note, and the clone holds work
-    // that was never pushed. The agent that starts again says what is there; the task is
-    // interrupted with it said in the thread and the chief told once, and nothing is thrown away
-    // or started by itself.)
+    // that was never pushed. The clone is sound (git answers, fsck passes, HEAD on the task's
+    // branch; no remote to reach, so it is taken as it is), and the rule chooses to continue in
+    // the same clone: the task is offered again by itself and round 2 runs in that clone.)
     const crashRoot = path.join(tmp, "crash-root");
     fs.mkdirSync(crashRoot, { recursive: true });
     const madeC = mintToken(labRoot, "crashed");
@@ -1239,24 +1236,31 @@ try {
     await new Promise((r) => dead.on("exit", r));
     fs.writeFileSync(path.join(dir, "worker.pid"), `${dead.pid}\n`);
     fs.writeFileSync(path.join(dir, "NOTES.md"), "half-way note.\n\n");
-    const crashed = startAgent({ server: base, name: "crashed", token: madeC.token, root: crashRoot, described: machine("crashed", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    const crashed = startAgent({ server: base, name: "crashed", token: madeC.token, root: crashRoot, described: machine("crashed", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
     try {
-      const interrupted = await until("the crashed task is interrupted", async () => {
+      const done2 = await until("the recovered round ends", async () => {
         const x = (await j("GET", `/api/tasks/${id}`)).json.task;
-        return x.status === "interrupted" ? x : null;
-      }, 30000);
-      check("interrupted, with the clone's state said", !!interrupted && /its worker is gone; the clone is there, on task\/crashed-one at [0-9a-f]{7,12}, 2 commits not at the remote, 2 uncommitted changes \(a\.txt, b\.txt\); NOTES\.md was written/.test(interrupted.error ?? ""), interrupted?.error);
+        return ["done", "failed", "waiting"].includes(x.status) ? x : null;
+      }, 40000);
+      eq("recovered by itself — continue — and ended done, in round 2", [done2?.status, done2?.round], ["done", 2]);
       const msgs = (await j("GET", `/api/tasks/${id}`)).json.messages as any[];
-      check("said in the thread, and the chief told once", msgs.some((m) => m.author === "chief" && /2 commits not at the remote/.test(m.text)) && (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-interrupted" && e.ref === `task-${id}`).length === 1, msgs.map((m) => m.text.slice(0, 60)));
-      check("the pid file is taken away once the report is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
-      eq("and nothing is started again by itself: no new round folder", fs.readdirSync(path.join(crashRoot, "build/lab/agent/tasks")), [`${id}-crash`]);
-      eq("and the clone is left as it was", fs.readFileSync(path.join(clone, "a.txt"), "utf8"), "one\ntwo\n");
+      check("the choice and its reason said in the thread", msgs.some((m) => m.author === "chief" && /The rule chooses to continue in the same clone/.test(m.text) && /2 commits not at the remote, 2 uncommitted changes \(a\.txt, b\.txt\)/.test(m.text)), msgs.map((m) => m.text.slice(0, 80)));
+      check("the chief told once, with the outcome", (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-recovered" && e.ref === `task-${id}`).length === 1);
+      check("the dead round's pid file is taken away", !fs.existsSync(path.join(dir, "worker.pid")));
+      eq("and the round went on in the same clone", fs.readFileSync(path.join(clone, "a.txt"), "utf8"), "one\ntwo\n");
+      const round2 = fs.readdirSync(path.join(crashRoot, "build/lab/agent/tasks")).find((n) => n.startsWith(`${id}-`) && n !== `${id}-crash`);
+      const words = round2 ? fs.readFileSync(path.join(crashRoot, "build/lab/agent/tasks", round2, "TASK.md"), "utf8") : "";
+      check("and its TASK.md says what happened and to commit what is worth keeping", /continue in the same clone/.test(words) && /commit what is worth keeping, push/.test(words), round2);
+      // (A round ended: the once-only recovery budget starts again from here.)
+      const dbB = openDb(path.join(tmp, "lab.db"));
+      eq("and the budget is reset when the round ended", (dbB.prepare("SELECT recoveries FROM tasks WHERE id = ?").get(id) as { recoveries: number }).recoveries, 0);
+      dbB.close();
     } finally {
       await crashed.stop();
-      await j("POST", `/api/tasks/${id}/cancel`, {});
     }
 
-    // (Back with nothing: the task was taken, and the machine has no trace of it left.)
+    // (Back with nothing: the task was taken, and the machine has no trace of it left. The rule
+    // chooses start again — the clone is not there — and round 2 runs in a new clone.)
     const bareRoot = path.join(tmp, "bare-root");
     fs.mkdirSync(bareRoot, { recursive: true });
     const madeB = mintToken(labRoot, "bare");
@@ -1265,16 +1269,189 @@ try {
     const tB = await j("POST", "/api/tasks", { agent: "bare", title: "A round with nothing left", goal: "g", done_when: "d", branch: "task/bare-one" });
     const idB = tB.json.id as number;
     await j("POST", "/api/agent/poll", { name: "bare" }, tkB);
-    const bare = startAgent({ server: base, name: "bare", token: madeB.token, root: bareRoot, described: machine("bare", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    const bare = startAgent({ server: base, name: "bare", token: madeB.token, root: bareRoot, described: machine("bare", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
     try {
-      const x = await until("the bare task is interrupted", async () => {
+      const doneB = await until("the recovered round ends", async () => {
         const y = (await j("GET", `/api/tasks/${idB}`)).json.task;
-        return y.status === "interrupted" ? y : null;
-      }, 30000);
-      eq("interrupted, with nothing left of it on the machine", x?.error, "interrupted: its machine started again; nothing is left of it on the machine");
+        return ["done", "failed", "waiting"].includes(y.status) ? y : null;
+      }, 40000);
+      eq("recovered by itself — start again — and ended done, in round 2", [doneB?.status, doneB?.round], ["done", 2]);
+      const msgsB = (await j("GET", `/api/tasks/${idB}`)).json.messages as any[];
+      check("the choice said in the thread, with nothing left", msgsB.some((m) => m.author === "chief" && /start again from the remote: the clone is not there/.test(m.text) && /nothing is left of it on the machine/.test(m.text)), msgsB.map((m) => m.text.slice(0, 60)));
     } finally {
       await bare.stop();
-      await j("POST", `/api/tasks/${idB}/cancel`, {});
+    }
+
+    // (Let go: the task was cancelled at the lab while the machine was away. Nothing is started;
+    // the clone is kept — it holds work that is nowhere else — said in the thread, the chief told
+    // once, and not again when the machine starts again.)
+    const letRoot = path.join(tmp, "let-root");
+    fs.mkdirSync(letRoot, { recursive: true });
+    const madeG = mintToken(labRoot, "letgo");
+    const tkG = (await open(madeG.token)).json.token as string;
+    await j("POST", "/api/agent/register", { name: "letgo", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tkG);
+    const tG = await j("POST", "/api/tasks", { agent: "letgo", title: "Cancelled while away", goal: "g", done_when: "d", branch: "task/let-go-one" });
+    const idG = tG.json.id as number;
+    await j("POST", "/api/agent/poll", { name: "letgo" }, tkG);   // (takes the task)
+    await j("POST", `/api/tasks/${idG}/cancel`, {});               // (cancelled while the machine was away)
+    const cloneG = path.join(letRoot, "build/lab/agent/work", `task-${idG}`);
+    fs.mkdirSync(cloneG, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "task/let-go-one", cloneG], { stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", ["-C", cloneG, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"], { stdio: ["ignore", "pipe", "pipe"] });
+    const dirG = path.join(letRoot, "build/lab/agent/tasks", `${idG}-crash`);
+    fs.mkdirSync(dirG, { recursive: true });
+    const deadG = spawn(process.execPath, ["-e", ""]);
+    await new Promise((r) => deadG.on("exit", r));
+    fs.writeFileSync(path.join(dirG, "worker.pid"), `${deadG.pid}\n`);
+    const letgoOpts = { server: base, name: "letgo", token: madeG.token, root: letRoot, described: machine("letgo", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") };
+    const letgo = startAgent(letgoOpts);
+    try {
+      await until("the let-go is said", async () => {
+        const x = (await j("GET", `/api/tasks/${idG}`)).json;
+        return x.messages.some((m: any) => m.author === "chief" && /let go/.test(m.text)) ? x : null;
+      }, 30000);
+      const x = (await j("GET", `/api/tasks/${idG}`)).json;
+      eq("the task stays cancelled, and nothing is started", [x.task.status, x.task.round], ["cancelled", 1]);
+      check("the clone is kept, and said in the thread", x.messages.some((m: any) => /let go/.test(m.text) && /clone is kept on the machine: it holds work that is nowhere else/.test(m.text)), x.messages.map((m: any) => m.text.slice(0, 60)));
+      eq("and the clone is still there", fs.existsSync(cloneG), true);
+      eq("no new round folder", fs.readdirSync(path.join(letRoot, "build/lab/agent/tasks")), [`${idG}-crash`]);
+      eq("the chief told once", (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-let-go" && e.ref === `task-${idG}`).length, 1);
+    } finally { await letgo.stop(); }
+    // (The machine starts again: the let-go is not said a second time.)
+    const letgo2 = startAgent(letgoOpts);
+    try {
+      await sleep(2000);
+      eq("not said again at the next start", (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-let-go" && e.ref === `task-${idG}`).length, 1);
+      eq("and the thread has one let-go note", (await j("GET", `/api/tasks/${idG}`)).json.messages.filter((m: any) => /let go/.test(m.text)).length, 1);
+    } finally { await letgo2.stop(); }
+
+    // (Let go with nothing unique in the clone — no commit no remote has, no changed file: the
+    // clone is let go of, asked to be removed at the agent's next call, the lab's existing way.)
+    const dropRoot = path.join(tmp, "drop-root");
+    fs.mkdirSync(dropRoot, { recursive: true });
+    const madeD = mintToken(labRoot, "letdrop");
+    const tkD = (await open(madeD.token)).json.token as string;
+    await j("POST", "/api/agent/register", { name: "letdrop", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tkD);
+    const tD = await j("POST", "/api/tasks", { agent: "letdrop", title: "Cancelled, nothing unique", goal: "g", done_when: "d", branch: "task/let-drop" });
+    const idD = tD.json.id as number;
+    await j("POST", "/api/agent/poll", { name: "letdrop" }, tkD);
+    await j("POST", `/api/tasks/${idD}/cancel`, {});
+    const cloneD = path.join(dropRoot, "build/lab/agent/work", `task-${idD}`);
+    fs.mkdirSync(cloneD, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "task/let-drop", cloneD], { stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", ["-C", cloneD, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"], { stdio: ["ignore", "pipe", "pipe"] });
+    // (The remote has the commit: nothing in the clone is alone.)
+    execFileSync("git", ["-C", cloneD, "update-ref", "refs/remotes/origin/task/let-drop", "HEAD"], { stdio: ["ignore", "pipe", "pipe"] });
+    const letdrop = startAgent({ server: base, name: "letdrop", token: madeD.token, root: dropRoot, described: machine("letdrop", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    try {
+      const gone = await until("the clone is removed at the agent's call", async () => (fs.existsSync(cloneD) ? null : true), 30000);
+      check("the clone is let go of", !!gone);
+      const x = (await j("GET", `/api/tasks/${idD}`)).json;
+      eq("the task stays cancelled", x.task.status, "cancelled");
+      check("and said in the thread", x.messages.some((m: any) => /let go/.test(m.text) && /clone is let go of/.test(m.text)), x.messages.map((m: any) => m.text.slice(0, 60)));
+    } finally { await letdrop.stop(); }
+
+    // (Let go because the branch is already merged into its base at the remote: the task is marked
+    // done — its work is in the base — and the clone kept where it holds work nowhere else.)
+    const mrgRoot = path.join(tmp, "mrg-root");
+    fs.mkdirSync(mrgRoot, { recursive: true });
+    const madeM = mintToken(labRoot, "mergedone");
+    const tkM = (await open(madeM.token)).json.token as string;
+    await j("POST", "/api/agent/register", { name: "mergedone", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tkM);
+    const tM = await j("POST", "/api/tasks", { agent: "mergedone", title: "Already merged", goal: "g", done_when: "d", branch: "task/merged-one" });
+    const idM = tM.json.id as number;
+    await j("POST", "/api/agent/poll", { name: "mergedone" }, tkM);
+    const cloneM = path.join(mrgRoot, "build/lab/agent/work", `task-${idM}`);
+    fs.mkdirSync(cloneM, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "task/merged-one", cloneM], { stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", ["-C", cloneM, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"], { stdio: ["ignore", "pipe", "pipe"] });
+    const dirM = path.join(mrgRoot, "build/lab/agent/tasks", `${idM}-crash`);
+    fs.mkdirSync(dirM, { recursive: true });
+    const deadM = spawn(process.execPath, ["-e", ""]);
+    await new Promise((r) => deadM.on("exit", r));
+    fs.writeFileSync(path.join(dirM, "worker.pid"), `${deadM.pid}\n`);
+    labMerged = () => true;
+    const mergedone = startAgent({ server: base, name: "mergedone", token: madeM.token, root: mrgRoot, described: machine("mergedone", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    try {
+      const doneM = await until("the task is marked done", async () => {
+        const x = (await j("GET", `/api/tasks/${idM}`)).json.task;
+        return x.status === "done" ? x : null;
+      }, 30000);
+      eq("marked done, in the round it was in", doneM?.round, 1);
+      const x = (await j("GET", `/api/tasks/${idM}`)).json;
+      check("said in the thread, with the reason", x.messages.some((m: any) => m.author === "chief" && /already merged into development at the remote: let go/.test(m.text) && /marked done/.test(m.text)), x.messages.map((m: any) => m.text.slice(0, 70)));
+      eq("and the clone kept, holding work nowhere else", fs.existsSync(cloneM), true);
+      eq("the chief told once", (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-let-go" && e.ref === `task-${idM}`).length, 1);
+    } finally { await mergedone.stop(); labMerged = null; }
+
+    // (The once-only limit: a second interruption of the same task with no round ending in
+    // between is not recovered by itself but waits for the chief or the owner, both interruptions
+    // said. Driven with spawned agents, killed mid-round, so the crash is real.)
+    {
+      const twiceRoot = path.join(tmp, "twice-root");
+      fs.mkdirSync(twiceRoot, { recursive: true });
+      const madeT = mintToken(labRoot, "twice");
+      const tkT = (await open(madeT.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "twice", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tkT);
+      const tT = await j("POST", "/api/tasks", { agent: "twice", title: "Crash twice", goal: "g slow", done_when: "d", branch: "task/twice-one" });
+      const idT = tT.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "twice" }, tkT);   // (takes the task, round 1)
+      // (The clone, sound, and the round's folder as the first crash left it.)
+      const cloneT = path.join(twiceRoot, "build/lab/agent/work", `task-${idT}`);
+      fs.mkdirSync(cloneT, { recursive: true });
+      execFileSync("git", ["init", "-q", "-b", "task/twice-one", cloneT], { stdio: ["ignore", "pipe", "pipe"] });
+      execFileSync("git", ["-C", cloneT, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"], { stdio: ["ignore", "pipe", "pipe"] });
+      fs.writeFileSync(path.join(cloneT, "a.txt"), "half-way\n");
+      const dirT = path.join(twiceRoot, "build/lab/agent/tasks", `${idT}-crash1`);
+      fs.mkdirSync(dirT, { recursive: true });
+      const deadT = spawn(process.execPath, ["-e", ""]);
+      await new Promise((r) => deadT.on("exit", r));
+      fs.writeFileSync(path.join(dirT, "worker.pid"), `${deadT.pid}\n`);
+      fs.writeFileSync(path.join(dirT, "NOTES.md"), "first crash note.\n\n");
+      const fakeAgent = path.resolve(import.meta.dirname, "fake-agent.mjs");
+      const startT = () => {
+        const p = spawn(process.execPath, [fakeAgent, "--server", base, "--name", "twice", "--token-file", madeT.file, "--root", twiceRoot, "--work", "--work-cmd", path.resolve(import.meta.dirname, "fake-work.mjs")], { stdio: ["ignore", "pipe", "pipe"] });
+        p.stdout.on("data", () => {}); p.stderr.on("data", () => {});   // (drained)
+        return p;
+      };
+      const a1 = startT();
+      let a2: ReturnType<typeof startT> | null = null;
+      try {
+        // (The first crash is recovered by itself — continue — and round 2 starts, its worker slow.)
+        const working2 = await until("round 2 is working", async () => {
+          const x = (await j("GET", `/api/tasks/${idT}`)).json.task;
+          return x.status === "working" && x.round === 2 ? x : null;
+        }, 40000);
+        check("the first interruption is recovered by itself", !!working2);
+        const dbT = openDb(path.join(tmp, "lab.db"));
+        eq("and the recovery is counted", (dbT.prepare("SELECT recoveries FROM tasks WHERE id = ?").get(idT) as { recoveries: number }).recoveries, 1);
+        dbT.close();
+        // (The machine goes down again mid-round: the agent and its worker are killed.)
+        const round2Dir = fs.readdirSync(path.join(twiceRoot, "build/lab/agent/tasks")).map((n) => path.join(twiceRoot, "build/lab/agent/tasks", n)).find((d) => d !== dirT && fs.existsSync(path.join(d, "worker.pid")));
+        const workerPid = round2Dir ? Number(fs.readFileSync(path.join(round2Dir, "worker.pid"), "utf8").trim()) : 0;
+        check("round 2's worker pid is known", workerPid > 0, round2Dir);
+        try { process.kill(a1.pid!, "SIGKILL"); } catch { /* gone */ }
+        if (workerPid) { try { process.kill(workerPid, "SIGKILL"); } catch { /* gone */ } }
+        await until("the first agent is gone", async () => { try { process.kill(a1.pid!, 0); return null; } catch { return true; } }, 10000);
+        // (The agent that starts again says what it left; the rule sees the recovery already spent
+        // and no round ended since: the task waits for the chief or the owner.)
+        a2 = startT();
+        const waited = await until("the task waits for a person", async () => {
+          const x = (await j("GET", `/api/tasks/${idT}`)).json.task;
+          return x.status === "interrupted" ? x : null;
+        }, 40000);
+        check("interrupted again, waiting", !!waited && /recovered by itself once already and no round has ended since/.test(waited.error ?? ""), waited?.error);
+        const msgsT = (await j("GET", `/api/tasks/${idT}`)).json.messages as any[];
+        check("both interruptions said in the thread", msgsT.filter((m) => m.author === "chief" && /machine started again/.test(m.text)).length >= 2 && msgsT.some((m) => /Both interruptions are said here/.test(m.text)), msgsT.map((m) => m.text.slice(0, 50)));
+        eq("and no round is started", (await j("GET", `/api/tasks/${idT}`)).json.task.round, 2);
+        eq("the chief told of the wait once", (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events.filter((e: any) => e.kind === "task-interrupted" && e.ref === `task-${idT}`).length, 1);
+      } finally {
+        try { process.kill(a1.pid!, "SIGKILL"); } catch { /* gone */ }
+        if (a2) { try { process.kill(a2.pid!, "SIGKILL"); } catch { /* gone */ } }
+      }
+      // (With no agent running: the chief can still offer the task again the old way, and cancel it.)
+      eq("offered again by the chief, the old way", (await j("POST", `/api/tasks/${idT}/resume`, {})).json.status, "offered");
+      eq("and cancelled", (await j("POST", `/api/tasks/${idT}/cancel`, {})).json.task.status, "cancelled");
     }
 
     // (A tests job and an experiment that were running when the machine started again: failed

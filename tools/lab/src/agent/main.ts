@@ -122,6 +122,34 @@ export function imageTag(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[.-]+/, "").slice(0, 60) || "local";
 }
 
+/** The words of a recovery in the round's TASK.md (task 85): what happened, what the lab's rule
+ * chose and why, what the scan found, and where to begin — in the same clone (continue), or in a
+ * new one from the remote tip with the earlier clone put aside (start again). */
+function recoveryWords(job: TaskJob, asideName: string | null): string {
+  const r = job.recovery!;
+  const c = r.scan?.clone ?? null;
+  const who = r.by === "lab" ? "The lab's rule chose by itself" : r.by === "owner" ? "The owner chose" : "The chief chose";
+  const found = r.what;
+  if (r.outcome === "start-again") {
+    return [
+      `Its machine started again in the middle of the last round. What the scan found at the agent's start: ${found}.`, "",
+      `${who} to **start again from the remote**: ${r.reason}`, "",
+      asideName
+        ? `The earlier clone was put aside, not deleted, as \`build/lab/agent/work/${asideName}\` — whatever was in it alone (commits not pushed, changes not committed) is there if anyone wants it. This round starts in a new clone made from the branch's remote tip, which has whatever was pushed${c?.remoteTip ? ` (at ${c.remoteTip})` : " — the branch is not at the remote yet"}.`
+        : "There was no earlier clone to put aside: this round starts in a new clone made from the branch's remote tip, which has whatever was pushed.",
+      "",
+      "Begin by looking at `git status` and `git log`, and go on with the task from its thread and notes below — not from the top.",
+    ].join("\n");
+  }
+  return [
+    `Its machine started again in the middle of the last round. What the scan found at the agent's start: ${found}.`, "",
+    `${who} to **continue in the same clone**: ${r.reason}`, "",
+    `This round starts again here, in the same clone, as round ${job.round} of the same task.`,
+    "",
+    "Begin by looking at `git status` and `git log`, commit what is worth keeping, push, and then go on with the task from its thread and notes below — not from the top.",
+  ].join("\n");
+}
+
 export function startAgent(o: AgentOpts): Running {
   const root = path.resolve(o.root ?? REPO_ROOT);
   const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
@@ -578,7 +606,9 @@ export function startAgent(o: AgentOpts): Running {
   }
 
   interface TaskJob { minutes?: number; issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[];
-    /** The last round was interrupted (its machine started again in the middle of it): the clone was left in the middle. */ interrupted?: boolean }
+    /** The last round was interrupted (its machine started again in the middle of it): the clone was left in the middle. */ interrupted?: boolean
+    /** A recovery (task 85): the lab's rule chose what becomes of the task now that this machine started again mid-round — continue in the same clone, or start again from the remote with the earlier clone put aside — with the reason, who chose, what the scan found in words, and the scan's facts. */
+    recovery?: { outcome: string; reason: string; by: string; what: string; scan: { worker: string; clone: { branch: string; remoteTip: string | null; unpushed: number; dirty: number } | null; report: boolean; notes: boolean } | null } }
   /** A view of a proposal of the chief's (#224): its words, and the small round's limits. */
   interface ViewJob { proposal: number; title: string; text: string; about: string; turns: number; minutes: number }
   async function runTask(job: TaskJob, want?: { common: number; own: number }): Promise<void> {
@@ -596,6 +626,20 @@ export function startAgent(o: AgentOpts): Running {
       let pkg = "";
       try { pkg = fs.readFileSync(path.join(packageDir, "PACKAGE.md"), "utf8"); } catch { /* said below */ }
       if (!pkg.trim()) throw new Error("this machine has no package from the lab: a worker is not started without it");
+      // (A recovery (task 85): the lab's rule chose what becomes of the task now that this machine
+      // started again mid-round. Start again: the earlier clone is put aside under a name that
+      // says so — not deleted; someone may want what is in it, and the lab's way of dropping a
+      // clone removes it — and work.sh makes a new one from the branch's remote tip. Continue: the
+      // round goes on in the same clone.)
+      let asideName: string | null = null;
+      if (job.recovery?.outcome === "start-again") {
+        const clone = path.join(workDir, `task-${job.id}`);
+        if (fs.existsSync(clone)) {
+          asideName = `task-${job.id}-aside-${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}`;
+          try { fs.renameSync(clone, path.join(workDir, asideName)); log(`${what}: the earlier clone is put aside as ${asideName} (not deleted)`); }
+          catch (e) { asideName = null; log(`${what}: the earlier clone could not be put aside (${(e as Error).message}): the round starts in it as it is`); }
+        }
+      }
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "PACKAGE.md"), pkg);
       const at = (t: number) => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16);
@@ -604,7 +648,8 @@ export function startAgent(o: AgentOpts): Running {
         `- Branch: \`${job.branch}\`, cut from \`${job.base}\``,
         ...(job.issue ? [`- For issue #${job.issue}${job.issue_title ? `: ${job.issue_title}` : ""}${job.issue_url ? ` (${job.issue_url})` : ""}. The issue is the guidance this task is a part of: it is at the end of this file as it read when the task was given.`] : []),
         `- Round ${job.round}${job.round > 1 ? ": this task was worked on before. The work so far is on the branch, and what was said since is below." : ""}`,
-        ...(job.interrupted ? ["- The last round was interrupted: its machine started again in the middle of it. The clone was left in the middle — look at `git status` before anything else, and commit what is worth keeping first. What was in it is said in the thread below."] : []), "",
+        ...(job.interrupted ? ["- The last round was interrupted: its machine started again in the middle of it. The clone was left in the middle — look at `git status` before anything else, and commit what is worth keeping first. What was in it is said in the thread below."] : []),
+        ...(job.recovery ? ["", "## What happened: this machine started again in the middle of the last round", "", recoveryWords(job, asideName), ""] : []), "",
         "## The goal", "", job.goal, "",
         ...(job.scope ? ["## The scope", "", job.scope, ""] : []),
         "## Done when", "", job.done_when, "",
@@ -866,7 +911,7 @@ export function startAgent(o: AgentOpts): Running {
   const workDir = path.join(root, "build/lab/agent/work");
   let clonesSaid = 0;
   // (Measured beside the agent's calls, not in them: a clone is half a gigabyte to walk.)
-  let clonesFound: { task: number; bytes: number; pushed: boolean }[] | null = null, measuring = false;
+  let clonesFound: { task: number; bytes: number; pushed: boolean; aside?: string }[] | null = null, measuring = false;
   const outOf = (cmd: string, args: string[]) => new Promise<string>((done) => {
     const c = spawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
@@ -878,18 +923,21 @@ export function startAgent(o: AgentOpts): Running {
     if (measuring) return;
     measuring = true;
     try {
-      const out: { task: number; bytes: number; pushed: boolean }[] = [];
+      const out: { task: number; bytes: number; pushed: boolean; aside?: string }[] = [];
       let names: string[] = [];
       try { names = fs.readdirSync(workDir); } catch { /* none */ }
       for (const n of names) {
-        const id = Number(/^task-(\d+)$/.exec(n)?.[1]);
+        // (A clone put aside when its task was started again (task 85) is listed too, under its
+        // task's number and its own name: the lab's way of dropping a clone removes it.)
+        const m = /^task-(\d+)(?:-(aside-[A-Za0-9._-]+))?$/.exec(n);
+        const id = Number(m?.[1]);
         if (!id) continue;
         const dir = path.join(workDir, n);
         const g = async (...a: string[]) => (await outOf("git", ["-C", dir, ...a])).trim();
         // ("pushed": nothing is in it alone: no commit that no remote branch has, no file changed or new.)
         const head = await g("rev-parse", "HEAD");
         const pushed = !!head && !(await g("log", "--oneline", "-1", "HEAD", "--not", "--remotes")) && !(await g("status", "--porcelain")).split("\n").some((l) => l.trim() && l.trim() !== "?? .lab-used");   // (.lab-used: work.sh's own mark)
-        out.push({ task: id, bytes: (Number((await outOf("du", ["-sk", dir])).split(/\s/)[0]) || 0) * 1024, pushed });
+        out.push({ task: id, bytes: (Number((await outOf("du", ["-sk", dir])).split(/\s/)[0]) || 0) * 1024, pushed, ...(m?.[2] ? { aside: n } : {}) });
       }
       clonesFound = out;
     } finally { measuring = false; }
@@ -1124,6 +1172,11 @@ export function startAgent(o: AgentOpts): Running {
           for (const id of a.drop as unknown[]) {
             if (!Number.isInteger(id) || (id as number) < 1) continue;
             fs.rmSync(path.join(workDir, `task-${id}`), { recursive: true, force: true });
+            // (And a clone put aside when the task was started again (task 85): the lab's way of
+            // dropping a clone removes it too.)
+            let names: string[] = [];
+            try { names = fs.readdirSync(workDir); } catch { /* none */ }
+            for (const n of names) if (n.startsWith(`task-${id}-aside-`)) fs.rmSync(path.join(workDir, n), { recursive: true, force: true });
             log(`task ${id}'s clone removed, as asked`);
           }
           clonesSaid = 0;

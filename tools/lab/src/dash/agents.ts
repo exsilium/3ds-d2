@@ -487,7 +487,8 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       let held: number[] | null = null;
       if (Array.isArray(b.clones)) {
         const list = (b.clones as Record<string, unknown>[]).slice(0, 200).filter((c) => Number.isInteger(c?.task) && Number.isFinite(c?.bytes))
-          .map((c) => ({ task: c.task as number, bytes: Math.max(0, Math.round(c.bytes as number)), pushed: c.pushed === true }));
+          .map((c) => ({ task: c.task as number, bytes: Math.max(0, Math.round(c.bytes as number)), pushed: c.pushed === true,
+            ...(typeof c.aside === "string" && c.aside ? { aside: c.aside.replace(/[^\x20-\x7e]/g, "?").slice(0, 120) } : {}) }));
         db.prepare("UPDATE agents SET clones = ? WHERE name = ?").run(JSON.stringify({ at: core.now(), list }), name);
         held = list.map((c) => c.task);
       }

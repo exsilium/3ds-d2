@@ -24,7 +24,8 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 set(_port_root "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(_port_units)
 foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick gold_pickup automap
-           cinematics mpq depth_tags sound_defer storm_reads frame_reads tiles_ahead sprites_ahead sprite_headers draw_miss sprite_governor)
+           cinematics mpq depth_tags sound_defer storm_reads frame_reads tiles_ahead sprites_ahead sprite_headers draw_miss sprite_governor
+           monster_pace player_modes)
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
 endforeach()
 file(GLOB _bink_units CONFIGURE_DEPENDS "${_port_root}/src/game/bink/*.cpp")   # the port's Bink decoder

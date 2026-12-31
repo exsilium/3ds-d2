@@ -8,6 +8,10 @@
 # before it is put on a screen).
 # RED_FAULT=<seconds>: a fault made on purpose that long after the start (a thread of the port's
 # own writes to an unmapped address; compat.c reads red/fault.txt), to show the crash handler.
+# RED_READPAST=1: the read-past-the-end case made on purpose at the start (writes red/readpast.txt
+# on the card; src/red/red_rt.cpp's red_readpast_start reads 63 bytes from the last byte of a
+# mapped region whose next page is not mapped and logs what came back, and a read from the gap
+# after, which is refused).
 # With a CIA (scripts/docker.sh redivivus-ctr-cia: dist/cia/3ds-d2-red-*.cia) it is that,
 # installed in Azahar and started as a console starts it, and not the ELF.
 # The game's files are the ones on Azahar's emulated SD card (sdmc:/3ds/3ds-d2/game, where the
@@ -91,9 +95,10 @@ if [ -z "${RED_KEEP_SESSION:-}" ] && { [ -f "$logs/game.log" ] || [ -f "$logs/st
     old="$ROOT/build/azahar-old/$(date +%Y%m%d-%H%M%S)-red"; mkdir -p "$old"
     mv "$logs/game.log" "$logs/stderr.txt" "$old"/ 2>/dev/null || true
 fi
-rm -f "$red"/*.bmp "$red"/screens* "$red"/fault.txt
+rm -f "$red"/*.bmp "$red"/screens* "$red"/fault.txt "$red"/readpast.txt
 [ -z "${RED_SCREENS:-}" ] || echo "$RED_SCREENS" > "$red/screens.txt"
 [ -z "${RED_FAULT:-}" ] || echo "$RED_FAULT" > "$red/fault.txt"
+[ -z "${RED_READPAST:-}" ] || echo 1 > "$red/readpast.txt"
 # (A script with input of the port's own kind beside it, <script>.input.txt: red_input.cpp reads it.)
 # (And one with the port's own autoplay beside it, <script>.autoplay.txt: the port's autoplay.txt,
 # where an AOT run's is put aside and put back.)

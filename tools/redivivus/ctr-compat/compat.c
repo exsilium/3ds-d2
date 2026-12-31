@@ -22,6 +22,7 @@
 #include <sys/lock.h>
 #include <3ds.h>
 #include "red-build.h"   /* RED_BUILD_ID, RED_VERSION: written by ctr-build.sh */
+#include "red_core.h"    /* the seam's list: red_readpast_start, called from red_start_say below */
 
 #define PAGE 0x1000u
 
@@ -626,6 +627,7 @@ void red_start_say(void) {
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
     vm_say();
     red_fault_thread_start();
+    red_readpast_start();   /* task 78: the read-past-the-end case, behind red/readpast.txt */
 #ifdef RED_PROF
     printf("red: prof: function profiling on (the main thread alone)\n");
 #endif

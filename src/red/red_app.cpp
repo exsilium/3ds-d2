@@ -14,6 +14,7 @@
 // nothing yet: the item's description for
 // PANEL and ZOOM, the map's places, the profiler's rows.
 #include "red/red_reads.h"
+#include "red/red_pacing.h"
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
 #include "app/ctr_netplay.h"
@@ -262,6 +263,7 @@ void load_settings()
     game::install_sound_defer(reads, settings::knobs().sound_defer);
     const auto &k = settings::knobs();
     red::install_reads(reads, k.storm_direct, k.sound_first, k.storm_rate_kib << 10);
+    red::install_pacing(reads, k.monster_pace, k.player_modes);
 }
 
 void frame_size(int width, int height)
@@ -322,6 +324,7 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     if (n++ % 10 == 0) {
         file_lines();
         for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
+        red::pacing_lines();
         if (auto count = game::storm_sound_reads())
             std::printf("storm reads: %lu sounds given priority\n", (unsigned long)count);
         uint32_t worlds, calls, runs;

@@ -4,6 +4,8 @@
 # its game.log has "session: closed", its stderr.txt has the script's quit line, every frame the
 # script names was kept, and Azahar's log has no unmapped access. load-ctr needs a character in
 # the card's save folder: one is put there from the lab's saves and what was there is restored.
+# title-ctr also runs the read-past self-test (RED_READPAST=1): its game.log must show the 63-byte
+# reads answered and the control read from the gap refused (task 80, proposal 127).
 #
 #   tools/redivivus/ctr-lane.sh <main-root> <game-dir> <saves-dir> [out-dir]
 #
@@ -127,8 +129,15 @@ for script in title-ctr world load-ctr; do
     # The run: from this clone (its scripts, its CIA), on the main checkout's Azahar and card.
     # 200 s is enough for load-ctr's 102 s script plus the start; the script's own quit ends it.
     # (ctr-run.sh wipes its output folder, so its own log goes beside it, not in it.)
-    AZAHAR="$AZ" AZAHAR_SDMC="$SD" CTR_RUN_OUT="$run_out" \
-        tools/redivivus/ctr-run.sh 200 "$script" "$cia" > "$out_dir/$script-ctr-run.txt" 2>&1
+    # title-ctr also runs the read-past self-test (RED_READPAST=1: red_readpast_start in
+    # src/red/red_rt.cpp makes the case on purpose at the start and logs what came back).
+    if [ "$script" = title-ctr ]; then
+        AZAHAR="$AZ" AZAHAR_SDMC="$SD" CTR_RUN_OUT="$run_out" RED_READPAST=1 \
+            tools/redivivus/ctr-run.sh 200 "$script" "$cia" > "$out_dir/$script-ctr-run.txt" 2>&1
+    else
+        AZAHAR="$AZ" AZAHAR_SDMC="$SD" CTR_RUN_OUT="$run_out" \
+            tools/redivivus/ctr-run.sh 200 "$script" "$cia" > "$out_dir/$script-ctr-run.txt" 2>&1
+    fi
     run_code=$?
     if [ "$script" = load-ctr ]; then restore_save; fi
     # What the run left: game.log, stderr.txt, the .bmp frames.
@@ -151,6 +160,22 @@ for script in title-ctr world load-ctr; do
         bad="$(log_new | grep -iE 'unmapped|data abort' | grep -viE 'unmapping unmapped buffer')"
         [ -z "$bad" ] || { ok=0; why="Azahar's log: $(printf '%s' "$bad" | head -2 | tr '\n' ' ')"; }
     fi
+    if [ "$ok" = 1 ] && [ "$script" = title-ctr ]; then
+        # The read-past self-test (RED_READPAST=1, set above): the rule is that a read starting
+        # in mapped readable memory is answered with the bytes there plus zeroes, and a read
+        # starting in the gap is refused. Fail when a 63-byte read came back REFUSED or the
+        # control read from the gap came back ANSWERED — a link layout that broke the rule.
+        rp="$(grep '^red: readpast:' "$run_out/game.log" 2>/dev/null || true)"
+        if [ -z "$rp" ]; then
+            ok=0; why="no red: readpast: lines in game.log (the self-test did not run)"
+        elif printf '%s' "$rp" | grep -q 'REFUSED'; then
+            ok=0; why="read-past: $(printf '%s' "$rp" | grep 'REFUSED' | head -1)"
+        elif printf '%s' "$rp" | grep -q 'ANSWERED (wrong)'; then
+            ok=0; why="read-past: $(printf '%s' "$rp" | grep 'ANSWERED' | head -1)"
+        elif ! printf '%s' "$rp" | grep -q 'refused, as before'; then
+            ok=0; why="read-past: no control read from the gap refused"
+        fi
+    fi
     # Every Azahar this run started is ended (ctr-run.sh ends its own; check nothing is left).
     left="$(pgrep -f "[Aa]zahar.*0d2d3e00/content" 2>/dev/null || true)"
     [ -z "$left" ] || { ok=0; why="an Azahar of the run is still there: $(echo $left | tr '\n' ' ')"; }
@@ -168,7 +193,7 @@ rm -f "$save_card"/Tester.* 2>/dev/null || true
 
 echo "ctr-lane: $(( $(date +%s) - began )) s"
 if [ "$failed" = 0 ]; then
-    echo "RESULT red PASS (title-ctr, world, load-ctr: session closed, quit seen, frames kept, no unmapped access)"
+    echo "RESULT red PASS (title-ctr, world, load-ctr: session closed, quit seen, frames kept, no unmapped access; title-ctr read-past self-test: 63-byte reads answered, gap read refused)"
     exit 0
 else
     echo "RESULT red FAIL (see above)"

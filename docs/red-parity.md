@@ -7,7 +7,7 @@
 | A Shell | 5 | 2 | 2 | 0 | 0 | 9 |
 | B Screens | 6 | 1 | 0 | 0 | 0 | 7 |
 | C Controls | 6 | 1 | 0 | 0 | 0 | 7 |
-| D Speed | 5 | 0 | 1 | 3 | 0 | 9 |
+| D Speed | 6 | 0 | 1 | 2 | 0 | 9 |
 | E Cinematics | 1 | 0 | 0 | 0 | 0 | 1 |
 | F Sound | 0 | 1 | 1 | 1 | 0 | 3 |
 | G Saves | 2 | 0 | 1 | 0 | 0 | 3 |
@@ -15,7 +15,7 @@
 | I Network | 1 | 3 | 0 | 0 | 0 | 4 |
 | J Test hooks | 2 | 1 | 0 | 1 | 0 | 4 |
 | K Other | 2 | 0 | 1 | 0 | 0 | 3 |
-| **Total** | 34 | 11 | 6 | 5 | 0 | 56 |
+| **Total** | 35 | 11 | 6 | 4 | 0 | 56 |
 
 ### Remaining work in dependency order
 
@@ -23,7 +23,7 @@ Sizes cover the next check or change, including unfinished parts of working rows
 
 1. **Shell** — A1 (S), A2 (S), A3 (S), A5 (M), A7 (S–M), I4 (S), A9 (S), A4 (L), G3 (S), K3 (M).
 2. **Screens and controls** — B1 (M), B2 (M), C1 (S), C2 (S), C3 (M), C4 (M), C5 (M–L), C6 (M), B5 (M), B6 (S), B7 (S–M), A6 (M).
-3. **Speed** — J4 (L), D1 (L), D2 (M–L), D4 (M), D6 (S), D3 (M), D5 (S–M), D7 (S–M), D8 (M), D9 (S), A8 (L).
+3. **Speed** — J4 (L), D1 (L), D2 (M–L), D4 (M), D3 (M), D5 (S–M), D7 (S–M), D8 (M), D9 (S), A8 (L).
 4. **Cinematics and sound** — E1 (S), F1 (S–M), F2 (S), F3 (S), B3 (L).
 5. **The rest** — G2 (M), H1 (L), H2 (M–L), H3 (L), H4 (M), H5 (M), H6 (M), I1 (S), I2 (L), I3 (M), J1 (S), J2 (L), J3 (M), K1 (S).
 
@@ -81,7 +81,7 @@ First checked at `737103a`, and each row brought up to date by the task that cha
 | D3 | The sprite cache's governor and floor | `src/game/sprite_governor.cpp`, `src/game/d2_memory.cpp` (sites sprite_cache_floor, sprite_cache_counter) | sites, plus writes and reads at Game.exe addresses | **working** — Red builds the shared governor. Patch 0016 supplies the cache limit, usage and eviction count. The floor defaults to 16 MiB and accepts spritemb. | Growth tested at 2 MiB. Arena pressure, spare and rescue signals still need coverage. |
 | D4 | The read path: direct reads, priority, rate, frame reads, tiles and sprites ahead, sprite headers, the draw-miss fetch, the I/O worker | `src/game/storm_reads.cpp`, `frame_reads.cpp`, `tiles_ahead.cpp`, `sprites_ahead.cpp`, `sprite_headers.cpp`, `draw_miss.cpp`, `src/app/ctr_game.cpp` (io_main) | sites in Storm/SFile.cpp and the sprite cache, plus a host I/O worker | **working** — Shared natives via `0015-read-path.patch` and `src/red/red_reads.cpp`. Win32Posix uses `rt_read_core.cpp` through `src/red/red_files.cpp` for prefetch, retained sprites and the emulator SD model. | Town exercised archive reads, prefetch and headers. Monster misses, class loads and hardware timings still need a run. |
 | D5 | The memory pool's sites: block size, block rescue, release | `src/game/d2_memory.cpp` | sites in Fog/Memory.cpp | **nothing** — Fog still chooses block sizes and releases its own blocks. No red spare or rescue hook. | The three return trips left 20144 KiB of arena free at peak. Test fragmentation, safe release and retry under pressure before attaching these sites. |
-| D6 | Monster and player mode pacing | `src/game/monster_pace.cpp`, `player_modes.cpp` | sites in D2Client/Engine/Gfx.cpp | nothing | small — call shared pacing logic from Gfx.cpp hooks if J4 warrants it. |
+| D6 | Monster and player mode pacing | `src/game/monster_pace.cpp`, `player_modes.cpp` | sites in D2Client/Engine/Gfx.cpp | **working** — Shared files compiled unchanged (ctr-project.cmake), natives through the red_native seam. Patch 0019 hooks Gfx.cpp: RedMonsterMode in sPrecacheMonsterModeSprites before the sAsyncLoadMonsterSprites call, RedPlayerModes replacing the sUpdateNearbyUnitGfx call in ProcessGameGfxLists, and the walk interval as RedMonsterPaceInterval (100 ms on, 600 off). The PlayerModes native's guest_call targets (0x470070, 0x46fb60) reached through extern "C" wrappers in the patch and stash_call cases in red_calls.cpp. Fixture (pacing-on-ctr / pacing-off-ctr, memory-ctr walk): with monsterpace=1, playermodes=2 the log shows "monster pace: a monster's modes asked for one every 100 ms" and "[rt] monster pace: 22 modes asked for, 22 let through, 489 calls left for later, 98 not paced" plus "[rt] player modes: 29 asked for in 3 ms, 29 loaded..."; with both off, "monster pace: off, a monster's modes asked for at once", all calls "not paced", and no player-modes heartbeat lines. Save hashes identical across on/off runs. The memory-ctr walk did not reach the Blood Moor (autoplay "expect level2" FAILED); monster mode requests still came from monster-class units near the camp. | A run that reaches the Blood Moor and fights monsters, to exercise the pacing under load. |
 | D7 | Sound defer | `src/game/sound_defer.cpp` | sites in D2Client/Sound/SoundHdr.cpp | **working** — All five shared sound natives via SoundHdr and the red CPU adapter. | Table changes and completed loads seen in Azahar. Eviction under pressure and console latency remain unmeasured. |
 | D8 | The core-2 workers: the render thread, floor worker, I/O worker, sound thread, SD writer, stall watcher | `src/app/ctr_present.cpp` (render_main), `src/app/ctr_game.cpp` (floor_main, io_main, start_writer_thread, stall_main) | nothing of the game at all (host threads) | **working** — The Kurast presentation run shows the shared render thread on core 2. SDL handles game sound. | medium — share the worker startup and queues for floor, I/O, audio, writer and stall checks where needed (D2, D4, F1, J3). |
 | D9 | The port's file-reading code, reusable as it is: the MPQ reader and the DCC/DC6 decoder | `src/game/mpq.cpp`, `src/game/dcc_decode.cpp` | nothing of the game at all (file reads) | **working** — mpq-ctr: the opening cinematics played through the port's own player. red_rt.cpp's host_path now logs video and archive lookups. The log shows the loose file not found ("red: host_path Data\\Local\\Video\\New_BLIZ640x480.bik: no Data in /3ds/3ds-d2/game"), then the MPQ archives found ("red: host_path patch_d2.mpq -> /3ds/3ds-d2/game/patch_d2.mpq", "d2xvideo.mpq -> ...", "d2video.mpq -> ..."), then the video played ("cinematic: 640x480, 367 frames at 24/1 fps, sound on") — read from the archive by the port's own MPQ reader (mpq.cpp's mpq_find_stored). dcc_decode.cpp is still absent from ctr-project.cmake. | small — link dcc_decode.cpp when needed. It is absent from ctr-project.cmake. |

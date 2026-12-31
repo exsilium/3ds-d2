@@ -1,0 +1,11 @@
+# The red build talking to someone in the camp (issue #206): the port's autoplay taps Warriv,
+# who stands by the fire where a new character arrives, and waits for his menu. Run on a
+# fixture card (ctr-run.sh --fixture), whose character is new.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+50000 shot npc-a.bmp
+60000 shot npc-b.bmp
+70000 shot npc-c.bmp
+80000 shot npc-d.bmp
+95000 quit

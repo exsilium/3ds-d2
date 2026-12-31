@@ -1,0 +1,3 @@
+bottom=map
+maphelp=0
+aimtrace=1

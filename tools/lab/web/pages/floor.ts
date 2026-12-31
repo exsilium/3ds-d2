@@ -26,10 +26,16 @@ export interface FloorMachine {
   experiment: { id: number; label: string; target: string } | null;
 }
 export interface FloorRun { kind: "experiment" | "tests"; id: number; target: string | null; label: string }
+/** An open pull request, as the answer gives it: its checks' state as one phrase. */
+export interface FloorPr { number: number; title: string; branch: string; url: string; checks: string }
 export interface FloorAnswer {
   now: number; from: number;
   machines: FloorMachine[];
-  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+  host: { name: string; running: FloorRun[]; could_not_update: string | null;
+    /** The lab's own last update: when, and to which commit; null: none is kept. */
+    updated: { at: number; from: string; to: string; ok: boolean } | null };
+  /** The repository's open pull requests and their checks' state; null: not known. */
+  prs: FloorPr[] | null;
   /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it. */
   update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
   waits: { proposals: { id: number; title: string; status: string; about: string; author: string }[]; tasks: { id: number; title: string; status: string; agent: string }[] };
@@ -117,7 +123,7 @@ export function waitRows(w: FloorAnswer["waits"]): WaitRow[] {
   const tasks = [...w.tasks].sort((a, b) => (a.status === "waiting" ? 0 : 1) - (b.status === "waiting" ? 0 : 1) || b.id - a.id);
   return [
     ...proposals.map((p) => ({ kind: "proposal" as const, id: p.id, title: p.title,
-      word: p.author === "chief" ? "the chief's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
+      word: p.author === "chief" ? "the chief's own" : p.author === "owner" ? "the owner's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
       who: p.about === "lab" ? "the lab" : "3ds-d2", href: `#/board/proposal-${p.id}` })),
     ...tasks.map((t) => ({ kind: "task" as const, id: t.id, title: t.title,
       word: t.status === "waiting" ? "waits for an answer" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),
@@ -140,6 +146,13 @@ export function updateWaitingWord(w: FloorAnswer["update_waiting"], now: number)
   if (!w) return null;
   const held = w.held_by.length ? w.held_by.join(", ") : "nothing";
   return `an update waits: ${held} — it goes ahead when nothing would be disturbed, or in at most ${w.limit_s} s (asked ${ago(w.since, now)})`;
+}
+
+/** The open pull requests as a line of words with a link each, for the top of the page; null:
+ * not known (the ask failed), and an empty list: none are open. */
+export function prsRows(prs: FloorAnswer["prs"]): { word: string; href: string }[] | null {
+  if (prs === null) return null;
+  return prs.map((p) => ({ word: `#${p.number} ${p.title} — ${p.checks}`, href: p.url }));
 }
 
 /** A count of tokens as it is read: 4.3M, 71k (as the Tasks page reads them). */
@@ -216,6 +229,7 @@ export async function floorPage(): Promise<HTMLElement> {
   const today = todayRows(a.today);
   const time = timelineRows(a.timeline, a.from, a.now);
   const host = hostRows(a.host);
+  const prs = prsRows(a.prs);
   const idle = rows.filter((r) => r.idle).length;
   const atWork = rows.filter((r) => r.state === "working" || r.state === "tests" || r.state === "experiment").length;
   const couldNot = rows.filter((r) => r.couldNotUpdate).length;
@@ -244,7 +258,19 @@ export async function floorPage(): Promise<HTMLElement> {
     h("span", { class: "dot is-own" }), h("span", { class: "mono" }, a.host.name),
     h("span", { class: "dim" }, "the lab's host — takes no tasks; runs now:"),
     host.length ? host.map((r) => h("a", { class: "chip", href: r.href }, r.word)) : h("span", { class: "dim" }, "nothing"),
+    a.host.updated ? h("span", { class: "dim" }, a.host.updated.ok
+      ? `· last updated ${ago(a.host.updated.at, a.now)}, to ${a.host.updated.to}`
+      : `· last update failed ${ago(a.host.updated.at, a.now)}; still at ${a.host.updated.to}`) : null,
     a.host.could_not_update ? h("span", { class: "task-badge is-failed", title: "The lab's own last update was refused: the new code did not come up on a spare port, and the server stays on the code it has" }, `could not update: ${a.host.could_not_update}`) : null);
+
+  // ---- the repository's open pull requests, as a line at the top: what waits for the owner to
+  // merge is part of what waits. Asked of gh at most once in five minutes (the server's cache);
+  // where the ask fails, not known. ----
+  const prsLine = h("div", { class: "floor-host floor-prs" },
+    h("span", { class: "dim" }, "Open pull requests:"),
+    prs === null ? h("span", { class: "dim" }, "not known (the gh command could not be asked)")
+      : prs.length ? prs.map((p) => h("a", { class: "chip", href: p.href }, p.word))
+      : h("span", { class: "dim" }, "none"));
 
   // ---- what waits for a decision ----
   const waitsCard = h("section", { class: "card pkg floor-waits" },
@@ -310,6 +336,7 @@ export async function floorPage(): Promise<HTMLElement> {
       h("span", { class: "spacer" }),
       h("span", { class: "dim" }, "updates by itself")),
     waitingWord ? h("div", { class: "card pkg note" }, waitingWord) : null,
+    prsLine,
     rows.length ? machineTable : h("div", { class: "card empty" }, "No machine takes tasks yet."),
     hostLine,
     waitsCard,

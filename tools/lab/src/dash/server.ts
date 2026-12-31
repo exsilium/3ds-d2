@@ -26,7 +26,8 @@ import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
 import { startPackages } from "./package.ts";
 import { startWork } from "./work.ts";
-import { floorAnswer } from "./floor.ts";
+import { floorAnswer, ghOpenPrs } from "./floor.ts";
+import type { FloorPr } from "./floor.ts";
 import { startFollow } from "./follow.ts";
 import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
@@ -96,6 +97,9 @@ export interface DashOpts {
   packageCmd?: string;
   /** An issue as the project's host has it, in place of asking "gh" (a test's). */
   issue?: (n: number) => { title: string; url: string; text: string } | null;
+  /** The repository's open pull requests and their checks, in place of asking "gh" (a test's).
+   * Asked at most once in five minutes either way; a failure is kept as not known. */
+  prs?: () => FloorPr[] | null;
   /** The first common package's text (#224) where the lab has none: build/lab/package/common.md if the machine has one, unless said; "": none. */
   packageSeed?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
@@ -209,6 +213,18 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     const lines = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").map((l) => l.trim()).filter(Boolean);
     return { ok: r.status === 0, from, to: head() ?? from, said: (lines[lines.length - 1] ?? (r.status === 0 ? "pulled" : "git pull failed")).slice(0, 300) };
   });
+  // The repository's open pull requests, for the Floor's line at the top: asked of gh at most
+  // once in five minutes (the page redraws every ten seconds), and a failure kept as not known
+  // for the same five minutes, so a gh that fails is not asked on every redraw.
+  let prsSeen = { at: 0, value: null as FloorPr[] | null };
+  const openPrs = (): FloorPr[] | null => {
+    if (Date.now() - prsSeen.at > 300000) {
+      let value: FloorPr[] | null = null;
+      try { value = (opts.prs ?? (() => ghOpenPrs(experiments.core.root)))(); } catch { value = null; }
+      prsSeen = { at: Date.now(), value };
+    }
+    return prsSeen.value;
+  };
   const labState = () => {
     let updated: unknown = null;
     try { updated = JSON.parse(fs.readFileSync(labUpdateFile, "utf8")); } catch { /* never */ }
@@ -741,7 +757,7 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     // The Floor page (#224): the whole lab at a glance, in one answer, from what the lab already
     // keeps (src/dash/floor.ts). Read by anyone who reads the lab, as the tasks are.
     if (p === "/api/floor" && get) return floorAnswer(db, { localName: experiments.core.localName, now: experiments.core.now(),
-      updateWaiting: () => updateWaiting, labUpdated: () => labState().updated });
+      updateWaiting: () => updateWaiting, labUpdated: () => labState().updated, prs: openPrs });
     if (p === "/api/tasks" && get) return work.tasks();
     if (p === "/api/tasks" && post) {
       ownMachine(req);

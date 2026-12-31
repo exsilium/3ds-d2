@@ -41,7 +41,7 @@ fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
 // started again, and the check that the new code comes up on a spare port before it does.)
 let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
 let labCheck = { ok: true, said: "" };
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, checkStart: async () => ({ ok: labCheck.ok, said: labCheck.said }), issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, checkStart: async () => ({ ok: labCheck.ok, said: labCheck.said }), issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), prs: () => null, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
   follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async (from: string) => { diffFrom = from; return branchChanged; }, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
@@ -664,6 +664,15 @@ try {
       eq("a proposal of the chief's is with the owner from its making", mine.json.status, "escalated");
       const own = await decide(mine.json.id, { decision: "accept", as: "chief" });
       eq("the chief's decision on its own proposal is refused, and says why", [own.status, /own/.test(own.json?.error ?? "")], [409, true]);
+      // The four cases of who decides what: the chief on the chief's own (refused, above), the
+      // chief on the owner's (refused), the owner on the owner's own (allowed), the owner on the
+      // chief's (allowed, below).
+      const ours = await j("POST", "/api/proposals", { about: "lab", title: "The owner's own proposal", text: "Words of the owner's own." });
+      eq("a proposal of the owner's is with the owner from its making", [ours.status, ours.json.author, ours.json.status], [200, "owner", "escalated"]);
+      const chiefOnOurs = await decide(ours.json.id, { decision: "accept", as: "chief" });
+      eq("the chief's decision on a proposal of the owner's is refused, and says why", [chiefOnOurs.status, /owner's/.test(chiefOnOurs.json?.error ?? "")], [409, true]);
+      const ownerOnOurs = await decide(ours.json.id, { decision: "accept" });
+      eq("the owner decides a proposal of their own", [ownerOnOurs.status, ownerOnOurs.json.status, ownerOnOurs.json.decided_by], [200, "accepted", "owner"]);
       eq("an agent proposes for itself alone, with its session's token", [(await j("POST", "/api/agent/far/proposals", { about: "lab", title: "One more", text: "Words." }, token)).json.author, (await j("POST", "/api/agent/near/proposals", { about: "lab", title: "As another", text: "Words." }, token)).status, (await fetch(`${base}/api/agent/far/proposals`, { method: "POST", body: "{}" })).status], ["far", 403, 401]);
       // What became of an accepted one: a task given for it, and built.
       const follow = (id: number, b: unknown) => j("POST", `/api/proposals/${id}/follow`, b);
@@ -672,6 +681,9 @@ try {
       const after = (await list()).find((p) => p.id === lab.id);
       check("a task given for it is tied to it, and said in its thread", given.status === 200 && after.tasks.length === 1 && after.tasks[0].id === given.json.id && after.tasks[0].agent === "near" && ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text.includes(`Task ${given.json.id} is given for this`), after);
       eq("a task is not given for one that was declined, nor tied to a task that is not", [(await task({ agent: "near", branch: "feature/from-a-declined", proposals: [port.id] })).status, (await follow(lab.id, { task: 99999 })).status], [409, 404]);
+      // (Proposal 89: the refusal is checked before anything is written — no row is left behind
+      // for a later poll to take, as one was before.)
+      eq("and the refused create leaves no task row behind", ((await j("GET", "/api/tasks")).json as any[]).filter((t) => t.branch === "feature/from-a-declined").length, 0);
       const built = await follow(lab.id, { built: true, note: "In commit abc1234.", as: "chief" });
       eq("said built, with a word on it", [built.json.built > 0, built.json.built_note, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text], [true, "In commit abc1234.", "Built. In commit abc1234."]);
       await j("POST", `/api/tasks/${given.json.id}/cancel`, {});
@@ -944,6 +956,58 @@ try {
     } finally {
       if (agent2) await agent2.stop();
       await d2.close();
+    }
+  }
+
+  // ---- the Docker containers a stopped run started are stopped with it (proposal 85) ----
+  // A run's containers are the daemon's, not its process group's: cancelled from the lab, the run
+  // is ended and the containers it started — found by snapshotting `docker ps` around it, by this
+  // agent's own image tag — are stopped with it; one already running when the run began is not
+  // its own and is left alone. The daemon here is the test's own, not the machine's. A container
+  // whose `docker run` client was killed mid-start appears in docker ps only after the first
+  // sweep, so a second sweep a few seconds later stops it (proposal 93): the test's daemon adds
+  // one after the first sweep has run, and the second sweep takes it.
+  {
+    const dockFar = path.join(tmp, "docker-far");
+    fs.mkdirSync(dockFar, { recursive: true });
+    const made = mintToken(labRoot, "dockerly");
+    const running = new Set<string>(["preexisting0000"]);
+    const stoppedIds: string[][] = [];
+    const docker = { running: () => new Set(running), stop: (ids: string[]) => { stoppedIds.push([...ids]); for (const id of ids) running.delete(id); } };
+    const logD: string[] = [];
+    let agentD: ReturnType<typeof startAgent> | null = null;
+    try {
+      agentD = startAgent({ server: base, name: "dockerly", token: made.token, root: dockFar, described: machine("dockerly", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"), docker, log: (l) => logD.push(l) });
+      await until("the docker agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "dockerly" && a.online));
+      const t = await j("POST", "/api/tasks", { agent: "dockerly", title: "A slow round with a container", goal: "be slow", done_when: "It is done.", branch: "task/docker-slow" });
+      const id = t.json.id as number;
+      const oneD = async () => (await j("GET", `/api/tasks/${id}`)).json;
+      // (The worker's log says the worker is running: the run's snapshot of the containers was
+      // taken before it started, so what the test adds now is the run's own.)
+      const workerLog = await until("the round's worker is running", async () => {
+        const dir = path.join(dockFar, "build/lab/agent/tasks");
+        let names: string[] = [];
+        try { names = fs.readdirSync(dir); } catch { return null; }
+        const n = names.find((x) => x.startsWith(`${id}-`));
+        if (!n) return null;
+        try { return fs.readFileSync(path.join(dir, n, "worker.log"), "utf8").includes("fake worker") ? true : null; } catch { return null; }
+      }, 30000);
+      check("the round's worker log is there", !!workerLog);
+      running.add("startedmidround0");
+      eq("the task is cancelled while it works", (await j("POST", `/api/tasks/${id}/cancel`, {})).json.task.status, "cancelled");
+      const saw = await until("the run's container is stopped with it", async () => (stoppedIds.length ? true : null), 30000);
+      check("the container the run started is stopped, and the one already running is left alone", !!saw && stoppedIds.length === 1 && stoppedIds[0].join() === "startedmidround0" && running.has("preexisting0000"), [stoppedIds, [...running]]);
+      check("it is said in the agent's log", logD.some((l) => l.includes("Docker container") && l.includes("stopped with it") && l.includes("startedmidro")), logD);
+      // (The late container: added now, after the first sweep has run, as one whose client was
+      // killed mid-start appears only after it. The second sweep, a few seconds later, stops it.)
+      running.add("killedmidstart00");
+      const saw2 = await until("the second sweep stops the container that appeared after the first", async () => (stoppedIds.length >= 2 ? true : null), 20000);
+      check("the second sweep stops the late container, and the one already running is still left alone",
+        !!saw2 && stoppedIds.length === 2 && stoppedIds[1].join() === "killedmidstart00" && running.has("preexisting0000"), [stoppedIds, [...running]]);
+      check("the second sweep is said in the agent's log too", logD.filter((l) => l.includes("Docker container") && l.includes("stopped with it")).length === 2, logD);
+      await until("the agent is free again", async () => (agentD!.idle() ? true : null), 40000);
+    } finally {
+      if (agentD) await agentD.stop();
     }
   }
 

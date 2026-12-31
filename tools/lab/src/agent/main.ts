@@ -40,6 +40,34 @@ interface Job {
 }
 /** A commit's test lanes (#210): the commit and the lanes' names, which scripts/tests-at.sh turns into its own commands. */
 interface TestsJob { id: number; commit: string; lanes: string[] }
+/** The Docker containers of this agent's own images, as the daemon lists them (proposal 85): what
+ * is running, and a way to stop some. A run's containers are the daemon's, not its process
+ * group's, so they are tracked here to be stopped with a run that is stopped. */
+export interface DockerContainers { running(): Set<string>; stop(ids: string[]): void }
+
+/** The containers of one image tag's own (`3ds-d2/*:<tag>`, as scripts/docker.sh tags them with
+ * D2_IMAGE_TAG): a machine with no Docker, or not reached, has none. */
+function dockerOwn(tag: string): DockerContainers {
+  const own = new RegExp(`^3ds-d2/[a-z0-9._-]+:${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  return {
+    running() {
+      const ids = new Set<string>();
+      try {
+        const out = execFileSync("docker", ["ps", "--no-trunc", "--format", "{{.ID}} {{.Image}}"], { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+        for (const line of out.split("\n")) {
+          const m = /^(\S+)\s+(\S+)\s*$/.exec(line);
+          if (m && own.test(m[2])) ids.add(m[1]);
+        }
+      } catch { /* no Docker here, or not reached: nothing tracked */ }
+      return ids;
+    },
+    stop(ids) {
+      if (!ids.length) return;
+      try { execFileSync("docker", ["stop", ...ids], { encoding: "utf8", timeout: 120000, stdio: ["ignore", "pipe", "ignore"] }); } catch { /* said by the caller's log line */ }
+    },
+  };
+}
+
 export interface AgentOpts {
   server: string; name: string; token: string;
   /** Where build/lab is (the repository, or a test's folder) and the runner in place of session.sh. */
@@ -72,6 +100,10 @@ export interface AgentOpts {
   /** The check that the checkout's new code starts, before this process starts again on it (#224);
    * the command line's is checkEntryStart below. A test's own in place of it. */
   checkStart?: () => { ok: boolean; said: string };
+  /** The Docker containers this agent's runs start, tracked so that a run that is stopped takes
+   * them with it (proposal 85). The daemon's own asking by default; a test's fake, or null for
+   * none. A described machine (a test's) has none unless one is given. */
+  docker?: DockerContainers | null;
   log?: (line: string) => void;
 }
 export interface Running { stop(): Promise<void>; idle(): boolean }
@@ -104,7 +136,16 @@ export function startAgent(o: AgentOpts): Running {
   // own, and neither builds over the other's images nor ends the other's containers. Everything
   // the agent starts inherits it. A tag set by whoever started the agent is left as it is.
   if (!o.described && !process.env.D2_IMAGE_TAG) process.env.D2_IMAGE_TAG = imageTag(o.name);
+  // The Docker containers a run starts belong to the daemon, not to the run's process group: when
+  // the run is stopped they keep running orphaned, and once two containers from a stopped run
+  // compiled in the same build directory as a new run (proposal 85). They are this agent's own by
+  // their image's tag (above), so another agent's containers, under its own tag, are never touched.
+  const docker: DockerContainers | null = o.docker === undefined ? (o.described ? null : dockerOwn(process.env.D2_IMAGE_TAG ?? "local")) : o.docker;
   let stopped = false, busy = false;
+  /** How many runs this agent has begun (each driveOne, and an orphaned round taken up): the
+   * second sweep a stopped run schedules (proposal 93) fires only where no run has begun since,
+   * so that a run still going is never touched by an earlier run's sweep. */
+  let runsBegun = 0;
   let child: ChildProcess | null = null;
   /** The worker of a round this agent took up after its own death (proposal 84), to be ended with it. */
   let workerPid: number | null = null;
@@ -332,11 +373,26 @@ export function startAgent(o: AgentOpts): Running {
   // meanwhile whether to stop. `st` is the run's state, which the caller reads after.
   // What a program this agent starts is given of its own surroundings: all but the lab's token.
   const childEnv = (): NodeJS.ProcessEnv => { const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root }; delete e.LAB_AGENT_TOKEN; return e; };
+  /** The Docker containers a run started, stopped with it where the run is stopped (proposal 85).
+   * `before` is the snapshot taken when the run began: what was already running is not the run's
+   * and is left alone. Where no `before` is given — a round taken up after this agent's own death
+   * (proposal 84), whose containers were started before this process began — every container of
+   * this agent's tag is that round's own (this process runs nothing else), and all are stopped. */
+  const stopRunContainers = (what: string, before?: Set<string>): void => {
+    if (!docker) return;
+    const ids = [...docker.running()].filter((id) => !before?.has(id));
+    if (!ids.length) return;
+    docker.stop(ids);
+    log(`${what}: ${ids.length} Docker container${ids.length === 1 ? "" : "s"} the run started, stopped with it (${ids.map((id) => id.slice(0, 12)).join(", ")})`);
+  };
   interface Driven { problem: string | null; code: number | null; signal: string | null; cancelled: boolean }
   async function driveOne(x: { program: string; args: string[]; dir: string; said: string; st: Driven; send: () => Promise<void>; running: Record<string, number>; what: string; /** The round's worker pid file, written at the start (proposal 84). */ pidFile?: string }): Promise<void> {
     const { st } = x;
+    runsBegun++;
     const fd = fs.openSync(path.join(x.dir, x.said), "a");
     const node = /\.(mjs|js|ts)$/.test(x.program);
+    // (The containers already running when the run begins are not its own: proposal 85.)
+    const containersBefore = docker?.running() ?? new Set<string>();
     const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: childEnv() });
     fs.closeSync(fd);
     // (The round's worker pid, for an agent that starts again to take the round up — proposal 84.
@@ -371,6 +427,17 @@ export function startAgent(o: AgentOpts): Running {
       }
     }
     child = null;
+    // (A run that was stopped — cancelled by the lab, or the agent itself ending — takes the
+    // Docker containers it started with it: proposal 85. A second sweep a few seconds later —
+    // the delay the stop already schedules for its SIGKILL — catches a container whose
+    // `docker run` client was killed mid-start and so appears in docker ps only after the
+    // first sweep: proposal 93. Where a new run has begun since, the sweep is left alone:
+    // that run's own snapshots govern its containers, and a run still going is never touched.)
+    if (st.cancelled || stopped) {
+      stopRunContainers(x.what, containersBefore);
+      const seq = runsBegun;
+      setTimeout(() => { if (runsBegun === seq) stopRunContainers(x.what, containersBefore); }, 5000).unref();
+    }
   }
 
   // ---- a commit's test lanes (#210) ----
@@ -574,6 +641,7 @@ export function startAgent(o: AgentOpts): Running {
    * its files sent as they are made, the lab asked meanwhile whether to stop — and its end sent
    * when the worker ends. One whose worker has already ended has its files and its end sent now. */
   async function adoptRound(x: Orphan): Promise<void> {
+    runsBegun++;
     const send = sender(x.id, "tasks");
     const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
     const what = `task ${x.id} (taken up)`;
@@ -596,6 +664,8 @@ export function startAgent(o: AgentOpts): Running {
               st.cancelled = true;
               log(`${what}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}: the worker is ended`);
               group("SIGTERM");
+              // (Every container of this agent's tag is this round's own: proposal 85.)
+              stopRunContainers(what);
               setTimeout(() => { try { process.kill(x.pid, 0); group("SIGKILL"); } catch { /* gone */ } }, 5000).unref();
             }
           } catch (e) {

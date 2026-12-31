@@ -331,3 +331,20 @@ Task 69 found `gnLastMouseButtonEventType` stuck at 1, so `MessageGameLoop`'s `S
 **What was run.** All from the task clone on MacBookPro: `WHAT=game CC=clang scripts/docker.sh redivivus-arm32` (540 units, 0 failures), then `redivivus-arm32-run /Users/exile/projects/3ds-d2-u2/dist/game` with the marker files in `build/redivivus/` (`framelog.on`, `procmon.on`, `gdbstub.on` with `--break Win32Posix::Mouse --peek gnLastMouseButtonEventType,geGameType [--poke gnLastMouseButtonEventType=0 --poke-at 100]`, `save-from/`): the walk run (`SCRIPT=cost-walk SECONDS_RUN=220`) and two camp poke runs (`SCRIPT=cost69-camp SECONDS_RUN=240`). Per-window figures from a one-use analyzer over the runs' `procmon.txt`/`run.txt`/`pcs.txt`, preserved under `build/redivivus/task70/` (not committed).
 
 **What was not checked.** The Windows Game.exe itself was not inspected (the lab's rules): the evidence is the Redivivus source decompiled from the 1.14d Mac binary — whose own shell posts 0x1C only for activate/deactivate — plus Win32 semantics and the observed behaviour of the Windows game. The idle-machine regime (frame work well under the 40 ms gate, where the spin the sleep replaces would dominate and cost no frame rate) was not reachable under qemu on this shared machine; whether the console is in that regime is the owner's measurement to take. The console build was not re-run (nothing in it changed).
+
+## The floor queue on red (task 76, #206)
+
+Leave D2 off. In the Rogue Encampment the **whole** floor pass took about 2 ms of main-thread CPU under qemu. Even removing it entirely would save at most 5–6% of the measured frame CPU. A tile queue can move only part of it.
+
+| Level 1, same fresh Barbarian | Frames | Floor (ms) | Frame excluding present (ms) | Floor share excluding present | Frame including present (ms) | Floor share including present |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standing | 350 | 2.016 | 28.512 | 7.07% | 39.325 | 5.13% |
+| Walking | 261 | 2.131 | 27.623 | 7.71% | 38.920 | 5.48% |
+
+Measured on MacBookPro with the Linux arm32 game (clang `-O2`, qemu-arm cortex-a7, dummy SDL, software drawing). Temporary timers in the patched build copy used `CLOCK_THREAD_CPUTIME_ID` around `Draw::DFloorDraw` in `ViewDraw2` (after underfloor, before rain) and around `sSdlPresent`. Each frame ran from the previous present's return to this one's entry or return. Figures are means and ratios of sums. They include loop and pacing CPU at about 25 fps, exclude other threads, and do not predict native ARM11 time or measure idle time on core 2.
+
+Used `world.txt` through character creation, then the eight holds in `cost-walk.txt` order starting at 72 s, five seconds down and one second up each, quit at 121 s. Logged the framelog UI coordinates every frame. Standing covers 55–69 s at (4673,4548). Walking counts only frames from 72–121 s whose subtile changed since the preceding frame, reaching (4612,4514). The original world script's single hold never moved the player in a separate run (349 standing frames, 5.55% including present).
+
+`dFloor.cpp` selects tiles and builds light grids. The D2gfx call goes through D2Uni's `UniDrawGroundTile` (sprite cache lookup and panel offset) to the helper `D2gfx::DrawGroundTile` in `D2GFX.cpp`. Only the last step for flat-lit tiles is a candidate for the AOT queue. Checking eligibility, copying light grids, preserving stacked tile order and draining before other draws all cost time. [The console test](hardware-test.md) cut AOT's median game-thread floor time from 6.33 to 3.76 ms. That saving cannot be assumed here.
+
+Red already uses core 2 for `render_main` and the higher-priority read worker. A worker below both could use gaps as AOT's `floor_main` does, but a busy renderer leaves the game thread to finish outstanding tiles at the barrier. Core 1's 30% fallback can stall that barrier. Given the small measured share, keep drawing synchronously unless native profiling finds a larger cost and spare time during the pass.

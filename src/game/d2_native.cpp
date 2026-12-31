@@ -570,7 +570,7 @@ uint32_t dc6_remap2(Cpu &c) { return dc6_remapped(c, OpRemap2{H(c.arg(3)), H(c.a
 struct RemapCheck {
     const char *name;
     uint32_t orig, keep;   // the original, and its first whole instructions' bytes (5 or more) the trampoline copies
-    uint32_t tramp = 0, calls = 0, bad = 0;
+    uint32_t tramp = 0, calls = 0, bad = 0, moved = 0;   // moved: calls the state moved across, not compared (LoadsPending)
 };
 RemapCheck g_remap_check[18] = {{"Dc6Remap", 0x00607e20, 7},    {"Dc6RemapB", 0x00607680, 7},
                                {"Dc6Remap2", 0x006072f0, 7},   {"LightAdd", 0x004747c0, 6},
@@ -4334,13 +4334,38 @@ uint32_t loads_pending(Cpu &c)
 
 // D2_NATIVE_CHECK=1: the native's count, when it gives one, against the
 // original's (install_remap_check's trampoline 6). The original's is kept.
+//
+// The count is compared only when the state held still across the original's
+// call: the native counts before it and again after it, and when the two counts
+// differ a load came in or went out in between — the check's guest_call can
+// yield, and the read thread finishes loads while it does — so the native's
+// first count and the original's answer different states and there is nothing
+// to compare; that is logged, not counted as a difference. What is no longer
+// compared: a count taken on a state that moved during the original's call.
+// Why that is safe: a count of pending loads means something only for one
+// state, and the native's count is still compared with the original's on every
+// call where the state held still.
 uint32_t loads_pending_checked(Cpu &c)
 {
     RemapCheck &k = g_remap_check[6];
-    uint32_t n;
+    uint32_t n, n2 = 0;
     const bool mine = loads_pending_count(n);
     const uint32_t r0 = rt::guest_call(c, k.tramp, {});
     if (mine) {
+        const bool mine2 = loads_pending_count(n2);
+        if (!mine2 || n2 != n) {
+            if (k.moved < 20) {
+                if (mine2)
+                    rt::logf("native check: LoadsPending gave %u, the game's %u, again %u: the state moved across the game's call, not compared",
+                             n, r0, n2);
+                else
+                    rt::logf("native check: LoadsPending gave %u, the game's %u, and cannot count it now: the state moved across the game's call, not compared",
+                             n, r0);
+            }
+            k.moved++;
+            check_note(k, false);
+            return r0;
+        }
         const bool bad = n != r0;
         if (bad && k.bad < 20)
             rt::logf("native check: LoadsPending gave %u, the game's %u", n, r0);

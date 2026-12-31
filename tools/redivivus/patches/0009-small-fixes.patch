@@ -9,7 +9,7 @@
      eD2Quests eQuestId;
 --- a/Source/D2Game/Game/Server.cpp
 +++ b/Source/D2Game/Game/Server.cpp
-@@ -1244,5 +1244,5 @@
+@@ -1251,5 +1251,5 @@
  
  // Frees unused dropped items every 1500 frames (60 seconds at 25 FPS). When dwGameFrame is exact multiple of 0x5dc (1500), iterates all 5 acts and calls FreeUnusedItems + FreeUnusedItems for each. Removes items that have been on ground too long or in inactive state. Prevents memory leaks from abandoned loot in long-running games. Returns frame counter / 1500.
 -static void sFreeUnusedItemsPeriodic(::SGAMEDATA * pGamee) {

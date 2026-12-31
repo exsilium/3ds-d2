@@ -69,7 +69,7 @@
        D2Lang::Unicode::UNISYS::toUnicode(wszMpText, wszMpFormatted);
 --- a/Source/D2Client/UI/char.cpp
 +++ b/Source/D2Client/UI/char.cpp
-@@ -716,6 +716,9 @@ void __stdcall InputStatScreenMouseUp(D2UIMouseMsgStrc * pMsg) {
+@@ -737,6 +737,9 @@ void __stdcall InputStatScreenMouseUp(D2UIMouseMsgStrc * pMsg) {
            gaStatScreenButtons[nBtnIdx].bHitTest = 0;
            if (nMouseY > gaStatScreenButtons[nBtnIdx].nY + Inv::gnPanelOffsetY + nScreenSizeY - 0x1f6 && nMouseY < gaStatScreenButtons[nBtnIdx].nY + Inv::gnPanelOffsetY + nScreenSizeY - 0x1e0 && nMouseX > gaStatScreenButtons[nBtnIdx].nX + Inv::gnPanelOffsetX && nMouseX < gaStatScreenButtons[nBtnIdx].nX + Inv::gnPanelOffsetX + 0x28) {
              int nPoints = D2Common::Stats::StatsEx::StatsGetCurrentStat(pPlayer, UNITSTAT_statpts, 0);

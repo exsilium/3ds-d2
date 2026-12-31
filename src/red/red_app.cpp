@@ -13,6 +13,7 @@
 // the red build's objects and answers what it asks of the app around it. What is answered with
 // nothing yet: HOME and the settings' save (service), screenshots, the item's description for
 // PANEL and ZOOM, the map's places, the notices, the profiler's rows.
+#include "red/red_reads.h"
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
 #include "app/ctr_netplay.h"
@@ -25,6 +26,9 @@
 #include "game/automap.h"
 #include "game/autoplay.h"
 #include "game/controls.h"
+#include "game/sound_defer.h"
+#include "game/storm_reads.h"
+#include "game/port_options.h"
 #include "game/d2_menus.h"
 #include "game/d2_state.h"
 #include "game/d2_units.h"
@@ -118,20 +122,6 @@ void setup()
     // chosen in either build is the other's), the bottom screen's view and the INFO tab's figures:
     // the app's own units, handed the red build's objects.
     {
-        settings::Shell ss;
-        ss.screen = &g_ss;
-        ss.controls = &g_controls;
-        ss.storage_closed = session::storage_closed_flag();
-        ss.path = "sdmc:/3ds/3ds-d2/settings.txt";
-        settings::Hooks sh;   // the AOT core's own knobs: nothing of this core's
-        sh.set_aot_fns = [](uint32_t, uint32_t) {};
-        sh.set_aot_min_us = [](double) {};
-        sh.set_big_room_test = [](bool) {};
-        sh.set_sound_protect = [](bool) {};
-        sh.set_sound_limit_test = [](uint32_t) {};
-        sh.draw_phases_set = [](bool) {};
-        settings::setup(ss, sh);
-        settings::load();
         red::install_stash(g_ss);
         red::install_panels(g_ss);
         red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
@@ -235,6 +225,30 @@ namespace red {
 game::SecondScreen &second_screen() { return g_ss; }
 game::Osk &keyboard() { return g_osk; }
 
+// Storm can queue its first read before the input pump runs.
+void load_settings()
+{
+    settings::Shell ss;
+    ss.screen = &g_ss;
+    ss.controls = &g_controls;
+    ss.storage_closed = session::storage_closed_flag();
+    ss.path = "sdmc:/3ds/3ds-d2/settings.txt";
+    settings::Hooks sh;
+    sh.set_aot_fns = [](uint32_t, uint32_t) {};
+    sh.set_aot_min_us = [](double) {};
+    sh.set_big_room_test = [](bool) {};
+    sh.set_sound_protect = game::set_sound_protect;
+    sh.set_sound_limit_test = game::set_sound_limit_test;
+    sh.draw_phases_set = [](bool) {};
+    settings::setup(ss, sh);
+    settings::load();
+    d2rt::Cpu reads;
+    start_files(reads);
+    game::install_sound_defer(reads, settings::knobs().sound_defer);
+    const auto &k = settings::knobs();
+    red::install_reads(reads, k.storm_direct, k.sound_first, k.storm_rate_kib << 10);
+}
+
 void frame_size(int width, int height)
 {
     // (Every frame, as the AOT build's app does: the controls count frames by it, and hold a
@@ -250,6 +264,7 @@ void before_stage(const rt::Frame &f)
     netplay::step();
     // The top screen's wide row and 3D mode (ctr_top_screen.cpp), as ctr_game.cpp's own hook does.
     topscreen::step();
+    scan_files(g_ss.port_options() & game::kPortTilePrefetch);
 
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
@@ -272,6 +287,10 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     stats::show_stats(fps, draw_ms, worst_ms);
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
     if (n++ % 10 == 0) {
+        file_lines();
+        for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
+        if (auto count = game::storm_sound_reads())
+            std::printf("storm reads: %lu sounds given priority\n", (unsigned long)count);
         uint32_t worlds, calls, runs;
         game::depth_tags_stats(worlds, calls, runs);
         if (worlds) std::printf("red: depth: %lu worlds, %lu draws, %lu runs\n",

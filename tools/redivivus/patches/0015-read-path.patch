@@ -1,0 +1,418 @@
+--- a/Source/D2CMP/Src/SpriteCache.cpp
++++ b/Source/D2CMP/Src/SpriteCache.cpp
+@@ -18,4 +18,7 @@
+ #include "Source/D2Common/D2Common.h"
+ #include "Source/D2Headers/d2_platform.h"
++#ifdef __3DS__
++extern "C" int RedHeader(char *, void *);
++#endif
+ #include "Source/D2CMP/D2CMPRoot.h"
+ #include "Source/D2CMP/Src/SpriteCache.data.h"
+@@ -554,5 +557,10 @@
+       strcpy(pCacheEntry->szCelName, szCelName);
+       if (pGfxData->dwRenderFlags & 1) {
++#ifdef __3DS__
++        static_assert(offsetof(D2CelFileCacheEntryStrc, adwDirectionOffsets) == 0x1c);
++        if (!RedHeader(szText, pCacheEntry)) {
++#else
+         if (!Codec::LoadPaletteFromFile(szText, pCacheEntry)) {
++#endif
+           pCacheEntry->byCacheFlags |= 1;
+         }
+@@ -1812,5 +1820,20 @@
+ }
+
++#ifdef __3DS__
++extern "C" int RedMiss(void *, unsigned, unsigned);
++extern "C" int RedRequestSprite(void *desc) {
++    return PrecacheSpriteSync(static_cast<D2GfxDataStrc *>(desc));
++}
++extern "C" int RedCheckSprite(void *desc) {
++    return GetOrLoadSprite(static_cast<D2GfxDataStrc *>(desc), 1, 1);
++}
+ int __stdcall GetOrLoadSprite(D2GfxDataStrc * pGfxData, int32_t bCheckOnly, int32_t bLoadAsCel) {
++    return RedFetchAt(pGfxData, bCheckOnly, bLoadAsCel, 0, 0);
++}
++int RedFetchAt(D2GfxDataStrc *pGfxData, int bCheckOnly, int bLoadAsCel, unsigned site, unsigned mode) {
++    static_assert(sizeof(D2GfxDataStrc) >= 0x48);
++#else
++int __stdcall GetOrLoadSprite(D2GfxDataStrc * pGfxData, int32_t bCheckOnly, int32_t bLoadAsCel) {
++#endif
+     // Static local variables (originally global data)
+     static uint32_t gbSpriteCachePaletteReloadNeeded; D2_STATIC_GUARD_BSS(gbSpriteCachePaletteReloadNeeded, "D2CMP::SRC::SpriteCache::GetOrLoadSprite::gbSpriteCachePaletteReloadNeeded");
+@@ -1895,4 +1918,7 @@
+         return 0;
+       }
++#ifdef __3DS__
++      if (site && RedMiss(pGfxData, site, mode)) return 0;
++#endif
+       if (!szSpritePath[0] && !sLoadDC6(szCelName, pGfxData, szSpritePath)) {
+         return 0;
+@@ -1975,4 +2001,9 @@
+ static void * keep_005ff0d0 = (0 ? (AppendToFreeTail(*(D2GfxMemoryStrc * *)0, *(D2SpriteCacheEntryStrc * *)0), (void *)0) : (void *)0);
+ static void * keep_005ff170 = (0 ? (PopFreeHead(*(D2GfxMemoryStrc * *)0), (void *)0) : (void *)0);
++#ifdef __3DS__
++extern "C" int RedReadHeader(char *name, void *record) {
++    return Codec::LoadPaletteFromFile(name, static_cast<D2CelFileCacheEntryStrc *>(record));
++}
++#endif
+ } // namespace D2CMP::SRC::SpriteCache
+ #if !defined(_WIN32) && D2_MAC_CARBON
+--- a/Source/D2CMP/Src/SpriteCache.h
++++ b/Source/D2CMP/Src/SpriteCache.h
+@@ -130,4 +130,7 @@
+ void __stdcall Shutdown(int32_t bReleaseMemory);
+ int __stdcall GetOrLoadSprite(struct D2GfxDataStrc * pGfxData, int32_t bCheckOnly, int32_t bLoadAsCel);
++#ifdef __3DS__
++int RedFetchAt(D2GfxDataStrc *, int, int, unsigned, unsigned);
++#endif
+ // Server sprite precache sync. GuardStack tail confirms BOOL return: GuardStack(1) on two early-out success paths, GuardStack(nLoadResult) on the cache-and-load path, GuardStack(0) on failure.
+ BOOL __stdcall PrecacheSpriteSync(struct D2GfxDataStrc * pGfxData);
+--- a/Source/D2Client/Engine/Gfx.cpp
++++ b/Source/D2Client/Engine/Gfx.cpp
+@@ -1625,5 +1625,9 @@
+               }
+             } else {
++#ifdef __3DS__
++              D2CMP::SRC::SpriteCache::RedFetchAt(&sGfxData, 0, 0, 0x46f7b6, nModeId);
++#else
+               D2CMP::SRC::SpriteCache::GetOrLoadSprite(&sGfxData, 0, 0);
++#endif
+             }
+           }
+@@ -1639,5 +1643,9 @@
+             }
+           } else {
++#ifdef __3DS__
++            D2CMP::SRC::SpriteCache::RedFetchAt(&sGfxData, 0, 0, 0x46f838, nModeId);
++#else
+             D2CMP::SRC::SpriteCache::GetOrLoadSprite(&sGfxData, 0, 0);
++#endif
+           }
+         }
+@@ -3184,5 +3192,9 @@
+     }
+
++#ifdef __3DS__
++    if (!D2CMP::SRC::SpriteCache::RedFetchAt(&sGfxData, 0, 1, 0x472094, 0)) {
++#else
+     if (!D2CMP::SRC::SpriteCache::GetOrLoadSprite(&sGfxData, 0, 1)) {
++#endif
+       return 0;
+     }
+--- a/Source/D2Client/Engine/GfxUtil.cpp
++++ b/Source/D2Client/Engine/GfxUtil.cpp
+@@ -1476,5 +1476,9 @@
+         nBuilt = DC6AssignParams(&sGfxData, pUnit, nullptr, nPaletteShift, nFrame, &nOutItemClassId, nLayerId, -1);
+         if (nBuilt) {
++#ifdef __3DS__
++          nSpriteLoaded = D2CMP::SRC::SpriteCache::RedFetchAt(&sGfxData, 0, 1, 0x4dbda8, 0);
++#else
+           nSpriteLoaded = D2CMP::SRC::SpriteCache::GetOrLoadSprite(&sGfxData, 0, 1);
++#endif
+           if (nSpriteLoaded && sGfxData.pDC6Block) {
+             nOffsetY = D2CMP::SRC::CelCmp::GetDC6OffsetY(sGfxData.pDC6Block);
+@@ -1507,5 +1511,9 @@
+     }
+
++#ifdef __3DS__
++    if (!D2CMP::SRC::SpriteCache::RedFetchAt(&sGfxData, 0, 1, 0x4dbe8c, 0)) {
++#else
+     if (!D2CMP::SRC::SpriteCache::GetOrLoadSprite(&sGfxData, 0, 1)) {
++#endif
+       return 1;
+     }
+@@ -1523,5 +1531,9 @@
+     }
+
++#ifdef __3DS__
++    int nCofBuilt = D2CMP::SRC::SpriteCache::RedFetchAt(&sGfxData, 0, 1, 0x4dbef4, 0);
++#else
+     int nCofBuilt = D2CMP::SRC::SpriteCache::GetOrLoadSprite(&sGfxData, 0, 1);
++#endif
+     if (!(nCofBuilt && sGfxData.pDC6Block)) {
+       return;
+@@ -1544,5 +1556,9 @@
+       D2GfxDataStrc sGfxData;
+       memset(&sGfxData, 0, sizeof(sGfxData));
++#ifdef __3DS__
++      if (DC6AssignParams(&sGfxData, pUnit, nullptr, D2Common::Units::GetDirection(pUnit), nFrameNumber, &nWorldY, 1, -1) && D2CMP::SRC::SpriteCache::RedFetchAt(&sGfxData, 0, 1, 0x4dbfb0, 0)) {
++#else
+       if (DC6AssignParams(&sGfxData, pUnit, nullptr, D2Common::Units::GetDirection(pUnit), nFrameNumber, &nWorldY, 1, -1) && D2CMP::SRC::SpriteCache::GetOrLoadSprite(&sGfxData, 0, 1)) {
++#endif
+         if (sGfxData.pDC6Block) {
+           return IsDC6BlockOnScreen(sGfxData.pDC6Block, nScreenX, nScreenY, 0);
+--- a/Source/D2Client/Sound/SoundHdr.cpp
++++ b/Source/D2Client/Sound/SoundHdr.cpp
+@@ -115,5 +115,11 @@
+ D2SoundListNodeStrc * gpSoundLRUListHead = 0; D2_GLOBAL_GUARD(gpSoundLRUListHead, "gpSoundLRUListHead");
+ static uint32_t gnCurrentGameAudioVolume = 0; D2_STATIC_GUARD(gnCurrentGameAudioVolume, "gnCurrentGameAudioVolume");
+-static unsigned int gdwLastSoundAsyncLoadTick = {}; D2_STATIC_GUARD(gdwLastSoundAsyncLoadTick, "gdwLastSoundAsyncLoadTick");
++#ifdef __3DS__
++// The scan native reads this tick through the link map.
++static volatile unsigned int gdwLastSoundAsyncLoadTick = {};
++#else
++static unsigned int gdwLastSoundAsyncLoadTick = {};
++#endif
++D2_STATIC_GUARD(gdwLastSoundAsyncLoadTick, "gdwLastSoundAsyncLoadTick");
+ static int gnSoundEvictedAudioVolume = 0; D2_STATIC_GUARD(gnSoundEvictedAudioVolume, "gnSoundEvictedAudioVolume");
+ static uint32_t gnSoundAsyncLoadCount = 0; D2_STATIC_GUARD(gnSoundAsyncLoadCount, "gnSoundAsyncLoadCount");
+@@ -129,5 +135,10 @@
+
+ // 1.14d mac: 0009597c
+-static void sCompleteAsyncLoad(D2SoundsTxt * pSoundHdr) {
++#ifdef __3DS__
++extern "C" unsigned RedSound(const char *, void * = nullptr, unsigned = 0);
++extern "C" unsigned RedPlaying(unsigned id) { return GAME::Sound::SoundChannelFind(id) != nullptr; }
++static_assert(sizeof(D2SoundsTxt) == 0x8e && offsetof(D2SoundsTxt, nLoadState) == 0x86);
++#endif
++static void sCompleteAsyncLoad(D2SoundsTxt * pSoundHdr, bool waited = false) {
+     void* nAddress;
+     if (pSoundHdr->nLoadState != 1) {
+@@ -142,5 +153,9 @@
+     pSoundHdr->nLoadState = 2;
+     GAME::Sound::ParseStreamWavHeader(pSoundHdr);
++#ifdef __3DS__
++    RedSound("SoundLoaded", pSoundHdr, waited);
++#else
+     gnSoundAsyncLoadCount--;
++#endif
+ }
+
+@@ -415,4 +430,7 @@
+       }
+
++#ifdef __3DS__
++      RedSound("SoundTable");
++#endif
+       gpSoundHdrGlobal = nTxtSoundsSize;
+       gnSoundIdRangeMax = 0;
+@@ -567,5 +585,9 @@
+           }
+
++#ifdef __3DS__
++          if (RedSound("SoundBusy", pSound, nId)) {
++#else
+           if (GAME::Sound::SoundChannelFind(nId)) {
++#endif
+             continue;
+           }
+@@ -763,5 +785,5 @@
+
+     if (pSound->nLoadState == 1 && bForceSync) {
+-      sCompleteAsyncLoad(pSound);
++      sCompleteAsyncLoad(pSound, true);
+       return;
+     }
+@@ -809,5 +831,9 @@
+       pSound->nSoundDataBytes = nReadSize;
+       UpdateLRUTimestamp(nSoundId);
++#ifdef __3DS__
++      RedSound("SoundAsked", pSound, bRespectRecency);
++#else
+       gnSoundAsyncLoadCount += 1;
++#endif
+       pSound->nLoadState = 1;
+     }
+@@ -818,5 +844,9 @@
+     if (pTxtSounds) {
+       BOOL bForce = !dwTick;
++#ifdef __3DS__
++      if (!dwTick || RedSound("SoundScanDue", nullptr, dwTick)) {
++#else
+       if (!dwTick || (uint32_t)(dwTick - gdwLastSoundAsyncLoadTick) >= 0x19) {
++#endif
+         for (int nRowIndex = 1; nRowIndex <= 2933; nRowIndex++) {
+           D2SoundsTxt* pSoundRow = &pTxtSounds[nRowIndex];
+--- a/Source/D2Uni/Src/uniSprite.cpp
++++ b/Source/D2Uni/Src/uniSprite.cpp
+@@ -17,3 +17,8 @@
+ #include "Source/D2Uni/Src/uniInternal.h"
++#ifdef __3DS__
++namespace D2CMP::SRC::SpriteCache {
++int RedFetchAt(D2GfxDataStrc *, int, int, unsigned, unsigned);
++}
++#endif
+
+ using namespace D2CMP::SRC;
+@@ -253,5 +258,9 @@
+ void __fastcall UniDrawPerspectiveImage(D2GfxDataStrc * pData, int nPosX, int nPosY, DWORD dwGamma, int nDrawMode,
+                                         int nScreenMode, BYTE * pPalette) {
+-    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#ifdef __3DS__
++    if (!SpriteCache::RedFetchAt(pData, 0, 1, 0x511fc9, 0)) {
++#else
++    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#endif
+         return;
+     }
+@@ -274,5 +283,9 @@
+ // ppc 1.10b: 10055880 (1.00 10084984, 1.13d 1005b990, carbon 1.10b 103a4830, carbon 1.13d 103d4070)
+ BOOL __fastcall UniDrawImage(D2GfxDataStrc * pData, int nPosX, int nPosY, DWORD dwGamma, int nDrawMode, BYTE * pPalette) {
+-    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#ifdef __3DS__
++    if (!SpriteCache::RedFetchAt(pData, 0, 1, 0x5120b9, 0)) {
++#else
++    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#endif
+         return 0;
+     }
+@@ -298,5 +311,9 @@
+                                     GLOBALPALLETE nGlobalPaletteShift) {
+     int nDrawMode = (int)eDrawMode;
+-    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#ifdef __3DS__
++    if (!SpriteCache::RedFetchAt(pData, 0, 1, 0x5121b6, 0)) {
++#else
++    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#endif
+         return;
+     }
+@@ -324,5 +341,9 @@
+ void __fastcall UniDrawVerticalCropImage(D2GfxDataStrc * pData, int nPosX, int nPosY, int nSkipLines, int nDrawLines,
+                                          int nDrawMode) {
+-    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#ifdef __3DS__
++    if (!SpriteCache::RedFetchAt(pData, 0, 1, 0x512273, 0)) {
++#else
++    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#endif
+         return;
+     }
+@@ -341,5 +362,9 @@
+ void __fastcall UniDrawClippedImage(D2GfxDataStrc * pData, int nPosX, int nPosY, void * pCropRect, int nDrawMode) {
+     int aClip[4];
+-    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#ifdef __3DS__
++    if (!SpriteCache::RedFetchAt(pData, 0, 1, 0x5122fc, 0)) {
++#else
++    if (!SpriteCache::GetOrLoadSprite(pData, 0, 1)) {
++#endif
+         return;
+     }
+--- a/Source/Fog/Src/AsyncData.cpp
++++ b/Source/Fog/Src/AsyncData.cpp
+@@ -2,4 +2,7 @@
+
+ #include "Source/Fog/Src/AsyncData.h"
++#ifdef __3DS__
++extern "C" unsigned RedRate();
++#endif
+ #include "Source/Fog/Memory.h"
+ #include "Source/Fog/Source/SFile.h"
+@@ -53,5 +56,9 @@
+     }
+
++#ifdef __3DS__
++    Storm::Source::SFile::SFileSetAsyncBudget(RedRate());
++#else
+     Storm::Source::SFile::SFileSetAsyncBudget(0x40000);
++#endif
+     Storm::Source::SFile::SFileSetDataChunkSize(0x4000);
+     if (!nEnable) {
+--- a/Source/Storm/Source/SFile.cpp
++++ b/Source/Storm/Source/SFile.cpp
+@@ -1,4 +1,8 @@
+ #if defined(__3DS__)
+ #include "red_core.h"
++extern "C" void RedReading(bool);
++extern "C" void RedFrameRead(void *, void *, unsigned);
++extern "C" bool RedQueue(void *, void *);
++extern "C" unsigned RedDeadline(void *, void *);
+ #endif
+ // Auto-generated by ghidra-mcp — DO NOT EDIT
+@@ -4406,4 +4410,7 @@
+       nLastSeekPos = pRequest->nSeekFilePos;
+       STORMLINK_Unlink((StormLinkStrc*)pRequest);
++#ifdef __3DS__
++      RedReading(true);
++#endif
+       LeaveCriticalSection(&gSFileCritSect);
+       uint8_t* pReadBuffer = (uint8_t*)gpCurrentAsyncIORequest->pChunkWritePtr;
+@@ -4425,4 +4432,7 @@
+         gpCurrentAsyncIORequest->nChunkBytesRead = 0;
+       }
++#ifdef __3DS__
++      RedReading(false);
++#endif
+       if (gpCurrentAsyncIORequest->pStream) {
+         if (gpCurrentAsyncIORequest->nChunkBytesRead) {
+@@ -4598,4 +4608,7 @@
+       return 0;
+     }
++#ifdef __3DS__
++    RedFrameRead(pFile, pOutputBuffer, nBytesToRead);
++#endif
+     if (!nBytesToRead) {
+       if (lpOverlapped && lpOverlapped->hEvent) {
+@@ -4655,5 +4668,10 @@
+     uint32_t nBytesAvail = 0;
+     uint32_t nChunkSize = gnSFileDataChunkSize;
++#ifdef __3DS__
++    static_assert(offsetof(D2MPQFileStrc, szFileName) == 8 && offsetof(D2ArchiveStrc, nArchiveType) == 0x110);
++    if (pFile->hFile == INVALID_HANDLE_VALUE && !RedQueue(pFile->pArchive, lpOverlapped)) {
++#else
+     if (pFile->hFile == INVALID_HANDLE_VALUE && !pFile->pArchive->nArchiveType) {
++#endif
+       nBytesAvail = InternalReadUnaligned(pFile, pTarget, nReadSize, nReadPos);
+       if (pFile->bChecksumEnabled && pFile->nChecksumState == 2 && pFile->nExpectedFileSize == pFile->pBlockEntry->dwFileSize) {
+@@ -4673,5 +4691,11 @@
+         uint32_t nChunkOffset = nChunk * nChunkSize;
+         uint32_t nThisChunk = D2_MIN(nChunkSize, nReadSize - nChunkOffset);
+-        pRequest = IssueRequest(pFile, nReadPos + nChunk * nChunkSize, pTarget + nChunkOffset, pTarget, nullptr, 0, nullptr, nThisChunk, 0x7fffffff, !lpOverlapped, bLastChunk ? hEvent : nullptr, (lpOverlapped || !bLastChunk) ? 1 : 0, bLastChunk, bLastChunk ? pCompletion : nullptr);
++        pRequest = IssueRequest(pFile, nReadPos + nChunk * nChunkSize, pTarget + nChunkOffset, pTarget, nullptr, 0, nullptr, nThisChunk,
++#ifdef __3DS__
++                                RedDeadline(pFile, lpOverlapped),
++#else
++                                0x7fffffff,
++#endif
++                                !lpOverlapped, bLastChunk ? hEvent : nullptr, (lpOverlapped || !bLastChunk) ? 1 : 0, bLastChunk, bLastChunk ? pCompletion : nullptr);
+         if (!bLastChunk) {
+           nBytesAvail += nThisChunk;
+--- a/Source/StormMac/Win32Posix/KernelFiles.cpp
++++ b/Source/StormMac/Win32Posix/KernelFiles.cpp
+@@ -31,4 +31,9 @@
+
+ #include "Source/StormMac/Win32Posix/Win32PosixKernelPriv.h"
++#ifdef __3DS__
++extern "C" int RedArchive(const char *);
++extern "C" unsigned long long RedReadStart(int, int, long long, void *, unsigned);
++extern "C" void RedReadEnd(int, long long, void *, unsigned, unsigned long long);
++#endif
+
+ namespace {
+@@ -66,4 +71,7 @@
+     }
+     int fd = -1;
++#ifdef __3DS__
++    int archive = -1;
++#endif
+     std::string sPath;
+     bool bDeleteOnClose = false;
+@@ -216,4 +224,8 @@
+     pFile->fd = fd;
+     pFile->sPath = sPath;
++#ifdef __3DS__
++    if (!bWrite && dwCreationDisposition == kOpenExisting)
++        pFile->archive = RedArchive(sPath.c_str());
++#endif
+     pFile->bDeleteOnClose = (dwFlagsAndAttributes & kFlagDeleteOnClose) != 0;
+     HANDLE hFile = Handle_Insert(pFile);
+@@ -236,4 +248,9 @@
+     off_t nOffset = lpOverlapped ? (off_t)(((uint64_t)lpOverlapped->OffsetHigh << 32) | lpOverlapped->Offset) : 0;
+     DWORD nDone = 0;
++#ifdef __3DS__
++    const auto pos = lpOverlapped ? nOffset : pFile->archive >= 0 ? lseek(pFile->fd, 0, SEEK_CUR) : -1;
++    const auto start = RedReadStart(pFile->archive, lpOverlapped ? -1 : pFile->fd, pos, lpBuffer, nBytes);
++    if (!start) nDone = nBytes;
++#endif
+     while (nDone < nBytes) {
+         ssize_t n = lpOverlapped ? pread(pFile->fd, (char*)lpBuffer + nDone, nBytes - nDone, nOffset + nDone)
+@@ -251,4 +268,7 @@
+         nDone += (DWORD)n;
+     }
++#ifdef __3DS__
++    if (start && pFile->archive >= 0) RedReadEnd(pFile->archive, pos, lpBuffer, nDone, start);
++#endif
+     if (lpBytesRead) {
+         *lpBytesRead = nDone;

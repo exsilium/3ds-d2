@@ -9,6 +9,7 @@
 // game and this build's layer print (standard output) is put in the log a line at a time.
 #include "app/ctr_bottom.h"
 #include "app/ctr_report.h"
+#include "red/red_reads.h"
 #include "app/ctr_session.h"
 #include "app/ctr_input.h"
 #include "app/ctr_uds.h"
@@ -95,6 +96,7 @@ void crash_report(const uint32_t r[16], uint32_t far)
 void at_end()
 {
     std::fprintf(stderr, "red: entering session exit handler\n");
+    red::stop_files();
     input::stop_input_sampler();
     uds::shutdown();   // the local wireless carrier down before anything else needs the radio
     red_end_say();
@@ -160,5 +162,6 @@ extern "C" int __wrap_main(int argc, char **argv)
     red_start_say();
     gfxExit();
     if (std::atexit(at_end)) std::fprintf(stderr, "red: cannot register session exit handler\n");
+    red::load_settings();
     return __real_main(argc, argv);
 }

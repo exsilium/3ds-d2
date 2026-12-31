@@ -286,6 +286,8 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
     return true;
 }
 
+bool native_can_wait() { return true; }
+
 uint32_t guest_call(d2rt::Cpu &c, uint32_t va, std::initializer_list<uint32_t> args)
 {
     for (size_t i = 0; i < red::calls_count; i++)

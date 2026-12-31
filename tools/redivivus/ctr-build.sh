@@ -15,6 +15,13 @@ mkdir -p "$fake/GL"
 : > "$fake/GL/gl.h"; : > "$fake/GL/glu.h"
 [ -f "$fake/libGL.a" ] || { arm-none-eabi-ar rcs "$fake/libGL.a"; arm-none-eabi-ar rcs "$fake/libGLU.a"; }
 export CC_SKIP_LIST="$PWD/tools/redivivus/skip-units-ctr.txt"
+# ccache (issue #206, task 82), where CCACHE_DIR is set (docker.sh mounts the cache): the
+# preprocessor mode (CCACHE_NODIRECT=1), which hashes the preprocessed source — every macro
+# expansion, every included header's content — and not the source file's text alone. The direct
+# mode's manifest can miss a header read only under a condition the manifest did not record;
+# the preprocessor mode cannot give a stale object. Slower on a lookup, and a lookup is what a
+# cached build is.
+[ -n "${CCACHE_DIR:-}" ] && export CCACHE_NODIRECT=1
 # What the layer asks of a POSIX system that newlib with libctru has not: ctr-compat's headers,
 # after the toolchain's own (a header it has is its own).
 compat="$PWD/tools/redivivus/ctr-compat/include"

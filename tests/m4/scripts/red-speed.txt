@@ -1,5 +1,5 @@
 # The red build's speed beside the AOT build's (issue #206, task 21): the same
-# character (Exile, the level 36 Paladin of dist/save/BeforeCh2End) into the
+# character (the level 36 Paladin of dist/save/BeforeCh2End) into the
 # game at Lut Gholein (Act 2 town), 60 s standing still, then 60 s walking the
 # same way. Azahar:
 #   scripts/measure-smoothness.sh --save BeforeCh2End --script tests/m4/scripts/red-speed.txt --seconds 200

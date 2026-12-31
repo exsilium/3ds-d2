@@ -39,8 +39,8 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinem
 foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen ctr_uds)
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
-# The stash, panels, extras, World Event and Uber Quest installers are called (red_app.cpp); extras
-# also supplies plugy_picture and its embedded DC6s.
+# The stash, panels, extras, World Event, Uber Quest and commands installers are called
+# (red_app.cpp and red_panels.cpp); extras also supplies plugy_picture and its embedded DC6s.
 foreach(_u stash stash_ui extras panel_ui points pages commands world_event uber_quest)
     list(APPEND _port_units "${_port_root}/src/plugy/${_u}.cpp")
 endforeach()

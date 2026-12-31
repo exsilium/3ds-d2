@@ -270,9 +270,16 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
             return true;
         }
     }
-    // Game.exe's own image (0x400000 to 0x8a0000): an address there that the table has not is
-    // a variable the red build has not named yet. It is not read as this program's memory at
-    // the same number, which holds something else.
+    // Readable memory is read as this program's own, whatever the address: the binary's
+    // sections are linked into the Game.exe image range (0x400000 to 0x8a0000), so a string
+    // literal the source passes to SFileOpenFileEx is a pointer into .rodata there. What is
+    // not readable and in that range is a Game.exe address the table has not named: a variable
+    // the red build has not named yet, not read as this program's memory at the same number,
+    // which holds something else.
+    if (readable(va, n)) {
+        std::memcpy(out, (const void *)(uintptr_t)va, n);
+        return true;
+    }
     if (va >= red::kExeImageBegin && va < red::kExeImageEnd) {
         static uint32_t said[16];
         static unsigned nsaid;
@@ -281,9 +288,7 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
         if (!seen && nsaid < 16) { said[nsaid++] = va; logf("red: a read of Game.exe's %08lx (%lu bytes): not named in the red build yet", (unsigned long)va, (unsigned long)n); }
         return false;
     }
-    if (!readable(va, n)) return false;
-    std::memcpy(out, (const void *)(uintptr_t)va, n);
-    return true;
+    return false;
 }
 
 bool native_can_wait() { return true; }

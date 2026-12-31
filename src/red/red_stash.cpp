@@ -110,3 +110,52 @@ void RedStashFrame(void *game)
     Frame f;
     plugy::stash_frame(f.cpu, word(game));
 }
+
+// Network game: the character's .d2x between a console and its host (patches/0012, S26-S40).
+// The natives are src/plugy/stash.cpp's own, registered by its install_stash; these wrappers
+// set the registers the native reads and call it. Where a native reads a guest-stack slot the
+// red build does not have (save_mp_native's [ebp-0x2008]), the wrapper answers the value the
+// source hook needs itself; the native's side effect is what the hook is for.
+void RedSendFiles(void *buf, uint32_t size)
+{
+    Frame f;
+    f.cpu.set_reg(R_ECX, word(buf));
+    f.cpu.set_reg(R_EDX, size);
+    f.invoke("PlugySendFiles");
+}
+uint32_t RedReceiveFiles(void *esi)
+{
+    Frame f;
+    f.cpu.set_reg(R_ESI, word(esi));
+    return f.invoke("PlugyReceiveFiles");
+}
+uint32_t RedLoadMP(void *ch)
+{
+    return Frame().invoke("PlugyLoadMP", {word(ch)});
+}
+void RedSaveMP(void *ch, void *client)
+{
+    Frame f;
+    f.cpu.set_reg(R_EBX, word(ch));
+    f.cpu.set_reg(R_ESI, word(client));
+    f.invoke("PlugySaveMP");   // the return reads [ebp-0x2008], a guest slot the red build lacks; ignored
+}
+uint32_t RedSendNext(void *client)
+{
+    Frame f;
+    f.cpu.set_reg(R_ESI, word(client));
+    return f.invoke("PlugySendNext");
+}
+uint32_t RedReceive(void *msg, uint32_t size)
+{
+    Frame f;
+    f.cpu.set_reg(R_ECX, word(msg));
+    f.cpu.set_reg(R_EDX, size);
+    return f.invoke("PlugyReceive");
+}
+uint32_t RedSaveClient(uint32_t eax)
+{
+    Frame f;
+    f.cpu.set_reg(R_EAX, eax);
+    return f.invoke("PlugySaveClient");
+}

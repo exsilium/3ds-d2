@@ -44,6 +44,11 @@
 //                          subtiles, then let go; later events count from there.
 //                          tile:<class>: a way to another level instead (stairs, a door: "units all"
 //                          lists the level's), which "tapobject tile:<class> level<n>" then takes
+//   <ms> leave <level>     walk to the way out toward level <level> (levels.txt's number) and
+//                          through it: a tap at the screen's edge toward the opening (d2_units.h's
+//                          way_out, read from the near rooms and the act's warps info), the game
+//                          finding the path there, the level checked every second; later events
+//                          count from the crossing. Fails if the level is not adjacent.
 //   <ms> seek <name>       look for an object by its objects.txt name (Waypoint): walk to
 //                          the nearest room not loaded yet until one is loaded, then to
 //                          it, until within 8 subtiles; "tapobject last" then taps it
@@ -132,6 +137,10 @@ private:
     uint32_t goto_cls_ = 0;          // goto: the object class walked to
     uint32_t goto_type_ = 2;         // its kind: 2 an object, 5 a tile (the way to another level)
     bool goto_near() const;          // goto: the object loaded and within 8 subtiles
+    int leave_level_ = 0;            // leave: the target level (levels.txt's number)
+    bool leave_near() const;         // leave: the player is in the target level
+    double leave_tx_ = 0, leave_ty_ = 0;   // leave: the cached absolute target point
+    bool leave_cached_ = false;      // leave: the target point is cached
     // seek: the object named, the rooms given up on, the one steered to.
     std::string seek_name_;
     std::vector<uint32_t> seek_skip_;

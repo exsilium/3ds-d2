@@ -1,11 +1,9 @@
-# Existing level-one test character, selected first. The map must have the river to the southeast.
+# Existing level-one test character, selected first. The way out is found by the
+# game's own state (issue #206, task 75): "leave 2" walks the hero through the
+# opening the room links name, on any layout.
 3000 click 400 300 right
 6000 click 400 300 right
 9000 click 400 300 right
 20000 click 400 307
 66000 shot centre.bmp
-82000 shot tent.bmp
-91000 shot fence.bmp
-104000 shot turn.bmp
-115000 shot edge.bmp
 141000 quit

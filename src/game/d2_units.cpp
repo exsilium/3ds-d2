@@ -255,6 +255,79 @@ bool walk_place(uint32_t type, uint32_t cls, WalkPlace &out)
     return found;
 }
 
+// The way out toward a target level, from the game's own data (d2_units.h): the act's
+// warps info (D2DrlgActWarpsInfoStrc, from D2DrlgStrc+0x090 at level+0x1B4) lists
+// each level's adjacent levels (nLevelId +0x00, nTargetArea[8] +0x04, next +0x44).
+// The levels are chained from the drlg (D2DrlgStrc+0x47C, next +0x1AC), each with its
+// world coordinates (D2DrlgCoordsStrc at +0x1C: x, y, w, h in tiles). The connection
+// point taken is the closest point on the target level's coordinate rectangle to the
+// current level's centre, in subtiles (tiles * 5). Outputs the offset from the hero
+// (dx, dy, distance) and the absolute target point (tx, ty) so a walker can hold it
+// fixed while the hero moves.
+bool way_out(int target_level, double &dx, double &dy, double &distance, double *tx_out, double *ty_out)
+{
+    const uint32_t player = rd32(kPlayerUnitVa);
+    double px, py;
+    if (!player || !place(player, px, py))
+        return false;
+    const uint32_t path = rd32(player + kPath);
+    const uint32_t room = path ? rd32(path + 0x1c) : 0;
+    const uint32_t room2 = room ? rd32(room + 0x10) : 0;
+    const uint32_t level = room2 ? rd32(room2 + 0x58) : 0;
+    if (!level)
+        return false;
+    const int level_id = (int)rd32(level + 0x1D0);
+    if (level_id == target_level)
+        return false;   // already there
+    // The act's warps info: which levels are adjacent to this one.
+    const uint32_t drlg = rd32(level + 0x1B4);
+    const uint32_t warps_info = drlg ? rd32(drlg + 0x090) : 0;
+    bool adjacent = false;
+    for (uint32_t w = warps_info; w; w = rd32(w + 0x44)) {
+        if ((int)rd32(w + 0x00) != level_id)
+            continue;
+        for (int i = 0; i < 8; i++)
+            if ((int)rd32(w + 0x04 + i * 4) == target_level)
+                adjacent = true;
+        break;
+    }
+    if (!adjacent)
+        return false;
+    // Find the target level in the drlg's level list (drlg+0x47C, next +0x1AC).
+    uint32_t target = 0;
+    for (uint32_t l = drlg ? rd32(drlg + 0x47C) : 0; l; l = rd32(l + 0x1AC)) {
+        if ((int)rd32(l + 0x1D0) == target_level) {
+            target = l;
+            break;
+        }
+    }
+    if (!target)
+        return false;
+    // The two levels' coordinate rectangles in subtiles (tiles * 5).
+    const double ax0 = (int32_t)rd32(level + 0x1C) * 5.0, ay0 = (int32_t)rd32(level + 0x20) * 5.0;
+    const double ax1 = ax0 + (int32_t)rd32(level + 0x24) * 5.0, ay1 = ay0 + (int32_t)rd32(level + 0x28) * 5.0;
+    const double bx0 = (int32_t)rd32(target + 0x1C) * 5.0, by0 = (int32_t)rd32(target + 0x20) * 5.0;
+    const double bx1 = bx0 + (int32_t)rd32(target + 0x24) * 5.0, by1 = by0 + (int32_t)rd32(target + 0x28) * 5.0;
+    // The closest point on the target's rectangle to the current level's centre.
+    const double acx = (ax0 + ax1) / 2, acy = (ay0 + ay1) / 2;
+    double tx = acx < bx0 ? bx0 : acx > bx1 ? bx1 : acx;
+    double ty = acy < by0 ? by0 : acy > by1 ? by1 : acy;
+    if (tx == acx && ty == acy) {
+        // The current level's centre is inside the target's rectangle: pick the
+        // nearest edge of the target to it.
+        const double dl = acx - bx0, dr = bx1 - acx, dt = acy - by0, db = by1 - acy;
+        const double m = std::min(std::min(dl, dr), std::min(dt, db));
+        if (m == dl) tx = bx0; else if (m == dr) tx = bx1; else if (m == dt) ty = by0; else ty = by1;
+    }
+    if (tx_out) *tx_out = tx;
+    if (ty_out) *ty_out = ty;
+    const double ex = tx - px, ey = ty - py, d = std::sqrt(ex * ex + ey * ey);
+    dx = ex;
+    dy = ey;
+    distance = d;
+    return true;
+}
+
 bool find_unit(uint32_t cls, UnitSpot &out, uint32_t type)
 {
     bool found = false;
@@ -284,6 +357,12 @@ int player_level()
     const uint32_t room2 = room ? rd32(room + 0x10) : 0;
     const uint32_t level = room2 ? rd32(room2 + 0x58) : 0;
     return level ? (int)rd32(level + 0x1d0) : 0;
+}
+
+bool player_place(double &x, double &y)
+{
+    const uint32_t player = rd32(kPlayerUnitVa);
+    return player && place(player, x, y);
 }
 
 int player_act()

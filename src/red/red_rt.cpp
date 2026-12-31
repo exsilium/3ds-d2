@@ -190,7 +190,6 @@ bool host_path(const std::string &guest, bool write, std::string &host)
 // heap (the game's arena is in it), its stacks. (A wild pointer in the game's data is then a
 // refused read, as it is for the AOT build's readers, and not a fault.)
 bool readable_for_red(uint32_t va, uint32_t n);
-static bool readable(uint32_t va, uint32_t n) { return readable_for_red(va, n); }
 bool readable_for_red(uint32_t va, uint32_t n)
 {
     if (!n || va + n < va) return false;
@@ -204,6 +203,29 @@ bool readable_for_red(uint32_t va, uint32_t n)
         at = next;
     }
     return true;
+}
+
+// How many of the n bytes at va are mapped and readable, counted from va and stopping at the
+// first byte that is not: the rest of the mapping va starts in, and any readable mapping that
+// follows it without a gap, up to n. Zero when va itself is not in mapped readable memory.
+static uint32_t readable_prefix(uint32_t va, uint32_t n)
+{
+    if (!n || va + n < va) return 0;
+    MemInfo m;
+    PageInfo p;
+    uint32_t at = va & ~0xFFFu;
+    const uint32_t stop = va + n;
+    uint32_t got = 0;
+    while (at < stop) {
+        if (R_FAILED(svcQueryMemory(&m, &p, at)) || m.state == MEMSTATE_FREE || !(m.perm & MEMPERM_READ)) break;
+        const uint32_t next = m.base_addr + m.size;
+        if (next <= at) break;
+        const uint32_t lo = at < va ? va : at;
+        const uint32_t hi = next < stop ? next : stop;
+        if (hi > lo) got += hi - lo;
+        at = next;
+    }
+    return got;
 }
 
 bool guest_read(uint32_t va, void *out, uint32_t n)
@@ -276,8 +298,16 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
     // not readable and in that range is a Game.exe address the table has not named: a variable
     // the red build has not named yet, not read as this program's memory at the same number,
     // which holds something else.
-    if (readable(va, n)) {
-        std::memcpy(out, (const void *)(uintptr_t)va, n);
+    // A read that starts in mapped readable memory but runs past the end of the mapping is
+    // answered with the bytes that are there and zeroes for the rest, and succeeds (task 78):
+    // what a read of a C string needs — a string near a segment's end is shorter than the read
+    // that takes it — and it cannot hide a real fault, since the start must be valid. A read
+    // that starts in memory that is not there is refused as before, and logged as before.
+    // Writes are not changed.
+    const uint32_t there = readable_prefix(va, n);
+    if (there) {
+        std::memcpy(out, (const void *)(uintptr_t)va, there);
+        std::memset((uint8_t *)out + there, 0, n - there);
         return true;
     }
     if (va >= red::kExeImageBegin && va < red::kExeImageEnd) {

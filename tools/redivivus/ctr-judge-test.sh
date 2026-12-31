@@ -157,7 +157,9 @@ printf 'Win32Posix: script 3000 ms: click\n' > "$d/out/stderr.txt"
 line=$(run_case "$d"); code=$?
 check "no run-status, session not closed" 2 "$code" "$line" "the session did not close"
 
-# 18. The script readers, against the project's own scripts.
+# 18. The cap rule and the script readers, against the project's own scripts.
+check_eq "cap of a 215 s script" 490 "$(judge_cap 215000)"
+check_eq "cap of an 88 s script" 236 "$(judge_cap 88000)"
 check_eq "last step of memory-ctr" "215000 quit" "$(judge_last_step "$ROOT/tools/redivivus/scripts/memory-ctr.txt")"
 check_eq "quit ms of panels-ctr" 185000 "$(judge_quit_ms "$ROOT/tools/redivivus/scripts/panels-ctr.txt")"
 check_eq "frames of panels-ctr" 32 "$(judge_frames "$ROOT/tools/redivivus/scripts/panels-ctr.txt" | wc -l | tr -d ' ')"

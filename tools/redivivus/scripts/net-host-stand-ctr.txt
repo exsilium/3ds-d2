@@ -5,7 +5,9 @@
 # The card needs a character in its save folder (the walk picks the first of
 # the list); nettrace=1 (net-host-stand-ctr.settings.txt) puts each socket
 # call in the log. Give ctr-run.sh more seconds than the script's last line:
-# under load the script's clock runs slower than the wall clock.
+# under load the script's clock runs slower than the wall clock. (The fixture
+# mode derives the cap itself now: the last step twice over plus a minute,
+# judge_cap in ctr-judge.sh.)
 # (The two opening videos, which the port's player now plays, skipped by a
 # right click each: on the menu after them a right click does nothing.)
 # No click between OK and the shots: a click during the loading screen left the

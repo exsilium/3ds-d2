@@ -37,6 +37,16 @@ judge_quit_ms() {
     sed -En 's/^[[:space:]]*([0-9]+)[[:space:]]+quit([[:space:]]|$).*/\1/p' "$1" | tail -1
 }
 
+# The cap the fixture mode gives a script whose last step is at <ms>: that time twice over,
+# plus a minute. The why: the script's clock is the emulated one (SDL_GetTicks), which runs
+# slower than the wall's under load — about 1.2-1.3 to one seen (net-stash-ctr.txt's header),
+# and task 81 saw a 148 s script still unclosed at 180 s wall and needed 300 s wall for a
+# 185 s one — and the session close after the quit takes its own time. FIXTURE_SECONDS
+# overrides all of it.
+judge_cap() {
+    echo $(( ($1 + 999) / 1000 * 2 + 60 ))
+}
+
 # The frames the script asks for by name (lines "<ms> shot <name>.bmp").
 judge_frames() {
     sed -En 's/^[0-9]+ shot ([^ ]+\.bmp).*/\1/p' "$1"

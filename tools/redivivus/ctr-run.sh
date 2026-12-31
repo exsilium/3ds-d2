@@ -27,7 +27,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # tools/redivivus/ctr-judge.sh): 0 where every script PASSes, 1 where one plainly FAILs, 2 where
 # the runs are only inconclusive (cut by the cap, or a layout-marked walk miss). Keep the
 # pictures and save manifests, discard the card with its Tester. The cap per run is
-# FIXTURE_SECONDS where it is set, otherwise the mode's flat default of 180 s.
+# FIXTURE_SECONDS where it is set, otherwise the script's own last step twice over plus a
+# minute (judge_cap in ctr-judge.sh: the script's clock is the emulated one, which runs slower
+# than the wall's under load, and the session close after the quit takes its own time).
 if [ "${1:-}" = --fixture ]; then
     [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR SCRIPT ..." >&2; exit 1; }
     game="$(cd "$2" && pwd)"
@@ -61,11 +63,20 @@ if [ "${1:-}" = --fixture ]; then
         [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
         script_file="$ROOT/tools/redivivus/scripts/$name.txt"
         [ -f "$script_file" ] || { echo "fixture: no script $script_file" >&2; exit 1; }
-        # The cap: FIXTURE_SECONDS where it is set, otherwise the mode's flat default.
+        # The cap: FIXTURE_SECONDS where it is set; otherwise the script's own last step says
+        # how long it needs — that time twice over plus a minute (judge_cap in ctr-judge.sh,
+        # with the why: the emulated clock runs slower than the wall's under load, and the
+        # session close after the quit takes its own time).
         if [ -n "${FIXTURE_SECONDS:-}" ]; then
             cap="$FIXTURE_SECONDS"; cap_why="FIXTURE_SECONDS"
         else
-            cap=180; cap_why="the mode's default"
+            last="$(judge_last_step "$script_file")"
+            if [ -n "$last" ]; then
+                cap="$(judge_cap "${last%% *}")"
+                cap_why="the script's last step at ${last%% *} ms, twice over plus a minute"
+            else
+                cap=180; cap_why="no step in the script: the old default"
+            fi
         fi
         echo "fixture $i-$name: cap $cap s ($cap_why)"
         export CTR_RUN_OUT="$suite/$i-$name"

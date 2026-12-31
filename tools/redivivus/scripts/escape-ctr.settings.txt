@@ -1,0 +1,3 @@
+aimtrace=1
+menunav=1
+menu_repeat_ms=0

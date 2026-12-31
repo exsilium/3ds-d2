@@ -22,22 +22,38 @@
 #include <3ds.h>
 
 #include <cstdarg>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
 #include <cstring>
 #include <dirent.h>
 #include <string>
 #include <strings.h>
 
+#include "app/ctr_bottom.h"
+#include "game/controls_trace.h"
 #include "red/red_globals.h"
 #include "red/red_shell.h"
 #include "red_core.h"
+
+extern "C" bool RedGoldParts(uint32_t *parts, uint32_t *field, uint32_t *ok, uint32_t *cancel);
 
 namespace d2rt { namespace audio { rt::VideoAudio *video_sink(); } }
 
 namespace rt {
 
 void input_mouse_move(int x, int y) { red_input_mouse_move(x, y); }
-void input_button(bool right, bool down) { red_input_button(right, down); }
+void input_button(bool right, bool down)
+{
+    // Controls reports both buttons every pump. Post only transitions, as rt_shims_user32
+    // does: a held click picks up an item once, and a second release on the stat pages'
+    // Previous would hit the close button of the sheet the first release just restored.
+    static bool held[2] = {};
+    if (held[right] == down) return;
+    held[right] = down;
+    red_input_button(right, down);
+}
 void input_key(uint8_t vk, bool down) { red_input_key(vk, down); }
 void input_char(uint32_t ch) { red_input_char(ch); }
 
@@ -64,19 +80,90 @@ const RunOptions &options()
         made = true;
         o.present = [](const Frame &f) { red::present(f); };
         o.video_audio = d2rt::audio::video_sink();   // src/app/ctr_video_audio.cpp
+        o.video_event = bottom::video_event;         // src/app/ctr_bottom.cpp
     }
     return o;
 }
 
 bool exit_requested() { return red_quit_pending() != 0; }
 
+// The run's counters the INFO tab shows (files, bytes): none are kept by this core yet.
+Stats &stats()
+{
+    static Stats s;
+    return s;
+}
+uint64_t last_prof_report_us() { return 0; }
+
+// The game asked to end (the session, when HOME's "close" or the power button says so): its
+// window's close, which its own loop acts on.
+void request_exit(uint32_t) { red_request_quit(); }
+
+// The game's files around a trip to the HOME menu. The AOT build closes its own there and opens
+// them again; this core's are the game's own layer's, which keeps them open: nothing is done,
+// and the card is not to be taken out while the game is suspended.
+void suspend_files() {}
+void resume_files() {}
+
 bool take_input_message(InputMessage &m) { return red_take_input_message(&m.message, &m.wparam, &m.lparam) != 0; }
 
 // A file of the game's, by the name the game has for it ("d2video.mpq", "data\\local\\video\\..."),
 // as a path on the card: in the game's folder, whatever the case of its letters there.
+// (Video and archive lookups are logged: docs/red-parity.md row D9 — which path a
+// cinematic's file took, loose or from an archive by the port's own MPQ reader.)
 bool host_path(const std::string &guest, bool write, std::string &host)
 {
+    // Fog returns a Windows path rooted at the card. Only accept files directly
+    // under the configured save directory, and the port's own loose pictures.
+    std::string path = guest;
+    for (char &ch : path) if (ch == '\\') ch = '/';
+    if (path.compare(0, 3, "C:/") == 0) path.erase(0, 2);
+    const char *save = std::getenv("D2_SAVE_DIR");
+    if (save && *save) {
+        const std::string base = std::string(save) + "/";
+        if (path.compare(0, base.size(), base) == 0 && path.find('/', base.size()) == std::string::npos) {
+            host = path;
+            return true;
+        }
+        // PlugY's own folder beside the saves (extras.cpp's panel_file, mod_file_native and
+        // plugy_picture, and patches/0008's mod-file hook). The mod-file check lowercases the
+        // name, so match each component without case, as the game-folder walk below does; a
+        // component not on the card yet takes the name as given when writing. What is not found
+        // here falls through, as before.
+        std::string lower = path;
+        for (char &ch : lower) ch = (char)tolower((unsigned char)ch);
+        if (lower == "plugy.tmp" || lower.compare(0, 6, "plugy/") == 0) {
+            std::string dir = base;
+            size_t at = 0;
+            bool ok = true;
+            while (at < path.size()) {
+                size_t end = path.find('/', at);
+                if (end == std::string::npos) end = path.size();
+                const std::string part = path.substr(at, end - at);
+                at = end + 1;
+                if (part.empty()) continue;
+                DIR *d = opendir(dir.c_str());
+                if (!d) { ok = false; break; }
+                std::string found;
+                while (struct dirent *e = readdir(d))
+                    if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
+                closedir(d);
+                if (found.empty()) {
+                    if (!write) { ok = false; break; }
+                    found = part;
+                }
+                dir += "/" + found;
+            }
+            if (ok) {
+                host = dir;
+                return write || access(host.c_str(), F_OK) == 0;
+            }
+        }
+    }
     if (write) return false;
+    const bool trace = guest.size() > 4 && (strcasecmp(guest.c_str() + guest.size() - 4, ".mpq") == 0 ||
+                                             guest.find("video") != std::string::npos ||
+                                             guest.find("Video") != std::string::npos);
     std::string dir = "/3ds/3ds-d2/game";
     size_t at = 0;
     while (at < guest.size()) {
@@ -86,15 +173,16 @@ bool host_path(const std::string &guest, bool write, std::string &host)
         at = end + 1;
         if (part.empty()) continue;
         DIR *d = opendir(dir.c_str());
-        if (!d) return false;
+        if (!d) { if (trace) logf("red: host_path %s: no %s", guest.c_str(), dir.c_str()); return false; }
         std::string found;
         while (struct dirent *e = readdir(d))
             if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
         closedir(d);
-        if (found.empty()) return false;
+        if (found.empty()) { if (trace) logf("red: host_path %s: no %s in %s", guest.c_str(), part.c_str(), dir.c_str()); return false; }
         dir += "/" + found;
     }
     host = dir;
+    if (trace) logf("red: host_path %s -> %s", guest.c_str(), host.c_str());
     return true;
 }
 
@@ -120,12 +208,62 @@ bool readable_for_red(uint32_t va, uint32_t n)
 
 bool guest_read(uint32_t va, void *out, uint32_t n)
 {
+    // Keep the snapshot on the heap, outside the reserved Game.exe address
+    // range. The menu reader follows the pointers until its next parts read.
+    if (va == 0x007A27A0 && n == 20) {
+        struct Dialog { uint32_t parts[5], field[21], ok[14], cancel[14]; };
+        static Dialog *dialog = new Dialog{};
+        if (!RedGoldParts(dialog->parts, dialog->field, dialog->ok, dialog->cancel)) return false;
+        std::memcpy(out, dialog->parts, sizeof dialog->parts);
+        return true;
+    }
+    // d2_menus accepts image addresses only. Keep the two Escape blocks
+    // disjoint from both the mapped globals and each other across links.
+    constexpr uint32_t head = 0x00fe0000, rows = 0x00ff0000, stride = 0x550;
+    constexpr uint32_t headPtr = 0x007bc93c, rowsPtr = 0x007bc940;
+    if (va >= head && va < 0x01000000) {
+        uint32_t header = 0, table = 0;
+        for (size_t i = 0; i < red::globals_count; ++i) {
+            const auto &g = red::globals[i];
+            if (!g.at) continue;
+            if (g.exe == headPtr) std::memcpy(&header, (const void *)g.at, 4);
+            if (g.exe == rowsPtr) std::memcpy(&table, (const void *)g.at, 4);
+        }
+        // Both point into static menu records. Like the mapped globals
+        // themselves they are in the linked image, not the game heap.
+        if (!header || !table) return false;
+        uint32_t count;
+        std::memcpy(&count, (const void *)header, 4);
+        if (!count || count > 16) return false;
+        if (game::controls_trace() && va == head) {
+            static uint32_t last;
+            if (header != last) {
+                last = header;
+                logf("menu: Escape header %08lx, rows %08lx, count %lu",
+                     (unsigned long)header, (unsigned long)table, (unsigned long)count);
+            }
+        }
+        const bool row = va >= rows;
+        const uint32_t offset = va - (row ? rows : head);
+        const uint32_t size = row ? count * stride : 8;
+        const uint32_t base = row ? table : header;
+        if (offset >= size || n > size - offset || base + offset < base) return false;
+        std::memcpy(out, (const void *)(base + offset), n);
+        return true;
+    }
     // A variable of the game's, by its address in Game.exe.
     for (size_t i = 0; i < red::globals_count; i++) {
         const red::Global &g = red::globals[i];
         if (va >= g.exe && va - g.exe < g.size) {
             const uint32_t off = va - g.exe;
             if (off + n > g.size || !g.at) return false;
+            if (n == 4 && (va == headPtr || va == rowsPtr)) {
+                uint32_t ptr;
+                std::memcpy(&ptr, (const void *)g.at, 4);
+                if (ptr) ptr = va == headPtr ? head : rows;
+                std::memcpy(out, &ptr, 4);
+                return true;
+            }
             const uint32_t there = off < g.have ? (g.have - off < n ? g.have - off : n) : 0;
             std::memcpy(out, (const uint8_t *)g.at + off, there);
             std::memset((uint8_t *)out + there, 0, n - there);
@@ -152,6 +290,8 @@ uint32_t guest_call(d2rt::Cpu &c, uint32_t va, std::initializer_list<uint32_t> a
 {
     for (size_t i = 0; i < red::calls_count; i++)
         if (red::calls[i].exe == va) return red::calls[i].call(c.reg(d2rt::R_ECX), c.reg(d2rt::R_EDX), args.begin(), (uint32_t)args.size());
+    uint32_t result;
+    if (red::stash_call(c, va, args.begin(), result)) return result;
     logf("red: a call of Game.exe's %08lx: not named in the red build yet", (unsigned long)va);
     return 0;
 }

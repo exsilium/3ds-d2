@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace d2rt { class Cpu; }
 namespace red {
+bool stash_call(d2rt::Cpu &, uint32_t, const uint32_t *, uint32_t &);
 
 constexpr uint32_t kExeImageBegin = 0x00400000, kExeImageEnd = 0x008a0000;
 

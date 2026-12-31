@@ -1,0 +1,29 @@
+# The red build hosting a TCP/IP game and standing in the camp (issue #206;
+# docs/red-parity.md row I1): net-host-ctr.txt's walk without the leave, with
+# late shots, while the AOT lane's second game joins it
+# (NET_ADDR=host.docker.internal scripts/docker.sh test net <game-dir> <save-dir>).
+# The card needs a character in its save folder (the walk picks the first of
+# the list); nettrace=1 (net-host-stand-ctr.settings.txt) puts each socket
+# call in the log. Give ctr-run.sh more seconds than the script's last line:
+# under load the script's clock runs slower than the wall clock.
+# (The two opening videos, which the port's player now plays, skipped by a
+# right click each: on the menu after them a right click does nothing.)
+# No click between OK and the shots: a click during the loading screen left the
+# character sheet open over the camp in an earlier run of this script.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 420
+23000 shot stand-other.bmp
+24000 click 400 332
+27000 shot stand-tcpip.bmp
+28000 click 400 190
+33000 shot stand-chars.bmp
+34000 click 690 555
+40000 shot stand-after-ok.bmp
+120000 shot stand-1.bmp
+240000 shot stand-2.bmp
+360000 shot stand-3.bmp
+480000 shot stand-4.bmp
+600000 shot stand-5.bmp
+660000 quit

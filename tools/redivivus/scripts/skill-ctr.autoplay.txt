@@ -1,0 +1,36 @@
+# C5: skill buttons and the tilt to run (issue #206, docs/red-parity.md row C5).
+# Into the game with the first character. With skillpad=1 the buttons B, Y,
+# X, R are skill hotkeys in the game world (controls.cpp's skill_world:
+# B is F1, Y is F2, X is F3, R is F4; ZL held gives the second set). The
+# circle pad's tilt beyond the walk threshold runs (runtilt=1) instead of
+# walking. ZR+X is remapped to 'I' (the inventory). game.log's "skill:"
+# lines (aimtrace=1) are the evidence.
+# The times are from the first pump with the game's window there.
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+31000 wait ingame
+40000 circle 0 0
+# (B alone: skill 1 (F1) on the skill buttons, in the game world.)
+42000 press B
+43000 release B
+45000 shot
+# (Y alone: skill 2 (F2).)
+47000 press Y
+48000 release Y
+50000 shot
+# (The circle pad tilted out: run, not walk, with runtilt=1.)
+53000 circle 150 0
+57000 circle 0 0
+59000 shot
+# (ZR+X: the inventory, remapped to 'I' on the skill buttons' layer.)
+62000 press ZR
+62100 press X
+62300 release X
+62400 release ZR
+63000 wait ui1
+64000 shot
+65000 touchbtn tab:keys
+66000 wait bottom:keys
+67000 touchbtn keys:closeall
+68000 wait !ui1

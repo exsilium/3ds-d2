@@ -20,6 +20,11 @@ elf="${RED_ELF:-build/redivivus/ctr/b/diablo2.elf}"
 work=build/redivivus/ctr/cia out=dist/cia
 rm -rf "$work"; mkdir -p "$work/romfs" "$out"
 echo "3ds-d2 (RED): the game files are read from sdmc:/3ds/3ds-d2/game/" > "$work/romfs/README.txt"
+# The TLS module for problem reports (src/tls/tls_module.h), as scripts/package-cia.sh packs it:
+# loaded from the RomFS only to send one.
+tls=build/cpu/ctr-aot/tls.bin
+[ -f "$tls" ] || { echo "ctr-cia.sh: $tls missing (scripts/docker.sh redivivus-ctr-cia makes it)" >&2; exit 1; }
+cp "$tls" "$work/romfs/tls.bin"
 version=0.7.0   # (as scripts/package-cia.sh's: the title version FBI and the HOME menu show)
 python3 -I packaging/cia/make_art.py "$work"
 bannertool makebanner -i "$work/banner.png" -a "$work/banner.wav" -o "$work/banner.bnr" >/dev/null

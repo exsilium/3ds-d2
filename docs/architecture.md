@@ -17,7 +17,7 @@ Until v0.6.0 a second app was built beside it, **3ds-d2 x86** (`000400000D2D3E00
 | Win32 runtime | The PE loader, the import bridge, and shims for kernel32 and the files, user32, advapi32, gdi32, winmm, the network, Bink and Smacker (`src/runtime/rt_shims_*.cpp`), with WinVita's DirectSound (`ds_emul`). The game draws in its software (GDI) mode and hands each 8-bit frame over through `StretchBlt`/`BitBlt`. The game's threads run one at a time under WinVita's cooperative scheduler, on either backend. | `src/runtime/`, and WinVita's |
 | Natives | About 50 sites where C++ replaces the game's hottest routines and loops (drawing, lighting, decoding, the sprite cache, stats, collision, movement, path search). Each is checked against the game's own code and listed in one table (`native_sites_table.h`) that both backends read. Box86 hooks them into the image; the AOT build binds them to their functions' addresses. | `src/game/`, [natives.md](natives.md) |
 | Intrinsics | Uncontended locks and the clock, served in line without the runtime's lock: from translated code (backend patches) or from compiled code's callouts (`CpuAot`) | backend patches, `src/runtime/` |
-| The app | Start-up, the game files (romfs or SD), the screens, sound (ndsp), cinematics (Bink, DCT soundtracks included), the controls, the bottom screen's tabs, problem reports, the profiler | `src/app/` (the shell `ctr_game.cpp`, the presentation `ctr_present.cpp`, the input `ctr_input.cpp`), `src/game/` |
+| The app | Start-up, the game files (romfs or SD), the screens, sound (ndsp), cinematics (Bink, DCT soundtracks included), the controls, the bottom screen's tabs, problem reports, the profiler | `src/app/` (the shell `ctr_game.cpp`, the presentation `ctr_present.cpp`, the input `ctr_input.cpp`, and the shell's shared units: the settings `ctr_settings.cpp`, the bottom screen's view `ctr_bottom.cpp`, the diagnostics `ctr_stats.cpp`, the session `ctr_session.cpp`), `src/game/` |
 
 **The cores (New 3DS):**
 - **Core 0:** the game's threads, translated code and natives.
@@ -381,6 +381,7 @@ The game's own log reports the environment the runtime presents:
 | `rt_shims_user32.cpp` | window activation on `ShowWindow` (the game needs `WM_ACTIVATEAPP`), virtual-key state fed by `rt::set_key`, a single-buffer `wsprintfA` for its per-frame UI text, clipboard, monitor and placement |
 | `rt_shims_misc.cpp` | GDI DIB sections, DC selection, color tables and blits feeding `present`. Bink/Smack fail to open (unused: cinematics are played natively, [cinematics.md](cinematics.md)). Signature checks report "not signed". Also `timeGetTime` and `SHGetFolderPathA`. |
 | `rt_shims_net.cpp` | WS2_32/WSOCK32 by ordinal and name, for an offline host: names resolve to loopback and sockets fail with "network down". DirectSound reports "no driver" until an ndsp sink exists. |
+| `rt_net_core.cpp` | the game's sockets when the network is on ([network.md](network.md)), with no guest in them: `rt_shims_net.cpp` reads the guest's arguments and writes its results. |
 
 ARMv6 patch 0022 makes the CPUID leaf-1 EDX bits a run-time setting (`wx86_set_cpuid1_edx`). The 3DS host reports FPU|CMOV only, so the game never runs SSE code that the ARM11 would have to emulate (§3a).
 
@@ -402,7 +403,7 @@ ARMv6 patch 0022 makes the CPUID leaf-1 EDX bits a run-time setting (`wx86_set_c
 
 ### 9a. The game in Azahar (2026-10-17)
 
-`scripts/run-game-azahar.sh` builds the console's CIA (`src/app/ctr_game.cpp`, `src/app/ctr_present.cpp`, `src/app/ctr_input.cpp`), installs it in Azahar 2126.2 (New 3DS mode, Vulkan renderer) and starts it; `--3dsx` starts `build/cpu/ctr/3ds-d2-game.3dsx` instead. The game reaches its main loop and the main menu at **25 fps** (the game's own cap) with Azahar at 101% speed. Controls: [controls.md](controls.md).
+`scripts/run-game-azahar.sh` builds the console's CIA (`src/app/ctr_game.cpp`, `src/app/ctr_present.cpp`, `src/app/ctr_input.cpp`, `src/app/ctr_settings.cpp`, `src/app/ctr_bottom.cpp`, `src/app/ctr_stats.cpp`, `src/app/ctr_session.cpp`), installs it in Azahar 2126.2 (New 3DS mode, Vulkan renderer) and starts it; `--3dsx` starts `build/cpu/ctr/3ds-d2-game.3dsx` instead. The game reaches its main loop and the main menu at **25 fps** (the game's own cap) with Azahar at 101% speed. Controls: [controls.md](controls.md).
 
 What it took:
 

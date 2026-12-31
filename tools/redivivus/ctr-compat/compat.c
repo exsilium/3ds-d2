@@ -374,6 +374,14 @@ int __wrap___syscall_cond_wait_recursive(_COND_T* cond, _LOCK_RECURSIVE_T* lock,
     return err;
 }
 
+/* SDL's N3DSAUDIO_WaitDevice is the ELF's only direct CondVar_Wait caller.
+ * Closing the device sets shutdown and joins the playback thread before
+ * CloseDevice can broadcast. If no more buffers finish, let the wait loop
+ * recheck shutdown itself. A timeout never skips the buffer-ready test. */
+void __wrap_CondVar_Wait(CondVar* cv, LightLock* lock) {
+    CondVar_WaitTimeout(cv, lock, 50000000LL);
+}
+
 /* ---- threads ----
  * libctru makes the C and C++ libraries' threads (pthread_create, std::thread) at the lowest
  * priority there is, and a 3DS runs a thread of a lower priority only while every higher one
@@ -449,14 +457,13 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
  * path without a device is read from.) */
 #define RED_DIR "/3ds/3ds-d2/red"
 /* What the run used, said at its end: the C library's heap and the game's arena. */
-static void red_at_exit(void) {
+void red_end_say(void) {
     struct mallinfo m = mallinfo();
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
 #ifdef RED_PROF
     red_prof_dump();
 #endif
-    printf("session: closed\n");
 }
 /* ---- the screens as the console has them (a test) ----
  * A scripted run's frames are the game's own picture, before SDL puts it on a screen. With a
@@ -466,28 +473,34 @@ static void red_at_exit(void) {
  * on its side). tools/redivivus/ctr-run.sh makes pictures of them. */
 /* (The bottom screen is drawn in the buffer not shown, where it has two: the port says which it
  * drew last, and that one is written.) */
+static u64 capture_at;
 static const void* red_bottom_last;
 void red_bottom_shown(const void* buffer) { red_bottom_last = buffer; }
-static void red_screens(void* arg) {
-    svcSleepThread((s64)(intptr_t)arg * 1000000000LL);
-    static const char* name[2] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw" };
-    for (int i = 0; i < 2; i++) {
-        gfxScreen_t screen = i ? GFX_BOTTOM : GFX_TOP;
+void red_capture_screens(void) {
+    // Capture on the drawing thread, after SDL has set up both buffers.
+    if (!capture_at || svcGetSystemTick() < capture_at || !red_bottom_last) return;
+    capture_at = 0;
+    static const char* name[] = { RED_DIR "/screens-top.raw", RED_DIR "/screens-bottom.raw", RED_DIR "/screens-right.raw" };
+    const int count = gfxIs3D() ? 3 : 2;
+    for (int i = 0; i < count; i++) {
+        gfxScreen_t screen = i == 1 ? GFX_BOTTOM : GFX_TOP;
         u16 w = 0, h = 0;
-        u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, &w, &h);
-        if (i && red_bottom_last) fb = (u8*)red_bottom_last;
+        u8* fb = gfxGetFramebuffer(screen, i == 2 ? GFX_RIGHT : GFX_LEFT, &w, &h);
+        if (i == 1 && red_bottom_last) fb = (u8*)red_bottom_last;
         u32 head[3] = { w, h, (u32)gfxGetScreenFormat(screen) };
         size_t bpp = head[2] == GSP_RGBA8_OES ? 4 : head[2] == GSP_BGR8_OES ? 3 : 2;
-        FILE* f = fopen(name[i], "wb");
-        if (!f || !fb) { if (f) fclose(f); continue; }
-        fwrite(head, 4, 3, f); fwrite(fb, 1, (size_t)w * h * bpp, f); fclose(f);
+        size_t bytes = (size_t)w * h * bpp;
+        FILE* f = fb && bytes ? fopen(name[i], "wb") : NULL;
+        int ok = f && fwrite(head, sizeof head, 1, f) == 1 && fwrite(fb, 1, bytes, f) == bytes;
+        if (f && fclose(f)) ok = 0;
+        if (!ok) printf("red: could not capture %s\n", name[i]);
     }
 }
 static void red_screens_start(void) {
     FILE* f = fopen(RED_DIR "/screens.txt", "r");
     int secs = 0;
     if (!f) return;
-    if (fscanf(f, "%d", &secs) == 1 && secs > 0) threadCreate(red_screens, (void*)(intptr_t)secs, 0x4000, 0x31, -2, true);
+    if (fscanf(f, "%d", &secs) == 1 && secs > 0) capture_at = svcGetSystemTick() + (u64)secs * SYSCLOCK_ARM11;
     fclose(f);
 }
 /* The game's own video settings, where the player has not chosen: the cheaper ones the AOT
@@ -556,24 +569,23 @@ __attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     chdir(RED_DIR);
     /* (A scripted run, where a script is there: Win32Posix's own, D2_POSIX_SCRIPT.) */
     if (access(RED_DIR "/script.txt", F_OK) == 0) setenv("D2_POSIX_SCRIPT", RED_DIR "/script.txt", 0);
-    /* The port's one log, whichever of its builds is run (sdmc:/3ds/3ds-d2/logs/game.log, with
-     * what goes to stderr beside it), begun and ended by the lines the AOT build's own has
-     * (src/game/report.h): a session of this build that does not end in order is found by the
-     * AOT build at its next start and offered as a report, like one of its own. The build's
-     * name ends in "-red". */
-    mkdir("/3ds/3ds-d2/logs", 0777);
-    if (freopen("/3ds/3ds-d2/logs/game.log", "w", stdout)) setvbuf(stdout, NULL, _IOLBF, 0);
-    if (freopen("/3ds/3ds-d2/logs/stderr.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
-    printf("3ds-d2: Diablo II on the 3DS\n");
-    printf("session: start %lld build %s version %s\n", (long long)time(NULL), RED_BUILD_ID, RED_VERSION);
-    printf("red: this is the RED build: the game compiled from Redivivus' source, not the AOT build's Game.exe\n");
-    atexit(red_at_exit);
     red_screens_start();
+#ifdef RED_PROF
+    red_prof_init();
+#endif
+}
+
+/* What the start has to say, once there is a log to say it in. The port's one log, whichever of
+ * its builds is run (sdmc:/3ds/3ds-d2/logs/game.log), is opened and closed by the port's own
+ * session (src/red/red_main.cpp, src/app/ctr_session.cpp), with the lines the AOT build's has:
+ * a session of this build that does not end in order is found at the next start, of either
+ * build, and offered as a report. The build's name ends in "-red". */
+void red_start_say(void) {
+    printf("red: this is the RED build (%s, %s): the game compiled from Redivivus' source, not the AOT build's Game.exe\n", RED_BUILD_ID, RED_VERSION);
     { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
     vm_say();
 #ifdef RED_PROF
-    red_prof_init();
     printf("red: prof: function profiling on (the main thread alone)\n");
 #endif
 }

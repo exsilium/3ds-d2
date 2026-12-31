@@ -1,0 +1,15 @@
+# B5: the PANEL and ZOOM 1:1 views (issue #206, docs/red-parity.md row B5).
+# The autoplay beside this one (panel-ctr.autoplay.txt) enters the game,
+# opens the inventory with X: the bottom screen switches to the PANEL view
+# (a 1:1 crop of the frame's panel half), then to the ZOOM tab (a 1:1 crop
+# around the cursor). This script only skips the opening videos, keeps
+# frames and quits.
+# (The item description pop-up on the views needs depth_tags.h's tip_rect,
+# which is outside the units the red build compiles; red_app.cpp's item_tip
+# hook is empty. The 1:1 crops themselves are shown here.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+50000 shot panel-inv.bmp
+60000 shot panel-zoom.bmp
+75000 quit

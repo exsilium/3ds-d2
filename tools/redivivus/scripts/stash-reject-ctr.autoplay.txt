@@ -1,0 +1,4 @@
+20000 expect menus
+20000 tap 400 307
+30000 tap 690 555
+65000 expect menus

@@ -1,8 +1,8 @@
 #!/bin/sh
 # In the redivivus-ctr image (scripts/docker.sh redivivus-ctr, issue #206): Redivivus' whole game
 # configured with the 3DS's own toolchain (ctr.cmake) and every unit compiled, whatever the ones
-# before it did. Nothing is linked: what does not compile says what the layer under the game asks
-# for that a 3DS has not. Leaves build/redivivus/ctr: configure.txt, build.txt, summary.txt.
+# before it did. The ELF link and relocatable 3dsx packaging report separate results
+# in build/redivivus/ctr/link-summary.txt. Either failure fails the command.
 set -u
 src=build/redivivus/src out=build/redivivus/ctr
 mkdir -p "$out"
@@ -41,6 +41,17 @@ flags="$CFLAGS|$CXXFLAGS|$LDFLAGS"
 mkdir -p "$out/gen"
 printf '#define RED_BUILD_ID "%s-red"\n#define RED_VERSION "%s"\n' "${D2_BUILD_ID:-unversioned}" "${D2_VERSION:-0.0.0-dev}" > "$out/gen/red-build.h.new"
 cmp -s "$out/gen/red-build.h.new" "$out/gen/red-build.h" 2>/dev/null && rm "$out/gen/red-build.h.new" || mv "$out/gen/red-build.h.new" "$out/gen/red-build.h"
+# The same for the port's problem reports (src/app/ctr_report.cpp), with where they are sent:
+# D2_REPORT_DSN, or packaging/cia/report.dsn where that is not set, as the AOT build's makefile
+# has it. Never printed.
+dsn="${D2_REPORT_DSN-$(tr -d '\r\n' < packaging/cia/report.dsn 2>/dev/null)}"
+printf '#define D2_BUILD_ID "%s-red"\n#define D2_VERSION "%s"\n#define D2_REPORT_DSN "%s"\n' "${D2_BUILD_ID:-unversioned}" "${D2_VERSION:-0.0.0-dev}" "$dsn" > "$out/gen/red-report.h.new"
+cmp -s "$out/gen/red-report.h.new" "$out/gen/red-report.h" 2>/dev/null && rm "$out/gen/red-report.h.new" || mv "$out/gen/red-report.h.new" "$out/gen/red-report.h"
+# zlib for the port's reports. The game has a zlib of its own inside Storm, in a namespace, but
+# for two tables it leaves with their plain names, which the toolchain's zlib has too: a copy
+# of the toolchain's with those two named otherwise is what is linked.
+[ -f "$out/gen/libz-port.a" ] || arm-none-eabi-objcopy --redefine-sym _length_code=port_z_length_code \
+    --redefine-sym _dist_code=port_z_dist_code "$DEVKITPRO/portlibs/3ds/lib/libz.a" "$out/gen/libz-port.a"
 cmake -S "$src" -B "$out/b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/redivivus/ctr.cmake" \
     -DSDL3_DIR=/opt/ctr-sdl3/lib/cmake/SDL3 -DREDIVIVUS_OPENGL=OFF \
     -DOPENGL_gl_LIBRARY="$fake/libGL.a" -DOPENGL_glu_LIBRARY="$fake/libGLU.a" -DOPENGL_INCLUDE_DIR="$fake" \
@@ -92,6 +103,8 @@ red_table() {   # <nm's output, or nothing> -> gen/red_globals_table.inc; says h
     return $rc
 }
 [ -f "$out/gen/red_globals_table.inc" ] || red_table ""
+pcode=0
+rm -f "$out/b/diablo2.3dsx" "$out/3dsx.txt"
 ninja -C "$out/b" -j "${JOBS:-6}" d2_modern > "$out/link.txt" 2>&1
 lcode=$?   # taken at once: after the ELF check below it would be the check's status, not the link's
 if [ -f "$out/b/diablo2.elf" ]; then
@@ -115,13 +128,23 @@ fi
     echo
     echo "the link's other complaints:"
     grep -v 'undefined reference to\|^\[\|more undefined references' "$out/link.txt" | grep -i 'error\|cannot find\|multiple definition\|region\|overflow' | cut -c1-200 | sort | uniq -c | sort -rn | head -20
-    if [ $lcode = 0 ] && [ -f "$out/b/diablo2.elf" ]; then
+    if [ "$lcode" != 0 ] || [ ! -s "$out/b/diablo2.elf" ]; then
+        echo "RESULT red ELF FAIL"
+        echo "RESULT red 3dsx SKIP"
+        [ "$lcode" != 0 ] || lcode=1
+    else
         arm-none-eabi-size "$out/b/diablo2.elf"
-        # A .3dsx is the same program made to load at any address, and its maker takes no
-        # address that is not on a 4-byte boundary: the game's packed records hold such.
-        3dsxtool "$out/b/diablo2.elf" "$out/b/diablo2.3dsx" > "$out/3dsx.txt" 2>&1 && echo "a .3dsx: $(ls -la "$out/b/diablo2.3dsx" | awk '{print $5}') bytes" || echo "no .3dsx: $(head -1 "$out/3dsx.txt")"
+        echo "RESULT red ELF PASS"
+        if 3dsxtool "$out/b/diablo2.elf" "$out/b/diablo2.3dsx" > "$out/3dsx.txt" 2>&1 &&
+           [ -s "$out/b/diablo2.3dsx" ]; then
+            echo "RESULT red 3dsx PASS ($(wc -c < "$out/b/diablo2.3dsx") bytes)"
+        else
+            rm -f "$out/b/diablo2.3dsx"
+            echo "RESULT red 3dsx FAIL ($(head -1 "$out/3dsx.txt"))"
+            pcode=1
+        fi
     fi
 } > "$out/link-summary.txt"
 cat "$out/link-summary.txt"
-# The build returns the linker's failure: a lane that packs the ELF must not go on with none.
-exit $lcode
+[ "$lcode" = 0 ] || exit "$lcode"
+exit "$pcode"

@@ -1,0 +1,27 @@
+# The red build hosting a TCP/IP game (issue #206; docs/red-parity.md row I1): Other Multiplayer,
+# TCP/IP Game, Host Game, the first character, into the game with nobody else. The host's own
+# client joins its own server: on the 3DS that connection is made inside the process by the
+# port's sockets (src/runtime/rt_net_core.cpp), as in the AOT build
+# (tests/m4/scripts/net-host.txt is the same walk through the menus).
+# nettrace=1 (net-host-ctr.settings.txt) puts each socket call in the log.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 420
+23000 shot other.bmp
+24000 click 400 332
+27000 shot tcpip.bmp
+28000 click 400 190
+33000 shot chars.bmp
+34000 click 690 555
+40000 shot after-ok.bmp
+41000 click 400 285
+80000 shot hosted-1.bmp
+82000 down 560 380
+86000 up 560 380
+88000 shot hosted-2.bmp
+90000 key Escape
+93000 shot menu.bmp
+94000 click 320 200
+105000 shot left.bmp
+107000 quit

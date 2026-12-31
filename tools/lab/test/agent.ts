@@ -7,11 +7,11 @@ import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
-import { imageTag, startAgent } from "../src/agent/main.ts";
+import { checkEntryStart, imageTag, startAgent } from "../src/agent/main.ts";
 import { renderer } from "../src/agent/spec.ts";
 
 let failed = 0, passed = 0;
@@ -31,15 +31,19 @@ const machine = (host: string, ms: number) => ({ spec: { host, cpu: { model: `${
 
 // (The branch the lab follows is where this says: nothing is asked of a remote here.)
 let branchAt: string | null = null;
-// (...and what differs between two of its commits: nothing is asked of git either.)
+// (...and what differs between two of its commits: nothing is asked of git either. diffFrom says
+// which commit a diff was asked from, so a test can see what a job was set against.)
 let branchChanged: string[] | null = ["src/game/d2_native.cpp"];
+let diffFrom: string | null = null;
 // (The lab's first package, #224: a file of this test's, as a machine's own would be.)
 const seedFile = path.join(tmp, "first-package.md");
 fs.writeFileSync(seedFile, "# The package\n\nWork from the chief alone.\n");
-// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, and its server started again.)
+// (The lab's own checkout, as the test says it is: its commit, what a pull of it gives, its server
+// started again, and the check that the new code comes up on a spare port before it does.)
 let labHead: string | null = null, labPulled = { ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }, labRestarts = 0;
-const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
-  follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async () => branchChanged, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
+let labCheck = { ok: true, said: "" };
+const dash = await startServer({ port: 0, db: path.join(tmp, "lab.db"), root: labRoot, packageSeed: seedFile, head: () => labHead, pull: () => labPulled, restart: () => { labRestarts++; }, checkStart: async () => ({ ok: labCheck.ok, said: labCheck.said }), issue: (n: number) => (n === 224 ? { title: "The issue's title", url: "https://example.test/issues/224", text: "The whole of what is being built." } : null), prs: () => null, sessionCmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), localName: "labmac", localSpec: machine("labmac", 40),
+  follow: { branch: "development", everyMs: 3600000, playSeconds: 30, log: () => {}, changed: async (from: string) => { diffFrom = from; return branchChanged; }, head: async () => { if (branchAt === "unreachable") throw new Error("ssh: connect to host: Operation timed out"); return branchAt; } } });
 const base = `http://127.0.0.1:${dash.port}`;
 const j = async (method: string, p: string, body?: unknown, token?: string) => {
   const r = await fetch(base + p, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -121,9 +125,12 @@ try {
   eq("a file the lab gives, and nothing else of its dist", [(await j("GET", "/api/agent/given/dspfirm.cdc", undefined, token)).status, (await j("GET", "/api/agent/given/secret.txt", undefined, token)).status, (await j("GET", "/api/agent/given/dspfirm.cdc")).status], [200, 404, 401]);
   eq("a folder that is no save, and a name that is no folder's", [(await j("GET", "/api/agent/saves/NotASave", undefined, token)).status, (await j("GET", "/api/agent/saves/..%2Fgame", undefined, token)).status], [404, 404]);
 
-  // (Its own update, #224: what its pull says is the test's to give, and its starting again is counted.)
+  // (Its own update, #224: what its pull says is the test's to give, its starting again is counted,
+  // and the check that the new checkout starts is faked ok — this root has no entry of its own;
+  // the real check is tested below, with a checkout whose entry is broken on purpose.)
   let pulled = { ok: true, from: "", to: "", said: "" }, restarts = 0;
-  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs") });
+  let farCheck = { ok: true, said: "" };
+  const startFar = () => startAgent({ server: base, name: "far", token: machineToken, root: farRoot, cmd: fake, packageCmd: path.resolve(import.meta.dirname, "fake-package.mjs"), testsCmd: path.resolve(import.meta.dirname, "fake-tests.mjs"), described: machine("far", 90), fetchSaves: true, pollMs: 150, syncMs: 250, log: () => {}, pull: () => pulled, checkStart: () => ({ ok: farCheck.ok, said: farCheck.said }), restart: () => { restarts++; }, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
   agent = startFar();
   await until("the agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "far" && a.online && !a.local));
   eq("the agent has the save it lacked, whole", [fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/registry.txt"), "utf8"), fs.readFileSync(path.join(farRoot, "dist/save/StartHere/save/Diablo II/Save/Hero.d2s"), "utf8")], ["the lab's registry", "the lab's hero"]);
@@ -300,6 +307,56 @@ try {
     await agent.stop();
     agent = startFar();
     await until("the one started again registers and asks for work", async () => (await far()).online === true && (await j("GET", "/api/package")).json.agents.find((a: any) => a.name === "far")?.current === true, 30000);
+  }
+
+  // ---- an update that would start the agent again on a checkout that does not start is refused (#224) ----
+  // A checkout whose entry is broken on purpose: the agent pulls, and before starting again on the
+  // new code it runs the new entry — which ends in an error of its own. It stays on the code it
+  // has, says so to the lab, and the lab shows the machine as could not update, on its card and
+  // on the Floor. One bad commit must not take the agents down.
+  {
+    const brokenRoot = path.join(tmp, "broken-checkout"), emptyRoot = path.join(tmp, "empty-checkout"), goodRoot = path.join(tmp, "good-checkout");
+    fs.mkdirSync(path.join(brokenRoot, "tools/lab/src/agent"), { recursive: true });
+    fs.writeFileSync(path.join(brokenRoot, "tools/lab/src/agent/main.ts"), "const broken = ;\n");   // (a syntax error, on purpose)
+    fs.mkdirSync(emptyRoot, { recursive: true });
+    fs.mkdirSync(path.join(goodRoot, "tools"), { recursive: true });
+    fs.symlinkSync(path.resolve(import.meta.dirname, ".."), path.join(goodRoot, "tools", "lab"));   // (the real entry, whole)
+    // (The check itself, asked directly.)
+    const bad = checkEntryStart(brokenRoot, "stuck");
+    check("a checkout whose entry is broken on purpose is refused, with the error's first line", !bad.ok && /SyntaxError/.test(bad.said), bad);
+    const none = checkEntryStart(emptyRoot, "stuck");
+    check("a checkout with no entry is refused", !none.ok && /no tools\/lab\/src\/agent\/main\.ts/.test(none.said), none);
+    // (An agent on the broken checkout, asked to update: it pulls, refuses, and stays on its code.)
+    const made = mintToken(labRoot, "stuck");
+    let stuckRestarts = 0;
+    const stuckLog: string[] = [];
+    const stuck = startAgent({ server: base, name: "stuck", token: made.token, root: brokenRoot, described: machine("stuck", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa",
+      log: (l) => stuckLog.push(l), pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }), restart: () => { stuckRestarts++; }, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+    try {
+      await until("the stuck agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "stuck" && a.online));
+      eq("asked to update", (await j("POST", "/api/agents/stuck/update", {})).status, 200);
+      const u = await until("the agent says the new checkout did not start", async () => {
+        const a = ((await j("GET", "/api/agents")).json as any[]).find((x) => x.name === "stuck");
+        return a?.updated && !a.update_asked ? a.updated : null;
+      }, 30000);
+      check("the refusal is told to the lab, with the error's first line", !!u && u.ok === true && u.restarts === false && /SyntaxError/.test(u.refused ?? ""), u);
+      eq("and the agent is not started again", stuckRestarts, 0);
+      check("and it stays on the code it has, still asking for work", stuckLog.some((l) => /the new checkout does not start/.test(l)) && ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "stuck")?.online === true, stuckLog.slice(-4));
+      const f = (await j("GET", "/api/floor")).json;
+      eq("and the Floor shows the machine as could not update", !!f.machines.find((m: any) => m.name === "stuck")?.could_not_update?.includes("SyntaxError"), true);
+      // (A checkout whose entry is whole: the real check passes, and the agent starts again.)
+      const madeG = mintToken(labRoot, "goodone");
+      let goodRestarts = 0;
+      const good = startAgent({ server: base, name: "goodone", token: madeG.token, root: goodRoot, described: machine("goodone", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa",
+        log: () => {}, pull: () => ({ ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward" }), restart: () => { goodRestarts++; }, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+      try {
+        await until("the good agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "goodone" && a.online));
+        await j("POST", "/api/agents/goodone/update", {});
+        await until("the real check passes and the agent starts again", async () => (goodRestarts === 1 ? true : null), 40000);
+        const ug = ((await j("GET", "/api/agents")).json as any[]).find((a) => a.name === "goodone")?.updated;
+        eq("and the lab is told it starts again", [ug?.ok, ug?.restarts, ug?.refused ?? null], [true, true, null]);
+      } finally { await good.stop(); }
+    } finally { await stuck.stop(); }
   }
 
   // ---- an agent that updates itself leaves no chain of old processes behind (#224) ----
@@ -605,6 +662,18 @@ try {
       eq("the owner's word is the last", [yes.json.status, yes.json.decided_by, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).map((m) => m.author)], ["accepted", "owner", ["far", "chief", "owner"]]);
       const mine = await j("POST", "/api/proposals", { about: "lab", title: "The lab pulls itself", text: "As its agents do.", issue: 224, as: "chief" });
       eq("the chief and the owner propose too, from the lab's own machine", [mine.status, mine.json.author, (await j("POST", "/api/proposals", { about: "garden", title: "x", text: "y" })).status, (await j("POST", "/api/proposals", { about: "lab", title: `the token ${token}`, text: "y" })).status], [200, "chief", 400, 400]);
+      eq("a proposal of the chief's is with the owner from its making", mine.json.status, "escalated");
+      const own = await decide(mine.json.id, { decision: "accept", as: "chief" });
+      eq("the chief's decision on its own proposal is refused, and says why", [own.status, /own/.test(own.json?.error ?? "")], [409, true]);
+      // The four cases of who decides what: the chief on the chief's own (refused, above), the
+      // chief on the owner's (refused), the owner on the owner's own (allowed), the owner on the
+      // chief's (allowed, below).
+      const ours = await j("POST", "/api/proposals", { about: "lab", title: "The owner's own proposal", text: "Words of the owner's own." });
+      eq("a proposal of the owner's is with the owner from its making", [ours.status, ours.json.author, ours.json.status], [200, "owner", "escalated"]);
+      const chiefOnOurs = await decide(ours.json.id, { decision: "accept", as: "chief" });
+      eq("the chief's decision on a proposal of the owner's is refused, and says why", [chiefOnOurs.status, /owner's/.test(chiefOnOurs.json?.error ?? "")], [409, true]);
+      const ownerOnOurs = await decide(ours.json.id, { decision: "accept" });
+      eq("the owner decides a proposal of their own", [ownerOnOurs.status, ownerOnOurs.json.status, ownerOnOurs.json.decided_by], [200, "accepted", "owner"]);
       eq("an agent proposes for itself alone, with its session's token", [(await j("POST", "/api/agent/far/proposals", { about: "lab", title: "One more", text: "Words." }, token)).json.author, (await j("POST", "/api/agent/near/proposals", { about: "lab", title: "As another", text: "Words." }, token)).status, (await fetch(`${base}/api/agent/far/proposals`, { method: "POST", body: "{}" })).status], ["far", 403, 401]);
       // What became of an accepted one: a task given for it, and built.
       const follow = (id: number, b: unknown) => j("POST", `/api/proposals/${id}/follow`, b);
@@ -613,12 +682,70 @@ try {
       const after = (await list()).find((p) => p.id === lab.id);
       check("a task given for it is tied to it, and said in its thread", given.status === 200 && after.tasks.length === 1 && after.tasks[0].id === given.json.id && after.tasks[0].agent === "near" && ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text.includes(`Task ${given.json.id} is given for this`), after);
       eq("a task is not given for one that was declined, nor tied to a task that is not", [(await task({ agent: "near", branch: "feature/from-a-declined", proposals: [port.id] })).status, (await follow(lab.id, { task: 99999 })).status], [409, 404]);
+      // (Proposal 89: the refusal is checked before anything is written — no row is left behind
+      // for a later poll to take, as one was before.)
+      eq("and the refused create leaves no task row behind", ((await j("GET", "/api/tasks")).json as any[]).filter((t) => t.branch === "feature/from-a-declined").length, 0);
       const built = await follow(lab.id, { built: true, note: "In commit abc1234.", as: "chief" });
       eq("said built, with a word on it", [built.json.built > 0, built.json.built_note, ((await j("GET", `/api/board?thread=proposal-${lab.id}`)).json.messages as any[]).at(-1).text], [true, "In commit abc1234.", "Built. In commit abc1234."]);
       await j("POST", `/api/tasks/${given.json.id}/cancel`, {});
       const marks = ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${lab.id}`);
       eq("its thread on the board has its title and its state", [marks.title, marks.status], [lab.title, "accepted"]);
       eq("and a proposal for an issue has that issue as its thread's", ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === `proposal-${mine.json.id}`).issue, 224);
+
+      // The agents' word on a proposal of the chief's (#224): asked of an idle agent between its
+      // tasks, never in place of one that waits; kept with the proposal, with the round's cost;
+      // the owner decides, before all have answered where it likes.
+      {
+        const mineDone = await decide(mine.json.id, { decision: "accept" });
+        eq("the owner decides a proposal of the chief's", [mineDone.status, mineDone.json.status, mineDone.json.decided_by], [200, "accepted", "owner"]);
+        const p1 = await j("POST", "/api/proposals", { about: "lab", title: "The chief's own proposal", text: "Words of the chief's own.", as: "chief" });
+        eq("a new proposal of the chief's is with the owner from its making", p1.json.status, "escalated");
+        const id1 = p1.json.id as number;
+        // A hand-driven machine of the test's own, "viewer": no agent loop runs for it.
+        const vMade = mintToken(labRoot, "viewer");
+        const vToken = (await open(vMade.token)).json.token as string;
+        eq("viewer registers with a coding agent", (await j("POST", "/api/agent/register", { name: "viewer", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, vToken)).status, 200);
+        const vPoll = (more: Record<string, unknown> = {}) => j("POST", "/api/agent/poll", { name: "viewer", ...more }, vToken);
+        // A task waiting for viewer comes first: no view in its place.
+        const vt = await task({ agent: "viewer", branch: "task/viewer-task", title: "Viewer task" });
+        const withTask = await vPoll();
+        eq("a view is not asked in place of a task that waits", [withTask.json.task?.id, withTask.json.view], [vt.json.id, null]);
+        await j("POST", `/api/tasks/${vt.json.id}/cancel`, {});
+        const idle = await vPoll();
+        eq("a view is asked of an idle agent, with the small round's own limits", [idle.json.view?.proposal, idle.json.view?.turns, idle.json.view?.minutes], [id1, 15, 5]);
+        // (The round, driven by hand: the answer and the round's cost, as the coding agent leaves them.)
+        const put = (name: string, text: string) => fetch(`${base}/api/agent/viewer/views/${id1}/file?path=${encodeURIComponent(name)}&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${vToken}` }, body: text });
+        eq("the round's files go to the lab", (await put("ANSWER.md", "for\n\nSound as far as it goes.\n")).status, 200);
+        await put("worker.json", JSON.stringify({ kind: "vibe", command: "vibe", version: "3.0.0-fake", started: Date.now() - 5000, ended: Date.now() }));
+        await put("vibe/export.json", JSON.stringify({ usage: { input_tokens: 8000, cached_input_tokens: 6000, output_tokens: 900 }, steps: 2, started_at: new Date(Date.now() - 5000).toISOString(), ended_at: new Date().toISOString(), config: { active_model: "a-model" } }));
+        await put("stream.jsonl", JSON.stringify({ type: "effect", createdAt: 1000, updatedAt: 6000 }) + "\n");
+        eq("the answer ends the round", (await j("POST", `/api/agent/viewer/views/${id1}/done`, { code: 0 }, vToken)).json.status, "answered");
+        // The looping agent (far) is asked too, between its work, and answers with the fake runner.
+        const shown1 = await until("far gives its view on the chief's proposal", async () => {
+          const p = (await list()).find((x) => x.id === id1);
+          return p?.views.some((v: any) => v.agent === "far" && v.status === "answered") ? p : null;
+        }, 30000);
+        const views = shown1?.views ?? [];
+        const far1 = views.find((v: any) => v.agent === "far"), viewer1 = views.find((v: any) => v.agent === "viewer");
+        check("the views are kept with the proposal: the agent, its coding agent's kind and model, the stance, the answer and the round's cost",
+          !!far1 && far1.stance === "for" && far1.kind === "vibe" && far1.model === "a-model" && far1.text.includes("sound as far as it goes") && far1.usage?.input === 8000 &&
+          !!viewer1 && viewer1.stance === "for" && viewer1.kind === "vibe" && viewer1.model === "a-model" && viewer1.text.includes("Sound as far as it goes") && viewer1.usage?.input === 8000, views);
+        eq("which agents have not answered yet: the hand-driven one that never polls, and the update-test agents that never answered", [...(shown1?.awaiting ?? [])].sort(), ["goodone", "near", "stuck"]);
+        const events = (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events as any[];
+        check("the chief is told when a view arrives", events.some((e) => e.kind === "proposal-view" && e.ref === `proposal-${id1}`), events.map((e) => e.kind));
+        // The owner may decide before all have answered.
+        const p2 = await j("POST", "/api/proposals", { about: "lab", title: "Another of the chief's", text: "More words.", as: "chief" });
+        const id2 = p2.json.id as number;
+        eq("a view is asked of the idle agent for the new proposal too", (await vPoll()).json.view?.proposal, id2);
+        const yes2 = await decide(id2, { decision: "accept" });
+        eq("the owner decides before all have answered", [yes2.status, yes2.json.status, yes2.json.decided_by], [200, "accepted", "owner"]);
+        eq("a decided proposal is asked of no one else", (await vPoll()).json.view, null);
+        eq("and a view round on it is told to stop", (await vPoll({ running_view: id2 })).json.cancel, true);
+        // (The owner decides the first proposal too: no proposal of the chief's is left waiting for
+        // the owner, which any later agent of the test — idle, with a coding agent — would be asked
+        // for its view of between its pieces of work.)
+        eq("the owner decides the first proposal too, and none of the chief's is left waiting", (await decide(id1, { decision: "accept" })).json.status, "accepted");
+      }
     }
 
     // What the chief is told of, and its wait.
@@ -690,6 +817,60 @@ try {
       eq("started again on the checkout as it is, with no pull", [asIs.json.restarts, labRestarts], [true, 2]);
     }
 
+    // ---- the lab's new code is started on a spare port before the server starts again on it (#224) ----
+    {
+      labCheck = { ok: false, said: "SyntaxError: Unexpected token ';'" };
+      const before = labRestarts;
+      const u3 = await j("POST", "/api/lab/update", { pull: false, restart: true });
+      eq("a new code that does not come up is refused", [u3.json.restarts, u3.json.refused, labRestarts], [false, "SyntaxError: Unexpected token ';'", before]);
+      eq("and the lab says why", (await j("GET", "/api/meta")).json.lab.updated.refused, "SyntaxError: Unexpected token ';'");
+      eq("and the Floor shows the host as could not update", (await j("GET", "/api/floor")).json.host.could_not_update, "SyntaxError: Unexpected token ';'");
+      labCheck = { ok: true, said: "" };
+    }
+
+    // ---- an update that waits until nothing would be disturbed (#224) ----
+    {
+      // (Working tasks left over from the hand-driven sections above would hold a waiting update;
+      // they are cancelled first, so what holds the waits below is only what is set up here.)
+      for (const t of (await j("GET", "/api/tasks")).json as any[]) if (t.status === "working") await j("POST", `/api/tasks/${t.id}/cancel`, {});
+      // (A machine spoken for by hand, with a task taken and not started.)
+      const madeH = mintToken(labRoot, "hold");
+      const tk = (await open(madeH.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "hold", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const give = async (branch: string) => (await j("POST", "/api/tasks", { agent: "hold", title: "Held work", goal: "g", done_when: "d", branch })).json.id as number;
+      const a = await give("task/held-a");
+      await j("POST", "/api/agent/poll", { name: "hold" }, tk);   // (takes task a: working, its round folder empty)
+      eq("a taken task whose round has not started", (await j("GET", `/api/tasks/${a}`)).json.task.status, "working");
+      // (An upload in flight: worker.log coming in slowly, in chunks.)
+      const slow = new ReadableStream({ async start(c) {
+        for (const chunk of ["fake worker: task", " held\n", "more\n"]) { c.enqueue(chunk); await new Promise((r) => setTimeout(r, 900)); }
+        c.close();
+      } });
+      const uploading = fetch(`${base}/api/agent/hold/tasks/${a}/file?path=worker.log&offset=0`,
+        { method: "PUT", headers: { authorization: `Bearer ${tk}` }, body: slow, duplex: "half" } as RequestInit);
+      await new Promise((r) => setTimeout(r, 400));   // (the upload is in flight now)
+      const waiting = j("POST", "/api/lab/update", { pull: false, restart: true, wait: true, limit: 15 });
+      await new Promise((r) => setTimeout(r, 800));
+      const mid = (await j("GET", "/api/floor")).json;
+      check("the Floor shows the update waiting, with what holds it", !!mid.update_waiting && mid.update_waiting.held_by.some((h: string) => /upload/.test(h)) && mid.update_waiting.held_by.some((h: string) => /between taking task/.test(h)), mid.update_waiting);
+      eq("a second update while one waits is refused", (await j("POST", "/api/lab/update", { pull: false })).status, 409);
+      const u = await waiting;
+      await uploading;
+      await new Promise((r) => setTimeout(r, 600));
+      check("the update went ahead once nothing would be disturbed", u.json.at_limit === false && u.json.waited_s >= 1 && u.json.restarts === true, u.json);
+      eq("and the lab started again", labRestarts, 3);
+      // (At the limit it goes ahead and says what held it.)
+      const b = await give("task/held-b");
+      await j("POST", "/api/agent/poll", { name: "hold" }, tk);
+      const t0 = Date.now();
+      const u2 = await j("POST", "/api/lab/update", { pull: false, restart: true, wait: 2 });
+      check("at the limit it goes ahead and says what held it", u2.json.at_limit === true && u2.json.held_by.some((h: string) => /between taking task/.test(h)) && Date.now() - t0 >= 1500, u2.json);
+      eq("a limit outside the range", (await j("POST", "/api/lab/update", { wait: true, limit: 999 })).status, 400);
+      // (Cleanup: the held tasks are cancelled.)
+      await j("POST", `/api/tasks/${a}/cancel`, {});
+      await j("POST", `/api/tasks/${b}/cancel`, {});
+    }
+
     // A thread and the issue it adds to.
     {
       const mark = async (thread: string) => ((await j("GET", "/api/board")).json.threads as any[]).find((t) => t.thread === thread);
@@ -745,7 +926,7 @@ try {
     const log2: string[] = [];
     let agent2: ReturnType<typeof startAgent> | null = null;
     try {
-      agent2 = startAgent({ server: base2, name: "ender", token: made2.token, root: far2, described: machine("ender", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa", workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: (l) => log2.push(l) });
+      agent2 = startAgent({ server: base2, name: "ender", token: made2.token, root: far2, described: machine("ender", 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa", workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"), log: (l) => log2.push(l) });
       await until("the second agent registers", async () => (await j2("GET", "/api/agents")).json?.some((a: any) => a.name === "ender" && a.online));
       const t9 = await j2("POST", "/api/tasks", { agent: "ender", title: "A round through a session", goal: "take notes as you go, then wait for the lab to start again.", done_when: "It is done.", branch: "task/round-session" });
       const id9 = t9.json.id as number;
@@ -811,6 +992,175 @@ try {
       eq(`the spec's renderer for ${JSON.stringify(env)} is the rule's`, renderer(), want);
       eq(`and the helper itself says the same for ${JSON.stringify(env)}`, helper(), want);
     });
+  }
+
+  // ---- the Docker containers a stopped run started are stopped with it (proposal 85) ----
+  // A run's containers are the daemon's, not its process group's: cancelled from the lab, the run
+  // is ended and the containers it started — found by snapshotting `docker ps` around it, by this
+  // agent's own image tag — are stopped with it; one already running when the run began is not
+  // its own and is left alone. The daemon here is the test's own, not the machine's. A container
+  // whose `docker run` client was killed mid-start appears in docker ps only after the first
+  // sweep, so a second sweep a few seconds later stops it (proposal 93): the test's daemon adds
+  // one after the first sweep has run, and the second sweep takes it.
+  {
+    const dockFar = path.join(tmp, "docker-far");
+    fs.mkdirSync(dockFar, { recursive: true });
+    const made = mintToken(labRoot, "dockerly");
+    const running = new Set<string>(["preexisting0000"]);
+    const stoppedIds: string[][] = [];
+    const docker = { running: () => new Set(running), stop: (ids: string[]) => { stoppedIds.push([...ids]); for (const id of ids) running.delete(id); } };
+    const logD: string[] = [];
+    let agentD: ReturnType<typeof startAgent> | null = null;
+    try {
+      agentD = startAgent({ server: base, name: "dockerly", token: made.token, root: dockFar, described: machine("dockerly", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"), docker, log: (l) => logD.push(l) });
+      await until("the docker agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "dockerly" && a.online));
+      const t = await j("POST", "/api/tasks", { agent: "dockerly", title: "A slow round with a container", goal: "be slow", done_when: "It is done.", branch: "task/docker-slow" });
+      const id = t.json.id as number;
+      const oneD = async () => (await j("GET", `/api/tasks/${id}`)).json;
+      // (The worker's log says the worker is running: the run's snapshot of the containers was
+      // taken before it started, so what the test adds now is the run's own.)
+      const workerLog = await until("the round's worker is running", async () => {
+        const dir = path.join(dockFar, "build/lab/agent/tasks");
+        let names: string[] = [];
+        try { names = fs.readdirSync(dir); } catch { return null; }
+        const n = names.find((x) => x.startsWith(`${id}-`));
+        if (!n) return null;
+        try { return fs.readFileSync(path.join(dir, n, "worker.log"), "utf8").includes("fake worker") ? true : null; } catch { return null; }
+      }, 30000);
+      check("the round's worker log is there", !!workerLog);
+      running.add("startedmidround0");
+      eq("the task is cancelled while it works", (await j("POST", `/api/tasks/${id}/cancel`, {})).json.task.status, "cancelled");
+      const saw = await until("the run's container is stopped with it", async () => (stoppedIds.length ? true : null), 30000);
+      check("the container the run started is stopped, and the one already running is left alone", !!saw && stoppedIds.length === 1 && stoppedIds[0].join() === "startedmidround0" && running.has("preexisting0000"), [stoppedIds, [...running]]);
+      check("it is said in the agent's log", logD.some((l) => l.includes("Docker container") && l.includes("stopped with it") && l.includes("startedmidro")), logD);
+      // (The late container: added now, after the first sweep has run, as one whose client was
+      // killed mid-start appears only after it. The second sweep, a few seconds later, stops it.)
+      running.add("killedmidstart00");
+      const saw2 = await until("the second sweep stops the container that appeared after the first", async () => (stoppedIds.length >= 2 ? true : null), 20000);
+      check("the second sweep stops the late container, and the one already running is still left alone",
+        !!saw2 && stoppedIds.length === 2 && stoppedIds[1].join() === "killedmidstart00" && running.has("preexisting0000"), [stoppedIds, [...running]]);
+      check("the second sweep is said in the agent's log too", logD.filter((l) => l.includes("Docker container") && l.includes("stopped with it")).length === 2, logD);
+      await until("the agent is free again", async () => (agentD!.idle() ? true : null), 40000);
+    } finally {
+      if (agentD) await agentD.stop();
+    }
+  }
+
+  // ---- an orphaned round taken up (proposal 84) ----
+  // The agent process is killed mid-round (SIGKILL: the worker survives, spawned detached). A new
+  // agent process starts, finds the round's folder with its worker still alive (worker.pid), and
+  // takes it up: the notes go on reaching the thread (once each), and the report and the round's
+  // end are sent when the worker ends — the task is not lost to "began again" or to silence.
+  {
+    const orphRoot = path.join(tmp, "orphan-root");
+    fs.mkdirSync(orphRoot, { recursive: true });
+    const made = mintToken(labRoot, "orph");
+    const fakeAgent = path.resolve(import.meta.dirname, "fake-agent.mjs");
+    const orphanWork = path.resolve(import.meta.dirname, "fake-orphan-work.mjs");
+    const lines = () => spawnSync("ps", ["axo", "command="], { encoding: "utf8" }).stdout.split("\n");
+    const workers = () => lines().filter((l) => l.includes("fake-orphan-work.mjs") && !l.includes("fake-agent.mjs")).length;
+    const orphAgents = () => lines().filter((l) => l.includes("fake-agent.mjs") && l.includes(orphRoot)).length;
+    const startOrph = () => {
+      const p = spawn(process.execPath, [fakeAgent, "--server", base, "--name", "orph", "--token-file", made.file, "--root", orphRoot, "--work", "--work-cmd", orphanWork], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      p.stdout.on("data", (d) => { out += d; });
+      p.stderr.on("data", (d) => { out += d; });
+      return { p, out: () => out };
+    };
+    const oneOrph = async (id: number) => (await j("GET", `/api/tasks/${id}`)).json;
+    const a1 = startOrph();
+    try {
+      await until("the first orphan agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "orph" && a.online), 30000);
+      const t = await j("POST", "/api/tasks", { agent: "orph", title: "An orphaned round", goal: "take notes as you go.", done_when: "It is done.", branch: "task/orphaned" });
+      const id = t.json.id as number;
+      await until("the round is working", async () => (await oneOrph(id)).task.status === "working", 30000);
+      const roundDir = await until("the round's folder has its worker pid", async () => {
+        const dir = path.join(orphRoot, "build/lab/agent/tasks");
+        let names: string[] = [];
+        try { names = fs.readdirSync(dir); } catch { return null; }
+        const n = names.find((x) => x.startsWith(`${id}-`));
+        return n && fs.existsSync(path.join(dir, n, "worker.pid")) ? path.join(dir, n) : null;
+      }, 30000) as string | null;
+      check("the round's folder has worker.pid", !!roundDir, roundDir);
+      await until("a note reaches the thread", async () => ((await oneOrph(id)).messages as any[]).some((m) => m.author === "orph" && /note one/.test(m.text)) ? true : null, 30000);
+      // (The agent process is killed: the worker, detached, keeps working.)
+      try { process.kill(a1.p.pid!, "SIGKILL"); } catch { /* gone */ }
+      await until("the first agent process is gone", async () => (orphAgents() === 0 ? true : null), 10000);
+      eq("the worker is still alive without its agent", workers() >= 1, true);
+      // (A new agent process starts and takes the round up.)
+      const a2 = startOrph();
+      try {
+        await until("the second agent takes the round up", async () => (a2.out().includes("taken up") ? true : null), 30000);
+        eq("the task is still working, not lost to began again", (await oneOrph(id)).task.status, "working");
+        const ended = await until("the round ends, sent by the agent that took it up", async () => {
+          const x = (await oneOrph(id)).task;
+          return ["done", "failed", "waiting", "cancelled"].includes(x.status) ? x : null;
+        }, 60000);
+        eq("the orphaned round ends done", ended?.status, "done");
+        const msgs = ((await oneOrph(id)).messages as any[]).filter((m) => m.author === "orph");
+        eq("each note reaches the thread once", [msgs.filter((m) => /note one/.test(m.text)).length, msgs.filter((m) => /note two/.test(m.text)).length], [1, 1]);
+        check("and the report is the thread's last message", /Done on task\/orphaned/.test(msgs.at(-1).text), msgs.at(-1).text.slice(0, 80));
+        check("the pid file is taken away once the round's end is at the lab", !fs.existsSync(path.join(roundDir!, "worker.pid")));
+        await until("the worker has ended", async () => (workers() === 0 ? true : null), 15000);
+      } finally {
+        try { a2.p.kill("SIGTERM"); } catch { /* gone */ }
+        await until("the second agent ends", async () => (orphAgents() === 0 ? true : null), 15000);
+        for (const l of lines()) if (l.includes("fake-orphan-work.mjs") || (l.includes("fake-agent.mjs") && l.includes(orphRoot))) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch { /* gone */ } }
+      }
+      eq("nothing of the orphaned round is left running", [workers(), orphAgents()], [0, 0]);
+    } finally {
+      try { a1.p.kill("SIGKILL"); } catch { /* gone */ }
+      for (const l of lines()) if (l.includes("fake-orphan-work.mjs") || (l.includes("fake-agent.mjs") && l.includes(orphRoot))) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch { /* gone */ } }
+    }
+
+    // (A round whose worker ended while no agent was alive: the folder is made by hand — its
+    // worker.pid holds a dead pid — and a starting agent sends its files and its end now.)
+    {
+      const lateRoot = path.join(tmp, "late-root");
+      const madeL = mintToken(labRoot, "late");
+      const tk = (await open(madeL.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "late", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const t = await j("POST", "/api/tasks", { agent: "late", title: "A round ended while no one watched", goal: "g", done_when: "d", branch: "task/late-round" });
+      const id = t.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "late" }, tk);   // (takes the task, and dies before starting its worker)
+      eq("the task is taken", (await j("GET", `/api/tasks/${id}`)).json.task.status, "working");
+      const dir = path.join(lateRoot, "build/lab/agent/tasks", `${id}-hand`);
+      fs.mkdirSync(dir, { recursive: true });
+      const dead = spawn(process.execPath, ["-e", ""]);   // (a pid that is dead by now)
+      await new Promise((r) => dead.on("exit", r));
+      fs.writeFileSync(path.join(dir, "worker.pid"), `${dead.pid}\n`);
+      fs.writeFileSync(path.join(dir, "NOTES.md"), "a note written before the end.\n\n");
+      fs.writeFileSync(path.join(dir, "REPORT.md"), "Done on task/late-round, ended while no agent was alive.\n");
+      fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ branch: "task/late-round", commit: "f".repeat(40), commits: 1, pushed: true }));
+      const late = startAgent({ server: base, name: "late", token: madeL.token, root: lateRoot, described: machine("late", 90), fetchSaves: false, pollMs: 150, syncMs: 250, log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+      try {
+        const ended = await until("the dead round's end is sent", async () => {
+          const x = (await j("GET", `/api/tasks/${id}`)).json.task;
+          return ["done", "failed"].includes(x.status) ? x : null;
+        }, 30000);
+        eq("the round whose worker ended unsent ends done", ended?.status, "done");
+        const msgs = ((await j("GET", `/api/tasks/${id}`)).json.messages as any[]).filter((m) => m.author === "late");
+        check("its note and its report reach the thread", msgs.some((m) => /a note written before the end/.test(m.text)) && /ended while no agent was alive/.test(msgs.at(-1).text), msgs.map((m) => m.text.slice(0, 40)));
+        check("the pid file is taken away once the end is at the lab", !fs.existsSync(path.join(dir, "worker.pid")));
+      } finally { await late.stop(); }
+    }
+
+    // (A round taken up after the silence failure writes on in its thread, as its end is taken.)
+    {
+      const madeS = mintToken(labRoot, "late2");
+      const tk = (await open(madeS.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "late2", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tk);
+      const t = await j("POST", "/api/tasks", { agent: "late2", title: "Taken up after the silence", goal: "g", done_when: "d", branch: "task/late-silent" });
+      const id = t.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "late2" }, tk);
+      // (The lab marked it failed for the agent's silence while its worker still ran.)
+      const db = openDb(path.join(tmp, "lab.db"));
+      db.prepare("UPDATE tasks SET status = 'failed', ended = ?, error = 'the agent went silent' WHERE id = ?").run(Math.floor(Date.now() / 1000), id);
+      db.close();
+      eq("a note after the silence failure is taken", (await j("POST", "/api/agent/late2/board", { thread: `task-${id}`, text: "the round goes on without its agent." }, tk)).status, 200);
+      await fetch(`${base}/api/agent/late2/tasks/${id}/file?path=REPORT.md&offset=0`, { method: "PUT", headers: { authorization: `Bearer ${tk}` }, body: "Done, brought late.\n" });
+      eq("and its end, brought late, is taken", (await j("POST", `/api/agent/late2/tasks/${id}/done`, { code: 0 }, tk)).json.status, "done");
+    }
   }
 
   // ---- a commit's test lanes on the agent (#210) ----
@@ -902,6 +1252,7 @@ try {
   branchAt = c3;
   await dash.follow!.check();
   eq("of two commits that came while the agent was busy, the newest waits", (await autos()).map((t) => [t.commit_asked, t.status]), [[c1, "done"], [c3, "queued"]]);
+  eq("the newer commit's job is set against the last commit actually tested, not the overtaken one", diffFrom, c1);
   await j("POST", `/api/tests/${hold.json.id}/cancel`, {});
   const a3 = (await autos())[1];
   const a3d = await tended(a3.id);
@@ -939,6 +1290,31 @@ try {
     branchAt = "c".repeat(40);
     await dash.follow!.check();
     eq("where what changed cannot be said, the lanes are run", (await autos()).some((t) => t.commit_asked === "c".repeat(40)), true);
+    branchChanged = ["src/game/d2_native.cpp"];
+  }
+
+  // ---- the lanes follow what changed (proposal 88): the red build's files alone, and a mixed commit ----
+  // (The agent is held at a slow job while the commits come, so the jobs wait and can be read.)
+  {
+    const hold2 = await tests({ commit: "5100abc", lanes: ["host"], label: "holds the agent for the lane rules" });
+    await until("the agent is at the holding job", async () => (await tjob(hold2.json.id))?.job.status === "running", 60000);
+    branchChanged = ["src/red/red_automap.cpp", "tools/redivivus/patches/001-x.patch", "docs/red-parity.md"];
+    branchAt = "d".repeat(40);
+    await dash.follow!.check();
+    const red = (await autos()).find((t) => t.commit_asked === "d".repeat(40));
+    eq("a commit of the red build's files alone is given the red lane and cia, with the why kept beside it",
+      red ? [red.lanes, red.lane_note, red.status] : null, [["cia", "red"], "red and cia: only the red build's files changed", "queued"]);
+    branchChanged = ["src/red/x.cpp", "src/game/y.cpp"];
+    branchAt = "e".repeat(40);
+    await dash.follow!.check();
+    const now = await autos();
+    const mixed = now.find((t) => t.commit_asked === "e".repeat(40));
+    check("a mixed commit is given the usual lanes, with no why beside it",
+      !!mixed && mixed.lanes.includes("aot") && mixed.lanes.includes("host") && mixed.lane_note === null, mixed);
+    eq("the overtaken commit's queued job is replaced by the newer one", now.some((t) => t.commit_asked === "d".repeat(40)), false);
+    eq("and the newer one's lanes are set against the last commit actually tested, not the overtaken one", diffFrom === "d".repeat(40), false);
+    await j("POST", `/api/tests/${mixed!.id}/cancel`, {});
+    await j("POST", `/api/tests/${hold2.json.id}/cancel`, {});
     branchChanged = ["src/game/d2_native.cpp"];
   }
 
@@ -1138,18 +1514,47 @@ try {
 }
 // The agent's own command line, as a machine starts it (not the tests' stand-in): with a token and
 // a lab that is not there it must get as far as asking the lab, and not end on an error of its own.
-// (LAB_FETCH_GAME=0 and LAB_FETCH_SUBMODULES=0: it fetches nothing into this clone — a worker
-// clone's submodules are left out on purpose, and a fetch the check's timeout kills mid-way leaves
-// them half-initialized, proposal 69.)
+// (LAB_FETCH_GAME=0, LAB_FETCH_SUBMODULES=0 and LAB_INSTALL_GNU_SED=0: it fetches nothing into this
+// clone and installs nothing on this machine — a worker clone's submodules are left out on purpose,
+// a fetch the check's timeout kills mid-way leaves them half-initialized (proposal 69), and a test
+// must not install a package either (proposal 76).)
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-"));
   fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
   const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/agent/main.ts");
   const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", "Entry-Check", "--token-file", path.join(dir, "token")],
-    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0" } });
+    { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
   const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   check("the agent's command line starts without an error of its own", !/ReferenceError|SyntaxError|TypeError|is not defined/.test(said), said.slice(0, 400));
   check("and it fetches no submodules into the clone", !/submodules are not checked out|kolbot-SoloPlay is not checked out/.test(said), said.slice(0, 400));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+// The same entry on a Mac with no GNU sed (proposal 76): a PATH of its own, holding sh and git
+// (which the entry asks for at its start) and a brew that only marks itself called — so the entry
+// sees no gsed, would ask Homebrew for it, and nothing real is installed either way.
+if (process.platform === "darwin") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-entry-nosed-"));
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  const where = (cmd: string) => execFileSync("sh", ["-c", `command -v ${cmd}`], { encoding: "utf8" }).trim();
+  for (const cmd of ["sh", "git"]) fs.symlinkSync(where(cmd), path.join(bin, cmd));
+  const marker = path.join(dir, "brew-called");
+  fs.writeFileSync(path.join(bin, "brew"), `#!/bin/sh\n: > "${marker}"\n`);
+  fs.chmodSync(path.join(bin, "brew"), 0o755);
+  fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
+  const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/agent/main.ts");
+  const run = (skip: boolean) => spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", "Entry-Check-NoSed", "--token-file", path.join(dir, "token")],
+    { encoding: "utf8", timeout: 8000, env: { ...process.env, PATH: bin, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: skip ? "0" : "1" } });
+  // (First without the skip: the stub is called, so the doctored PATH really reaches the install
+  // and the checks below cannot pass just because the entry never got there.)
+  const free = run(false);
+  const freeSaid = `${free.stdout ?? ""}${free.stderr ?? ""}`;
+  check("on a Mac without GNU sed the entry would ask Homebrew for it", fs.existsSync(marker) && /asking Homebrew for it/.test(freeSaid), freeSaid.slice(0, 400));
+  fs.rmSync(marker, { force: true });
+  const kept = run(true);
+  const said = `${kept.stdout ?? ""}${kept.stderr ?? ""}`;
+  check("and with LAB_INSTALL_GNU_SED=0 it says the sed is left uninstalled", /GNU sed is not installed: left uninstalled \(LAB_INSTALL_GNU_SED=0\)/.test(said), said.slice(0, 400));
+  check("and it asks Homebrew for nothing", !fs.existsSync(marker) && !/asking Homebrew/.test(said), said.slice(0, 400));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

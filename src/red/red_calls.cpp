@@ -20,10 +20,22 @@
 
 struct D2UnitStrc;    // Source/D2Common/D2UnitStrc.h:130
 struct SGAMEDATA;     // Source/D2Server/D2Server.h:50
+struct D2ClientStrc;  // Source/D2Game/D2ClientStrc.h
 typedef int32_t BOOL;
 typedef uint32_t DWORD;
 typedef uint32_t eD2UnitType;
 typedef uint32_t eD2ItemTypes;
+typedef uint32_t eD2UnitStat;  // Source/D2Headers/d2_enums.h:14585
+typedef int eD2ItemFlag;       // d2_enums.h:3166
+typedef uint32_t eD2LevelId;   // d2_enums.h:3496
+typedef uint32_t eD2MonsterAnimMode;  // d2_enums.h:3816
+typedef uint32_t eD2Skills;    // d2_enums.h:5757
+
+struct D2RoomStrc;
+struct D2AiParamStrc;         // Source/D2Game/Monster/Ai/AI.h
+struct D2CubeInputStrc;        // Source/D2Common/Txt/Cube.h
+struct D2PoolManagerStrc;
+struct tagPOINT;   // Win32Posix.h:197: the game's POINT is struct tagPOINT, typedef'd; the mangled name needs the struct's own
 
 namespace D2Client::UNIT::Player {
 // Source/D2Client/Unit/Player.cpp:1841, __fastcall.
@@ -44,7 +56,9 @@ void SetShopPageFromNpc(uint8_t byPage);
 void GetItemName(D2UnitStrc *pUnit, uint16_t *wBuffer, int nSize);
 }   // namespace D2Client::UI::Inv
 
+namespace D2Game::GAME::Server { void sFreeUnusedItemsPeriodic(::SGAMEDATA *); }
 namespace D2Client::UI::Waypoint {
+void sSetWaypointArea(int32_t);
 // Source/D2Client/UI/Waypoint.cpp:282, __stdcall.
 void PopulateList();
 }   // namespace D2Client::UI::Waypoint
@@ -57,11 +71,32 @@ eD2ItemTypes GetItemDataType(D2UnitStrc *pUnit);
 namespace D2Game::UNIT::SUnit {
 // Source/D2Game/Unit/SUnit.cpp:298, __fastcall.
 D2UnitStrc *FindUnitFromTable(::SGAMEDATA *pGame, eD2UnitType eUnitType, uint32_t nUnitGUID);
+// SUnit.cpp:475, __fastcall.
+D2ClientStrc *UnitGetClient(D2UnitStrc *pUnit, char *szFile, int32_t nLine);
 }   // namespace D2Game::UNIT::SUnit
+
+namespace D2Common::Units {
+// Source/D2Common/Units/Units.cpp:2687, __stdcall.
+int32_t GetInventoryGoldLimit(D2UnitStrc *pUnit);
+}   // namespace D2Common::Units
+
+namespace D2Common::Stats::StatsEx {
+// Source/D2Common/Stats/StatsEx.cpp:289, __stdcall.
+int32_t GetUnitStat(D2UnitStrc *pUnit, eD2UnitStat eUnitStat, uint16_t nLayer);
+// StatsEx.cpp:526, __stdcall.
+int StatsGetCurrentStat(D2UnitStrc *pUnit, eD2UnitStat eUnitStat, uint16_t nLayer);
+// StatsEx.cpp:2066, __stdcall.
+void AddUnitStat(D2UnitStrc *pUnit, eD2UnitStat eUnitStat, int32_t nValue, int16_t nLayer);
+}   // namespace D2Common::Stats::StatsEx
 
 namespace D2Common::Collision {
 // Source/D2Common/Collision.cpp:80, __stdcall.
 int32_t GetDistanceBetweenUnits(D2UnitStrc *pUnit, D2UnitStrc *pUnit2);
+// Collision.h:71, __stdcall.
+D2RoomStrc *GetFreeCoordinatesWithFieldCoords(D2RoomStrc *pRoom, tagPOINT *pPoint, tagPOINT *pFieldCoords, int32_t nUnitSize,
+                                              int32_t eCollisionFlag, int32_t eCollisionFlagField, BOOL bAllowNeighboorRooms);
+// Collision.h:47, __fastcall.
+D2RoomStrc *DungeonFindRoomGame(D2RoomStrc *pRoom, int32_t nX, int32_t nY);
 }   // namespace D2Common::Collision
 
 namespace D2Common::Units {
@@ -87,6 +122,99 @@ namespace D2Client::UI::Path {
 // Source/D2Client/UI/Path.cpp:38, __stdcall.
 uint32_t DrawGetTypeOfBorder();
 }   // namespace D2Client::UI::Path
+
+// ---- round 5 (task 31): the extras', World Event's and Uber Quest's calls -------------------
+// The functions src/plugy/extras.cpp, world_event.cpp and uber_quest.cpp call by their Game.exe
+// address from their natives. Each declared as its source declares it; the argument places are
+// the .cpp.map files' paramStorage (Game.exe's own convention), which the port's call sites
+// follow.
+
+namespace D2Common::ITEMS::Items {
+// Items.h:441, __stdcall.
+int32_t GetItemDataItemLevel(D2UnitStrc *pUnit);
+// Items.h:436, __stdcall.
+BOOL CheckItemFlag(D2UnitStrc *pUnit, eD2ItemFlag neD2ItemFlag, int32_t nLine, char *szText);
+// Items.h:490, __stdcall.
+uint32_t ITEMSIsA(D2UnitStrc *pUnit, eD2ItemTypes eItemType);
+}   // namespace D2Common::ITEMS::Items
+
+namespace D2Client::UI::ui {
+// ui.h:133, __fastcall.
+uint16_t *AppendAsWideChar(uint16_t *wszText, int nColor);
+}   // namespace D2Client::UI::ui
+
+namespace D2Hell {
+// D2Hell.h:47, __fastcall.
+void *D2FileAllocAndLoadD2File(D2PoolManagerStrc *pMemory, char *szFilename, uint32_t *pSize, char *szFile, int32_t nLine);
+}   // namespace D2Hell
+
+namespace D2Common::Units {
+// Units.h:69, __stdcall.
+D2RoomStrc *UnitGetRoom(D2UnitStrc *pUnit);
+// Units.h:63, __stdcall.
+void GetCoords(D2UnitStrc *pUnit, tagPOINT *pPoint);
+// Units.h:184, __stdcall.
+int32_t ChangeAnimMode(D2UnitStrc *pUnit, int32_t nMode);
+// Units.h:113, __stdcall.
+uint8_t GetObjectPortalFlags(D2UnitStrc *pUnit);
+// Units.h:114, __stdcall.
+void SetObjectPortalFlags(D2UnitStrc *pUnit, uint8_t nPortalFlag);
+}   // namespace D2Common::Units
+
+namespace D2Common::DUNGEON::Dungeon {
+// Dungeon.h:101, __stdcall.
+eD2LevelId DrlgRoomGetLevelIdFromRoom(D2RoomStrc *pRoom);
+// Dungeon.h:151, __stdcall.
+void ToggleHasPortalFlagRoom(D2RoomStrc *pRoom, BOOL bReset);
+}   // namespace D2Common::DUNGEON::Dungeon
+
+namespace D2Game::UNIT::SUnit {
+// SUnit.h:162, __fastcall.
+D2UnitStrc *CreateUnit(eD2UnitType eUnitType, int32_t nClassId, int32_t nPosX, int32_t nPosY, ::SGAMEDATA *pGame,
+                       D2RoomStrc *pRoom, int32_t bPlaceInRoom, int32_t nInitialMode, uint32_t pMonsterData);
+}   // namespace D2Game::UNIT::SUnit
+
+namespace D2Game::UNIT::SUnitInactive {
+// SUnitInactive.h:152, __fastcall.
+void RoomInit(::SGAMEDATA *pGame, D2RoomStrc *pRoom);
+}   // namespace D2Game::UNIT::SUnitInactive
+
+namespace D2Game::GAME::Server {
+// Server.cpp:2073, __fastcall.
+::SGAMEDATA *QServerFindAndLockGame(uint32_t nToken);
+// Server.cpp:671, __fastcall.
+uint32_t IsClientAllowedToJoin(uint32_t nClientID);
+}   // namespace D2Game::GAME::Server
+
+namespace D2Game::SKILLS::SkillsServer {
+// SkillsServer.h:199, __fastcall. pOwner is never read in the body (SkillsServer.cpp:1789), so
+// the port's call, which sets no EDX, loses nothing.
+D2UnitStrc *LinkPortal(::SGAMEDATA *pGame, D2UnitStrc *pOwner, D2UnitStrc *pUnit, eD2LevelId eLevel, eD2LevelId nLevelId2);
+}   // namespace D2Game::SKILLS::SkillsServer
+
+namespace D2Game::Monster::Create {
+// Create.h:44, __fastcall.
+D2UnitStrc *SpawnMonsterAtRoomPos(::SGAMEDATA *pGame, D2RoomStrc *pRoom, int32_t nX, int32_t nY, uint32_t nClassId,
+                                  eD2MonsterAnimMode eMode, int32_t nSpawnRadius, int16_t nFlags);
+}   // namespace D2Game::Monster::Create
+
+namespace D2Game::Monster::AI {
+// AI.h:548, __fastcall.
+BOOL UnitCastSkill(::SGAMEDATA *pGame, D2UnitStrc *pUnit, uint8_t nSkillMode, eD2Skills eSkill, D2UnitStrc *pTarget,
+                   int32_t nTargetX, int32_t nTargetY);
+// AI.h:550, __fastcall.
+int32_t StartMonsterMove(::SGAMEDATA *pGame, D2UnitStrc *pUnit, D2UnitStrc *pTarget, eD2MonsterAnimMode nAnimMode,
+                         int32_t nX, int32_t nY, uint8_t nSteps, uint16_t nFlags);
+// AI.h:955, __fastcall.
+void ThinkMephisto(::SGAMEDATA *pGame, D2UnitStrc *pUnit, D2AiParamStrc *pAiParam);
+// AI.h:740, __fastcall.
+void ThinkDiablo(::SGAMEDATA *pGame, D2UnitStrc *pUnit, D2AiParamStrc *pAiParam);
+}   // namespace D2Game::Monster::AI
+
+namespace D2Game::Monster::AI::Baal {
+// Baal.h:53, __fastcall.
+void ThinkBaalCrab(::SGAMEDATA *pGame, D2UnitStrc *pUnit, D2AiParamStrc *pAiParam);
+}   // namespace D2Game::Monster::AI::Baal
 
 namespace red {
 namespace {
@@ -228,23 +356,331 @@ uint32_t call_DrawGetTypeOfBorder(uint32_t, uint32_t, const uint32_t *, uint32_t
     return D2Client::UI::Path::DrawGetTypeOfBorder();
 }
 
+// ---- round 4 (task 24): guest.h's calls -------------------------------------------------
+// The five functions src/plugy/guest.h names for calling the game from a native. All confirmed
+// through the .cpp.map files' paramStorage: the argument places below are the source's own.
+
+// 0x005531C0, guest.h's kGetClient: the unit's NetClient. CONFIRMED: the port sets ECX to the
+// unit, EDX to the file (0) and pushes the line (0) (guest.h's fast_call); the fastcall takes
+// pUnit in ECX, szFile in EDX and pushes nLine (SUnit.cpp:475).
+uint32_t call_UnitGetClient(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Game::UNIT::SUnit::UnitGetClient(
+        (D2UnitStrc *)(uintptr_t)ecx, (char *)(uintptr_t)edx, nargs > 0 ? (int32_t)args[0] : 0);
+}
+
+// 0x00622E70, guest.h's kGetMaxGold: the inventory's gold limit. CONFIRMED: the port pushes the
+// unit as the only argument (guest.h's std_call); __stdcall puts pUnit on the stack
+// (Units.cpp:2687).
+uint32_t call_GetInventoryGoldLimit(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Units::GetInventoryGoldLimit(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr);
+}
+
+// 0x006272B0, guest.h's kAddPlayerStat: add to a stat. CONFIRMED: the port pushes
+// {unit, stat, amount, index} (guest.h's std_call, points.cpp's add_stat); __stdcall puts
+// pUnit, eUnitStat, nValue, nLayer on the stack in that order (StatsEx.cpp:2066). The source's
+// nLayer is int16_t; the port pushes a full dword (0) — the low 16 bits are what is read.
+uint32_t call_AddUnitStat(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    D2Common::Stats::StatsEx::AddUnitStat(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2UnitStat)args[1] : 0,
+        nargs > 2 ? (int32_t)args[2] : 0,
+        nargs > 3 ? (int16_t)args[3] : 0);
+    return 0;
+}
+
+// 0x00625480, guest.h's kGetPlayerStat: a stat's current value. CONFIRMED: the port pushes
+// {unit, stat, index} (guest.h's std_call); __stdcall puts pUnit, eUnitStat, nLayer on the
+// stack (StatsEx.cpp:526). nLayer is uint16_t; the port pushes a full dword.
+uint32_t call_StatsGetCurrentStat(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Stats::StatsEx::StatsGetCurrentStat(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2UnitStat)args[1] : 0,
+        nargs > 2 ? (uint16_t)args[2] : 0);
+}
+
+// 0x006253B0, guest.h's kGetPlayerBaseStat: a stat's base value. CONFIRMED: the port pushes
+// {unit, stat, index} (guest.h's std_call); __stdcall puts pUnit, eUnitStat, nLayer on the
+// stack (StatsEx.cpp:289).
+uint32_t call_GetUnitStat(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Stats::StatsEx::GetUnitStat(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2UnitStat)args[1] : 0,
+        nargs > 2 ? (uint16_t)args[2] : 0);
+}
+
+// ---- round 5 (task 31): the extras', World Event's and Uber Quest's calls -------------------
+// Each CONFIRMED against the .cpp.map files' paramStorage: the places below are Game.exe's own,
+// which the port's call sites in src/plugy follow.
+
+// 0x006281E0, extras.cpp's kGetItemLevel: an item's level. CONFIRMED: the port pushes the item
+// (extras.cpp's item_level_native); __stdcall puts pUnit on the stack (Items.cpp,
+// GetItemDataItemLevel).
+uint32_t call_GetItemDataItemLevel(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::ITEMS::Items::GetItemDataItemLevel(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr);
+}
+
+// 0x004521C0, extras.cpp's kSetColorPopup: colour a wide text in place. CONFIRMED: the port sets
+// ECX to the text and EDX to the colour (item_level_native's fast_call); the fastcall takes
+// wszText in ECX and nColor in EDX (ui.cpp, AppendAsWideChar).
+uint32_t call_AppendAsWideChar(uint32_t ecx, uint32_t edx, const uint32_t *, uint32_t)
+{
+    return (uint32_t)(uintptr_t)D2Client::UI::ui::AppendAsWideChar((uint16_t *)(uintptr_t)ecx, (int)edx);
+}
+
+// 0x00517079, extras.cpp's kReadFile: read a file into the game's pool. CONFIRMED: the port sets
+// ECX to the pool, EDX to the name and pushes {&size, file, line} (town_file_native); the
+// fastcall takes pMemory in ECX, szFilename in EDX and pushes pSize, szFile, nLine
+// (D2HellRoot.cpp, D2FileAllocAndLoadD2File).
+uint32_t call_D2FileAllocAndLoadD2File(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Hell::D2FileAllocAndLoadD2File(
+        (D2PoolManagerStrc *)(uintptr_t)ecx, (char *)(uintptr_t)edx,
+        nargs > 0 ? (uint32_t *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (char *)(uintptr_t)args[1] : nullptr,
+        nargs > 2 ? (int32_t)args[2] : 0);
+}
+
+// 0x006280A0, world_event.cpp's kTestFlags: an item's flag test. CONFIRMED: the port pushes
+// {item, flags, line, file} (sold_native); __stdcall puts all four on the stack (Items.cpp,
+// CheckItemFlag).
+uint32_t call_CheckItemFlag(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::ITEMS::Items::CheckItemFlag(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2ItemFlag)args[1] : 0,
+        nargs > 2 ? (int32_t)args[2] : 0,
+        nargs > 3 ? (char *)(uintptr_t)args[3] : nullptr);
+}
+
+// 0x0052E860, world_event.cpp's kGetGameByClient: the game look-up. CONFIRMED: the port sets ECX
+// to the id the game had there (manage_native forwards it); the fastcall takes nToken in ECX
+// (Server.cpp:2073, QServerFindAndLockGame).
+uint32_t call_QServerFindAndLockGame(uint32_t ecx, uint32_t, const uint32_t *, uint32_t)
+{
+    return (uint32_t)(uintptr_t)D2Game::GAME::Server::QServerFindAndLockGame((uint32_t)ecx);
+}
+
+// 0x0052C550, world_event.cpp's kAddClient: the join check. CONFIRMED: the port sets ECX to the
+// client id (add_client_native); the fastcall takes nClientID in ECX (Server.cpp:671,
+// IsClientAllowedToJoin).
+uint32_t call_IsClientAllowedToJoin(uint32_t ecx, uint32_t, const uint32_t *, uint32_t)
+{
+    return (uint32_t)D2Game::GAME::Server::IsClientAllowedToJoin((uint32_t)ecx);
+}
+
+// 0x00629BB0, world_event.cpp's kCheckItemType: an item's type test. CONFIRMED: the port pushes
+// {item, type} (sold_native); __stdcall puts both on the stack (Items.cpp, ITEMSIsA).
+uint32_t call_ITEMSIsA(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::ITEMS::Items::ITEMSIsA(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2ItemTypes)args[1] : 0);
+}
+
+// 0x00620BB0, uber_quest.cpp's kGetRoom: a unit's room. CONFIRMED: the port pushes the unit
+// (open_portal's std_call); __stdcall puts pUnit on the stack (Units.cpp, UnitGetRoom).
+uint32_t call_UnitGetRoom(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Common::Units::UnitGetRoom(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr);
+}
+
+// 0x0061A1B0, uber_quest.cpp's kGetLevelId: a room's level. CONFIRMED: the port pushes the room;
+// __stdcall puts pRoom on the stack (Dungeon.cpp, DrlgRoomGetLevelIdFromRoom).
+uint32_t call_DrlgRoomGetLevelIdFromRoom(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::DUNGEON::Dungeon::DrlgRoomGetLevelIdFromRoom(
+        nargs > 0 ? (D2RoomStrc *)(uintptr_t)args[0] : nullptr);
+}
+
+// 0x00620870, uber_quest.cpp's kGetPosition: a unit's coordinates. CONFIRMED: the port pushes
+// {unit, &point} (position_of); __stdcall puts both on the stack (Units.cpp, GetCoords).
+uint32_t call_GetCoords(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    D2Common::Units::GetCoords(nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+                               nargs > 1 ? (tagPOINT *)(uintptr_t)args[1] : nullptr);
+    return 0;
+}
+
+// 0x0064E810, uber_quest.cpp's kGetDropRoom: a free place near a point. CONFIRMED: the port
+// pushes {room, &in, &out, 3, 0x3e01, 0xc01, 0} (open_portal); __stdcall puts all seven on the
+// stack (Collisn.cpp, GetFreeCoordinatesWithFieldCoords).
+uint32_t call_GetFreeCoordinatesWithFieldCoords(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Common::Collision::GetFreeCoordinatesWithFieldCoords(
+        nargs > 0 ? (D2RoomStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (tagPOINT *)(uintptr_t)args[1] : nullptr,
+        nargs > 2 ? (tagPOINT *)(uintptr_t)args[2] : nullptr,
+        nargs > 3 ? (int32_t)args[3] : 0,
+        nargs > 4 ? (int32_t)args[4] : 0,
+        nargs > 5 ? (int32_t)args[5] : 0,
+        nargs > 6 ? (BOOL)args[6] : 0);
+}
+
+// 0x00463740, uber_quest.cpp's kTestPositionInRoom: the room a place is in. CONFIRMED: the port
+// sets ECX to the room, EDX to x and pushes {y} (open_portal's fast_call); the fastcall takes
+// pRoom in ECX, nX in EDX and pushes nY (Collision.cpp, DungeonFindRoomGame).
+uint32_t call_DungeonFindRoomGame(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Common::Collision::DungeonFindRoomGame(
+        (D2RoomStrc *)(uintptr_t)ecx, (int32_t)edx, nargs > 0 ? (int32_t)args[0] : 0);
+}
+
+// 0x00555230, uber_quest.cpp's kCreateUnit: create a unit. CONFIRMED: the port sets ECX to the
+// type, EDX to the class id and pushes {x, y, game, room, 1, 1, 0} (open_portal); the fastcall
+// takes eUnitType in ECX, nClassId in EDX and pushes the rest (SUnit.cpp, CreateUnit).
+uint32_t call_CreateUnit(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Game::UNIT::SUnit::CreateUnit(
+        (eD2UnitType)ecx, (int32_t)edx,
+        nargs > 0 ? (int32_t)args[0] : 0, nargs > 1 ? (int32_t)args[1] : 0,
+        nargs > 2 ? (::SGAMEDATA *)(uintptr_t)args[2] : nullptr,
+        nargs > 3 ? (D2RoomStrc *)(uintptr_t)args[3] : nullptr,
+        nargs > 4 ? (int32_t)args[4] : 0, nargs > 5 ? (int32_t)args[5] : 0,
+        nargs > 6 ? args[6] : 0);
+}
+
+// 0x00624690, uber_quest.cpp's kCommon10572: a unit's animation mode. CONFIRMED: the port pushes
+// {object, 1} (open_portal); __stdcall puts both on the stack (Units.cpp, ChangeAnimMode).
+uint32_t call_ChangeAnimMode(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Units::ChangeAnimMode(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (int32_t)args[1] : 0);
+}
+
+// 0x0056CF40, uber_quest.cpp's kLinkPortal: link a portal object. CONFIRMED: the port sets ECX to
+// the game and pushes {object, to level, from level} (open_portal); the fastcall takes pGame in
+// ECX, pOwner in EDX and pushes pUnit, eLevel, nLevelId2 (SkillsServer.cpp:1789, LinkPortal).
+// pOwner is never read in the body, so the port's unset EDX loses nothing; the wrapper passes
+// null.
+uint32_t call_LinkPortal(uint32_t ecx, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Game::SKILLS::SkillsServer::LinkPortal(
+        (::SGAMEDATA *)(uintptr_t)ecx, nullptr,
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2LevelId)args[1] : 0,
+        nargs > 2 ? (eD2LevelId)args[2] : 0);
+}
+
+// 0x006222C0, uber_quest.cpp's kGetObjectFlags: an object's portal flags. CONFIRMED: the port
+// pushes the object (open_portal); __stdcall puts pUnit on the stack (Units.cpp,
+// GetObjectPortalFlags).
+uint32_t call_GetObjectPortalFlags(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Common::Units::GetObjectPortalFlags(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr);
+}
+
+// 0x00622300, uber_quest.cpp's kSetObjectFlags: set an object's portal flags. CONFIRMED: the port
+// pushes {object, flags} (open_portal); __stdcall puts both on the stack (Units.cpp,
+// SetObjectPortalFlags).
+uint32_t call_SetObjectPortalFlags(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    D2Common::Units::SetObjectPortalFlags(
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (uint8_t)args[1] : 0);
+    return 0;
+}
+
+// 0x0061AED0, uber_quest.cpp's kCommon11084: a room's portal flag. CONFIRMED: the port pushes
+// {room, 0} (open_portal); __stdcall puts both on the stack (Dungeon.cpp, ToggleHasPortalFlagRoom).
+uint32_t call_ToggleHasPortalFlagRoom(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    D2Common::DUNGEON::Dungeon::ToggleHasPortalFlagRoom(
+        nargs > 0 ? (D2RoomStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (BOOL)args[1] : 0);
+    return 0;
+}
+
+// 0x005B2F20, uber_quest.cpp's kSpawnMonster: spawn a monster at a room position. CONFIRMED: the
+// port sets ECX to the game, EDX to the room and pushes {x, y, id, mode, 1, 0} (spawn_monster);
+// the fastcall takes pGame in ECX, pRoom in EDX and pushes the rest (Create.cpp,
+// SpawnMonsterAtRoomPos).
+uint32_t call_SpawnMonsterAtRoomPos(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)(uintptr_t)D2Game::Monster::Create::SpawnMonsterAtRoomPos(
+        (::SGAMEDATA *)(uintptr_t)ecx, (D2RoomStrc *)(uintptr_t)edx,
+        nargs > 0 ? (int32_t)args[0] : 0, nargs > 1 ? (int32_t)args[1] : 0,
+        nargs > 2 ? (uint32_t)args[2] : 0, nargs > 3 ? (eD2MonsterAnimMode)args[3] : 0,
+        nargs > 4 ? (int32_t)args[4] : 0, nargs > 5 ? (int16_t)args[5] : 0);
+}
+
+// 0x00542B40, uber_quest.cpp's kRoomSpawns: a room's initialization. CONFIRMED: the port sets ECX
+// to the game and EDX to the room (spawn_native's fast_call); the fastcall takes pGame in ECX and
+// pRoom in EDX (SUnitInactive.cpp, RoomInit).
+uint32_t call_RoomInit(uint32_t ecx, uint32_t edx, const uint32_t *, uint32_t)
+{
+    D2Game::UNIT::SUnitInactive::RoomInit((::SGAMEDATA *)(uintptr_t)ecx, (D2RoomStrc *)(uintptr_t)edx);
+    return 0;
+}
+
+// 0x005DEAD0, uber_quest.cpp's kMonsterUseSkill: a monster's skill. CONFIRMED: the port sets ECX
+// to the game, EDX to the monster and pushes {arg, skill, target, x, y} (use_skill); the
+// fastcall takes pGame in ECX, pUnit in EDX and pushes nSkillMode, eSkill, pTarget, nTargetX,
+// nTargetY (AiTactics.cpp, UnitCastSkill). nSkillMode is a byte; the port pushes a whole dword.
+uint32_t call_UnitCastSkill(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Game::Monster::AI::UnitCastSkill(
+        (::SGAMEDATA *)(uintptr_t)ecx, (D2UnitStrc *)(uintptr_t)edx,
+        nargs > 0 ? (uint8_t)args[0] : 0, nargs > 1 ? (eD2Skills)args[1] : 0,
+        nargs > 2 ? (D2UnitStrc *)(uintptr_t)args[2] : nullptr,
+        nargs > 3 ? (int32_t)args[3] : 0, nargs > 4 ? (int32_t)args[4] : 0);
+}
+
+// 0x005DEB60, uber_quest.cpp's kMonsterMove: a monster's move. CONFIRMED: the port sets ECX to
+// the game, EDX to the monster and pushes {target, 2, x, y, 1, 0} (move_to); the fastcall takes
+// pGame in ECX, pUnit in EDX and pushes pTarget, nAnimMode, nX, nY, nSteps, nFlags (AiTactics.cpp,
+// StartMonsterMove). nSteps and nFlags are bytes; the port pushes whole dwords.
+uint32_t call_StartMonsterMove(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Game::Monster::AI::StartMonsterMove(
+        (::SGAMEDATA *)(uintptr_t)ecx, (D2UnitStrc *)(uintptr_t)edx,
+        nargs > 0 ? (D2UnitStrc *)(uintptr_t)args[0] : nullptr,
+        nargs > 1 ? (eD2MonsterAnimMode)args[1] : 0,
+        nargs > 2 ? (int32_t)args[2] : 0, nargs > 3 ? (int32_t)args[3] : 0,
+        nargs > 4 ? (uint8_t)args[4] : 0, nargs > 5 ? (uint16_t)args[5] : 0);
+}
+
+// 0x005F78B0, uber_quest.cpp's kMephAI: Mephisto's own AI, which the uber AI falls through to.
+// CONFIRMED: the port sets ECX to the game, EDX to the monster and pushes {args} (meph_native);
+// the fastcall takes pGame in ECX, pUnit in EDX and pushes pAiParam (AI.cpp, ThinkMephisto).
+uint32_t call_ThinkMephisto(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    D2Game::Monster::AI::ThinkMephisto((::SGAMEDATA *)(uintptr_t)ecx, (D2UnitStrc *)(uintptr_t)edx,
+                                        nargs > 0 ? (D2AiParamStrc *)(uintptr_t)args[0] : nullptr);
+    return 0;
+}
+
+// 0x005E9170, uber_quest.cpp's kDiabloAI: Diablo's own AI. CONFIRMED as above (AiThink4.cpp,
+// ThinkDiablo).
+uint32_t call_ThinkDiablo(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    D2Game::Monster::AI::ThinkDiablo((::SGAMEDATA *)(uintptr_t)ecx, (D2UnitStrc *)(uintptr_t)edx,
+                                      nargs > 0 ? (D2AiParamStrc *)(uintptr_t)args[0] : nullptr);
+    return 0;
+}
+
+// 0x005FCFE0, uber_quest.cpp's kBaalAI: Baal's own AI. CONFIRMED as above (Baal.cpp,
+// ThinkBaalCrab).
+uint32_t call_ThinkBaalCrab(uint32_t ecx, uint32_t edx, const uint32_t *args, uint32_t nargs)
+{
+    D2Game::Monster::AI::Baal::ThinkBaalCrab((::SGAMEDATA *)(uintptr_t)ecx, (D2UnitStrc *)(uintptr_t)edx,
+                                             nargs > 0 ? (D2AiParamStrc *)(uintptr_t)args[0] : nullptr);
+    return 0;
+}
+
 }   // namespace
 
-// The table guest_call looks up. Two of the controls map's thirteen functions are NOT here,
-// because they are static in their file and cannot be called from another — each needs a line
-// in tools/redivivus/patches, and neither is worked around here:
-//
-// - 0x0049C760 sSetWaypointArea (Waypoint.cpp:218, `static void sSetWaypointArea(int32_t nAct)`).
-//   The port sets EAX to the act and pushes nothing (d2_walk.cpp:78-80) — Game.exe's original
-//   took the act in EAX — so even un-static'd, the wrapper could not receive the act: the Call
-//   signature carries only ECX, EDX and the pushed words, and the port puts the act in none of
-//   them. The call site must pass it in a carried register as well.
-// - 0x0052D310 sFreeUnusedItemsPeriodic (Server.cpp:1246, `static void
-//   sFreeUnusedItemsPeriodic(::SGAMEDATA *pGamee)`). The port's call site keeps the game pointer
-//   in EDI (gold_pickup.cpp's on_frame), which the Call signature does not carry either — the
-//   same change is needed. (gold_pickup.cpp is not among the red build's units yet,
-//   tools/redivivus/ctr-project.cmake's list, so both gold-pickup wrappers below are dormant
-//   until it is.)
+// Calls needing EAX or EDI go through the full CPU below.
 const Call calls[] = {
     {0x00462D00u, &call_ClickMap},
     {0x00466FE0u, &call_ClearSelectedUnit},
@@ -261,6 +697,208 @@ const Call calls[] = {
     {0x0045AC90u, &call_DrawPlayersAndParty},
     {0x0045AD60u, &call_AutomapDraw},
     {0x0045AE90u, &call_DrawGetTypeOfBorder},
+    // Round 4 (task 24): guest.h's calls.
+    {0x005531C0u, &call_UnitGetClient},
+    {0x00622E70u, &call_GetInventoryGoldLimit},
+    {0x006272B0u, &call_AddUnitStat},
+    {0x00625480u, &call_StatsGetCurrentStat},
+    {0x006253B0u, &call_GetUnitStat},
+    // Round 5 (task 31): the extras', World Event's and Uber Quest's calls.
+    {0x006281E0u, &call_GetItemDataItemLevel},
+    {0x004521C0u, &call_AppendAsWideChar},
+    {0x00517079u, &call_D2FileAllocAndLoadD2File},
+    {0x006280A0u, &call_CheckItemFlag},
+    {0x0052E860u, &call_QServerFindAndLockGame},
+    {0x0052C550u, &call_IsClientAllowedToJoin},
+    {0x00629BB0u, &call_ITEMSIsA},
+    {0x00620BB0u, &call_UnitGetRoom},
+    {0x0061A1B0u, &call_DrlgRoomGetLevelIdFromRoom},
+    {0x00620870u, &call_GetCoords},
+    {0x0064E810u, &call_GetFreeCoordinatesWithFieldCoords},
+    {0x00463740u, &call_DungeonFindRoomGame},
+    {0x00555230u, &call_CreateUnit},
+    {0x00624690u, &call_ChangeAnimMode},
+    {0x0056CF40u, &call_LinkPortal},
+    {0x006222C0u, &call_GetObjectPortalFlags},
+    {0x00622300u, &call_SetObjectPortalFlags},
+    {0x0061AED0u, &call_ToggleHasPortalFlagRoom},
+    {0x005B2F20u, &call_SpawnMonsterAtRoomPos},
+    {0x00542B40u, &call_RoomInit},
+    {0x005DEAD0u, &call_UnitCastSkill},
+    {0x005DEB60u, &call_StartMonsterMove},
+    {0x005F78B0u, &call_ThinkMephisto},
+    {0x005E9170u, &call_ThinkDiablo},
+    {0x005FCFE0u, &call_ThinkBaalCrab},
 };
 const size_t calls_count = sizeof calls / sizeof calls[0];
 }   // namespace red
+
+#include "red_core.h"
+#include "runtime/cpu.h"
+#include "runtime/rt_host.h"
+#include <cstdio>
+#include <cstdlib>
+
+struct D2InventoryStrc;
+struct D2ItemsTxt;
+struct D2StatListExStrc;
+struct D2GfxDataStrc;
+struct D2GamePalShiftGreenBloodStrc;
+struct DC6;
+namespace D2Common::INVENTORY::Inventory {
+D2UnitStrc *GetFirstItem(D2InventoryStrc *);
+D2UnitStrc *GetNextItem(D2UnitStrc *);
+D2UnitStrc *RemoveItem(D2InventoryStrc *, D2UnitStrc *);
+BOOL PlaceItemAtCoords(D2InventoryStrc *, D2UnitStrc *, int32_t, int32_t, int32_t, int32_t, uint8_t);
+}
+namespace D2Common::ITEMS::Items {
+uint8_t GetContainingInventoryPage(D2UnitStrc *);
+int GetItemQuality(D2UnitStrc *);
+int GetItemDataFileIndex(D2UnitStrc *);
+int32_t SerializeItem(D2UnitStrc *, uint8_t *, size_t, D2StatListExStrc *, BOOL, BOOL);
+}
+namespace D2Common::DATATBLS::ItemTbls { D2ItemsTxt *ItemsGetLine(uint32_t); }
+namespace D2Game::PLAYER::PlayerSave {
+int PlrSaveLoadItemListFromStream(SGAMEDATA *, D2UnitStrc *, uint8_t *, uint32_t, int32_t, int32_t, uint32_t *);
+}
+namespace D2Win::Src::D2WinFont {
+int32_t DrawText0(uint16_t *);
+void TextTooltipSetAttributes(uint16_t *, int32_t, int32_t, int32_t, int32_t);
+void D2WinFontDrawText(uint16_t *, int32_t, int32_t, int32_t, BOOL);
+int32_t SetAndReturnLastFont(int32_t);
+}
+namespace D2Client::UNIT::Player { D2UnitStrc *GetPlayerUnitUI(); }
+namespace D2Client::UI::ui {
+DC6 *GetBuySellBtnDC6();
+DWORD SetUIFlag(uint32_t, uint32_t, DWORD);
+}
+namespace D2Client::Sound { int SoundPlaySound(uint32_t, D2UnitStrc *, int32_t, int32_t, int32_t); }
+namespace D2Lang::StrTable::strtable { uint16_t *GetLocaleString(uint16_t); }
+namespace D2gfx::D2GFX {
+BOOL DrawImage(D2GfxDataStrc *, int32_t, int32_t, int32_t, uint32_t, D2GamePalShiftGreenBloodStrc *);
+}
+namespace Storm { int SMsgBreakHandlerChain(void *); }
+namespace Fog::Source::SFile { int FOG_GetSavePath(char *, size_t); }
+namespace D2CMP::SRC::CelCmp { void FixupPointersAndPrepare(DC6 *, DC6 **, char *, int32_t, int32_t, char *); }
+
+struct D2SkillStrc;
+struct D2CubeMainTxt;
+struct D2ItemTypesTxt;
+struct D2GemsTxt;
+struct D2RunesTxtTableStrc;
+struct D2RunesTxt;
+namespace D2Common::Skills {
+int GetSkillLevel(D2UnitStrc *, D2SkillStrc *, BOOL);
+int32_t D2GetSkillCalc(D2UnitStrc *, int32_t, uint32_t, int32_t);
+void AddSkill(D2UnitStrc *, uint32_t, int32_t, int32_t, char *, int32_t);
+}
+namespace D2Game::GAME::SCmd { void SendSetSkillLevel(D2ClientStrc *, D2UnitStrc *, uint16_t, uint8_t, uint8_t); }
+namespace D2Game::GAME::Server { void SaveAllPlayers(SGAMEDATA *); }
+namespace D2Common::Txt::Cube {
+D2CubeMainTxt *GetRecipeByIndex(int32_t);
+int32_t GetRecipeCount();
+}
+namespace D2Common::ITEMS::Items { D2ItemTypesTxt *GetLine(int32_t); }
+namespace D2Common::DATATBLS::ItemTbls {
+D2GemsTxt *GemsGetLine(int32_t);
+D2RunesTxtTableStrc *GetRuneTableSize();
+D2RunesTxt *GetRunewordTxtRecord(int32_t);
+}
+namespace D2Lang::StrTable::strtable { uint16_t *GetStringByKey(uint8_t *); }
+namespace D2gfx::D2GFX { void DrawSolidRectEx(int32_t, int32_t, int32_t, int32_t, uint8_t, uint32_t); }
+
+int16_t GetKeyState(int);
+volatile uint32_t red_key_entry = 0x6cc45c;
+
+// PlugY's loose pictures live beside the saves. The archive loader searches the MPQs.
+static DC6 *button_image(char *name)
+{
+    std::string path;
+    if (!rt::host_path(std::string(name) + ".dc6", false, path)) return nullptr;
+    FILE *file = std::fopen(path.c_str(), "rb");
+    if (!file) return nullptr;
+    std::fseek(file, 0, SEEK_END);
+    long size = std::ftell(file);
+    std::rewind(file);
+    auto *data = size > 0 ? (DC6 *)std::malloc(size) : nullptr;
+    bool ok = data && std::fread(data, 1, size, file) == size_t(size);
+    std::fclose(file);
+    if (!ok) { std::free(data); return nullptr; }
+    DC6 *dc6 = nullptr;
+    D2CMP::SRC::CelCmp::FixupPointersAndPrepare(data, &dc6, name, 0, -1, name);
+    return dc6;
+}
+
+namespace red {
+// The packet queue and carry check also use EDI and EBX/EAX.
+bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result)
+{
+    using namespace D2Common::INVENTORY::Inventory;
+    using namespace D2Common::ITEMS::Items;
+    using namespace D2Win::Src::D2WinFont;
+    const auto x = cpu.reg(d2rt::R_ECX), y = cpu.reg(d2rt::R_EDX);
+    result = 0;
+    if (va == red_key_entry) { result = GetKeyState(a[0]); return true; }
+    switch (va) {
+    case 0x49c760: D2Client::UI::Waypoint::sSetWaypointArea(cpu.reg(d2rt::R_EAX)); break;
+    case 0x52d310: D2Game::GAME::Server::sFreeUnusedItemsPeriodic((SGAMEDATA *)cpu.reg(d2rt::R_EDI)); break;
+    // The source hook precedes the original call, including its extra filename argument.
+    case 0x532240: case 0x555600: case 0x40b480: break;
+    case 0x407050: result = Fog::Source::SFile::FOG_GetSavePath((char *)x, y); break;
+    case 0x40b380: result = uintptr_t(std::calloc(1, x)); break;
+    case 0x40b3c0: std::free((void *)x); break;
+    case 0x63b2c0: result = uintptr_t(GetFirstItem((D2InventoryStrc *)a[0])); break;
+    case 0x63dfa0: result = uintptr_t(GetNextItem((D2UnitStrc *)a[0])); break;
+    case 0x628250: result = GetContainingInventoryPage((D2UnitStrc *)a[0]); break;
+    case 0x63ad90: result = uintptr_t(RemoveItem((D2InventoryStrc *)a[0], (D2UnitStrc *)a[1])); break;
+    case 0x63bcc0: result = PlaceItemAtCoords((D2InventoryStrc *)a[0], (D2UnitStrc *)a[1], a[2], a[3], a[4], a[5], a[6]); break;
+    case 0x5335e0: result = D2Game::PLAYER::PlayerSave::PlrSaveLoadItemListFromStream(
+        (SGAMEDATA *)x, (D2UnitStrc *)y, (uint8_t *)a[0], a[1], a[2], a[3], (uint32_t *)a[4]); break;
+    case 0x6313e0: result = SerializeItem((D2UnitStrc *)a[0], (uint8_t *)a[1], a[2], (D2StatListExStrc *)a[3], a[4], a[5]); break;
+    case 0x53b280: RedQueuePacket((void *)cpu.reg(d2rt::R_EDI), (uint8_t *)a[0], a[1]); break;
+    // Round 5 (task 31): the calls that carry arguments in EDI/EBX and EAX, which the Call
+    // signature does not carry; their wrappers are lines in patches/0008 (0006's pattern).
+    case 0x5a09e0:   // world_event.cpp's and uber_quest.cpp's kSpawnSuperUnique (EDI game, EBX which; room, 0, x, y, -1, 0)
+        result = (uint32_t)(uintptr_t)RedSpawnSuperUnique(cpu.reg(d2rt::R_EBX), (void *)(uintptr_t)cpu.reg(d2rt::R_EDI),
+                                                          (void *)(uintptr_t)a[0], (void *)(uintptr_t)a[1], a[2], a[3], a[4], a[5]);
+        break;
+    case 0x668600:   // world_event.cpp's kCompileCubeInput (EAX text; stack {cube input})
+        result = (uint32_t)RedCompileCubeInput((char *)(uintptr_t)cpu.reg(d2rt::R_EAX), (void *)(uintptr_t)a[0]);
+        break;
+    case 0x627e70: result = GetItemQuality((D2UnitStrc *)a[0]); break;
+    case 0x629da0: result = GetItemDataFileIndex((D2UnitStrc *)a[0]); break;
+    case 0x6335f0: result = uintptr_t(D2Common::DATATBLS::ItemTbls::ItemsGetLine(a[0])); break;
+    case 0x55ca40: result = RedDuplicate((void *)a[0], (void *)cpu.reg(d2rt::R_EBX), (void *)cpu.reg(d2rt::R_EAX)); break;
+    // Panel points, extra pages and chat. The stat formatter takes its output in ESI.
+    case 0x4833e0: result = uintptr_t(RedCharStats(x)); break;
+    case 0x647280: D2Common::Skills::AddSkill((D2UnitStrc *)a[0], a[1], a[2], a[3], (char *)a[4], a[5]); break;
+    case 0x6442a0: result = D2Common::Skills::GetSkillLevel((D2UnitStrc *)a[0], (D2SkillStrc *)a[1], a[2]); break;
+    case 0x646ca0: result = D2Common::Skills::D2GetSkillCalc((D2UnitStrc *)a[0], a[1], a[2], a[3]); break;
+    case 0x53c4a0: D2Game::GAME::SCmd::SendSetSkillLevel((D2ClientStrc *)x, (D2UnitStrc *)y, a[0], a[1], a[2]); break;
+    case 0x52ca10: D2Game::GAME::Server::SaveAllPlayers((SGAMEDATA *)x); break;
+    case 0x4e4d80: result = RedPrintStat((void *)a[0], (void *)a[1], a[2], a[3], a[4], (uint16_t *)cpu.reg(d2rt::R_ESI)); break;
+    case 0x524e20: result = uintptr_t(D2Lang::StrTable::strtable::GetStringByKey((uint8_t *)x)); break;
+    case 0x639cb0: result = uintptr_t(D2Common::DATATBLS::ItemTbls::GetRuneTableSize()); break;
+    case 0x639d60: result = uintptr_t(D2Common::DATATBLS::ItemTbls::GetRunewordTxtRecord(a[0])); break;
+    case 0x555c90: result = uintptr_t(GetLine(x)); break;
+    case 0x6372c0: result = uintptr_t(D2Common::DATATBLS::ItemTbls::GemsGetLine(a[0])); break;
+    case 0x4f6300: D2gfx::D2GFX::DrawSolidRectEx(a[0], a[1], a[2], a[3], a[4], a[5]); break;
+    case 0x66a1b0: result = uintptr_t(D2Common::Txt::Cube::GetRecipeByIndex(a[0])); break;
+    case 0x66a200: result = D2Common::Txt::Cube::GetRecipeCount(); break;
+    case 0x463dd0: result = uintptr_t(D2Client::UNIT::Player::GetPlayerUnitUI()); break;
+    case 0x454600: result = uintptr_t(D2Client::UI::ui::GetBuySellBtnDC6()); break;
+    case 0x455f20: result = D2Client::UI::ui::SetUIFlag(x, y, a[0]); break;
+    case 0x524a30: result = uintptr_t(D2Lang::StrTable::strtable::GetLocaleString(x)); break;
+    case 0x4788b0: result = uintptr_t(button_image((char *)x)); break;
+    case 0x4f6480: result = D2gfx::D2GFX::DrawImage((D2GfxDataStrc *)a[0], a[1], a[2], a[3], a[4], (D2GamePalShiftGreenBloodStrc *)a[5]); break;
+    case 0x502320: D2WinFontDrawText((uint16_t *)x, y, a[0], a[1], a[2]); break;
+    case 0x502280: TextTooltipSetAttributes((uint16_t *)x, y, a[0], a[1], a[2]); break;
+    case 0x501820: result = DrawText0((uint16_t *)x); break;
+    case 0x502ef0: result = SetAndReturnLastFont(x); break;
+    case 0x4b9a00: result = D2Client::Sound::SoundPlaySound(x, (D2UnitStrc *)y, a[0], a[1], a[2]); break;
+    case 0x420290: result = Storm::SMsgBreakHandlerChain((void *)a[0]); break;
+    default: return false;
+    }
+    return true;
+}
+}

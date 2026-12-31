@@ -131,6 +131,8 @@ extern "C" int red_take_input_message(uint32_t* message, uint32_t* wparam, uint3
 
 extern "C" int red_quit_pending(void) { return Win32Posix_QuitPending() ? 1 : 0; }
 
+extern "C" void red_request_quit(void) { PostQuitMessage(0); }
+
 extern "C" void red_set_pump(void (*pump)(void)) { g_pump = pump; }
 
 extern "C" void RedPump(void) {

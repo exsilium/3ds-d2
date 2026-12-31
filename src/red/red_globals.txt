@@ -17,7 +17,9 @@
 007D55BC 4 4 D2Win::Src::D2WinMain::pFormsList
 # d2_units.cpp: the client's units by type and bucket, the camera, the frame's size, what the
 # cursor is over, the item names drawn last.
-007A5E70 3072 3072 D2Client::UNIT::CUnit::ClientSideUnitHashTables
+# The client's copy of units received from the server includes the stash chest.
+# ClientSideUnitHashTables holds local effects instead (seek bank finds no chest).
+007A5E70 3072 3072 D2Client::UNIT::CUnit::ServerSideUnitHashTables
 007A5208 4 4 D2Client::UI::Path::MouseYOffset
 007A520C 4 4 D2Client::UI::Path::MouseXOffset
 007A5214 4 4 MouseYRelatedB
@@ -29,6 +31,8 @@
 007C54A8 9216 9216 gaGroundItemLabels
 # d2_menus.cpp: the game's own menu (Escape).
 007BC938 4 4 gnEscMenuSelectedIndex
+# d2_menus.cpp follows these two native pointers. The menu header's count
+# and spacing (006bd588/006bd58c in one ELF) move at link time.
 007BC93C 4 4 gpEscMenuItemCount
 007BC940 4 4 gpEscMenuCurrentTable
 
@@ -185,12 +189,7 @@
 #   constant. Redivivus' name for the dword written there is the function-local static
 #   D2Client::UI::Path::DrawUpdateMouseWorldOffsets()::gnMouseWorldXBorder (Path.cpp:207), should
 #   a reader ever need it.
-# - 0x7A27A0 (the gold dialog's five parts): the port reads 20 contiguous bytes in one call, but
-#   Redivivus keeps the five pointers as separate globals (D2Client::UI::Dialog::gpDialog,
-#   D2Client::UI::ui::gpCurrentDialog, gpDialogDefaultActionCallback, gpUiGoldTransactionDialog,
-#   gpUiGoldDialogCancelButton) that no link order makes contiguous — no single source object
-#   answers the read, so no row. The red build needs the port's reader changed or the globals
-#   gathered into one object (a patch); not this task.
+# - 0x7A27A0: red_rt.cpp gathers the five gold dialog pointers through RedGoldParts.
 # - 0x7C0E54 (the NPC menu record pointer): still unpaired. The record's shape matches
 #   D2DialogStrc exactly (pCoords2 at +0x2C, nBackgroundWidth +0x34, nBackgroundHeight +0x38,
 #   nClickableCount +0x4C — Dialog.cpp's own hit-testing reads the same fields), and the menu
@@ -254,3 +253,58 @@
 # - 0x6CB640 (kCapturing): no red equivalent by design — the port's own flag in Game.exe's
 #   .text slack; in the red build it is a variable in the port's own code, read by the
 #   sDrawUnitMarker hook.
+
+# ---- round 4 (task 24): the PlugY map ----------------------------------------------------
+# docs/red-plugy.md is the map. guest.h's two data addresses need no new row:
+# - 0x7A6A70 (kClientPlayerVa): already a row — D2Client::UNIT::CUnit::pPlayerUnit.
+# - 0x744304 (kDataTablesVa): already a row — D2Common::ITEMS::Items::sgptDataTable.
+# guest.h's struct offsets (kUnitType etc.) are offsets inside structures, not roots; they stay
+# valid on 32-bit ARM and need no row. Its five function addresses are call wrappers in
+# src/red/red_calls.cpp, not data rows.
+#
+# Other candidates for features not installed here:
+# - 0x96CA98/0x96CA9C (extras.cpp's kRunesCount/kRunesTable): D2Common::DATATBLS::ItemTbls::
+#   nTxtRunesSize — probable.
+# - 0x96C8A8 (extras.cpp's kExperienceTable): D2Common::DATATBLS::MonsterTbls::sgtDataTable.
+#   pTxtExperience — probable.
+# - 0x883D70 (extras.cpp's kPlayersVa): the /players number — uncertain, no name isolated;
+#   should become a call of CommandPlayersX (0x535780) instead of a write.
+# - 0x7A05C4 (stash.cpp's kClientCharName): the client's character-name global — probable.
+#
+# No red equivalent by design:
+# - 0x6CBFE0..0x6CBFE8 (extras.cpp's kFlags/kFlagBigStash): the port's own flag bytes in .text
+#   slack; in the red build they are the port's own variables, read by the hooks.
+# - 0x6CBF80/0x6CBF90 (the TradeStash path strings): data in .text slack; string literals in
+#   the port's own code.
+
+
+# PlugY stash buttons. The resolution mode and chat length have global linkage.
+007A6AAC 4 4 D2Client::Cursor::MouseY
+007A6AB0 4 4 D2Client::Cursor::MouseX
+007A2858 4 4 D2Client::UI::Inv::gnPanelOffsetX
+007A285C 4 4 D2Client::UI::Inv::gnPanelOffsetY
+007C8CB8 4 4 gnD2GFXResolutionMode
+007BCE3C 4 4 gbInvPanelButtonPressed
+# 007BCE34 (gnInvUnusedClearedOnClick) is a dead store, eliminated by the compiler.
+007BCE38 4 4 gbInvStashPageOpen
+007BCE9C 4 4 gShopTradeUIState
+007BB638 514 514 D2Client::UI::Chat::gwszChatInputText
+007BB5E8 4 4 gnChatInputTextLength
+006CC45C 4 4 red_key_entry
+
+# Four packed stat buttons in char.cpp, 14 bytes each.
+00724A48 56 56 gaStatScreenButtons
+# ---- round 5 (task 31): the extras', World Event's and Uber Quest's rows -------------------
+# The AOT build's flag bytes at 0x6cbfe0-0x6cbfe8 are Game.exe .text slack; in the red build
+# they are the port's own array in src/red/red_extras.cpp, which the unchanged
+# src/plugy/extras.cpp writes through the stand-in CPU (extras_frame, inventory_native) and the
+# hooks in patches/0008 read through RedPlugyFlag. A global variable keeps its plain name in
+# the link, so the row's name is the definition's (the red_key_entry pattern above). 9 bytes:
+# the seven option flags, one unused, the big stash's panel flag at +8.
+006CBFE0 9 9 red_plugy_flags
+# extras.cpp's kRunesCount/kRunesTable (0x96ca98/0x96ca9c) are the two fields of one record.
+# CONFIRMED — D2RunesTxtTableStrc (Source/D2Common/D2Common.h:3279) declares nSize at +0x00 and
+# pTable at +0x04, AllocTxtRunes stores both through it (ItemTbls.cpp:1903), and the global's
+# guard string names it (ItemTbls.cpp:53). One row spans both fields, so the native's read of
+# the count and its store of the table pointer both land.
+0096CA98 8 8 D2Common::DATATBLS::ItemTbls::nTxtRunesSize

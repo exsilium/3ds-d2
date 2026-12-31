@@ -49,7 +49,8 @@ export interface Agent {
   baseline_stale?: boolean;
   /** Its own update (#224): when it was asked (null: not), and what it said of the last. */
   update_asked?: number | null;
-  updated?: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean } | null;
+  /** What it said of the last: refused: the new checkout did not start, and it stays on the code it has. */
+  updated?: { at: number; ok: boolean; from: string; to: string; said: string; restarts: boolean; refused?: string } | null;
   /** Its session at the lab now (#224): each start of an agent has one. */
   session?: string | null; protocol?: number;
   /** Whether it updates by itself when it is not at the lab's commit, and the task clones it holds as it last said. */

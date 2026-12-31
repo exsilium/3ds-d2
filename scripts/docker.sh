@@ -14,6 +14,8 @@
 #   scripts/docker.sh test settings      settings.txt rewritten keeping the lines the port doesn't own
 #   scripts/docker.sh test aim           the auto-target on A and B: cone, rules, stickiness, timers, settings
 #   scripts/docker.sh test menu          menu navigation: a flick moves the cursor a cell, round the edges, between windows
+#   scripts/docker.sh test app-compile   the app's own objects (src/app/ctr_*.cpp) compiled: fast compile feedback
+#                                        for app-side changes, no AOT C, no Game.exe, no link (proposal 35, issue #206)
 #   scripts/docker.sh test d2d [<game-dir>]   d2d's work tree and its harness's modules; with Game.exe, its cases vs our natives
 #   scripts/docker.sh test aot <game-dir> [<save-dir>]   every AOT-compiled function checked against Box86 on the lane's
 #                                        town walk and fight, and with an Act I save (dist/save/BeforeCh1End/save) Act II
@@ -247,6 +249,11 @@ test)
     aim)  run_in "$HOSTTEST_IMAGE" make -C tests/aim run ;;   # the auto-target's rules against made-up units
     menu) run_in "$HOSTTEST_IMAGE" make -C tests/menu run ;;  # menu navigation against made-up windows
     controls) run_in "$HOSTTEST_IMAGE" make -C tests/controls run ;;   # skills on the buttons, run by the pad's tilt
+    app-compile)  # the app's own objects (src/app/ctr_*.cpp) compiled, no AOT C, no Game.exe, no link
+                  # (proposal 35, issue #206): fast compile feedback for app-side changes
+        ensure_image toolchain "$TOOLCHAIN_IMAGE"
+        run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
+        run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr app-objs && echo "RESULT app-compile PASS" ;;
     d2d)  # [<game-dir>]: d2d's work tree, prepared and patched (issue #106); with the game directory
           # (mounted read-only), d2d's emulator-made cases against our natives (issue #108)
         if [ -n "${2:-}" ]; then
@@ -319,7 +326,7 @@ test)
         st=0
         RUN_NETWORK=bridge run_in "$HOSTTEST_IMAGE" sh -c '
             run() { [ -n "$NET_LINK" ] && { [ "$1" = host ] && export D2_NET_LINK=1 || export D2_NET_LINK=2; }
-                    M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=$NET_BIN MS=$NET_MS $NET_MAKE > /work/build/m4-net/$1.txt 2>&1; }
+                    M4_OWN_VERDICT=1 M4_SCRIPT="$(cat "$2")" make -s -C tests/m4 run-built OUT=/work/build/m4-net/$1 BIN_OUT=$NET_BIN MS=$NET_MS $NET_MAKE > /work/build/m4-net/$1.txt 2>&1; }
             if [ -n "$NET_ADDR" ]; then   # the other side is elsewhere: this one joins it alone
                 case "$NET_ADDR" in   # a name (host.docker.internal: the machine the container runs on) is looked up here
                 *[!0-9.]*) NET_ADDR="$(getent hosts "$NET_ADDR" | cut -d" " -f1 | head -1)"; echo "test net: joining $NET_ADDR" ;;
@@ -400,7 +407,7 @@ test)
         # time); a timed run (AOT_MODE) one at a time unless AOT_PARALLEL=1, so the runs don't share
         # the host's cores. Each run is cut after AOT_TIMEOUT seconds (3600: side by side, Act II's
         # took over 1800 with another lane on the host).
-        if [ -z "${AOT_BIN:-}" ] && ! run_in "$HOSTTEST_IMAGE" make -j"${AOT_JOBS:-2}" -C tests/m4 host OUT="/work/$out" "${AOT_MAKE[@]}" \
+        if [ -z "${AOT_BIN:-}" ] && ! run_in "$HOSTTEST_IMAGE" make -j"${AOT_JOBS:-2}" -C tests/m4 host OUT="/work/$out" ${AOT_MAKE[@]+"${AOT_MAKE[@]}"} \
                 ${AOT_SPLIT:+AOT_SPLIT=1} > "$ROOT/$out/make.txt" 2>&1 < /dev/null; then
             echo "RESULT aot.build FAIL (see $out/make.txt)"
             grep -a "error" "$ROOT/$out/make.txt" | head -10 || true
@@ -430,24 +437,24 @@ test)
             fi
             [ -n "$RUN_NETWORK" ] || unset RUN_NETWORK
             run_in "$HOSTTEST_IMAGE" make -C tests/m4 run-built MS="$ms" OUT="/work/$dir" BIN_OUT="/work/$bin" TIMEOUT="${AOT_TIMEOUT:-3600}" \
-                "${AOT_MAKE[@]}" ${AOT_SPLIT:+AOT_SPLIT=1} > "$ROOT/$out/$name-make.txt" 2>&1 < /dev/null || true
+                ${AOT_MAKE[@]+"${AOT_MAKE[@]}"} ${AOT_SPLIT:+AOT_SPLIT=1} > "$ROOT/$out/$name-make.txt" 2>&1 < /dev/null || true
             cp "$ROOT/$dir/err.txt" "$ROOT/$out/$name.txt" 2>/dev/null || : > "$ROOT/$out/$name.txt"
         }
         game_mount="$(host_path "$(cd "$2" && pwd)")"
         prog=()
-        for r in "${runs[@]}"; do
+        for r in ${runs[@]+"${runs[@]}"}; do
             rm -f "$ROOT/$out/${r% *}/err.txt"   # no earlier run's progress
             prog+=("${r% *}|$ROOT/$out/${r% *}/err.txt|${r#* }|$ROOT/tests/m4/scripts/${r% *}.txt")
         done
-        lane_progress "${prog[@]}" & progress_pid=$!
+        lane_progress ${prog[@]+"${prog[@]}"} & progress_pid=$!
         pids=()
-        for r in "${runs[@]}"; do
+        for r in ${runs[@]+"${runs[@]}"}; do
             if [ "$par" = 1 ]; then aot_run_one "${r% *}" "${r#* }" & pids+=($!); else aot_run_one "${r% *}" "${r#* }"; fi
         done
         [ "${#pids[@]}" = 0 ] || wait "${pids[@]}"
         lane_progress_stop "$progress_pid"
         fail=0
-        for r in "${runs[@]}"; do
+        for r in ${runs[@]+"${runs[@]}"}; do
             name="${r% *}"
             last="$(grep -ah "aot check: .* since the start" "$ROOT/$out/$name.txt" | tail -1 || true)"
             differs="$(grep -ac "aot check: .* differs on its call" "$ROOT/$out/$name.txt" || true)"
@@ -486,7 +493,7 @@ test)
         hot=()
         for f in "$ROOT"/build/m4-prof/*.err; do [ -f "$f" ] && hot+=(--hot "build/m4-prof/$(basename "$f")"); done
         aot_recompiler_build
-        aot_recompile "$AOT_RECOMPILER" /aot/Game.exe --census --modes sig --out build/aot/census "${hot[@]}" ;;
+        aot_recompile "$AOT_RECOMPILER" /aot/Game.exe --census --modes sig --out build/aot/census ${hot[@]+"${hot[@]}"} ;;
     aot-explain)  # <game-dir> <va,va,...> (issue #115): why each is left to Box86, with D2_AOT_SET's summaries
         [ -n "${2:-}" ] && [ -f "$2/Game.exe" ] && [ -n "${3:-}" ] || die "test aot-explain <game-dir> <va,...>"
         RUN_EXTRA=(-v "$(host_path "$(cd "$2" && pwd)/Game.exe"):/aot/Game.exe:ro")
@@ -546,7 +553,7 @@ test)
             esac || exit 1
         done
         run_in "$HOSTTEST_IMAGE" python3 -I tools/aot/compare.py "build/aot/cmp/${sides[0]}" "build/aot/cmp/${sides[1]}" ;;
-    *)    die "test host | test x86 [golden] | test cpu [armv7|armv6] | test m3 | test report | test governor | test gameexe | test frames | test pad | test pool | test d2d [<game-dir>] | test tls | test m4 <game-dir> | test aot <game-dir> [<save-dir>] | test aot-explain <game-dir> <va,...> | test aot-census <game-dir> | test aot-left <game-dir> | test aot-compare <game-dir> <a> <b> [census] | test settings | test aim | test menu" ;;
+    *)    die "test host | test x86 [golden] | test cpu [armv7|armv6] | test m3 | test report | test governor | test gameexe | test frames | test pad | test pool | test d2d [<game-dir>] | test tls | test m4 <game-dir> | test aot <game-dir> [<save-dir>] | test aot-explain <game-dir> <va,...> | test aot-census <game-dir> | test aot-left <game-dir> | test aot-compare <game-dir> <a> <b> [census] | test settings | test aim | test menu | test app-compile" ;;
     esac
     ;;
 package)
@@ -595,7 +602,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     ensure_image hosttest "$HOSTTEST_IMAGE"
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     ensure_image ctrtools "$CTRTOOLS_IMAGE"
-    saved_extra=("${RUN_EXTRA[@]}"); RUN_EXTRA=()
+    saved_extra=(${RUN_EXTRA[@]+"${RUN_EXTRA[@]}"}); RUN_EXTRA=()
     run_in "$HOSTTEST_IMAGE" make -C tests/cpu VARIANT=armv6 lib >/dev/null     # the patched backend tree
     # The one CIA (issue #205): 3ds-d2-aot-..., the game's code compiled ahead (CpuAot) and no Box86
     # in it. It needs <game-dir>: the recompiler reads its Game.exe.
@@ -634,7 +641,7 @@ package-cia)   # [<game-dir> | --slim|--full <game-dir>]: the game app (+ the us
     # The AOT parts first, AOT_JOBS at a time (2; issue #135: at -j8 cc1 ran out of Docker's 8 GB).
     [ ${#AOT_MAKE[@]} -gt 0 ] && run_in "$TOOLCHAIN_IMAGE" make -s -j"${AOT_JOBS:-2}" -C tests/cpu/ctr "${report_vars[@]}" aot-objs
     run_in "$TOOLCHAIN_IMAGE" make -s -j8 -C tests/cpu/ctr "${report_vars[@]}" "../../../$ctr_out/3ds-d2-game-cia.elf" "../../../$ctr_out/tls.bin"
-    RUN_EXTRA=("${saved_extra[@]}" -e "D2_VERSION=$version" -e "D2_BUILD_ID=$bid" -e "D2_CIA_CPU=$cia_cpu" -e "D2_CIA_ELF_DIR=$ctr_out")   # the CIA's name and code
+    RUN_EXTRA=(${saved_extra[@]+"${saved_extra[@]}"} -e "D2_VERSION=$version" -e "D2_BUILD_ID=$bid" -e "D2_CIA_CPU=$cia_cpu" -e "D2_CIA_ELF_DIR=$ctr_out")   # the CIA's name and code
     # The icon, banner model and tune (packaging/cia/game_art.py), made once: the banner's
     # version line is "v1.14D".
     if [ -n "$art" ] && [ ! -d "$ROOT/build/cia/game-art-$cia_cpu" ]; then
@@ -693,10 +700,15 @@ redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, w
     red_id="$(build_id)"
     RUN_EXTRA=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}" -e "RED_PROF=${RED_PROF:-}"   # (a test: tools/redivivus/cc-skip.sh; RED_PROF: the profiling hooks in compat.c)
                -e "D2_BUILD_ID=$red_id" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
+    # (Where the port's problem reports go, as package-cia has it: given on where it is set, even
+    # to nothing; otherwise packaging/cia/report.dsn is read by the build itself.)
+    [ -n "${D2_REPORT_DSN+x}" ] && RUN_EXTRA+=(-e "D2_REPORT_DSN=$D2_REPORT_DSN")
     run_in "$REDIVIVUS_CTR_IMAGE" sh -c 'JOBS=${JOBS:-6} tools/redivivus/ctr-build.sh' ;;
 redivivus-ctr-cia)   # (issue #206): that ELF as a CIA of its own title (0xD2D3E, "(RED)"): dist/cia/3ds-d2-red-*.cia
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     ensure_image ctrtools "$CTRTOOLS_IMAGE"
+    # (The TLS module for problem reports, the AOT build's own: made where it is not there yet.)
+    run_in "$TOOLCHAIN_IMAGE" make -s -C tests/cpu/ctr ../../../build/cpu/ctr-aot/tls.bin
     RUN_EXTRA=(-e "D2_BUILD_ID=$(build_id)" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
     run_in "$CTRTOOLS_IMAGE" sh tools/redivivus/ctr-cia.sh ;;
 redivivus-arm32-run)   # <game-dir> (issue #206): that d2host started under qemu's user emulation with the game's

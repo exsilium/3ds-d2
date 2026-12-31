@@ -80,7 +80,7 @@ struct Hooks {
     std::function<void(const std::string &arg)> autoplay_profile;
 
     // An item's description for PANEL and ZOOM (depth_tags.h's tip_rect,
-    // outside the units the red build compiles): asked of the game only
+    // which the red build compiles since the 3D mode, its item_tip answer still empty): asked of the game only
     // while they would show it.
     std::function<void(uint64_t now)> item_tip;
 

@@ -1,0 +1,15 @@
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+42000 units
+47000 seek bank
+48000 tapobject last ui25
+51000 expect ui25
+64000 hover 259 210
+80000 press START
+80200 release START
+82000 press START
+82200 release START
+84000 expect ui9
+85000 tap 320 200
+96000 expect menus

@@ -1,0 +1,5 @@
+skillpad=1
+runtilt=1
+padcontrols=1
+aimtrace=1
+aim=0

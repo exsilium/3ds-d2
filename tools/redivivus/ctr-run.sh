@@ -4,7 +4,7 @@
 # scripted run kept come back to build/redivivus/ctr/run/.
 #   tools/redivivus/ctr-run.sh [seconds] [script] [cia]
 # RED_SCREENS=<seconds>: the console's two screens as they are that long after the start
-# (screens-top.png, screens-bottom.png; the frames a script keeps are the game's own picture,
+# (screens-top.bmp, screens-bottom.bmp and in 3D screens-right.bmp; the frames a script keeps are the game's own picture,
 # before it is put on a screen).
 # With a CIA (scripts/docker.sh redivivus-ctr-cia: dist/cia/3ds-d2-red-*.cia) it is that,
 # installed in Azahar and started as a console starts it, and not the ELF.
@@ -51,6 +51,51 @@ no_update_check() {
     fi
     mv "$tmp" "$cfg"
 }
+
+# --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card.
+# Keep the pictures and save manifests, discard the card with its Tester.
+if [ "${1:-}" = --fixture ]; then
+    [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR SCRIPT ..." >&2; exit 1; }
+    game="$(cd "$2" && pwd)"
+    shift 2
+    az="${AZAHAR:-$("$ROOT/scripts/fetch-azahar.sh")}"
+    base="$ROOT/build/redivivus/ctr"
+    mkdir -p "$base"
+    suite="$(mktemp -d "$base/suite.XXXXXX")"
+    echo "Fixture results: $suite"
+    card="$suite/portable"
+    mkdir -p "$card/user/config"
+    trap 'rm -rf "$card"' EXIT
+    case "$az" in
+    */Azahar.app/Contents/MacOS/*)
+        cp -R "${az%/Contents/MacOS/*}" "$card/Azahar.app"
+        export AZAHAR="$card/Azahar.app/Contents/MacOS/azahar" ;;
+    *.AppImage)
+        cp "$az" "$card/azahar.AppImage"
+        export AZAHAR="$card/azahar.AppImage" ;;
+    *) echo "Fixture needs Azahar.app or an AppImage" >&2; exit 1 ;;
+    esac
+    # The update check off and the renderer this machine runs with, written into the fresh card's
+    # qt-config.ini by the same helpers every run uses below (scripts/azahar-renderer.sh); the inner
+    # runs write them again before each start.
+    no_update_check "$card/user/config/qt-config.ini"
+    azahar_renderer_write "$card/user/config/qt-config.ini"
+    export AZAHAR_SDMC="$card/user/sdmc"
+    root="$AZAHAR_SDMC/3ds/3ds-d2"
+    mkdir -p "$root"
+    ln -s "$game" "$root/game"
+    save="$root/save/Diablo II/Save"
+    i=0
+    for name in world "$@"; do
+        [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
+        export CTR_RUN_OUT="$suite/$i-$name"
+        RED_FIXTURE=1 "$ROOT/tools/redivivus/ctr-run.sh" "${FIXTURE_SECONDS:-180}" "$name"
+        [ -s "$save/Tester.d2s" ] || { echo "Missing fixture character" >&2; exit 1; }
+        (cd "$save" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort) > "$CTR_RUN_OUT/save.sha256"
+        i=$((i + 1))
+    done
+    exit 0
+fi
 secs="${1:-90}" script="${2:-title-ctr}"
 elf="$ROOT/build/redivivus/ctr/b/diablo2.elf" cia="${3:-}"
 if [ -n "$cia" ]; then
@@ -68,8 +113,13 @@ fi
 if [ -n "${AZAHAR_SDMC:-}" ]; then
     SD="$AZAHAR_SDMC"
 else
-    SD="$(dirname "$(dirname "$AZ")")"; SD="${SD%/Azahar.app/Contents}"
-    SD="$(ls -d "$(dirname "${AZ%/Azahar.app/*}")"/*/user/sdmc 2>/dev/null | head -1)"
+    # The card of the portable copy: user/sdmc next to the binary, on macOS next to Azahar.app
+    # (where Azahar looks for it) — derived as scripts/run-game-azahar.sh derives it (proposal 77:
+    # the old glob, one path component short off macOS, found no card there).
+    case "$AZ" in
+    */Azahar.app/Contents/MacOS/*) SD="${AZ%/Azahar.app/Contents/MacOS/*}/user/sdmc" ;;
+    *) SD="$(dirname "$AZ")/user/sdmc" ;;
+    esac
 fi
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
 # The update check off for this run, in the qt-config.ini beside the card this run starts on.
@@ -80,7 +130,7 @@ azahar_renderer_write "$(dirname "$SD")/config/qt-config.ini"
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)
-if [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; then
+if [ -z "${RED_KEEP_SESSION:-}" ] && { [ -f "$logs/game.log" ] || [ -f "$logs/stderr.txt" ]; }; then
     old="$ROOT/build/azahar-old/$(date +%Y%m%d-%H%M%S)-red"; mkdir -p "$old"
     mv "$logs/game.log" "$logs/stderr.txt" "$old"/ 2>/dev/null || true
 fi
@@ -93,11 +143,25 @@ ap="$SD/3ds/3ds-d2/autoplay.txt"
 [ ! -f "$ap" ] || [ -f "$ap.aside" ] || mv "$ap" "$ap.aside"
 rm -f "$ap"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.autoplay.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.autoplay.txt" "$ap"
+# (And the port's settings.txt, which both builds read and write: a run starts from the script's
+# own, <script>.settings.txt, or from none, and what was on the card is put back after.)
+st="$SD/3ds/3ds-d2/settings.txt"
+[ ! -f "$st" ] || [ -f "$st.aside" ] || mv "$st" "$st.aside"
+rm -f "$st"
+[ ! -f "$ROOT/tools/redivivus/scripts/$script.settings.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.settings.txt" "$st"
+# (And the last run's log with the reports kept on the card: a run that was ended here before the
+# game closed is a session that did not end in order, which the next start keeps as a report and
+# asks a person about. RED_KEEP_SESSION=1 leaves both, to show that very thing.)
+rp="$SD/3ds/3ds-d2/reports"
+if [ -z "${RED_KEEP_SESSION:-}" ]; then
+    [ ! -d "$rp" ] || [ -d "$rp.aside" ] || mv "$rp" "$rp.aside"
+fi
 rm -f "$red/input.txt"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.input.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.input.txt" "$red/input.txt"
 # (The characters are the AOT build's folder's too, so nothing there is removed but the one the
 # scripts make: a script that makes "Tester" finds no other of that name.)
-rm -rf "$red/Save"; rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*
+rm -rf "$red/Save"
+[ -n "${RED_FIXTURE:-}" ] || rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*
 cp "$ROOT/tools/redivivus/scripts/$script.txt" "$red/script.txt"
 # (A copy under a name of this run's own: the instance started for it is found by that name, and
 # no other Azahar on this machine is touched.)
@@ -144,6 +208,8 @@ case "$AZ" in
 */Azahar.app/Contents/MacOS/*) open -n "${AZ%/Contents/MacOS/*}" --args "$run" ;;
 *) "$AZ" "$run" & ;;
 esac
+sleep 1
+echo "Azahar pid: $(mine)"
 echo "the red build in Azahar for $secs s (script $script)"
 for _ in $(seq 1 "$secs"); do
     sleep 1
@@ -152,14 +218,28 @@ done
 end_mine
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"
+cp "$st" "$out/settings-after.txt" 2>/dev/null || true
+rm -f "$st"; [ ! -f "$st.aside" ] || mv "$st.aside" "$st"
+if [ -z "${RED_KEEP_SESSION:-}" ]; then
+    [ ! -d "$rp" ] || { ls "$rp" > "$out/reports-kept.txt" 2>/dev/null; rm -rf "$rp"; }
+    [ ! -d "$rp.aside" ] || mv "$rp.aside" "$rp"
+fi
 cp "$red"/*.bmp "$out"/ 2>/dev/null || true
+if [ -n "${RED_SCREENS:-}" ] && { [ ! -s "$red/screens-top.raw" ] || [ ! -s "$red/screens-bottom.raw" ]; }; then
+    echo "Missing screen capture at ${RED_SCREENS}s (requires a drawn frame before exit)" >&2
+    exit 1
+fi
 for f in "$red"/screens-*.raw; do
     [ -f "$f" ] || continue
     python3 -I - "$f" "$out/$(basename "${f%.raw}").bmp" <<'PY'
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
+if len(d) < 12:
+    sys.exit('Incomplete screen header in ' + sys.argv[1])
 w, h, fmt = struct.unpack('<III', d[:12]); d = d[12:]
 bpp = {0: 4, 1: 3}.get(fmt, 2)
+if not w or not h or len(d) != w * h * bpp:
+    sys.exit('Incomplete screen data in ' + sys.argv[1])
 # The buffer is the screen on its side: w is the screen's height, h its width, columns first.
 W, H = h, w
 rows = []

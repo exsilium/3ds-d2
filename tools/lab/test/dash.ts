@@ -38,6 +38,26 @@ function eq(what: string, got: unknown, want: unknown): void {
   check("the difference is given either way", Math.abs((judge(frames, 226, 208, PLAY_NOISE_PCT).pct ?? 0) + 7.96) < 0.01);
 }
 
+// ---- the lanes a followed commit is given, by what it changed (proposal 88): each row of the
+// one table in src/lanes.ts, a mixed commit, and what cannot be said ----
+{
+  const { lanesForFiles, LANE_RULES, usualLanes } = await import("../src/lanes.ts");
+  const usual = usualLanes();
+  eq("the table's rows", LANE_RULES.length, 4);
+  eq("a commit of the red build's files and its documents alone: the red lane and cia, with the why",
+    lanesForFiles(["src/red/red_automap.cpp", "tools/redivivus/patches/001-x.patch", "docs/red-parity.md", "docs/redivivus.md"]),
+    { lanes: ["cia", "red"], note: "red and cia: only the red build's files changed" });
+  eq("a commit of the lab's own files and the documents alone: no lanes",
+    lanesForFiles(["tools/lab/web/pages/agents.ts", "docs/bot-lab.md", "README.md", "LICENSE"]),
+    { lanes: [], note: "no lanes: only the lab's own files or the documents changed" });
+  eq("a commit of the port's own files: the usual lanes", lanesForFiles(["src/game/d2_native.cpp", "src/runtime/x.cpp", "src/app/y.cpp", "src/plugy/z.cpp"]), { lanes: usual, note: null });
+  eq("a commit of tests, scripts or a workflow: the usual lanes", lanesForFiles(["tests/x.ts", "scripts/docker.sh", ".github/workflows/ci.yml"]), { lanes: usual, note: null });
+  eq("a mixed commit, the red build's files and the port's: everything", lanesForFiles(["src/red/x.cpp", "src/game/y.cpp"]), { lanes: usual, note: null });
+  eq("files the table does not name: the usual lanes, as before", lanesForFiles(["Makefile", "third_party/kolbot"]), { lanes: usual, note: null });
+  eq("what changed cannot be said: no choice (the usual lanes)", lanesForFiles(null), null);
+  eq("no files changed: no choice", lanesForFiles([]), null);
+}
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-dash-"));
 const dbFile = path.join(tmp, "lab.db");
 
@@ -218,7 +238,8 @@ for (const f of webFiles) {
 // The Floor page's pure functions (#224): the rows made of /api/floor's answer, tested without a
 // browser, as the Agents page's words are.
 {
-  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows } = await import("../web/pages/floor.ts");
+  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows, updateWaitingWord, prsRows } = await import("../web/pages/floor.ts");
+  const { checksWord } = await import("../src/dash/floor.ts");
   const now = 1_000_000;
   eq("the first line of a note", firstLine("\n  Taken.\nand more"), "Taken.");
   eq("how long ago, in words", [ago(now - 60, now), ago(now - 300, now), ago(now - 7200, now)], ["60 s ago", "5 min ago", "2 h ago"]);
@@ -228,12 +249,14 @@ for (const f of webFiles) {
 
   const base = { online: true, worker: null, renderer: null, task: null, queued: [], tests: null, tests_queued: 0, experiment: null };
   const working = { ...base, name: "far", worker: { kind: "vibe", command: "vibe", version: "1.2.3" }, renderer: "software",
-    task: { id: 7, title: "A working task", issue: 224, issue_url: "https://example.invalid/224", started: now - 600, minutes: 60, round: 2, last: { author: "far", text: "Took the task.\nsecond line", created: now - 300 } },
+    task: { id: 7, title: "A working task", issue: 224, issue_url: "https://example.invalid/224", started: now - 600, minutes: 60, round: 2, last: { author: "far", text: "Took the task.\nsecond line", created: now - 300 },
+      cost: { input: 12000, output: 3000 } },
     queued: [{ id: 8, title: "Queued one" }, { id: 9, title: "Queued two" }] };
   const r = machineRow(working as any, now);
-  eq("a working machine's row: what it is at, its progress of the time given, its last note, its queue, its renderer",
-    [r.state, r.idle, r.at, r.href, r.progress, r.lastNote, r.queued.map((q: any) => q.id), r.worker, r.renderer],
-    ["working", false, "task #7: A working task", "#/tasks/7", "10:00 of 60 min", "far: Took the task. · 5 min ago", [8, 9], "Mistral Vibe", "software"]);
+  eq("a working machine's row: what it is at, its progress of the time given, the round's cost so far, its last note, its queue, its renderer",
+    [r.state, r.idle, r.at, r.href, r.progress, r.cost, r.lastNote, r.queued.map((q: any) => q.id), r.worker, r.renderer],
+    ["working", false, "task #7: A working task", "#/tasks/7", "10:00 of 60 min", "12k in · 3k out", "far: Took the task. · 5 min ago", [8, 9], "Mistral Vibe", "software"]);
+  eq("a working machine whose round's folder says no cost yet shows none", machineRow({ ...working, task: { ...working.task, cost: null } } as any, now).cost, null);
   const longNote = machineRow({ ...working, task: { ...working.task, last: { author: "far", text: `${"x".repeat(200)}\nsecond line`, created: now - 300 } } } as any, now);
   eq("a long first line of a note is shown short", [longNote.lastNote!.includes("…"), longNote.lastNote!.length < 200], [true, true]);
   const idle = machineRow({ ...base, name: "idle-one" } as any, now);
@@ -244,16 +267,31 @@ for (const f of webFiles) {
   eq("a machine running a tests job instead", [tr.state, tr.at, tr.href], ["tests", "tests job #5: abcdef123456", "#/tests/5"]);
   const er = machineRow({ ...base, name: "e-one", experiment: { id: 6, label: "run", target: "azahar" } } as any, now);
   eq("a machine running an experiment", [er.state, er.at, er.href], ["experiment", "experiment #6: run", "#/experiments/6"]);
+  eq("a machine whose last update was refused shows it", machineRow({ ...base, name: "stuck-one", could_not_update: "SyntaxError: Unexpected token ';'" } as any, now).couldNotUpdate, "SyntaxError: Unexpected token ';'");
+  eq("a machine with no refusal shows none", idle.couldNotUpdate, null);
+  eq("an update waiting, in words", updateWaitingWord({ since: now - 30, limit_s: 120, held_by: ["1 upload in flight"] }, now),
+    "an update waits: 1 upload in flight — it goes ahead when nothing would be disturbed, or in at most 120 s (asked 30 s ago)");
+  eq("no update waiting gives no words", updateWaitingWord(null, now), null);
+
+  eq("a pull request's checks as a phrase: failing where any failed, pending where any is to run, passing where all that ran succeeded",
+    [checksWord([]), checksWord([{ conclusion: "SUCCESS", status: "COMPLETED" }, { conclusion: "SKIPPED" }]),
+      checksWord([{ conclusion: "SUCCESS" }, { conclusion: "FAILURE" }]), checksWord([{ conclusion: "SUCCESS" }, { conclusion: null, status: "IN_PROGRESS" }]),
+      checksWord([{ state: "PENDING" }]), checksWord([{ state: "ERROR" }]), checksWord(null)],
+    ["no checks", "checks passing", "checks failing", "checks pending", "checks pending", "checks failing", "no checks"]);
+  eq("the open pull requests as a line of words with a link each",
+    prsRows([{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }])?.map((p) => [p.word, p.href]),
+    [["#239 A pull request — checks passing", "https://example.test/239"]]);
+  eq("the pull requests not known give no rows, and none open give none", [prsRows(null), prsRows([])], [null, []]);
 
   const answer = { now, from: now - 86400, machines: [working, { ...base, name: "off-one", online: false }, { ...base, name: "idle-one" }, { ...base, name: "wait-one", queued: [{ id: 3, title: "t" }] }] } as any;
   eq("the idle machines come first, then the ones at work, those with work queued, those not heard from",
     machineRows(answer).map((x: any) => x.name), ["idle-one", "far", "wait-one", "off-one"]);
 
   eq("what waits: passed to the owner first, then with the chief, then tasks waiting and failed",
-    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2" }],
+    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab", author: "far" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2", author: "far" }, { id: 3, title: "P three", status: "escalated", about: "lab", author: "chief" }, { id: 6, title: "P six", status: "escalated", about: "lab", author: "owner" }],
       tasks: [{ id: 4, title: "T failed", status: "failed", agent: "far" }, { id: 5, title: "T waiting", status: "waiting", agent: "idle-one" }] })
       .map((x: any) => [x.kind, x.id, x.word, x.who, x.href]),
-    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
+    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 3, "the chief's own", "the lab", "#/board/proposal-3"], ["proposal", 6, "the owner's own", "the lab", "#/board/proposal-6"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
      ["task", 5, "waits for an answer", "idle-one", "#/tasks/5"], ["task", 4, "failed", "far", "#/tasks/4"]]);
   eq("nothing waits gives no rows", waitRows({ proposals: [], tasks: [] }), []);
 
@@ -791,15 +829,32 @@ await dash.close();
   const agent = (name: string, can: string, spec: string, lastSeen: number) =>
     fx.prepare("INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, 1, ?, ?, ?, ?)").run(name, spec, can, t0 - 90000, lastSeen);
   agent("far", JSON.stringify({ work: true, tests: true, targets: ["lane"] }), JSON.stringify({ worker: { kind: "vibe", command: "vibe", version: "1.2.3" }, azahar: { version: "2127.1.1", renderer: { name: "software", api: 0 } } }), t0);
+  agent("codex-one", JSON.stringify({ work: true }), JSON.stringify({ worker: { kind: "codex", command: "codex", version: "0.1.0" } }), t0);
   agent("idle-one", JSON.stringify({ work: true }), JSON.stringify({ worker: { kind: "codex", command: "codex", version: "0.1.0" } }), t0);
   agent("off-one", JSON.stringify({ work: true }), "{}", t0 - 3600);
   agent("lanes-only", JSON.stringify({ tests: true, targets: ["lane"] }), "{}", t0);   // no coding agent: takes no tasks
-  const task = (id: number, who: string, status: string, f: { created: number; started?: number | null; ended?: number | null; round?: number; minutes?: number; issue?: number | null; branch?: string; usage?: string | null; title?: string }) =>
-    fx.prepare(`INSERT INTO tasks (id, created, title, goal, done_when, branch, agent, turns, status, round, started, ended, issue, issue_url, minutes, usage)
-      VALUES (?, ?, ?, 'g', 'd', ?, ?, 60, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+  const task = (id: number, who: string, status: string, f: { created: number; started?: number | null; ended?: number | null; round?: number; minutes?: number; issue?: number | null; branch?: string; usage?: string | null; title?: string; out_dir?: string | null }) =>
+    fx.prepare(`INSERT INTO tasks (id, created, title, goal, done_when, branch, agent, turns, status, round, started, ended, issue, issue_url, minutes, usage, out_dir)
+      VALUES (?, ?, ?, 'g', 'd', ?, ?, 60, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id, f.created, f.title ?? `Task ${id}`, f.branch ?? `task/t${id}`, who, status, f.round ?? 0, f.started ?? null, f.ended ?? null,
-      f.issue ?? null, f.issue ? `https://example.invalid/${f.issue}` : null, f.minutes ?? 60, f.usage ?? null);
-  task(1, "far", "working", { created: t0 - 7200, started: t0 - 600, round: 2, minutes: 60, issue: 224, title: "Working task" });
+      f.issue ?? null, f.issue ? `https://example.invalid/${f.issue}` : null, f.minutes ?? 60, f.usage ?? null, f.out_dir ?? null);
+  // (The working tasks' round folders, as their kinds leave them while the rounds run: a Codex
+  // round's worker.json and its events, each turn.completed carrying its tokens; a Vibe round's,
+  // whose export.json is written only when the round ends, so its cost is not known yet.)
+  const codexRound = path.join(tmp, "floor-round-codex");
+  fs.mkdirSync(codexRound, { recursive: true });
+  fs.writeFileSync(path.join(codexRound, "worker.json"), JSON.stringify({ kind: "codex", command: "codex", version: "0.1.0", started: (t0 - 600) * 1000 }));
+  fs.writeFileSync(path.join(codexRound, "stream.jsonl"), [
+    JSON.stringify({ type: "thread.started" }),
+    JSON.stringify({ type: "turn.completed", usage: { input_tokens: 12000, cached_input_tokens: 2000, output_tokens: 3000 } }),
+    JSON.stringify({ type: "turn.completed", usage: { input_tokens: 8000, cached_input_tokens: 0, output_tokens: 1000 } }),
+  ].join("\n") + "\n");
+  const vibeRound = path.join(tmp, "floor-round-vibe");
+  fs.mkdirSync(vibeRound, { recursive: true });
+  fs.writeFileSync(path.join(vibeRound, "worker.json"), JSON.stringify({ kind: "vibe", command: "vibe", version: "3.2.9", started: (t0 - 600) * 1000 }));
+  fs.writeFileSync(path.join(vibeRound, "stream.jsonl"), JSON.stringify({ type: "message", role: "assistant" }) + "\n");
+  task(1, "far", "working", { created: t0 - 7200, started: t0 - 600, round: 2, minutes: 60, issue: 224, title: "Working task", out_dir: vibeRound });
+  task(6, "codex-one", "working", { created: t0 - 1200, started: t0 - 600, round: 1, title: "Codex task", out_dir: codexRound });
   task(2, "far", "offered", { created: t0 - 3600, title: "Queued task" });
   task(3, "far", "done", { created: t0 - 10000, started: t0 - 9000, ended: t0 - 3600, round: 1, title: "Done task",
     usage: JSON.stringify([{ round: 1, input: 1500000, cached: 0, output: 42000, steps: 10, wall_s: 5400, tools_s: 600, model: null, kind: "vibe", worker: null }]) });
@@ -812,9 +867,15 @@ await dash.close();
   fx.prepare("INSERT INTO proposals (id, created, author, about, title, text, status) VALUES (1, ?, 'far', 'lab', 'A proposal waiting', 'words', 'proposed')").run(t0 - 5000);
   fx.prepare("INSERT INTO proposals (id, created, author, about, title, text, status, decided_by, decided) VALUES (2, ?, 'chief', '3ds-d2', 'Passed to the owner', 'words', 'escalated', 'chief', ?)").run(t0 - 6000, t0 - 4000);
   fx.prepare("INSERT INTO test_jobs (id, created, label, agent, commit_asked, lanes, status, started) VALUES (1, ?, '', 'lanes-only', 'abcdef1234567890', ?, 'running', ?)").run(t0 - 2000, JSON.stringify(["aot"]), t0 - 1200);
+  // (A machine whose last update was refused, and the lab's own last update refused: both shown.)
+  fx.prepare("UPDATE agents SET updated = ? WHERE name = 'far'").run(JSON.stringify({ at: t0 - 100, ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward", restarts: false, refused: "SyntaxError: Unexpected token ';'" }));
   fx.close();
+  fs.mkdirSync(path.join(tmp, "floor-root/build/lab"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "floor-root/build/lab/lab-update.json"), JSON.stringify({ at: t0 - 50, ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward", restarts: false, refused: "the new code did not come up on a spare port" }));
 
-  const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } } });
+  let prsAsked = 0;
+  const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } },
+    prs: () => { prsAsked++; return [{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }]; } });
   base = `http://127.0.0.1:${floorDash.port}`;
   try {
     // (A running experiment of the host's own is inserted after the start: begin() fails the ones
@@ -826,21 +887,34 @@ await dash.close();
     const f = await get("/api/floor");
     check("GET /api/floor answers, with its 24-hour window", f.status === 200 && f.json.now >= t0 && f.json.from === f.json.now - 86400, f.json);
     const machines = f.json.machines as any[];
-    eq("the machines that take tasks: not the host, not one without a coding agent", machines.map((m) => m.name).sort(), ["far", "idle-one", "off-one"]);
+    eq("the machines that take tasks: not the host, not one without a coding agent", machines.map((m) => m.name).sort(), ["codex-one", "far", "idle-one", "off-one"]);
     const far = machines.find((m) => m.name === "far");
     eq("the working task: title, issue, time given, round, started; the machine online, its coding agent, its renderer",
       [far.task.id, far.task.title, far.task.issue, far.task.minutes, far.task.round, far.task.started, far.online, far.worker.kind, far.renderer],
       [1, "Working task", 224, 60, 2, t0 - 600, true, "vibe", "software"]);
     eq("the last note in its thread", [far.task.last.author, far.task.last.text, far.task.last.created], ["far", "Took the task again (round 2).\nWorking on it.", t0 - 300]);
+    eq("a Vibe round's cost is not known yet (its export is written when the round ends)", far.task.cost, null);
+    const codexOne = machines.find((m) => m.name === "codex-one");
+    eq("a Codex round's cost so far, read from its events", [codexOne.task.id, codexOne.task.cost], [6, { input: 20000, output: 4000 }]);
     eq("the tasks queued behind it, in order", far.queued.map((q: any) => [q.id, q.title]), [[2, "Queued task"], [5, "Queued again"]]);
     const idleOne = machines.find((m) => m.name === "idle-one");
     eq("an idle machine: connected, nothing at, nothing queued, no renderer said", [idleOne.online, idleOne.task, idleOne.queued.length, idleOne.tests, idleOne.tests_queued, idleOne.experiment, idleOne.renderer], [true, null, 0, null, 0, null, null]);
     eq("a machine not heard from is not online", machines.find((m) => m.name === "off-one").online, false);
+    eq("a machine whose last update was refused is shown as could not update", machines.find((m) => m.name === "far").could_not_update, "SyntaxError: Unexpected token ';'");
+    eq("a machine with no refusal shows none", machines.find((m) => m.name === "idle-one").could_not_update, null);
+    eq("no update is waiting", f.json.update_waiting, null);
+    eq("the host's own last update refused is shown", f.json.host.could_not_update, "the new code did not come up on a spare port");
+    eq("the host's last update: when, and to which commit", f.json.host.updated, { at: t0 - 50, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", ok: true });
+    eq("the open pull requests, with their checks' state", f.json.prs,
+      [{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }]);
+    // (The page redraws every ten seconds; the ask goes out at most once in five minutes.)
+    await get("/api/floor");
+    eq("the pull requests are asked at most once in five minutes", prsAsked, 1);
     eq("the host, and what it runs now", [f.json.host.name, f.json.host.running.map((r: any) => [r.kind, r.id, r.target, r.label])],
       ["host-one", [["experiment", 9, "lane", "host lane run"]]]);
     eq("what waits: the undecided proposals, and the failed task",
-      [f.json.waits.proposals.map((p: any) => [p.id, p.status, p.title]), f.json.waits.tasks.map((t: any) => [t.id, t.status, t.agent])],
-      [[[1, "proposed", "A proposal waiting"], [2, "escalated", "Passed to the owner"]], [[4, "failed", "off-one"]]]);
+      [f.json.waits.proposals.map((p: any) => [p.id, p.status, p.title, p.author]), f.json.waits.tasks.map((t: any) => [t.id, t.status, t.agent])],
+      [[[1, "proposed", "A proposal waiting", "far"], [2, "escalated", "Passed to the owner", "chief"]], [[4, "failed", "off-one"]]]);
     eq("today: the tasks ended in the last 24 hours, with the cost where it is known",
       f.json.today.tasks.map((t: any) => [t.id, t.status, t.branch, t.cost]),
       [[3, "done", "task/t3", { input: 1500000, output: 42000 }], [4, "failed", "task/t4", null]]);
@@ -849,7 +923,7 @@ await dash.close();
       [["far", 1, 1, 0, 5400, 1500000, 42000, 1], ["off-one", 1, 0, 1, 11800, 0, 0, 0]]);
     const rows = f.json.timeline.rows as any[];
     eq("a timeline row a registered machine, the host marked local", rows.map((r) => [r.machine, r.local]),
-      [["host-one", true], ["far", false], ["idle-one", false], ["lanes-only", false], ["off-one", false]]);
+      [["host-one", true], ["codex-one", false], ["far", false], ["idle-one", false], ["lanes-only", false], ["off-one", false]]);
     eq("far's spans: the ended task's and the running one's, in time's order, clipped to the window",
       rows.find((r) => r.machine === "far").spans.map((s: any) => [s.kind, s.ref, s.from, s.to]),
       [["task", 3, t0 - 9000, t0 - 3600], ["task", 1, t0 - 600, f.json.now]]);
@@ -859,6 +933,21 @@ await dash.close();
     eq("an idle machine has no spans", rows.find((r) => r.machine === "idle-one").spans, []);
   } finally {
     await floorDash.close();
+  }
+}
+
+// ---- the Floor's open pull requests where the ask fails: not known, and not asked again ----
+{
+  let asked = 0;
+  const d = await startServer({ port: 0, db: path.join(tmp, "floor.db"), root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one",
+    prs: () => { asked++; throw new Error("gh is not here"); } });
+  base = `http://127.0.0.1:${d.port}`;
+  try {
+    const f = await get("/api/floor");
+    await get("/api/floor");
+    eq("the pull requests are not known where the ask fails, and the failure is kept for the five minutes", [f.json.prs, asked], [null, 1]);
+  } finally {
+    await d.close();
   }
 }
 

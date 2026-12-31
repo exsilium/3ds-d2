@@ -1,0 +1,16 @@
+# Use an empty test card. Create Tester, then drive the pad from the matching autoplay script.
+# (The two opening videos, which the port's player now plays, skipped by a right click each: on
+# the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+30000 click 400 330
+33000 type Tester
+37000 click 690 555
+67000 key Escape
+70000 shot menu.bmp
+74000 shot row.bmp
+79000 shot options.bmp
+83000 shot choice.bmp
+97000 quit

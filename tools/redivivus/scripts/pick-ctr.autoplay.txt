@@ -1,0 +1,37 @@
+# C6: picking items and gold up (issue #206, docs/red-parity.md row C6).
+# Into the game with the first character. The inventory opened with
+# ZR+X on the skill layer, an item dropped with Y (Y with the inventory
+# open sells or drops, controls.cpp issue #99), the panel closed, then ZR
+# held: the D-pad chooses an item on the ground and DOWN picks it up
+# (item_pad in controls.cpp: with skills on the buttons the helper's
+# buttons are ZR's). game.log's "item pick: ... left the ground" lines are
+# the evidence. (red_app.cpp now sets play_now from the GAMEPLAY page, so
+# the picker's buttons and list are on.)
+# The times are from the first pump with the game's window there.
+20000 expect menus
+20000 tap 400 307
+30000 tapuntil ingame 690 555
+31000 wait ingame
+# With skillpad enabled, X alone is a skill. Y drops the starter scroll in column 10, row 3 at 640x480.
+35000 press ZR
+35100 press X
+35300 release X
+35400 release ZR
+38000 wait ui1
+40000 hover 605 330
+41000 press Y
+41200 release Y
+44000 press START
+44200 release START
+46000 wait !ui1
+# (ZR held: the item picker's buttons. D-pad right chooses, down picks up.)
+50000 press ZR
+52000 shot
+53000 press RIGHT
+53200 release RIGHT
+55000 shot
+57000 press DOWN
+57200 release DOWN
+60000 shot
+66000 release ZR
+67000 shot

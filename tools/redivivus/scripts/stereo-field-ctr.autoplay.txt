@@ -1,0 +1,11 @@
+# Reach the bridge approach, line up with the deck, then cross into Blood Moor.
+# Check the level because another seed can put the bridge on a different side.
+31000 tapuntil ingame 690 555
+54000 expect level1
+58000 circle 70 -140
+69500 circle 140 70
+72500 circle 133 -43
+73500 circle 129 -54
+74500 circle 130 -65
+81500 circle 0 0
+82500 expect level2

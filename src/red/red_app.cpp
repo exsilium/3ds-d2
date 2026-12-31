@@ -13,7 +13,13 @@
 // the red build's objects and answers what it asks of the app around it. What is answered with
 // nothing yet: HOME and the settings' save (service), screenshots, the item's description for
 // PANEL and ZOOM, the map's places, the notices, the profiler's rows.
+#include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
+#include "app/ctr_netplay.h"
+#include "app/ctr_top_screen.h"
+#include "app/ctr_session.h"
+#include "app/ctr_settings.h"
+#include "app/ctr_stats.h"
 #include "game/aim_settings.h"
 #include "game/automap.h"
 #include "game/autoplay.h"
@@ -24,7 +30,10 @@
 #include "game/item_pick.h"
 #include "game/osk.h"
 #include "game/second_screen.h"
+#include "game/depth_tags.h"
+#include "plugy/stash.h"
 #include "red/red_shell.h"
+#include "runtime/cpu.h"
 #include "runtime/rt_host.h"
 
 #include <3ds.h>
@@ -36,7 +45,9 @@
 
 #include "red_core.h"
 
-extern "C" const uint8_t default_font_bin[];   // libctru's console font: 8x8, 1 bpp, bit 7 leftmost
+namespace tls {
+int console_sockets_acquire();   // ctr_tls.cpp
+}   // namespace tls
 
 namespace {
 
@@ -45,22 +56,12 @@ game::SecondScreen g_ss;
 game::Osk g_osk;
 game::Autoplay g_autoplay;
 game::ItemPicker g_item_picker;
-game::AimSettings g_aim_settings;
 std::atomic<uint32_t> g_play_now{0};
 bool g_autoplay_on;
-game::BottomView g_bottom_staged;
-bool g_bottom_draw, g_bottom_double;
+uint32_t g_prof_on, g_heap_room = ~0u, g_heap_room_low = ~0u, g_heap_refused, g_heap_refused_first;
 uint64_t g_base_us;   // the port's clock: from the first pump with the game's window there
 
 uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us) / 1000 : 0; }
-
-// The controls' options as they are now, given to the controls (ctr_game.cpp's apply_controls).
-void apply_controls()
-{
-    game::AimSettings s = game::pad_effective(g_aim_settings);
-    g_controls.set_auto_target(s, &game::game_aim_world());
-    g_controls.set_menu_nav(s.menu_nav ? &game::game_menu_world() : nullptr);
-}
 
 void load_autoplay()
 {
@@ -86,11 +87,11 @@ void setup()
     shell.osk = &g_osk;
     shell.autoplay = &g_autoplay;
     shell.picker = &g_item_picker;
-    shell.settings = &g_aim_settings;
+    shell.settings = &settings::aim();
     shell.play_now = &g_play_now;
     shell.autoplay_on = &g_autoplay_on;
     input::Hooks h;
-    h.service = [] { return true; };
+    h.service = session::apt_service;   // HOME, the settings' save, the close
     h.bot_port_pump = [] {};
     h.now_ms = now_ms;
     h.log = [](const char *line) { std::printf("%s\n", line); };
@@ -98,16 +99,86 @@ void setup()
     h.autoplay_profile = [](const std::string &) {};
     h.item_tip = [](uint64_t) {};
     h.map_places = [](game::Pad &, bool, bool, uint64_t) {};
-    h.apply_controls = apply_controls;
-    h.settings_changed = [] {};
-    h.notices = [] {};
-    h.request_shot = [] {};
-    h.shot_result = [] {};
+    h.apply_controls = settings::apply_controls;
+    h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
+    h.notices = [] { g_ss.set_notice(plugy::take_load_notice()); };
+    h.request_shot = session::request_shot;
+    h.shot_result = session::shot_result;
     h.controls_cost = [](uint64_t, size_t) {};
     input::setup(shell, h);
-    apply_controls();
+    // The port's settings (sdmc:/3ds/3ds-d2/settings.txt, the AOT build's file too: an option
+    // chosen in either build is the other's), the bottom screen's view and the INFO tab's figures:
+    // the app's own units, handed the red build's objects.
+    {
+        settings::Shell ss;
+        ss.screen = &g_ss;
+        ss.controls = &g_controls;
+        ss.storage_closed = session::storage_closed_flag();
+        ss.path = "sdmc:/3ds/3ds-d2/settings.txt";
+        settings::Hooks sh;   // the AOT core's own knobs: nothing of this core's
+        sh.set_aot_fns = [](uint32_t, uint32_t) {};
+        sh.set_aot_min_us = [](double) {};
+        sh.set_big_room_test = [](bool) {};
+        sh.set_sound_protect = [](bool) {};
+        sh.set_sound_limit_test = [](uint32_t) {};
+        sh.draw_phases_set = [](bool) {};
+        settings::setup(ss, sh);
+        settings::load();
+        red::install_stash(g_ss);
+        red::install_panels(g_ss);
+        red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
+        red::install_events(g_ss);
+    }
+    {
+        stats::Shell st;
+        st.screen = &g_ss;
+        st.prof_on = &g_prof_on;
+        st.autoplay_on = &g_autoplay_on;
+        st.heap_room = &g_heap_room;
+        st.heap_room_low = &g_heap_room_low;
+        st.heap_refused = &g_heap_refused;
+        st.heap_refused_first = &g_heap_refused_first;
+        stats::Hooks sk;
+        sk.memory_lines = [] {   // this core's memory: the game's arena, and malloc beside it
+            unsigned reserved, committed, most, arena, used, heap;
+            red_memory(&reserved, &committed, &most, &arena, &used, &heap);
+            char a[48], b[48];
+            std::snprintf(a, sizeof a, "arena rsv  %6u pk %6u cmt %6u", reserved, most, committed);
+            std::snprintf(b, sizeof b, "arena size %6u malloc %6u/%6u", arena, used, heap - arena);
+            return std::vector<std::string>{a, b};
+        };
+        sk.cache_lines = [] { return std::vector<std::string>{}; };
+        sk.hitch = [](stats::HitchPhase, stats::GuestHitch &) {};
+        stats::setup(st, sk);
+    }
+    settings::apply_controls();
+    session::install_apt_hook();
+    // The network, as the AOT build brings it up (ctr_game.cpp): the socket service and its buffer
+    // are taken at the first socket the game asks for, the TCP/IP menu's.
+    rt::net_enable(true, settings::knobs().net_trace, [] {
+        const int r = tls::console_sockets_acquire();
+        if (r)
+            session::logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
+        return r == 0;
+    });
+    // The network game's hello and rows (issue #178), the app's own unit as the AOT build uses it
+    // (ctr_game.cpp): this console's rows said in its hello, the host's read when joined, the rows in
+    // effect written where the input reads them. What applying them does on this core's account: the
+    // controls' options (PlugY's own rows are followed by its glue at each server frame, src/red/red_extras.cpp; the gold pickup is not this build's yet).
+    {
+        netplay::Shell ns;
+        ns.screen = &g_ss;
+        ns.play_now = &g_play_now;
+        netplay::Hooks nh;
+        nh.apply_rows = [](uint32_t, const game::PlayNumbers &) { settings::apply_controls(); };
+        netplay::setup(ns, nh);
+        topscreen::Hooks th;   // this core takes the depth tags in the renderer's slots (red_depth.cpp)
+        th.depth_tags_want = [](int want) { red_depth_present(want); };
+        topscreen::setup(&g_ss, th);
+        netplay::start();
+    }
     load_autoplay();
-    input::start_input_sampler();   // the pad every 4 ms on another core: a press shorter than a pump is kept
+    std::printf("red: render core at input setup: %d\n", present::render_core());
 }
 
 void pump()
@@ -121,6 +192,26 @@ void pump()
     const uint64_t now = now_ms();
     if (now - last_ms < 8 && last_ms) return;   // the pump is asked many times a frame
     last_ms = now ? now : 1;
+    // The GAMEPLAY page's rows in effect, for the input unit's item picker
+    // (ctr_input.cpp reads play_now for kPlayItemButtons, kPlayItemList,
+    // kPlayGoldPickup). Left at zero, the picker's list and gold rows never
+    // turn on however the page is set (docs/red-parity.md row C6).
+    g_play_now.store(g_ss.play_options(), std::memory_order_relaxed);
+    // The first pump can precede the first presented frame, which starts the renderer.
+    static bool tried_sampler;
+    if (!tried_sampler && present::render_core() >= 0) {
+        tried_sampler = true;
+        input::start_input_sampler();
+    }
+    static uint64_t last_scan;
+    if (now - last_scan >= 200) {
+        last_scan = now;
+        d2rt::Cpu cpu;
+        // item_scan builds each name in the 0x400 bytes below the guest ESP.
+        uint32_t scratch[0x400 / sizeof(uint32_t)];
+        cpu.set_reg(d2rt::R_ESP, (uintptr_t)(scratch + 0x400 / sizeof(uint32_t)));
+        game::item_scan(cpu, 0);   // client buckets only, no server lock in the message pump
+    }
     input::poll();
 }
 
@@ -131,6 +222,9 @@ struct Start {
 }   // namespace
 
 namespace red {
+
+game::SecondScreen &second_screen() { return g_ss; }
+game::Osk &keyboard() { return g_osk; }
 
 void frame_size(int width, int height)
 {
@@ -143,71 +237,38 @@ void frame_size(int width, int height)
 
 void before_stage(const rt::Frame &f)
 {
+    // The network game's hello and rows (ctr_netplay.cpp), as ctr_game.cpp's own hook does.
+    netplay::step();
+    // The top screen's wide row and 3D mode (ctr_top_screen.cpp), as ctr_game.cpp's own hook does.
+    topscreen::step();
+
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
     game::automap_frame(f.pixels, f.width, f.height, f.stride);
     game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
 }
 
-void stage_bottom(const rt::Frame &)
-{
-    g_bottom_draw = g_ss.stage(g_bottom_staged, now_ms());
-    if (g_bottom_staged.kind == game::BottomView::kKeyboard) g_osk.clear_dirty();
-}
-
-// The INFO tab's figures, as the AOT build's app writes its own (ctr_game.cpp's show_stats), for
-// what the red build has: the game's time, the frames, the game's arena and malloc beside it.
-// Every tenth second they go to the log too.
-void show_stats(float fps, float draw_ms, float worst_ms)
-{
-    unsigned reserved, committed, most, arena, used, heap;
-    red_memory(&reserved, &committed, &most, &arena, &used, &heap);
-    const uint64_t t = now_ms() / 1000;
-    char line[8][48];
-    std::snprintf(line[0], 48, "3ds-d2 (RED)  game time %02u:%02u:%02u", (unsigned)(t / 3600), (unsigned)(t / 60 % 60), (unsigned)(t % 60));
-    std::snprintf(line[1], 48, "fps %5.1f   worst frame gap %6.1f ms", fps, worst_ms);
-    std::snprintf(line[2], 48, "draw %5.2f ms c%d skip %u frames %u", draw_ms, present::render_core() < 0 ? 0 : present::render_core(),
-                  (unsigned)present::frames_skipped(), (unsigned)present::total_frames());
-    std::snprintf(line[3], 48, "arena reserved %6u pk %6u KiB", reserved, most);
-    std::snprintf(line[4], 48, "arena committed %5u of %6u KiB", committed, arena);
-    std::snprintf(line[5], 48, "malloc     %6u/%6u KiB", used, heap - arena);
-    // (Not the system's count of the application's free memory, as the AOT build's line has: with
-    // the heap sized to all the program was given, Azahar's count goes below zero.)
-    std::snprintf(line[6], 48, "linear free %5u KiB", (unsigned)(linearSpaceFree() >> 10));
-    std::vector<game::BottomView::Line> lines;
-    for (int i = 0; i < 7; i++) {
-        lines.push_back({line[i], 0xFFFF});
-    }
-    g_ss.set_stats(std::move(lines));
-    static unsigned n;
-    if (n++ % 10 == 0)
-        std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms; arena %u KiB reserved, malloc %u KiB\n", fps, draw_ms,
-                    worst_ms, reserved, used);
-}
+void stage_bottom(const rt::Frame &f) { bottom::stage(f); }
 
 present::BottomDraw draw_bottom_view(const present::BottomFrame &frame)
 {
-    present::BottomDraw r;
-    r.double_buffered = g_bottom_double;
-    if (!g_bottom_draw || g_bottom_staged.kind == game::BottomView::kNone) return r;
-    static bool no_double;
-    if (!g_bottom_double && !no_double) {   // drawn in the buffer not shown, where there is memory for two
-        gfxSetDoubleBuffering(GFX_BOTTOM, true);
-        g_bottom_double = true;
-        r.double_buffered = true;
-        if (!gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr)) {
-            gfxSetDoubleBuffering(GFX_BOTTOM, false);
-            g_bottom_double = false;
-            r.double_buffered = false;
-            no_double = true;
-        }
-    }
-    uint16_t *bottom = (uint16_t *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr);
-    if (!bottom) return r;
-    game::draw_bottom(bottom, g_bottom_staged, frame.pixels, frame.width, frame.height, frame.pal565, default_font_bin);
-    red_bottom_shown(bottom);
-    r.drawn = true;
+    const present::BottomDraw r = bottom::draw_view(frame);
+    if (r.drawn) red_bottom_shown(bottom::shown_buffer());   // (for the screens' test picture)
+    red_capture_screens();
     return r;
+}
+
+void show_stats(float fps, float draw_ms, float worst_ms)
+{
+    stats::show_stats(fps, draw_ms, worst_ms);
+    static unsigned n;   // every tenth second in the log too: a scripted run's figures
+    if (n++ % 10 == 0) {
+        uint32_t worlds, calls, runs;
+        game::depth_tags_stats(worlds, calls, runs);
+        if (worlds) std::printf("red: depth: %lu worlds, %lu draws, %lu runs\n",
+                                (unsigned long)worlds, (unsigned long)calls, (unsigned long)runs);
+        std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms\n", fps, draw_ms, worst_ms);
+    }
 }
 
 }   // namespace red

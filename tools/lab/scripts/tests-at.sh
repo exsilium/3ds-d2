@@ -57,10 +57,18 @@ any_character() {
 m4_built=""
 m4() {   # <out folder's name> <script> <guest ms> <save> [VAR=value ...]: the game on the lane, with a script
   local name="$1" script="$2" ms="$3" save="$4"; shift 4
-  local build=keep
-  [ -n "$m4_built" ] || { build=1; m4_built=1; }
+  # The first m4 lane of a run pre-builds the whole game through the aot case with AOT_JOBS
+  # (as CI's game job does), not single-threaded through the m4 case's make (proposal 28, #206).
+  # The net lane builds the same binary; if it ran first, the pre-build is skipped.
+  if [ -z "$m4_built" ]; then
+    if [ ! -f "$wt/build/m4-aot-bin/m4_host_aot" ]; then
+      ( cd "$wt" && AOT_CPU=aot D2_AOT_SET=whole D2_AOT_BUILD=1 AOT_VARIANTS=d AOT_OUT=build/m4-aot-bin AOT_RUNS=none \
+          AOT_JOBS="${AOT_JOBS:-3}" scripts/docker.sh test aot "$game" ) || return 1
+    fi
+    m4_built=1
+  fi
   rm -f "$wt/build/$name/err.txt"
-  ( cd "$wt" && env "$@" AOT_CPU=aot D2_AOT_SET=whole D2_AOT_BUILD="$build" AOT_VARIANTS=d M4_LAYOUT=ctr D2_AOT=1 \
+  ( cd "$wt" && env "$@" AOT_CPU=aot D2_AOT_SET=whole D2_AOT_BUILD=keep AOT_VARIANTS=d M4_LAYOUT=ctr D2_AOT=1 \
       M4_BIN_OUT=build/m4-aot-bin M4_SAVE="$saves/$save/save" M4_VIRTUAL_CLOCK=1 WX86_FAKETSC=1 M4_OUT="build/$name" \
       M4_SCRIPT="$(cat "tests/m4/scripts/$script")" scripts/docker.sh test m4 "$game" "$ms" )
 }

@@ -5,7 +5,8 @@
 // sessions on this machine (experiments.ts) and has no notion of a user.
 import http from "node:http";
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import net from "node:net";
 import os from "node:os";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -25,7 +26,8 @@ import { startAgents } from "./agents.ts";
 import { startTests } from "./tests.ts";
 import { startPackages } from "./package.ts";
 import { startWork } from "./work.ts";
-import { floorAnswer } from "./floor.ts";
+import { floorAnswer, ghOpenPrs } from "./floor.ts";
+import type { FloorPr } from "./floor.ts";
 import { startFollow } from "./follow.ts";
 import type { Follow, FollowOpts } from "./follow.ts";
 import { itemSprite } from "./sprites.ts";
@@ -34,6 +36,7 @@ import { mediaFile, shotOf } from "./shots.ts";
 import type { Shot } from "./shots.ts";
 
 const WEB = path.resolve(import.meta.dirname, "../../web");
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -81,6 +84,9 @@ export interface DashOpts {
   branch?: () => string | null;
   /** The lab's own checkout pulled, in place of git (a test's). */
   pull?: () => { ok: boolean; from: string; to: string; said: string };
+  /** The checkout's new code started on a spare port to see it comes up, before this server
+   * starts again on it (#224); the command line's is spareStartCheck below. A test's own. */
+  checkStart?: () => Promise<{ ok: boolean; said: string }>;
   /** How this server is started again on the code its checkout has now (the command line's own way; none: it is not). */
   restart?: () => void;
   /** Whether a request from the machine itself may always start and cancel (true unless said: a test's way of being "elsewhere"). */
@@ -91,6 +97,9 @@ export interface DashOpts {
   packageCmd?: string;
   /** An issue as the project's host has it, in place of asking "gh" (a test's). */
   issue?: (n: number) => { title: string; url: string; text: string } | null;
+  /** The repository's open pull requests and their checks, in place of asking "gh" (a test's).
+   * Asked at most once in five minutes either way; a failure is kept as not known. */
+  prs?: () => FloorPr[] | null;
   /** The first common package's text (#224) where the lab has none: build/lab/package/common.md if the machine has one, unless said; "": none. */
   packageSeed?: string;
   /** Where the experiments' folders are made (build/lab/experiments under it): the repository unless a test says. */
@@ -112,6 +121,49 @@ class Stream {
   file: string; from: number; size: number;
   constructor(file: string, from: number, size: number) { this.file = file; this.from = from; this.size = size; }
 }
+/** The checkout's new code started on a spare port for a moment, to see it comes up before this
+ * server starts again on it (#224): with a database of its own in a folder of its own — a spare
+ * must not touch the lab's own, whose running work begin() would fail — and ended again either
+ * way. One that does not come up (it exits, or does not answer within the wait) is a refusal,
+ * with the first line of what it said; the old server stays on the code it has. */
+export async function spareStartCheck(root: string): Promise<{ ok: boolean; said: string }> {
+  const entry = path.join(root, "tools/lab/src/dash/server.ts");
+  if (!fs.existsSync(entry)) return { ok: false, said: "the new checkout has no tools/lab/src/dash/server.ts" };
+  // (A spare port: asked of the system and let go; a moment's race with another taker answers as
+  // the check's own failure, which keeps the old server.)
+  const port = await new Promise<number>((done, fail) => {
+    const s = net.createServer();
+    s.once("error", fail);
+    s.listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => done(p)); });
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-spare-"));
+  const out: string[] = [];
+  const c = spawn(process.execPath, [entry, "--port", String(port), "--db", path.join(dir, "spare.db")], { stdio: ["ignore", "pipe", "pipe"] });
+  c.stdout.on("data", (d) => out.push(String(d)));
+  c.stderr.on("data", (d) => out.push(String(d)));
+  const exited = new Promise<boolean>((done) => { c.once("exit", () => done(true)); c.once("error", () => done(true)); });
+  let up = false;
+  try {
+    const until = Date.now() + 20000;
+    while (Date.now() < until && !up) {
+      if (await Promise.race([exited, sleep(250).then(() => false)])) break;
+      try {
+        const r = await fetch(`http://127.0.0.1:${port}/api/meta`, { signal: AbortSignal.timeout(2000) });
+        if (r.ok) up = true;
+      } catch { /* not up yet */ }
+    }
+  } finally {
+    try { c.kill("SIGTERM"); } catch { /* gone */ }
+    await Promise.race([exited, sleep(3000).then(() => false)]);
+    try { c.kill("SIGKILL"); } catch { /* gone */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  if (up) return { ok: true, said: "" };
+  const lines = out.join("").split("\n").map((l) => l.trim()).filter(Boolean);
+  const why = lines.find((l) => /error/i.test(l)) ?? lines[0] ?? "the new code did not come up on a spare port";
+  return { ok: false, said: why.slice(0, 300) };
+}
+
 export function startServer(opts: DashOpts = {}): Promise<Dash> {
   const open = !!opts.host && !["127.0.0.1", "localhost", "::1"].includes(opts.host);   // listening beyond this machine
   const dbFile = opts.db ?? DEFAULT_DB;
@@ -161,12 +213,47 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     const lines = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").map((l) => l.trim()).filter(Boolean);
     return { ok: r.status === 0, from, to: head() ?? from, said: (lines[lines.length - 1] ?? (r.status === 0 ? "pulled" : "git pull failed")).slice(0, 300) };
   });
+  // The repository's open pull requests, for the Floor's line at the top: asked of gh at most
+  // once in five minutes (the page redraws every ten seconds), and a failure kept as not known
+  // for the same five minutes, so a gh that fails is not asked on every redraw.
+  let prsSeen = { at: 0, value: null as FloorPr[] | null };
+  const openPrs = (): FloorPr[] | null => {
+    if (Date.now() - prsSeen.at > 300000) {
+      let value: FloorPr[] | null = null;
+      try { value = (opts.prs ?? (() => ghOpenPrs(experiments.core.root)))(); } catch { value = null; }
+      prsSeen = { at: Date.now(), value };
+    }
+    return prsSeen.value;
+  };
   const labState = () => {
     let updated: unknown = null;
     try { updated = JSON.parse(fs.readFileSync(labUpdateFile, "utf8")); } catch { /* never */ }
     const now = head();
-    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated,
+    return { started_on: startedOn, head: now, stale: !!startedOn && !!now && startedOn !== now, can_restart: !!opts.restart, updated, update_waiting: updateWaiting,
       root: experiments.core.root, branch: branch(), address: served.address, port: served.port };
+  };
+  // ---- an update that waits until nothing would be disturbed (#224) ----
+  /** Uploads in flight: a file or a character coming in from an agent (counted in agentApi). */
+  let inFlight = 0;
+  /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it. */
+  let updateWaiting: { since: number; limit_s: number; held_by: string[] } | null = null;
+  /** What an update would disturb, as the lab can see it: an upload in flight, an agent between
+   * taking a task and starting on it (its round's folder here has no worker.log yet, and the
+   * agent is heard from — one long gone is not between anything), and the host's own experiment
+   * running (a restart ends it). A round already running outlives the lab's restart (proposal
+   * 82), and another machine's work goes on there. */
+  const disturbedBy = (): string[] => {
+    const why: string[] = [];
+    if (inFlight > 0) why.push(`${inFlight} upload${inFlight === 1 ? "" : "s"} in flight`);
+    for (const t of db.prepare("SELECT t.id, t.agent, t.out_dir FROM tasks t JOIN agents a ON a.name = t.agent WHERE t.status = 'working' AND a.last_seen >= ?").all(experiments.core.now() - 60) as { id: number; agent: string; out_dir: string | null }[]) {
+      if (!t.out_dir) continue;
+      let started = false;
+      try { started = fs.existsSync(path.join(t.out_dir, "worker.log")); } catch { /* nothing has come yet */ }
+      if (!started) why.push(`${t.agent} between taking task ${t.id} and starting on it`);
+    }
+    for (const e of db.prepare("SELECT id, label FROM experiments WHERE status = 'running' AND (agent IS NULL OR agent = ?)").all(experiments.core.localName) as { id: number; label: string }[])
+      why.push(`the host runs experiment ${e.id}${e.label ? ` (${e.label})` : ""}`);
+    return why;
   };
   let closing = false;
   const agents = startAgents(db, experiments.core, tests, packages, work, { giveGame: opts.giveGame !== false, head });
@@ -418,6 +505,14 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       agents.seen(name);
       return work.propose(name, await json());
     }
+    // A view of a proposal of the chief's, and its end (#224): the round's files, as a task's.
+    if ((m = /^\/api\/agent\/([^/]+)\/views\/(\d+)\/(file|done)$/.exec(p))) {
+      const name = agents.known(m[1]), id = Number(m[2]);
+      agents.seen(name);
+      if (m[3] === "file" && req.method === "PUT")
+        return work.viewFile(name, id, url.searchParams.get("path") ?? "", Number(url.searchParams.get("offset") ?? 0), await raw(req, 8 << 20));
+      if (m[3] === "done" && post) return work.viewDone(name, id, await json());
+    }
     if ((m = /^\/api\/agent\/([^/]+)\/board$/.exec(p)) && post) {
       const name = agents.known(m[1]);
       agents.seen(name);
@@ -579,16 +674,46 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     }
     // The lab itself (#224): its checkout pulled, and this server started again on what it has.
     // From the lab's own machine alone. A pull that brings nothing still starts it again when
-    // the code it runs is not the code it has.
+    // the code it runs is not the code it has. Asked to wait, it is held until nothing would be
+    // disturbed — no upload in flight, no agent between taking a task and starting on it, no work
+    // of the host's own running — or its limit, and then it goes ahead and says so. Before
+    // starting again on the checkout's new code, the new code is started on a spare port for a
+    // moment: one that does not come up is a refusal, and this server stays on the code it has
+    // and says why.
     if (p === "/api/lab/update" && post) {
       ownMachine(req);
       const b = await body(req);
+      if (updateWaiting) throw new HttpError(409, "an update is already waiting: it goes ahead when nothing would be disturbed, or at its limit");
+      let waitedS = 0, atLimit = false, heldBy: string[] = [];
+      if (b.wait === true || typeof b.wait === "number") {
+        const limitS = typeof b.wait === "number" ? b.wait : b.limit == null ? 120 : Number(b.limit);
+        if (!Number.isInteger(limitS) || limitS < 1 || limitS > 300) throw new HttpError(400, "limit: seconds, 1 to 300");
+        const since = Date.now();
+        updateWaiting = { since: experiments.core.now(), limit_s: limitS, held_by: [] };
+        try {
+          for (;;) {
+            heldBy = disturbedBy();
+            updateWaiting.held_by = heldBy;
+            if (!heldBy.length) break;
+            if (Date.now() - since >= limitS * 1000) { atLimit = true; break; }
+            if (closing) throw new HttpError(409, "the lab is closing");
+            await sleep(500);
+          }
+        } finally { updateWaiting = null; }
+        waitedS = Math.round((Date.now() - since) / 1000);
+      }
       const u = b.pull === false ? { ok: true, from: head() ?? "", to: head() ?? "", said: "not pulled: started again on the checkout as it is" } : labPull();
-      const restarts = !!opts.restart && (u.ok || b.pull === false) && (b.restart === true || u.to !== startedOn);
+      let restarts = !!opts.restart && (u.ok || b.pull === false) && (b.restart === true || u.to !== startedOn);
+      let refused = "";
+      if (restarts) {
+        const check = await (opts.checkStart ?? (() => spareStartCheck(experiments.core.root)))();
+        if (!check.ok) { restarts = false; refused = check.said; }
+      }
       fs.mkdirSync(path.dirname(labUpdateFile), { recursive: true });
-      fs.writeFileSync(labUpdateFile, JSON.stringify({ at: experiments.core.now(), ...u, restarts }));
+      fs.writeFileSync(labUpdateFile, JSON.stringify({ at: experiments.core.now(), ...u, restarts,
+        ...(waitedS ? { waited_s: waitedS } : {}), ...(atLimit ? { at_limit: true, held_by: heldBy } : {}), ...(refused ? { refused } : {}) }));
       if (restarts) setTimeout(() => opts.restart!(), 300).unref();
-      return { ...u, restarts };
+      return { ...u, restarts, waited_s: waitedS, at_limit: atLimit, held_by: heldBy, ...(refused ? { refused } : {}) };
     }
     // What the chief is to be told of (#224), after the last it has: held until there is
     // something, or the time is up (300 seconds at most).
@@ -631,7 +756,8 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
     }
     // The Floor page (#224): the whole lab at a glance, in one answer, from what the lab already
     // keeps (src/dash/floor.ts). Read by anyone who reads the lab, as the tasks are.
-    if (p === "/api/floor" && get) return floorAnswer(db, { localName: experiments.core.localName, now: experiments.core.now() });
+    if (p === "/api/floor" && get) return floorAnswer(db, { localName: experiments.core.localName, now: experiments.core.now(),
+      updateWaiting: () => updateWaiting, labUpdated: () => labState().updated, prs: openPrs });
     if (p === "/api/tasks" && get) return work.tasks();
     if (p === "/api/tasks" && post) {
       ownMachine(req);
@@ -808,7 +934,17 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       const pic = /^\/api\/(sessions|experiments)\/(\d+)\/media\/(.*)$/.exec(url.pathname);
       if (pic) media(req, res, url, pic);
       else if (url.pathname.startsWith("/api/")) {
-        const out = url.pathname.startsWith("/api/agent/") ? await agentApi(req, url) : await api(req, url);
+        const agentCall = url.pathname.startsWith("/api/agent/");
+        // (An upload in flight — a file or a character coming in from an agent — is what an
+        // update that waits holds for.)
+        const upload = agentCall && (req.method === "PUT" || (req.method === "POST" && /\/character$/.test(url.pathname)));
+        if (upload) inFlight++;
+        let out: unknown;
+        try {
+          out = agentCall ? await agentApi(req, url) : await api(req, url);
+        } finally {
+          if (upload) inFlight--;
+        }
         if (out instanceof Stream) {
           res.writeHead(out.from ? 206 : 200, { "content-type": "application/octet-stream", "content-length": out.size - out.from, "cache-control": "no-store",
             ...(out.from ? { "content-range": `bytes ${out.from}-${out.size - 1}/${out.size}` } : {}) });

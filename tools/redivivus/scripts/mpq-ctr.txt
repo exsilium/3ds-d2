@@ -1,0 +1,12 @@
+# D9: files read from the archives by the port's own reader (issue #206,
+# docs/red-parity.md row D9). The opening cinematics play through the
+# port's own player (cinematics.cpp, entered by RedPlayVideo in patch
+# 0005). Its find_video tries a loose file first, then the MPQ archives by
+# the port's own MPQ reader (mpq.cpp). red_rt.cpp's host_path now logs
+# video and archive lookups ("red: host_path ..."), so game.log shows
+# which path each file took. This script only keeps frames and quits; the
+# videos play at the start on their own.
+8000 shot mpq-video1.bmp
+20000 shot mpq-video2.bmp
+30000 shot mpq-menu.bmp
+40000 quit

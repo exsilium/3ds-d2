@@ -33,6 +33,12 @@ Builds run as the host user, with the repository bind-mounted and networking dis
 
 Docker on Apple Silicon uses the images' native `linux/arm64` entries. The plan's named-volume compiler cache is not set up yet: a full build takes seconds.
 
+**On a Mac, `touch` the object files before running a lane.** Docker Desktop's bind mount presents file timestamps with coarser granularity than the host's own filesystem, so across two container invocations make can read a source as newer than the object built from it and rebuild everything: observed, an m4 lane recompiling the whole 161 MB of AOT objects an earlier lane had built moments before (the lab's lanes share one build in `build/m4-aot-bin`, `M4_BIN_OUT`, across invocations). Touching the objects first, so that they read as newer than their sources as the mount presents the times, keeps the lane incremental:
+
+```sh
+find build -name '*.o' -exec touch {} +   # before scripts/docker.sh test m4 ... (or a lab run of the lanes)
+```
+
 ### The backend's work tree
 
 The Box86 backend is built from `build/cpu/armv6/winx86`: a copy of the `third_party/winx86` submodule as a git work tree, with this project's patch series (`tests/cpu/patches/armv6/*.patch`) applied as one commit per patch.

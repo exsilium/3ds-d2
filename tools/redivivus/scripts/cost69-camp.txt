@@ -1,0 +1,35 @@
+# Frame cost standing in the Rogue Encampment, with peek/poke stops (issue #206, task 69):
+# the BeforeCh1End save's character (copied into the run's home by build/redivivus/save-from),
+# loaded as cost-camp.txt loads it, then standing still with a harmless mouse move every
+# 10 s. The moves are the stops a gdbstub run peeks and pokes at (build/redivivus/gdbstub.on
+# with --break Win32Posix::Mouse): the observe run peeks gnLastMouseButtonEventType,
+# geGameType and Frames_TimeBetweenFrames (whether the in-game loop's Sleep(10) is active
+# and what the server's frame gate reads); the uncapped run pokes Frames_TimeBetweenFrames=1
+# and gnLastMouseButtonEventType=1 from the 100 s move on, removing the server's 40 ms frame
+# gate and the loop's Sleep(10), so the framelog windows after 100 s measure the work per
+# frame at full throughput. Run with framelog.on, procmon.on and save-from present.
+#   WHAT=game CC=clang SCRIPT=cost69-camp SECONDS_RUN=240 scripts/docker.sh redivivus-arm32-run <game-dir>
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+42000 click 400 285
+50000 move 400 300
+60000 move 410 300
+70000 move 400 310
+80000 move 390 300
+90000 move 400 305
+100000 move 405 300
+110000 move 395 300
+120000 move 400 300
+130000 move 410 305
+140000 move 390 305
+150000 move 400 300
+160000 move 405 310
+170000 move 395 310
+180000 move 400 305
+190000 move 400 300
+200000 key Escape
+204000 click 320 200
+210000 quit

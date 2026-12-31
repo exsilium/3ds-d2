@@ -1,0 +1,33 @@
+# Frame cost, walking in the Rogue Encampment by mouse holds (issue #206, task 51): the
+# BeforeCh1End save's character loaded as cost-camp.txt loads it, then the left button held at
+# eight screen spots in turn, a ring around the frame — the same spots and the same 15 s holds
+# as the AOT side's tests/m4/scripts/cost-moor.txt (hover + press A / release A there; down/up
+# here). A fixed script where cost-moor2.txt's driven run appended its holds live: reproducible,
+# and the framelog's level/x/y lines (patches/0011, D2_FRAMELOG set) are the scene evidence — a
+# walking scene shows the position changing across them. Run with build/redivivus/framelog.on
+# and save-from present. The Blood Moor was not reached on either build in task 51; this is camp
+# walking on both sides.
+#   WHAT=game CC=clang OPT=-O2 SCRIPT=cost-walk SECONDS_RUN=220 scripts/docker.sh redivivus-arm32-run <game-dir>
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+42000 click 400 285
+80000 down 600 240
+95000 up 600 240
+95500 down 560 380
+110500 up 560 380
+111000 down 320 430
+126000 up 320 430
+126500 down 80 380
+141500 up 80 380
+142000 down 40 240
+157000 up 40 240
+157500 down 80 100
+172500 up 80 100
+173000 down 320 50
+188000 up 320 50
+188500 down 560 100
+203500 up 560 100
+204000 quit

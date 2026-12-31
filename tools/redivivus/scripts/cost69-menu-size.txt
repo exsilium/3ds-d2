@@ -1,0 +1,12 @@
+# Menu frame cost against the presented pixel count (issue #206, task 69): the opening
+# videos skipped, the main menu standing, then the window resized to a quarter of the
+# pixels at 20 s. If the per-frame cost is the present (SdlBlit's full-frame palette
+# conversion and texture update under qemu), the framelog's CPU per frame falls with the
+# pixel count; if it is the draw or a wait, it does not. Clean run (no gdbstub) with
+# framelog.on and procmon.on present.
+#   WHAT=game CC=clang SCRIPT=cost69-menu-size SECONDS_RUN=100 scripts/docker.sh redivivus-arm32-run <game-dir>
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 size 320 240
+80000 quit

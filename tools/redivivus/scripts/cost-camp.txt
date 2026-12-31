@@ -1,0 +1,15 @@
+# Frame cost, standing in the Rogue Encampment (issue #206, task 51): the BeforeCh1End save's
+# character (copied into the run's home by build/redivivus/save-from), loaded as load-ctr.txt
+# loads it, then standing still, then left by the menu's Save and exit (the save file written
+# is the evidence the game was entered). The red build under qemu-arm; pairs with
+# tests/m4/scripts/cost-camp.txt. Run with build/redivivus/framelog.on and save-from present.
+#   WHAT=game CC=clang SCRIPT=cost-camp SECONDS_RUN=190 scripts/docker.sh redivivus-arm32-run <game-dir>
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+42000 click 400 285
+130000 key Escape
+134000 click 320 200
+140000 quit

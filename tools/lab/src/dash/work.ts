@@ -152,6 +152,10 @@ export interface Work {
   /** A task that waits for a decision, that failed, or that is done, is offered again: the worker reads its thread, the answer in it. A done task is sent back with a note (what the review found wrong), said in its thread. */
   /** (minutes: another limit for the round to come, where the last one was too short; turns: the same.) */
   resume(id: number, b?: Record<string, unknown>): TaskShown;
+  /** A recovery chosen by the chief or the owner for an interrupted task (task 85), overriding the
+   * rule: continue in the same clone, start again from the remote, or let go — said in the thread
+   * with what the last scan found beside it. */
+  recover(id: number, b: Record<string, unknown>): TaskShown;
   // ---- the agent's side (the caller has seen to its token and its name) ----
   /** What the chief is to be told of, after one it has: a task that ended or waits, a proposal, the owner's word. */
   events(since: number): { id: number; at: number; kind: string; ref: string; text: string }[];
@@ -612,6 +616,38 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       // sent on after an interruption keeps the mark, for the round's words to say the clone was
       // left in the middle.)
       set(id, { status: "offered", started: null, ended: null, error: null, exit_status: null, quiet_since: null, was_interrupted: r.status === "interrupted" ? 1 : null });
+      return shown(row(id)!);
+    },
+    recover(id, b) {
+      const r = row(id);
+      if (!r) throw new Refused(404, `no task ${id}`);
+      if (r.status !== "interrupted") throw new Refused(409, `task ${id} is ${r.status}: a recovery is chosen for an interrupted task`);
+      if (b.as != null && b.as !== "chief" && b.as !== "owner") throw new Refused(400, "as: chief, or nothing for the owner");
+      const by = b.as === "chief" ? "chief" : "owner";
+      const choice = b.choice === "continue" || b.choice === "start-again" || b.choice === "let-go" ? b.choice : null;
+      if (!choice) throw new Refused(400, "choice: continue, start-again or let-go");
+      const now = core.now();
+      const thread = `task-${id}`;
+      // (What the last scan found, kept with the task, said beside the choice.)
+      let kept: LeftSeen | null = null;
+      try { const s = r.scan ? JSON.parse(r.scan) as { scan?: LeftSeen } : null; kept = s?.scan ?? null; } catch { kept = null; }
+      const what = describeLeft(kept ?? undefined);
+      const reason = `chosen by the ${by}, overriding the rule`;
+      if (choice === "let-go") {
+        const unique = !!kept?.clone && (kept.clone.unpushed > 0 || kept.clone.dirty > 0);
+        set(id, { status: "cancelled", ended: now, quiet_since: null, error: null, recoveries: 0,
+          scan: JSON.stringify({ at: now, outcome: choice, reason, by, scan: kept }), ...(unique ? {} : { drop_clone: 1 }) });
+        add(thread, by, scrub(`Let go, chosen over the rule — ${unique ? "the clone is kept on the machine: it holds work that is nowhere else" : "the clone is let go of"}. What the last scan found: ${what}.`));
+        return shown(row(id)!);
+      }
+      // (Offered again with the recovery's mark: the agent takes it at its next call. A choice of
+      // the chief or the owner does not spend the once-only budget — that is the lab's alone.)
+      set(id, { status: "offered", started: null, ended: null, error: null, exit_status: null, quiet_since: null, was_interrupted: null,
+        recovery: JSON.stringify({ at: now, outcome: choice, reason, by, what }),
+        scan: JSON.stringify({ at: now, outcome: choice, reason, by, scan: kept }) });
+      add(thread, by, scrub(choice === "continue"
+        ? `Continue in the same clone, chosen over the rule. Offered again: round ${r.round + 1} starts in the same clone. What the last scan found: ${what}.`
+        : `Start again from the remote, chosen over the rule. Offered again: the earlier clone is put aside (not deleted) and round ${r.round + 1} starts in a new clone from the branch's remote tip. What the last scan found: ${what}.`));
       return shown(row(id)!);
     },
 

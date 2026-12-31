@@ -1427,7 +1427,10 @@ try {
         eq("and the recovery is counted", (dbT.prepare("SELECT recoveries FROM tasks WHERE id = ?").get(idT) as { recoveries: number }).recoveries, 1);
         dbT.close();
         // (The machine goes down again mid-round: the agent and its worker are killed.)
-        const round2Dir = fs.readdirSync(path.join(twiceRoot, "build/lab/agent/tasks")).map((n) => path.join(twiceRoot, "build/lab/agent/tasks", n)).find((d) => d !== dirT && fs.existsSync(path.join(d, "worker.pid")));
+        const round2Dir = await until("round 2's worker pid is written", async () => {
+          const found = fs.readdirSync(path.join(twiceRoot, "build/lab/agent/tasks")).map((n) => path.join(twiceRoot, "build/lab/agent/tasks", n)).find((d) => d !== dirT && fs.existsSync(path.join(d, "worker.pid")));
+          return found ?? null;
+        }, 20000) as string | null;
         const workerPid = round2Dir ? Number(fs.readFileSync(path.join(round2Dir, "worker.pid"), "utf8").trim()) : 0;
         check("round 2's worker pid is known", workerPid > 0, round2Dir);
         try { process.kill(a1.pid!, "SIGKILL"); } catch { /* gone */ }
@@ -1452,6 +1455,55 @@ try {
       // (With no agent running: the chief can still offer the task again the old way, and cancel it.)
       eq("offered again by the chief, the old way", (await j("POST", `/api/tasks/${idT}/resume`, {})).json.status, "offered");
       eq("and cancelled", (await j("POST", `/api/tasks/${idT}/cancel`, {})).json.task.status, "cancelled");
+    }
+
+    // (The chief or the owner overrides the rule for an interrupted task, from the API: the three
+    // choices, with what the scan found said beside them. Here the chief chooses continue, and the
+    // running agent takes the offered task at its next call.)
+    {
+      const ovRoot = path.join(tmp, "ov-root");
+      fs.mkdirSync(ovRoot, { recursive: true });
+      const madeO = mintToken(labRoot, "override");
+      const tkO = (await open(madeO.token)).json.token as string;
+      await j("POST", "/api/agent/register", { name: "override", protocol: 1, spec: {}, can: { work: true, targets: [], why_not: {} } }, tkO);
+      const tO = await j("POST", "/api/tasks", { agent: "override", title: "The chief chooses", goal: "g", done_when: "d", branch: "task/override-one" });
+      const idO = tO.json.id as number;
+      await j("POST", "/api/agent/poll", { name: "override" }, tkO);   // (takes the task, round 1)
+      const cloneO = path.join(ovRoot, "build/lab/agent/work", `task-${idO}`);
+      fs.mkdirSync(cloneO, { recursive: true });
+      execFileSync("git", ["init", "-q", "-b", "task/override-one", cloneO], { stdio: ["ignore", "pipe", "pipe"] });
+      execFileSync("git", ["-C", cloneO, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"], { stdio: ["ignore", "pipe", "pipe"] });
+      fs.writeFileSync(path.join(cloneO, "a.txt"), "half-way\n");
+      const dirO = path.join(ovRoot, "build/lab/agent/tasks", `${idO}-crash`);
+      fs.mkdirSync(dirO, { recursive: true });
+      const deadO = spawn(process.execPath, ["-e", ""]);
+      await new Promise((r) => deadO.on("exit", r));
+      fs.writeFileSync(path.join(dirO, "worker.pid"), `${deadO.pid}\n`);
+      // (The once-only budget already spent, so the rule waits for a person:)
+      const dbO = openDb(path.join(tmp, "lab.db"));
+      dbO.prepare("UPDATE tasks SET recoveries = 1 WHERE id = ?").run(idO);
+      dbO.close();
+      const ov = startAgent({ server: base, name: "override", token: madeO.token, root: ovRoot, described: machine("override", 90), fetchSaves: false, pollMs: 150, syncMs: 250, workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), log: () => {}, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs") });
+      try {
+        const waited = await until("the rule waits", async () => {
+          const x = (await j("GET", `/api/tasks/${idO}`)).json.task;
+          return x.status === "interrupted" ? x : null;
+        }, 30000);
+        check("the rule waits with the budget spent", !!waited && /recovered by itself once already/.test(waited.error ?? ""), waited?.error);
+        eq("a choice that is not one of the three is refused", (await j("POST", `/api/tasks/${idO}/recover`, { choice: "maybe" })).status, 400);
+        eq("the chief chooses continue", (await j("POST", `/api/tasks/${idO}/recover`, { choice: "continue", as: "chief" })).json.status, "offered");
+        const doneO = await until("the chosen recovery ends", async () => {
+          const x = (await j("GET", `/api/tasks/${idO}`)).json.task;
+          return ["done", "failed", "waiting"].includes(x.status) ? x : null;
+        }, 40000);
+        eq("the chosen recovery runs and ends done, in round 2", [doneO?.status, doneO?.round], ["done", 2]);
+        const round2 = fs.readdirSync(path.join(ovRoot, "build/lab/agent/tasks")).find((n) => n.startsWith(`${idO}-`) && n !== `${idO}-crash`);
+        const words = round2 ? fs.readFileSync(path.join(ovRoot, "build/lab/agent/tasks", round2, "TASK.md"), "utf8") : "";
+        check("and its TASK.md says the chief chose", /The chief chose to \*\*continue in the same clone\*\*/.test(words), round2);
+        const msgsO = (await j("GET", `/api/tasks/${idO}`)).json.messages as any[];
+        check("the choice said in the thread, with what the scan found", msgsO.some((m) => m.author === "chief" && /Continue in the same clone, chosen over the rule/.test(m.text) && /What the last scan found/.test(m.text)), msgsO.map((m) => m.text.slice(0, 60)));
+        eq("a recovery is not chosen for a task that is not interrupted", (await j("POST", `/api/tasks/${idO}/recover`, { choice: "continue" })).status, 409);
+      } finally { await ov.stop(); }
     }
 
     // (A tests job and an experiment that were running when the machine started again: failed

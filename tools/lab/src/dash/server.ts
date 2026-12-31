@@ -765,9 +765,9 @@ export function startServer(opts: DashOpts = {}): Promise<Dash> {
       ownMachine(req);
       return work.create(await body(req));
     }
-    if ((m = /^\/api\/tasks\/(\d+)\/(cancel|resume)$/.exec(p)) && post) {
+    if ((m = /^\/api\/tasks\/(\d+)\/(cancel|resume|recover)$/.exec(p)) && post) {
       ownMachine(req);
-      return m[2] === "cancel" ? work.cancel(Number(m[1])) : work.resume(Number(m[1]), await body(req));
+      return m[2] === "cancel" ? work.cancel(Number(m[1])) : m[2] === "resume" ? work.resume(Number(m[1]), await body(req)) : work.recover(Number(m[1]), await body(req));
     }
     if ((m = /^\/api\/tasks\/(\d+)$/.exec(p)) && get) {
       const tail = Number(url.searchParams.get("tail") ?? 200);

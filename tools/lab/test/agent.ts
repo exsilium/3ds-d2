@@ -959,6 +959,59 @@ try {
     }
   }
 
+  // ---- the lab not reached while a run goes on is said quietly (task 84, part 2) ----
+  // The lab is down mid-round (closed, then started again on the same port and database, as the
+  // session test above does): the agent keeps trying every syncMs as before, but writes the first
+  // failure, then one line a minute (here a short minute, retryLogMs) with the count and how
+  // long, and one line when the lab answers again with how long it was gone.
+  {
+    const root3 = path.join(tmp, "retry-root"), far3 = path.join(tmp, "retry-far");
+    fs.mkdirSync(far3, { recursive: true });
+    const db3 = path.join(tmp, "retry.db");
+    const opts3 = (port: number) => ({ port, db: db3, root: root3, packageSeed: seedFile, head: () => null, localName: "labmac", localSpec: machine("labmac", 40) });
+    let d3 = await startServer(opts3(0));
+    const port3 = d3.port, base3 = `http://127.0.0.1:${port3}`;
+    const j3 = async (method: string, p: string, body?: unknown) => {
+      const r = await fetch(base3 + p, { method, headers: body !== undefined ? { "content-type": "application/json" } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
+      const text = await r.text();
+      let json: any = null;
+      try { json = JSON.parse(text); } catch { /* not JSON */ }
+      return { status: r.status, json };
+    };
+    const made3 = mintToken(root3, "retry");
+    const log3: string[] = [];
+    let agent3: ReturnType<typeof startAgent> | null = null;
+    try {
+      agent3 = startAgent({ server: base3, name: "retry", token: made3.token, root: far3, described: machine("retry", 90), fetchSaves: false, pollMs: 150, syncMs: 100, retryLogMs: 400,
+        workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"), log: (l) => log3.push(l) });
+      await until("the retry agent registers", async () => (await j3("GET", "/api/agents")).json?.some((a: any) => a.name === "retry" && a.online));
+      const t10 = await j3("POST", "/api/tasks", { agent: "retry", title: "A round through a down lab", goal: "wait for the lab to come back, then do it.", done_when: "d", branch: "task/retry-round" });
+      const id10 = t10.json.id as number;
+      await until("the round is working", async () => (await j3("GET", `/api/tasks/${id10}`)).json?.task?.status === "working");
+      // (The lab goes down while the round runs — the fake worker waits for the lab 6 s.)
+      await d3.close();
+      await new Promise((r) => setTimeout(r, 2500));
+      d3 = await startServer(opts3(port3));
+      const ended10 = await until("the round ends after the lab is back", async () => {
+        const x = (await j3("GET", `/api/tasks/${id10}`)).json?.task;
+        return x && ["done", "failed", "waiting", "cancelled"].includes(x.status) ? x : null;
+      }, 40000);
+      eq("the round outlives the lab being down: done", ended10?.status, "done");
+      const first = log3.filter((l) => /the lab was not reached \(/.test(l) && /the run goes on/.test(l));
+      const counted = log3.filter((l) => /the lab was not reached \d+ times in .+; the run goes on/.test(l));
+      const back3 = log3.filter((l) => /the lab answers again after .+ \(\d+ failures?\)/.test(l));
+      // (The close lets one in-flight call through, so the outage can flap into more than one
+      // epoch: each is opened by one first-failure line and closed by one return line.)
+      check("each outage is opened by one first-failure line and closed by one return line", first.length >= 1 && first.length === back3.length, [first, back3]);
+      check("then one line a minute with the count and how long", counted.length >= 1 && counted.every((l) => /\d+ times in .+/.test(l)), counted);
+      const failures = back3.reduce((n, l) => n + Number(/\((\d+) failures?\)/.exec(l)?.[1] ?? 0), 0);
+      check("and not a line at every try: the failures outnumber the lines written", failures > first.length + counted.length + back3.length, [failures, first.length + counted.length + back3.length]);
+    } finally {
+      if (agent3) await agent3.stop();
+      await d3.close();
+    }
+  }
+
   // ---- the Docker containers a stopped run started are stopped with it (proposal 85) ----
   // A run's containers are the daemon's, not its process group's: cancelled from the lab, the run
   // is ended and the containers it started — found by snapshotting `docker ps` around it, by this

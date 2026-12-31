@@ -23,6 +23,7 @@ import { pipeline } from "node:stream/promises";
 import { capabilities, hasKolbot, hasSoloPlay, spec } from "./spec.ts";
 import { checkOwnProfile } from "../dash/solo.ts";
 import { LANE_NAMES } from "../lanes.ts";
+import { howLong } from "../time.ts";
 
 export const PROTOCOL = 1;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -87,6 +88,9 @@ export interface AgentOpts {
   /** Whether GNU sed is installed on a Mac where it is missing (false: LAB_INSTALL_GNU_SED=0). */
   installGnuSed?: boolean;
   pollMs?: number; syncMs?: number;
+  /** How often the "the lab was not reached" line is written while a run goes on (a minute by
+   * default; a test's is shorter). The trying goes on every syncMs whatever this says. */
+  retryLogMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
   /** The runner of a view round in place of scripts/view.sh (LAB_VIEW_CMD says the same). */
@@ -181,6 +185,28 @@ export function startAgent(o: AgentOpts): Running {
     return json;
   }
   const mine = (id: number, what: string, kind = "jobs") => `/api/agent/${encodeURIComponent(o.name)}/${kind}/${id}/${what}`;
+
+  /** The lab not reached while a run goes on (task 84, part 2): the trying goes on as often as
+   * before — every syncMs, so the work does not wait and a cancel arrives soon after the lab is
+   * back — but said quietly: the first failure, then one line a minute with the count and how
+   * long, and one line when the lab answers again, with how long it was gone. */
+  const quietLog = (what: string, goesOn: string) => {
+    let since = 0, count = 0, lastSaid = 0;
+    const every = o.retryLogMs ?? 60000;
+    return {
+      failed(e: unknown) {
+        const now = Date.now();
+        if (!since) { since = now; count = 1; lastSaid = now; log(`${what}: the lab was not reached (${(e as Error).message}); ${goesOn}`); return; }
+        count++;
+        if (now - lastSaid >= every) { lastSaid = now; log(`${what}: the lab was not reached ${count} times in ${howLong((now - since) / 1000)}; ${goesOn}`); }
+      },
+      answered() {
+        if (!since) return;
+        log(`${what}: the lab answers again after ${howLong((Date.now() - since) / 1000)} (${count} ${count === 1 ? "failure" : "failures"})`);
+        since = 0; count = 0;
+      },
+    };
+  };
 
   // The save folders a session starts from are the lab's to give: this machine has the game's files
   // of its own, and what else a run needs it takes from the lab. One that is here is left as it is.
@@ -408,6 +434,7 @@ export function startAgent(o: AgentOpts): Running {
     let ended = false;
     void over.then(() => { ended = true; });
     let asked = 0;
+    const quiet = quietLog(x.what, "the run goes on");
     while (!ended) {
       await Promise.race([over, sleep(o.syncMs ?? 1500)]);
       try {
@@ -422,8 +449,9 @@ export function startAgent(o: AgentOpts): Running {
             setTimeout(() => { if (!ended) group("SIGKILL"); }, 5000).unref();
           }
         }
+        quiet.answered();
       } catch (e) {
-        log(`${x.what}: the lab was not reached (${(e as Error).message}); the run goes on`);
+        quiet.failed(e);
       }
     }
     child = null;
@@ -650,6 +678,7 @@ export function startAgent(o: AgentOpts): Running {
       log(`${what}: an orphaned round, its worker still alive (pid ${x.pid}): taken up`);
       workerPid = x.pid;
       const group = (sig: NodeJS.Signals) => { try { process.kill(-x.pid, sig); } catch { /* gone */ } };
+      const quiet = quietLog(what, "the round goes on");
       try {
         for (;;) {
           let alive = true;
@@ -668,8 +697,9 @@ export function startAgent(o: AgentOpts): Running {
               stopRunContainers(what);
               setTimeout(() => { try { process.kill(x.pid, 0); group("SIGKILL"); } catch { /* gone */ } }, 5000).unref();
             }
+            quiet.answered();
           } catch (e) {
-            log(`${what}: the lab was not reached (${(e as Error).message}); the round goes on`);
+            quiet.failed(e);
           }
         }
       } finally { workerPid = null; }

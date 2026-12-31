@@ -178,3 +178,26 @@ The walk then crossed into Blood Moor and back three times, passed all
 three checks and closed normally. Peaks in KiB were 34384 reserved,
 32388 committed and 32842 sampled malloc. This exercised growth.
 The walk never forced a cut under arena pressure.
+
+Patch 0017 attaches the monster and player mode pacing (docs/red-parity.md
+row D6). The shared `monster_pace.cpp` and `player_modes.cpp` compile
+unchanged; their natives are served through the red_native seam. The hooks
+are in Gfx.cpp: `RedMonsterMode` in `sPrecacheMonsterModeSprites` before
+the `sAsyncLoadMonsterSprites` call (the AOT site at 0x46ff31), `RedPlayerModes`
+replacing the `sUpdateNearbyUnitGfx` call in `ProcessGameGfxLists` (the AOT
+site at 0x470377), and the walk interval as `RedMonsterPaceInterval` (100 ms
+with `monsterpace=` on, the game's 600 off; the AOT site at 0x47036b). The
+PlayerModes native's `guest_call` targets (0x470070 `sUpdateNearbyUnitGfx`,
+0x46fb60 `AsyncLoadUnitSprites`) are reached through extern "C" wrappers in
+the patch and `stash_call` cases in `red_calls.cpp`, since both targets are
+static in Gfx.cpp and take arguments in EAX/EBX rather than ECX/EDX. The
+knobs are `monsterpace=` (0 off) and `playermodes=` (0 off, 1 the game's
+eight modes, 2 fourteen). Shown in Azahar on a fixture card (pacing-on-ctr
+and pacing-off-ctr, both from the memory-ctr walk): with the knobs on, the
+log carries the install lines and "[rt] monster pace: 22 modes asked for,
+22 let through, 489 calls left for later, 98 not paced" plus player-modes
+heartbeat lines; with them off, "monster pace: off" and every call "not
+paced", and no player-modes lines. Save hashes are identical across the
+on/off runs. The memory-ctr walk did not reach the Blood Moor in this run
+(autoplay "expect level2" FAILED — the map seed varies); monster mode
+requests still came from monster-class units near the camp.

@@ -2,7 +2,6 @@
 #include "red/red_native.h"
 #include "red_core.h"
 #include "game/second_screen.h"
-#include "game/gold_pickup.h"
 #include "plugy/stash.h"
 #include "plugy/stash_ui.h"
 #include "runtime/rt_host.h"
@@ -30,9 +29,8 @@ void red::install_stash(game::SecondScreen &ss)
     configure();
 }
 
-// Gold pickup is not installed yet.
-void game::set_gold_panel(uint32_t, bool) {}
-// (rt::net_role is the sockets' own answer now: src/red/red_net.cpp.)
+// set_gold_panel is gold_pickup.cpp's own now that the gold pickup is compiled in (red_gold.cpp);
+// rt::net_role is the sockets' own answer (src/red/red_net.cpp).
 void rt::host_path_changed(const std::string &) {}
 
 int RedLoad(void *ch)

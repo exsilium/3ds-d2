@@ -1,0 +1,10 @@
+--- a/Source/D2Game/Game/Server.cpp
++++ b/Source/D2Game/Game/Server.cpp
+@@ -1467,6 +1467,7 @@
+ #if defined(__3DS__)
+     RedStashFrame(pGame);
+     RedExtrasFrame(pGame);   // PlugY's extras and events: the GAMEPLAY rows and the flag bytes
++    RedGoldSweepFrame(pGame);   // the gold pickup's native: its scans, and the sweep the AOT site's native makes
+ #endif
+     pGame->dwGameFrame++;
+     /* This is most likely something from the server, as sets 0 to a nullptr which

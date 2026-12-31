@@ -1,0 +1,13 @@
+# The layer typed the name, leaving the port keyboard open. Then the way out by
+# the game's own state (issue #206, task 75): "leave 2" into the Blood Moor and
+# "leave 1" back to the camp, by the room links, on any layout. "units all" logs
+# the camp's presets, whose palisade says which of the three layouts this seed drew.
+37000 wait ingame
+50000 press SELECT
+50300 release SELECT
+54000 expect level1
+55000 units all
+58000 leave 2
+60000 expect level2
+65000 leave 1
+67000 expect level1

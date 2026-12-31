@@ -54,6 +54,9 @@ bool holding_item();
 // 40 Lut Gholein, 43 the Far Oasis), 0 if not in a game.
 int player_level();
 
+// The player's place in subtiles (with the fraction). False if not in a game.
+bool player_place(double &x, double &y);
+
 // The nearest loaded object whose objects.txt name is `name` (any case).
 bool find_object_named(const char *name, UnitSpot &out);
 // The nearest of the level's rooms not loaded yet (and not in `skip`): its
@@ -76,6 +79,16 @@ struct WalkPlace {
 };
 void walk_places(std::vector<WalkPlace> &out, int most);
 bool walk_place(uint32_t type, uint32_t cls, WalkPlace &out);
+
+// The way out of the level the hero is in toward a target level (levels.txt's number), read from
+// the game's own data (issue #206 task 75): the act's warps info (D2DrlgActWarpsInfoStrc) lists
+// each level's adjacent levels, and the levels' own world coordinates (D2DrlgLevelStrc+0x1C) give
+// where they lie. The offset returned is from the hero to the closest point on the target level's
+// coordinate rectangle to the current level's centre, in subtiles; tx, ty (when given) receive the
+// absolute target point so a walker can hold it fixed. False if not in a game, already there, or
+// the target level is not adjacent to this one. The reads start at the player unit and walk struct
+// offsets only, so the same code answers on both builds.
+bool way_out(int target_level, double &dx, double &dy, double &distance, double *tx = nullptr, double *ty = nullptr);
 
 // Every monster and object near the player (all: every one in the game's
 // tables), to the runtime log: class, id, mode, an object's name, place and

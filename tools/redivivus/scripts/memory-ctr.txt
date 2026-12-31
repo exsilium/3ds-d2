@@ -1,6 +1,5 @@
-# New Barbarian on an empty card. The way out is found by the game's own state
-# (issue #206, task 75): "leave 2" into the Blood Moor and "leave 1" back, by the
-# room links, on any layout. Check the area lines as the map varies with the seed.
+# New Barbarian on an empty card. The walk assumes a southeast bridge.
+# Check the area lines as the map varies with the seed.
 3000 click 400 300 right
 6000 click 400 300 right
 9000 click 400 300 right

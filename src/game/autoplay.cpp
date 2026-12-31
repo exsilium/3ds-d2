@@ -110,6 +110,7 @@ void Autoplay::load(const std::string &script)
     retry_line_ = 0;
     leave_level_ = 0;
     leave_cached_ = false;
+    leave_prev_level_ = 0;
     click_at_ = 0;
     click_until_ = 0;
     skip_videos_ = false;
@@ -305,7 +306,17 @@ const Pad &Autoplay::script_step(uint64_t now_ms, Controls &controls, bool &shot
             // the game finding the path there (round a wall, through a gap).
             // The target point is cached on the first read and held fixed, so
             // the hero walks to one point and not after a moving one.
+            // The hero's place and level are kept at each poll, so a crossing
+            // (the level changing) records the last place inside the level left.
             double dx, dy, d;
+            {
+                double px, py;
+                if (player_place(px, py)) {
+                    leave_prev_x_ = px;
+                    leave_prev_y_ = py;
+                    leave_prev_level_ = player_level();
+                }
+            }
             if (!leave_cached_) {
                 if (way_out(leave_level_, dx, dy, d, &leave_tx_, &leave_ty_))
                     leave_cached_ = true;
@@ -374,8 +385,17 @@ const Pad &Autoplay::script_step(uint64_t now_ms, Controls &controls, bool &shot
         rt::logf("autoplay: %s reached", waiting_for_.c_str());
         if (waiting_for_ == "goto" || waiting_for_ == "seek" || waiting_for_ == "leave")
             pad_.circle_x = pad_.circle_y = 0;
-        if (waiting_for_ == "leave")
+        if (waiting_for_ == "leave") {
+            // The level became the target: keep the last place inside the level
+            // left, by level pair, so a way back walks to this crossing.
+            if (leave_prev_level_ > 0 && leave_prev_level_ != leave_level_) {
+                leave_crossings_[(uint32_t)((leave_prev_level_ << 16) | leave_level_)] = {leave_prev_x_, leave_prev_y_};
+                rt::logf("autoplay: leave: crossing %d->%d kept at %.1f,%.1f", leave_prev_level_, leave_level_, leave_prev_x_,
+                         leave_prev_y_);
+            }
             leave_cached_ = false;
+            leave_prev_level_ = 0;
+        }
         if (waiting_for_ == "seek") {
             UnitSpot u;
             if (find_object_named(seek_name_.c_str(), u))
@@ -541,6 +561,18 @@ const Pad &Autoplay::script_step(uint64_t now_ms, Controls &controls, bool &shot
                 continue;
             }
             leave_cached_ = false;
+            leave_prev_level_ = 0;
+            // A way back: if the hero crossed from the target level into this
+            // one before, walk to the place kept from that crossing (at the
+            // opening) instead of the rectangle's closest point.
+            const int cur = player_level();
+            const auto it = leave_crossings_.find((uint32_t)((leave_level_ << 16) | cur));
+            if (cur > 0 && it != leave_crossings_.end()) {
+                leave_tx_ = it->second.first;
+                leave_ty_ = it->second.second;
+                leave_cached_ = true;
+                rt::logf("autoplay: leave %d: back by the crossing kept at %.1f,%.1f", leave_level_, leave_tx_, leave_ty_);
+            }
             waiting_for_ = "leave";
             wait_at_ = script_at;
             next_retry_ms_ = now_ms;

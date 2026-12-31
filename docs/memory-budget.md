@@ -692,3 +692,38 @@ Ordered by how cheap they look.
 3. **JIT records** (3–4 MiB): trimming `dynablock_t` (the per-instruction size table, fields kept for debugging) helps long sessions. It's invasive.
 4. **Guest arena against the sprite cache**: the arena is fixed at 75 MiB. With sprites decoded natively and about 2.6 times faster (issue #83), a sprite cache 2 MiB smaller costs less than before. An arena 2 MiB smaller would hand that to the host. It needs a console comparison of the cache's evictions and decode time.
 5. **The JIT pool's size** depends on issue #23. If the backend handles a full pool cheaply (flush or evict, measured on the lane), the pool can be smaller still, and its MiBs go to linear jump tables as above. If it doesn't, 14 MiB is already a risk for long sessions.
+
+## Red in the 124 MB mode (#206)
+
+Azahar, red ELF, software renderer, SD delay off. A new Barbarian walked
+from the Rogue Encampment into Blood Moor and back three times. This
+control run kept the game's limits (8 MiB at startup, 24 MiB in play)
+and disabled governor adjustments. Earlier runs before the cache hooks
+stayed in town. Values are KiB at the first presented frame in each area.
+
+| Area | Reserved | Committed | Malloc outside arena |
+|---|---:|---:|---:|
+| Before play | 14208 | 12808 | 23868 |
+| Camp | 20172 | 18344 | 21889 |
+| Moor | 31500 | 29596 | 22156 |
+| Camp | 35212 | 33400 | 22174 |
+| Moor | 35212 | 33400 | 22174 |
+| Camp | 35724 | 33912 | 22174 |
+| Moor | 35724 | 33912 | 22174 |
+| Camp | 35724 | 33912 | 22174 |
+| Independent peaks | 35920 | 34148 | 32823 |
+
+The startup allocator leaves 8 MiB linear and 2 MiB for the system after
+the program's initial charge. This run got a 106264 KiB ordinary heap.
+The contiguous arena takes 56064 KiB of it up front, leaving 50200 KiB
+for malloc including alignment and allocator overhead. Reservations cost
+their whole size. Committed pages are part of those reservations. The
+arena tracks both peaks on page changes. Malloc is sampled at area changes,
+on INFO reads and roughly every 250 ms during presentation, so brief
+peaks can be missed.
+
+The reservation peak used 64% of the arena, leaving 20144 KiB. The
+largest malloc sample left 17377 KiB nominally outside it. Neither came
+close to the limit. Neither figure measures the largest contiguous hole.
+This route had no unlocked destination for a waypoint trip and did not
+reach the Den. Longer play and console measurements are still needed.

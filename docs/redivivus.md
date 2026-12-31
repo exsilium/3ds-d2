@@ -145,3 +145,33 @@ handler. Check `session: closed` in `game.log`.
 For the 3D options row, both eye captures and the D2Uni draw hooks, see
 [the red stereo map](red-3d.md). The bottom-touch lane's R+SELECT
 shortcut uses `skillpad=0` on red.
+
+### Sprite budget and area changes (#206)
+
+On a fresh portable card with the game installed, run
+`scripts/docker.sh redivivus-ctr` then
+`tools/redivivus/ctr-run.sh 330 memory-ctr`. The script makes Tester.
+It assumes a southeast bridge. Check for three successful autoplay
+checks, six changes between areas 1 and 2, and a closed session. A
+different map or a blocked walk can miss a crossing. The [memory
+ledger](memory-budget.md#red-in-the-124-mb-mode-206) gives the control.
+
+Patch 0015 sets the cache budget at creation, including video mode
+changes. Red reports 64 MiB to the game and uses the shared 16 MiB
+floor in place of its 24 MiB request in play. The measurement setting
+`spritemb=1` through `spritemb=64` overrides that starting size.
+Remove the script's `spritemb=2` line to exercise the default.
+
+Every ten seconds of presentation the game thread takes the cache
+limit, bytes held and removals under the cache lock. The shared
+`SpriteGovernor` uses unreserved arena bytes as its free space, with
+the 6 MiB reserve and 4 MiB minimum from the port. The 48 MiB kept
+outside the arena cannot satisfy a reservation. Free slots within Fog
+blocks are invisible here. Red has no separate spare or rescue signal.
+
+In Azahar the 2 MiB run reached 1942 KiB held and 168 evictions with
+32564 KiB free in the arena. The governor raised the limit to 10240 KiB.
+The walk then crossed into Blood Moor and back three times, passed all
+three checks and closed normally. Peaks in KiB were 34384 reserved,
+32388 committed and 32842 sampled malloc. This exercised growth.
+The walk never forced a cut under arena pressure.

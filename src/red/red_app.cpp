@@ -221,6 +221,7 @@ struct Start {
 }   // namespace
 
 namespace red {
+void sprite_beat(unsigned free_kib);
 
 game::SecondScreen &second_screen() { return g_ss; }
 game::Osk &keyboard() { return g_osk; }
@@ -265,6 +266,24 @@ void before_stage(const rt::Frame &f)
     // The top screen's wide row and 3D mode (ctr_top_screen.cpp), as ctr_game.cpp's own hook does.
     topscreen::step();
     scan_files(g_ss.port_options() & game::kPortTilePrefetch);
+
+    static int previous = -1;
+    static uint64_t sampled;
+    const int level = game::player_level();
+    const uint64_t now_ms = osGetTime();
+    if (level != previous || now_ms - sampled >= 250) {
+        unsigned reserved, committed, most, arena, used, heap;
+        red_memory(&reserved, &committed, &most, &arena, &used, &heap);
+        if (level != previous)
+            std::printf("red: area %d reserved %u committed %u malloc %u KiB\n", level, reserved, committed, used);
+        static uint64_t last_beat;
+        if (now_ms - last_beat >= 10000) {
+            sprite_beat(arena - reserved);
+            last_beat = now_ms;
+        }
+        previous = level;
+        sampled = now_ms;
+    }
 
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.

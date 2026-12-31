@@ -36,7 +36,7 @@ LightLock archives;
 // run only.
 uint64_t archive_signature()
 {
-    return archives::signature("sdmc:/3ds/3ds-d2/game");
+    return archive_set::signature("sdmc:/3ds/3ds-d2/game");
 }
 
 void drain(void *)

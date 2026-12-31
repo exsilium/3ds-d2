@@ -345,7 +345,7 @@ void bot_port_follow(bool want);   // the OPTIONS page's row (below)
 uint64_t g_archives_sig = 0;    // the archives' sizes, for the kept headers to be this copy's
 void note_archives(const std::string &game_dir)
 {
-    g_archives_sig = archives::signature(game_dir);   // (ctr_archives.h: both cores')
+    g_archives_sig = archive_set::signature(game_dir);   // (ctr_archives.h: both cores')
 }
 
 // The time-based profile sampler (rt::profile_tick): every 2 ms, from core 2

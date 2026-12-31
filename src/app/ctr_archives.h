@@ -13,7 +13,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-namespace archives {
+namespace archive_set {
 
 inline uint64_t signature(const std::string &game_dir)
 {
@@ -30,6 +30,6 @@ inline uint64_t signature(const std::string &game_dir)
     return sig;
 }
 
-}  // namespace archives
+}  // namespace archive_set
 
 #endif

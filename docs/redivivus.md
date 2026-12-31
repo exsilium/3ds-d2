@@ -123,7 +123,7 @@ The session loads settings before the first Storm call. `0015-read-path.patch` c
 
 The two file layers share the archive ranges, sprite store, background queue and SD delay in `src/runtime/rt_read_core.cpp`. On red, Win32Posix registers read-only MPQs and checks each read against both stores. A synchronous hit advances the descriptor, an overlapped hit leaves its offset alone. The worker uses its own descriptors and a 1 MiB ring. The game thread names reads at SFile, scans nearby tiles and polls monster requests at presentation. Its wait figures cover its own timed MPQ reads only. They omit waits on Storm's thread and locks.
 
-Use `port=-tiles`, `spritesahead=0`, `spritekeep=0`, `spriteheaders=0`, `classahead=0` and `drawmiss=0` to turn those measures off. Red keeps headers in `red-sprite-headers.bin` under the port's folder, keyed to archive names, sizes and modification times. In Azahar `sdmodel=7000,170,0` models 7 ms plus 170 µs per KiB without jitter. `sdmodel=0` uses emulator timing alone. The delay stays off on hardware.
+Use `port=-tiles`, `spritesahead=0`, `spritekeep=0`, `spriteheaders=0`, `classahead=0` and `drawmiss=0` to turn those measures off. Red keeps headers in `red-sprite-headers.bin` under the port's folder, keyed to the archives' signature as the AOT build takes it (`src/app/ctr_archives.h`: the .mpq files' sizes and their names' lengths). In Azahar `sdmodel=7000,170,0` models 7 ms plus 170 µs per KiB without jitter. `sdmodel=0` uses emulator timing alone. The delay stays off on hardware.
 
 ### Escape, scripted exit and stereo on red (#206)
 

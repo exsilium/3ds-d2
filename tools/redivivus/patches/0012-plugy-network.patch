@@ -1,3 +1,4 @@
+diff --git a/Source/D2Client/Game/Game.cpp b/Source/D2Client/Game/Game.cpp
 --- a/Source/D2Client/Game/Game.cpp
 +++ b/Source/D2Client/Game/Game.cpp
 @@ -1,5 +1,8 @@
@@ -20,6 +21,7 @@
        SCmd::SCmdConnectionState(pBytes, iSize);
        /* DWORD dwMilliseconds for Sleep */ Sleep(0);
      } while (iSize != -1);
+diff --git a/Source/D2Client/Game/Msg.cpp b/Source/D2Client/Game/Msg.cpp
 --- a/Source/D2Client/Game/Msg.cpp
 +++ b/Source/D2Client/Game/Msg.cpp
 @@ -1,5 +1,8 @@
@@ -41,6 +43,7 @@
      sprintf(szFullPath, "%s%s.d2s", szFilePath, D2Game::Save::szSaveCharacterName);
      FILE* pFile = fopen(szFullPath, "rb");
      if (!pFile) {
+diff --git a/Source/D2Client/Game/SCmd.cpp b/Source/D2Client/Game/SCmd.cpp
 --- a/Source/D2Client/Game/SCmd.cpp
 +++ b/Source/D2Client/Game/SCmd.cpp
 @@ -1213,6 +1213,9 @@
@@ -53,6 +56,7 @@
      if (sPrefix.dwMagic != 0xaa55aa55) {
        return;
      }
+diff --git a/Source/D2Game/Game/CCmd.cpp b/Source/D2Game/Game/CCmd.cpp
 --- a/Source/D2Game/Game/CCmd.cpp
 +++ b/Source/D2Game/Game/CCmd.cpp
 @@ -78,6 +78,11 @@
@@ -67,6 +71,7 @@
      pPacket = (D2GSClientMsgEnvelopeStrc*)((char*)pPacket + 4);
      switch (((D2GSGameSetupMsgUnion*)pPacket)->nOpcode) {
        case 'g':
+diff --git a/Source/D2Game/Game/Server.cpp b/Source/D2Game/Game/Server.cpp
 --- a/Source/D2Game/Game/Server.cpp
 +++ b/Source/D2Game/Game/Server.cpp
 @@ -1897,6 +1897,11 @@
@@ -81,6 +86,7 @@
      char* pReadCursor = pClient->pSaveGame->szCharacterName + (pClient->nFileSize - 0x14);
      int nSendSize = pClient->nSaveOpenSize - pClient->nFileSize;
      if (nSendSize >= 0xff) {
+diff --git a/Source/D2Game/Player/PlayerSave.cpp b/Source/D2Game/Player/PlayerSave.cpp
 --- a/Source/D2Game/Player/PlayerSave.cpp
 +++ b/Source/D2Game/Player/PlayerSave.cpp
 @@ -1006,6 +1006,9 @@
@@ -107,9 +113,10 @@
      if (*ppUnit) {
  #if D2_TARGET_SERVER
        // Redivivus (Server.h): the host's own guild for the character, over what the save set
+diff --git a/Source/StormMac/Win32Posix/UserScript.cpp b/Source/StormMac/Win32Posix/UserScript.cpp
 --- a/Source/StormMac/Win32Posix/UserScript.cpp
 +++ b/Source/StormMac/Win32Posix/UserScript.cpp
-@@ -352,6 +352,17 @@
+@@ -359,6 +359,17 @@
      return true;
  }
  

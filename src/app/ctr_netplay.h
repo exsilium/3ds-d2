@@ -59,6 +59,12 @@ void start();
 // core's account at each change. Nothing until setup() has been called.
 void step();
 
+// The shell's notices on the bottom screen, at each of the input's turns: a character PlugY's
+// natives refused to load and why, local wireless's choice among several games nearby, the rows
+// a network game turned off, a network game refused, and HOME refused in one. The app's own,
+// for both cores: every one of them is said by code both builds compile.
+void notices();
+
 }  // namespace netplay
 
 #endif

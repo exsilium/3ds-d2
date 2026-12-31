@@ -108,19 +108,14 @@ void setup()
     h.map_places = [](game::Pad &, bool, bool, uint64_t) {};
     h.apply_controls = settings::apply_controls;
     h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
-    h.notices = [] {
-        g_ss.set_notice(plugy::take_load_notice());
-        // Local wireless: several games nearby, the one to join (ctr_uds.cpp, as ctr_game.cpp's
-        // notices hook does for the AOT build).
-        g_ss.set_choice(uds::choice_lines());
-        if (const int row = g_ss.take_choice(); row != -1)
-            uds::choose(row);
-    };
+    h.notices = netplay::notices;   // the app's own unit (ctr_netplay.cpp), as the AOT build's hook
     // Proposal 72: the autoplay's shot verb also asks the scripted run's frame capture (the
     // Win32Posix layer's Win32Posix_TakeShotRequest), so a step takes a picture at the verified
     // game state it reached, saved as a BMP the run's harness collects with the script's shots.
     h.request_shot = [] {
         session::request_shot();
+        if (!g_autoplay_on)   // (a person's screenshot is the session's alone: the Camera album)
+            return;
         static unsigned n = 0;
         char path[64];
         std::snprintf(path, sizeof path, "auto-%03u.bmp", n++);

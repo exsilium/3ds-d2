@@ -22,8 +22,12 @@
 # CTR_RUN_OUT=<dir> puts what comes back there instead of build/redivivus/ctr/run/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card.
-# Keep the pictures and save manifests, discard the card with its Tester.
+# --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card (world first, then
+# the scripts in order), judges each run and gives the suite an exit status (the judging is
+# tools/redivivus/ctr-judge.sh): 0 where every script PASSes, 1 where one plainly FAILs, 2 where
+# the runs are only inconclusive (cut by the cap, or a layout-marked walk miss). Keep the
+# pictures and save manifests, discard the card with its Tester. The cap per run is
+# FIXTURE_SECONDS where it is set, otherwise the mode's flat default of 180 s.
 if [ "${1:-}" = --fixture ]; then
     [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR SCRIPT ..." >&2; exit 1; }
     game="$(cd "$2" && pwd)"
@@ -51,16 +55,41 @@ if [ "${1:-}" = --fixture ]; then
     mkdir -p "$root"
     ln -s "$game" "$root/game"
     save="$root/save/Diablo II/Save"
-    i=0
+    . "$ROOT/tools/redivivus/ctr-judge.sh"
+    i=0 npass=0 nfail=0 ncut=0 nlayout=0 suite_status=0
     for name in world "$@"; do
         [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
+        script_file="$ROOT/tools/redivivus/scripts/$name.txt"
+        [ -f "$script_file" ] || { echo "fixture: no script $script_file" >&2; exit 1; }
+        # The cap: FIXTURE_SECONDS where it is set, otherwise the mode's flat default.
+        if [ -n "${FIXTURE_SECONDS:-}" ]; then
+            cap="$FIXTURE_SECONDS"; cap_why="FIXTURE_SECONDS"
+        else
+            cap=180; cap_why="the mode's default"
+        fi
+        echo "fixture $i-$name: cap $cap s ($cap_why)"
         export CTR_RUN_OUT="$suite/$i-$name"
-        RED_FIXTURE=1 "$ROOT/tools/redivivus/ctr-run.sh" "${FIXTURE_SECONDS:-180}" "$name"
+        run_code=0
+        RED_FIXTURE=1 "$ROOT/tools/redivivus/ctr-run.sh" "$cap" "$name" || run_code=$?
         [ -s "$save/Tester.d2s" ] || { echo "Missing fixture character" >&2; exit 1; }
         (cd "$save" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort) > "$CTR_RUN_OUT/save.sha256"
+        verdict=""; vcode=0
+        if verdict="$(judge_run "$name" "$script_file" "$CTR_RUN_OUT")"; then vcode=0; else vcode=$?; fi
+        echo "$verdict"
+        if [ "$run_code" != 0 ]; then echo "fixture $i-$name: the run itself exited $run_code"; fi
+        case "$vcode" in
+        0) npass=$((npass + 1)) ;;
+        1) nfail=$((nfail + 1)); if [ "$suite_status" = 0 ]; then suite_status=1; fi ;;
+        2) case "$verdict" in
+           *LAYOUT*) nlayout=$((nlayout + 1)) ;;
+           *) ncut=$((ncut + 1)) ;;
+           esac
+           if [ "$suite_status" = 0 ]; then suite_status=2; fi ;;
+        esac
         i=$((i + 1))
     done
-    exit 0
+    echo "fixture suite: $i scripts - $npass PASS, $nfail FAIL, $ncut CUT, $nlayout LAYOUT - exit $suite_status"
+    exit $suite_status
 fi
 secs="${1:-90}" script="${2:-title-ctr}"
 elf="$ROOT/build/redivivus/ctr/b/diablo2.elf" cia="${3:-}"
@@ -174,11 +203,31 @@ esac
 sleep 1
 echo "Azahar pid: $(mine)"
 echo "the red build in Azahar for $secs s (script $script)"
-for _ in $(seq 1 "$secs"); do
+# The loop ends when the session closed, when this run's emulator is gone (after it was seen:
+# a run whose program faulted does not sleep out the cap), or when the cap expires. What
+# happened is recorded in run-status.txt for the judging (ctr-judge.sh).
+closed=0 capped=0 gone=0 seen=0 wall=0
+for tick in $(seq 1 "$secs"); do
     sleep 1
-    [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null && break
+    wall=$tick
+    if [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null; then
+        closed=1; break
+    fi
+    pids="$(mine)"
+    if [ -n "$pids" ]; then
+        seen=1
+    elif [ "$seen" = 1 ]; then
+        gone=1; break
+    fi
 done
+if [ "$closed" = 0 ] && [ "$gone" = 0 ]; then capped=1; fi
 end_mine
+{
+    echo "cap=$secs"
+    echo "capped=$capped"
+    echo "gone=$gone"
+    echo "wall=$wall"
+} > "$out/run-status.txt"
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"
 cp "$st" "$out/settings-after.txt" 2>/dev/null || true

@@ -1,47 +1,77 @@
 diff --git a/Source/D2Uni/Src/sdlCore.cpp b/Source/D2Uni/Src/sdlCore.cpp
 --- a/Source/D2Uni/Src/sdlCore.cpp
 +++ b/Source/D2Uni/Src/sdlCore.cpp
-@@ -28,6 +28,10 @@
+@@ -28,6 +28,11 @@
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-+#if defined(__linux__)   // the framelog hook's process CPU (issue #206, task 51)
++#if defined(__linux__)   // the framelog hook's process CPU and present timing (issue #206, tasks 51, 71)
 +#include <sys/times.h>
++#include <time.h>
 +#include <unistd.h>
 +#endif
  
  #include "Source/D2Uni/Src/uniInternal.h"
  
-@@ -268,7 +272,29 @@
- static BOOL sSdlPresent() {
+@@ -269,6 +274,20 @@
      if (!gpSdlRenderer || !gpSdlTexture || !gpUniBackBuffer) {
          return 0;
-+    }
+     }
 +#if defined(__linux__)
-+    // A measurement hook (issue #206, task 51): with D2_FRAMELOG set in the environment, every
-+    // 10 s of the SDL clock log the frames presented so far and this process's own CPU (utime +
-+    // stime, in clock ticks), so a run's host cost can be set against the frames it drew. Off
-+    // unless the variable is set; the frame itself is untouched. Linux only: the 3DS build has
-+    // its own frame line (src/red/red_app.cpp).
++    // A measurement hook (issue #206, tasks 51 and 71): with D2_FRAMELOG set in the environment,
++    // every 10 s of the SDL clock log the frames presented so far, this process's own CPU (utime +
++    // stime, in clock ticks), and the time the present itself took — the whole of sSdlPresent and,
++    // within it, the palette conversion (sSdlConvertFrame) — so a run's host cost can be split
++    // into the game's own work and the present (what turns the picture into what the layer shows).
++    // Off unless the variable is set; the frame itself is untouched. Linux only: the 3DS build has
++    // its own frame line (src/red/red_app.cpp), and on the console the present does not come
++    // through this path at all (patch 0005's RedPresent takes the frame before it).
++    static uint64_t s_nPresented = 0, s_nLogAtMs = 0, s_nPresentNs = 0, s_nConvertNs = 0;
++    struct timespec tT0, tT1;
++    clock_gettime(CLOCK_MONOTONIC, &tT0);
++    ++s_nPresented;
++#endif
+ #if defined(__3DS__)
+     // The 3DS port puts the frame on the console's screens itself, from the picture as the game
+     // drew it (8 bits and the palette): RedPresent, the port's own, beside the game. A frame a
+@@ -290,6 +309,9 @@
+     }
+ #endif
+     sSdlConvertFrame();
++#if defined(__linux__)
++    clock_gettime(CLOCK_MONOTONIC, &tT1);
++#endif
+     SDL_UpdateTexture(gpSdlTexture, nullptr, gpSdlFrame, gnUniScreenWidth * (int)sizeof(uint32_t));
+     char szShot[1024];
+     if (Win32Posix_TakeShotRequest(szShot, sizeof(szShot))) {
+@@ -315,6 +337,26 @@
+     Win32Posix_DrawTouchButtons(ghSdlWindow, gpSdlRenderer);
+     sSdlTakeWindowShot();
+     SDL_RenderPresent(gpSdlRenderer);
++#if defined(__linux__)
 +    {
-+        static uint64_t s_nPresented = 0, s_nLogAtMs = 0;
-+        ++s_nPresented;
++        struct timespec tT2;
++        clock_gettime(CLOCK_MONOTONIC, &tT2);
++        s_nPresentNs += (uint64_t)(tT2.tv_sec - tT0.tv_sec) * 1000000000ull + (uint64_t)(tT2.tv_nsec - tT0.tv_nsec);
++        s_nConvertNs += (uint64_t)(tT1.tv_sec - tT0.tv_sec) * 1000000000ull + (uint64_t)(tT1.tv_nsec - tT0.tv_nsec);
 +        if (getenv("D2_FRAMELOG")) {
 +            const uint64_t nNowMs = SDL_GetTicks();
 +            if (nNowMs - s_nLogAtMs >= 10000) {
 +                s_nLogAtMs = nNowMs;
 +                struct tms tTimes;
 +                const clock_t nCpu = times(&tTimes) == (clock_t)-1 ? 0 : tTimes.tms_utime + tTimes.tms_stime;
-+                fprintf(stderr, "D2Uni: framelog: t=%llu ms frames=%llu cpu=%llu ticks hz=%ld\n",
++                fprintf(stderr, "D2Uni: framelog: t=%llu ms frames=%llu cpu=%llu ticks hz=%ld present=%llu ns convert=%llu ns\n",
 +                        (unsigned long long)nNowMs, (unsigned long long)s_nPresented,
-+                        (unsigned long long)nCpu, (long)sysconf(_SC_CLK_TCK));
++                        (unsigned long long)nCpu, (long)sysconf(_SC_CLK_TCK),
++                        (unsigned long long)s_nPresentNs, (unsigned long long)s_nConvertNs);
 +            }
 +        }
-     }
++    }
 +#endif
- #if defined(__3DS__)
-     // The 3DS port puts the frame on the console's screens itself, from the picture as the game
-     // drew it (8 bits and the palette): RedPresent, the port's own, beside the game. A frame a
+     return 1;
+ }
+ 
+
 diff --git a/Source/D2Client/UI/ui.cpp b/Source/D2Client/UI/ui.cpp
 --- a/Source/D2Client/UI/ui.cpp
 +++ b/Source/D2Client/UI/ui.cpp

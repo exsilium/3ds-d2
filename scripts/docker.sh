@@ -31,7 +31,9 @@
 #   scripts/docker.sh test net <game-dir> <save-dir>   two games in one container: one hosts a TCP/IP game, the other joins (issue #178)
 #   scripts/docker.sh plugy-sites <game-dir>   PlugY's patch sites on Game.exe 1.14d, checked: src/plugy/SITES.md (issue #175)
 #   scripts/docker.sh redivivus-arm32         Redivivus' headless server built for 32-bit ARM: build/redivivus/arm32/ (issue #206)
-#   scripts/docker.sh redivivus-ctr           Redivivus' units against the 3DS's own toolchain: build/redivivus/ctr/ (issue #206)
+#   scripts/docker.sh redivivus-ctr           Redivivus' units against the 3DS's own toolchain: build/redivivus/ctr/ (issue #206).
+#                                             Objects are cached in a named volume per agent (D2_CCACHE_DIR: a host folder instead),
+#                                             so a second build compiles nothing and a new clone starts warm (task 82)
 #   scripts/docker.sh redivivus-arm32-run <game-dir>   that server started under qemu with the game's files (issue #206)
 #   scripts/docker.sh redivivus-bridge        what the port changes in Game.exe, by Redivivus' function and file: build/redivivus/ (issue #197)
 #   scripts/docker.sh plugy-funcs              the game's functions PlugY names, at their 1.14d addresses: src/plugy/d2_funcs.inc (issue #175)
@@ -693,12 +695,27 @@ redivivus-arm32)   # (issue #206): Redivivus' headless server built from its sou
 redivivus-ctr)   # (issue #206): Redivivus' whole game compiled, unit by unit, with the 3DS's own toolchain
                # (devkitARM, newlib, libctru, SDL3's 3DS port): build/redivivus/ctr/summary.txt says what does
                # not compile, which is what its layer asks of a system that a 3DS has not. No game files.
+               # Compiled objects are cached (ccache, task 82): the volume 3ds-d2-ccache-$IMAGE_TAG is
+               # this agent's own, shared by its task clones; D2_CCACHE_DIR binds a host folder instead.
     [ -d "$ROOT/third_party/redivivus/Source" ] || die "redivivus-ctr: no third_party/redivivus (git submodule update --init third_party/redivivus)"
     ensure_image toolchain "$TOOLCHAIN_IMAGE"
     docker build -q --target redivivus-ctr -t "$REDIVIVUS_CTR_IMAGE" "$(host_path "$ROOT")" >/dev/null
     "$ROOT/tools/redivivus/source.sh"
     red_id="$(build_id)"
-    RUN_EXTRA=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}" -e "RED_PROF=${RED_PROF:-}"   # (a test: tools/redivivus/cc-skip.sh; RED_PROF: the profiling hooks in compat.c)
+    # The object cache (issue #206, task 82): a named volume of this agent's own (the image tag
+    # is the agent's name where the lab sets it), so every task clone of the agent starts from
+    # the objects the others compiled and no two agents on a machine share a cache. cc-skip.sh
+    # routes the compiler through ccache where CCACHE_DIR is set; the volume is the cache.
+    # D2_CCACHE_DIR, where set, is a host folder bound in its place (one checkout, no sharing).
+    ccache_vol="3ds-d2-ccache-$IMAGE_TAG"
+    if [ -n "${D2_CCACHE_DIR:-}" ]; then
+        mkdir -p "$D2_CCACHE_DIR"
+        RUN_EXTRA=(-v "$(host_path "$D2_CCACHE_DIR"):/ccache" -e "CCACHE_DIR=/ccache")
+    else
+        docker volume create "$ccache_vol" >/dev/null
+        RUN_EXTRA=(-v "$ccache_vol:/ccache" -e "CCACHE_DIR=/ccache")
+    fi
+    RUN_EXTRA+=(-e "JOBS=${JOBS:-}" -e "RED_UNITS=${RED_UNITS:-}" -e "RED_UNIT_FLAGS=${RED_UNIT_FLAGS:-}" -e "RED_PROF=${RED_PROF:-}"   # (a test: tools/redivivus/cc-skip.sh; RED_PROF: the profiling hooks in compat.c)
                -e "D2_BUILD_ID=$red_id" -e "D2_VERSION=$(sh "$ROOT/scripts/version.sh")")
     # (Where the port's problem reports go, as package-cia has it: given on where it is set, even
     # to nothing; otherwise packaging/cia/report.dsn is read by the build itself.)

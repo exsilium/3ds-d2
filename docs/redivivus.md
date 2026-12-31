@@ -52,6 +52,14 @@ The files that build it:
   - `noinline-units.txt`: units not inlined in an optimised clang build. D2Game defines three functions `inline` in a header and calls them from units that do not read it.
 - **SDL3** is built in the image for 32-bit ARM as a static library with its dummy video and audio: a frame is drawn to memory, and Redivivus' own scripted run (`D2_POSIX_SCRIPT`) saves the ones a script asks for.
 
+### The build cache (task 82)
+
+A full `redivivus-ctr` build compiles ~540 units at roughly 15 seconds each. Three cases made every run cost that, and two are mended:
+
+- **A second build of the same checkout, nothing changed.** `source.sh` sees the pin and patches unchanged (the `.source-stamp`) and leaves the copy alone; `ctr-build.sh` writes its generated headers only where their content changed and clears the CMake cache only where the flags changed. Ninja then finds nothing to do: the second build compiles no unit.
+- **A patch added or changed.** `source.sh` used to remove the copy and make it again from scratch, so every file got a new time and ninja compiled all ~540 units though a patch touched two. The copy is now extracted beside the old and synced over it: a file is copied only where its content differs, and what the new tree does not have is removed. Unchanged files keep their old time, and ninja compiles what the patch really touched.
+- **A new clone** (every task of the lab's starts in one). Nothing is there, so everything compiles — unless the compiled objects are kept beside the checkout and keyed by what goes into them. **ccache** (in the `redivivus-ctr` image since task 82) does this: `cc-skip.sh`, the compiler launcher, routes every compiler call through it where `CCACHE_DIR` is set, exec'ing it so ccache sees the real compiler binary as its first argument and hashes it with the flags and the preprocessed source. `ctr-build.sh` sets `CCACHE_NODIRECT=1` — the preprocessor mode, which hashes the preprocessed source and cannot give a stale object where the direct mode's manifest can miss a conditionally-included header. `scripts/docker.sh redivivus-ctr` binds the folder `~/.cache/3ds-d2/ccache-$IMAGE_TAG` (the image tag is the agent's name where the lab sets it) at `/ccache`: the agent's own, shared by its task clones, never between two agents on a machine. `D2_CCACHE_DIR` overrides the folder. A host folder, not a Docker named volume: the container runs as the host user, and a named volume is root's.
+
 ## What is known of 32-bit ARM
 
 - **The game's code compiles for it**: all 538 units of the whole game, with the two above set aside.

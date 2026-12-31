@@ -29,9 +29,10 @@ if [ "${WHAT:-server}" = game ]; then
     # Measurement markers (issue #206, task 69), beside framelog.on above; all off unless the
     # marker file exists, and what scripts/docker.sh cannot forward into the container travels
     # in the marker's own text. procmon.on: a background sampler records every qemu-arm
-    # thread's own CPU (utime + stime) and name from /proc every <contents> seconds (2 if
-    # empty) into shots/procmon.txt, so a window's per-thread cost can be differenced; the
-    # sampler's own cost is a few ms a second. gdbstub.on: qemu's gdbstub (-g 1234) and
+    # thread's own CPU (utime + stime), current syscall and wchan from /proc every
+    # <contents> seconds (2 if empty) into shots/procmon.txt, so a window's per-thread
+    # cost can be differenced and seen as running guest code, yielding or sleeping; the
+    # sampler's own cost is a few reads a tick. gdbstub.on: qemu's gdbstub (-g 1234) and
     # tools/redivivus/qemu-gdbstub.py in the foreground, with the marker's contents as its
     # extra arguments (--break, --poke, --peek, --poke-at, --unbreak-at, --no-sample): it
     # samples the guest threads' programme counters at each breakpoint hit into
@@ -40,7 +41,6 @@ if [ "${WHAT:-server}" = game ]; then
     procmon_pid=""
     if [ -f build/redivivus/procmon.on ]; then
         (
-            set -f
             pm_out="$shots/procmon.txt"
             pm_every=$(cat build/redivivus/procmon.on 2>/dev/null)
             [ -n "$pm_every" ] || pm_every=2
@@ -67,7 +67,13 @@ if [ "${WHAT:-server}" = game ]; then
                                 [ "$i" -eq 12 ] && utime=$f
                                 [ "$i" -eq 13 ] && stime=$f
                             done
-                            echo "${t##*/} $(cat "$t/comm" 2>/dev/null) $utime $stime"
+                            # What the thread is doing right now: its current syscall (or
+                            # "running") and its wchan, so a window shows whether a thread
+                            # burns guest code, yields, or sleeps — not just how much CPU
+                            # it used. Reading these costs the sampler a few reads a tick.
+                            sc=$(cat "$t/syscall" 2>/dev/null | cut -c1-80)
+                            wc=$(cat "$t/wchan" 2>/dev/null)
+                            echo "${t##*/} $(cat "$t/comm" 2>/dev/null) $utime $stime | $sc | $wc"
                         done
                     } >> "$pm_out"
                 fi

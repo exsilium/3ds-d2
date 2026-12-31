@@ -136,7 +136,12 @@ class Symbols:
                 addr = int(parts[0], 16)
             except ValueError:
                 continue
-            name = parts[2].split("(")[0]  # strip the argument list
+            name = parts[2]
+            while True:  # strip argument lists and (anonymous namespace), to a fixpoint
+                stripped = re.sub(r"\([^()]*\)", "", name)
+                if stripped == name:
+                    break
+                name = stripped
             self.by_addr.append((addr, name))
         self.by_addr.sort()
         self.addrs = [a for a, _ in self.by_addr]
@@ -151,14 +156,21 @@ class Symbols:
         return "%s+0x%x" % (name, vaddr - addr) if vaddr != addr else name
 
     def find(self, query):
-        # exact, then qualified (…::name), then unique suffix; ambiguity is an error.
-        exact = [(a, n) for a, n in self.by_addr if n == query]
+        # exact, then qualified (…::name), then unique suffix; runs of colons are
+        # collapsed on both sides so "Win32Posix::Mouse" finds the anonymous-namespace
+        # "Win32Posix::::Mouse"; ambiguity is an error.
+        def norm(s):
+            while ":::" in s:
+                s = s.replace(":::", "::")
+            return s
+        nq = norm(query)
+        exact = [(a, n) for a, n in self.by_addr if n == query or norm(n) == nq]
         if len(exact) == 1:
             return exact[0][1], exact[0][0]
-        qual = [(a, n) for a, n in self.by_addr if n.endswith("::" + query)]
+        qual = [(a, n) for a, n in self.by_addr if n.endswith("::" + query) or norm(n).endswith("::" + nq)]
         if len(qual) == 1:
             return qual[0][1], qual[0][0]
-        suff = [(a, n) for a, n in self.by_addr if n.endswith(query)]
+        suff = [(a, n) for a, n in self.by_addr if n.endswith(query) or norm(n).endswith(nq)]
         if len(suff) == 1:
             return suff[0][1], suff[0][0]
         raise SystemExit("qemu-gdbstub: %r matches %d symbols (%s)" % (
@@ -217,6 +229,19 @@ class Stub:
 
     def cont(self):
         self.send(b"c")  # no reply until the next stop
+
+    def step_over(self, break_rt, stop_reply):
+        # qemu-user does not step over a software breakpoint on continue: a plain 'c'
+        # re-hits the same breakpoint instantly and the guest never advances (verified).
+        # The way past is gdb's own: remove the breakpoint, single-step the thread that
+        # hit it, re-insert, then continue.
+        m = re.search(rb"thread:([0-9a-fA-F]+)", stop_reply)
+        if m:
+            self.select(int(m.group(1), 16))
+        self.clear_break(break_rt)
+        self.cmd(b"s")          # one instruction past the breakpoint; reply is a stop
+        self.set_break(break_rt)
+        self.cont()
 
     def threads(self):
         tids = []
@@ -290,6 +315,8 @@ def main():
     seconds = float(args.get("--seconds", "120"))
     poke_at = float(args.get("--poke-at", "0"))
     unbreak_at = float(args.get("--unbreak-at", "0")) or None
+    sample_every = max(1, int(args.get("--sample-every", "1")))
+    peek_every = max(1, int(args.get("--peek-every", "1")))
     no_sample = "--no-sample" in flags
     break_name = args.get("--break")
     pokes = []
@@ -344,9 +371,9 @@ def main():
         log(out, "# breakpoint at 0x%x (%s): %s" % (break_rt, break_sym, reply.decode(errors="replace")))
 
     counts = {}
-    last_poked = {}
     t0 = time.monotonic()
     unbroken = False
+    stop_no = 0
     stub.cont()
     while time.monotonic() - t0 < seconds:
         try:
@@ -358,6 +385,7 @@ def main():
             break
         now = time.monotonic()
         t = now - t0
+        stop_no += 1
         if reply[:1] in (b"W", b"X"):
             log(out, "# target exited at t=%.1f s: %r" % (t, reply))
             break
@@ -369,21 +397,27 @@ def main():
             reply2 = stub.clear_break(break_rt)
             unbroken = True
             log(out, "# breakpoint removed at t=%.1f: %s" % (t, reply2.decode(errors="replace")))
+        if peek_targets and stop_no % peek_every == 0:
+            # Peeks run before pokes, so a peeked value is what the game left, not what
+            # this stop just wrote.
+            for name, (rt, _s) in peek_targets.items():
+                try:
+                    reply2 = stub.read_mem(rt, 4)
+                    val = struct.unpack("<I", bytes.fromhex(reply2))[0]
+                    log(out, "peek t=%.1f %s=0x%08x" % (t, name, val))
+                except Exception as e:
+                    log(out, "peek t=%.1f %s unreadable: %s" % (t, name, e))
         if targets and t >= poke_at:
             for name, (rt, val, _s) in targets.items():
-                if last_poked.get(name) == val:
-                    continue
                 reply2 = stub.write_mem(rt, struct.pack("<I", val))
-                last_poked[name] = val
                 log(out, "poke t=%.1f %s=%d %s" % (t, name, val, reply2.decode(errors="replace")))
-        for name, (rt, _s) in peek_targets.items():
+        if not no_sample and not unbroken and stop_no % sample_every == 0:
+            # Libraries are mapped after the first snapshot (the loader runs late), so
+            # refresh the maps at each stop for identifying non-binary PCs.
             try:
-                reply2 = stub.read_mem(rt, 4)
-                val = struct.unpack("<I", bytes.fromhex(reply2))[0]
-                log(out, "peek t=%.1f %s=0x%08x" % (t, name, val))
-            except Exception as e:
-                log(out, "peek t=%.1f %s unreadable: %s" % (t, name, e))
-        if not no_sample and not unbroken:
+                maps = read_maps(pid)
+            except OSError:
+                pass
             try:
                 tids = stub.threads()
             except Exception:
@@ -399,8 +433,11 @@ def main():
                     continue
                 row = {}
                 for reg, (off, size) in offsets.items():
+                    piece = g[off * 2:(off + size) * 2]
+                    if len(piece) < size * 2:
+                        continue  # short register reply: skip, do not read pc=0
                     try:
-                        row[reg] = int.from_bytes(bytes.fromhex(g[off * 2:(off + size) * 2]), "little")
+                        row[reg] = int.from_bytes(bytes.fromhex(piece), "little")
                     except ValueError:
                         pass
                 pc = row.get("pc")
@@ -421,11 +458,19 @@ def main():
                 key = (tid, where)
                 counts[key] = counts.get(key, 0) + 1
                 log(out, "sample t=%.1f tid=%x pc=0x%x lr=0x%x %s" % (t, tid, pc, lr or 0, where))
-        stub.cont()
+        if break_rt is not None and not unbroken:
+            stub.step_over(break_rt, reply)
+        else:
+            stub.cont()
 
     try:
         stub.cmd(b"D")  # detach: qemu runs the guest on to its own end
     except Exception:
+        pass
+    try:
+        for line in read_maps(pid):
+            log(out, "mapend %s" % line)
+    except OSError:
         pass
     log(out, "# top (tid, function): count")
     for (tid, where), n in sorted(counts.items(), key=lambda kv: -kv[1])[:40]:

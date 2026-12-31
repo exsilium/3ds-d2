@@ -1238,19 +1238,22 @@ try {
   eq("the first has nothing before it", pl[0].since, null);
   check("the next is set against it: the frames per 10 s of each, and which way", pl[1].since?.experiment === pl[0].id && pl[1].since.commit === c1 && typeof pl[1].since.now === "number" && pl[1].since.verdict.verdict === "same", pl[1].since);
   eq("the lab says what it plays", [(await followed()).play_s, (await followed()).played], [30, pl[2].id]);
-  // A commit that changes only the lab or the documents is given no lanes; one that changes more is.
+  // A commit that changes only the lab or the documents is given the paths check alone; one that changes more is.
   {
     const c4 = "a".repeat(40), c5 = "b".repeat(40), n = (await autos()).length;
     branchChanged = ["tools/lab/web/pages/agents.ts", "docs/bot-lab.md", "README.md"];
     branchAt = c4;
     await dash.follow!.check();
-    eq("a commit of the lab's and the documents' alone: no lanes, and the page is told", [(await autos()).length, (await followed()).skipped, (await followed()).head], [n, { commit: c4, files: 3 }, c4]);
+    const docOnly = (await autos()).find((t) => t.commit_asked === c4);
+    eq("a commit of the lab's and the documents' alone: the paths lane, and the page is told",
+      [docOnly ? docOnly.lanes : null, (await followed()).skipped, (await followed()).head],
+      [["paths"], null, c4]);
     await dash.follow!.check();
-    eq("asked again at it: still none", (await autos()).length, n);
+    eq("asked again at it: still one job", (await autos()).length, n + 1);
     branchChanged = ["tools/lab/web/pages/agents.ts", "scripts/docker.sh"];
     branchAt = c5;
     await dash.follow!.check();
-    eq("a commit that changes more than that has its lanes", [(await autos()).some((t) => t.commit_asked === c5), (await autos()).some((t) => t.commit_asked === c4), (await followed()).skipped], [true, false, null]);
+    eq("a commit that changes more than that has its lanes (the doc-only commit's paths job is overtaken by it)", [(await autos()).some((t) => t.commit_asked === c5), (await autos()).some((t) => t.commit_asked === c4), (await followed()).skipped], [true, false, null]);
     branchChanged = null;
     branchAt = "c".repeat(40);
     await dash.follow!.check();
@@ -1267,8 +1270,8 @@ try {
     branchAt = "d".repeat(40);
     await dash.follow!.check();
     const red = (await autos()).find((t) => t.commit_asked === "d".repeat(40));
-    eq("a commit of the red build's files alone is given the red lane and cia, with the why kept beside it",
-      red ? [red.lanes, red.lane_note, red.status] : null, [["cia", "red"], "red and cia: only the red build's files changed", "queued"]);
+    eq("a commit of the red build's files alone is given patch-offsets, the red lane and cia, with the why kept beside it",
+      red ? [red.lanes, red.lane_note, red.status] : null, [["patch-offsets", "cia", "red"], "patch-offsets, red and cia: only the red build's files changed", "queued"]);
     branchChanged = ["src/red/x.cpp", "src/game/y.cpp"];
     branchAt = "e".repeat(40);
     await dash.follow!.check();

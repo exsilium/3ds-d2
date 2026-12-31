@@ -44,12 +44,12 @@ function eq(what: string, got: unknown, want: unknown): void {
   const { lanesForFiles, LANE_RULES, usualLanes } = await import("../src/lanes.ts");
   const usual = usualLanes();
   eq("the table's rows", LANE_RULES.length, 4);
-  eq("a commit of the red build's files and its documents alone: the red lane and cia, with the why",
+  eq("a commit of the red build's files and its documents alone: patch-offsets, the red lane and cia, with the why",
     lanesForFiles(["src/red/red_automap.cpp", "tools/redivivus/patches/001-x.patch", "docs/red-parity.md", "docs/redivivus.md"]),
-    { lanes: ["cia", "red"], note: "red and cia: only the red build's files changed" });
-  eq("a commit of the lab's own files and the documents alone: no lanes",
+    { lanes: ["patch-offsets", "cia", "red"], note: "patch-offsets, red and cia: only the red build's files changed" });
+  eq("a commit of the lab's own files and the documents alone: the paths check",
     lanesForFiles(["tools/lab/web/pages/agents.ts", "docs/bot-lab.md", "README.md", "LICENSE"]),
-    { lanes: [], note: "no lanes: only the lab's own files or the documents changed" });
+    { lanes: ["paths"], note: "paths only: the lab's own files or the documents changed; no build lane tests them, but a machine path must not be committed in one" });
   eq("a commit of the port's own files: the usual lanes", lanesForFiles(["src/game/d2_native.cpp", "src/runtime/x.cpp", "src/app/y.cpp", "src/plugy/z.cpp"]), { lanes: usual, note: null });
   eq("a commit of tests, scripts or a workflow: the usual lanes", lanesForFiles(["tests/x.ts", "scripts/docker.sh", ".github/workflows/ci.yml"]), { lanes: usual, note: null });
   eq("a mixed commit, the red build's files and the port's: everything", lanesForFiles(["src/red/x.cpp", "src/game/y.cpp"]), { lanes: usual, note: null });

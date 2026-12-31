@@ -9,4 +9,4 @@
 9000 click 400 300 right
 55000 shot aim-before.bmp
 70000 shot aim-after.bmp
-85000 quit
+115000 quit

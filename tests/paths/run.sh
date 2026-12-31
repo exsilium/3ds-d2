@@ -23,7 +23,8 @@
 #
 # A find is printed as file:line only, never the line's text: a secret found is not repeated in a
 # log. The check lists its own exceptions below, each with a reason; a match that is an exception
-# is not reported.
+# is not reported. The exceptions: placeholder words (<name>, username, USER, Public, Default) in
+# example commands, and this check's own source, which carries the patterns as literal text.
 set -eu
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$here"
@@ -69,6 +70,9 @@ trap 'rm -rf "$tmp"' EXIT
 git ls-files -z | while IFS= read -r -d '' f; do
     skippable "$f" && continue
     [ -f "$f" ] || continue
+    # This check's own source carries the patterns as literal text; it is the one file
+    # that must match itself. Listed here, with the reason, as the exceptions are.
+    [ "$f" = "tests/paths/run.sh" ] && continue
     # grep -n gives line:text; only the line number is kept, the text never printed.
     hits=$(grep -nE "$pat" "$f" 2>/dev/null | cut -d: -f1 || true)
     [ -n "$hits" ] || continue

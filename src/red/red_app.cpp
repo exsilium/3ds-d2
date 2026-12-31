@@ -27,6 +27,7 @@
 #include "game/d2_menus.h"
 #include "game/d2_state.h"
 #include "game/d2_units.h"
+#include "game/gold_pickup.h"
 #include "game/item_pick.h"
 #include "game/osk.h"
 #include "game/second_screen.h"
@@ -128,6 +129,7 @@ void setup()
         red::install_panels(g_ss);
         red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
         red::install_events(g_ss);
+        red::install_gold();   // the gold pickup's native (task 63); its row is followed below
     }
     {
         stats::Shell st;
@@ -164,13 +166,17 @@ void setup()
     // The network game's hello and rows (issue #178), the app's own unit as the AOT build uses it
     // (ctr_game.cpp): this console's rows said in its hello, the host's read when joined, the rows in
     // effect written where the input reads them. What applying them does on this core's account: the
-    // controls' options (PlugY's own rows are followed by its glue at each server frame, src/red/red_extras.cpp; the gold pickup is not this build's yet).
+    // controls' options and the gold pickup's row (as ctr_game.cpp's netplay_rows_applied does;
+    // PlugY's own rows are followed by its glue at each server frame, src/red/red_extras.cpp).
     {
         netplay::Shell ns;
         ns.screen = &g_ss;
         ns.play_now = &g_play_now;
         netplay::Hooks nh;
-        nh.apply_rows = [](uint32_t, const game::PlayNumbers &) { settings::apply_controls(); };
+        nh.apply_rows = [](uint32_t play, const game::PlayNumbers &) {
+            game::set_gold_pickup((play & game::kPlayGoldPickup) != 0);
+            settings::apply_controls();
+        };
         netplay::setup(ns, nh);
         topscreen::Hooks th;   // this core takes the depth tags in the renderer's slots (red_depth.cpp)
         th.depth_tags_want = [](int want) { red_depth_present(want); };
@@ -194,8 +200,7 @@ void pump()
     last_ms = now ? now : 1;
     // The GAMEPLAY page's rows in effect, for the input unit's item picker
     // (ctr_input.cpp reads play_now for kPlayItemButtons, kPlayItemList,
-    // kPlayGoldPickup). Left at zero, the picker's list and gold rows never
-    // turn on however the page is set (docs/red-parity.md row C6).
+    // kPlayGoldPickup; the gold pickup itself is followed in apply_rows above).
     g_play_now.store(g_ss.play_options(), std::memory_order_relaxed);
     // The first pump can precede the first presented frame, which starts the renderer.
     static bool tried_sampler;

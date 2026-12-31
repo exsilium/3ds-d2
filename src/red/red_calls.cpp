@@ -743,6 +743,9 @@ extern "C" unsigned RedPlaying(unsigned);
 extern "C" int RedRequestSprite(void *);
 extern "C" int RedCheckSprite(void *);
 extern "C" int RedReadHeader(char *, void *);
+// Patch 0017-pacing.patch (Gfx.cpp): the wrappers the PlayerModes native's guest_call reaches.
+extern "C" void RedUpdateNearbyUnitGfx(int);
+extern "C" int RedAsyncLoadUnitSprites(int, void *, int);
 const Call calls[] = {
     {0x006004E0u, [](uint32_t, uint32_t, const uint32_t *args, uint32_t) -> uint32_t {
         return RedRequestSprite(reinterpret_cast<void *>(args[0]));
@@ -918,6 +921,12 @@ bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result
     switch (va) {
     case 0x49c760: D2Client::UI::Waypoint::sSetWaypointArea(cpu.reg(d2rt::R_EAX)); break;
     case 0x52d310: D2Game::GAME::Server::sFreeUnusedItemsPeriodic((SGAMEDATA *)cpu.reg(d2rt::R_EDI)); break;
+    // Task 74 (patch 0017): the PlayerModes native's guest_call targets. 0x470070
+    // (sUpdateNearbyUnitGfx) takes bShowLoadingUi in EAX; 0x46fb60 (AsyncLoadUnitSprites)
+    // takes nAsyncBlockId on the stack, pUnit in EAX, nAnimMode in EBX. Both are static in
+    // Gfx.cpp, reached through the patch's extern "C" wrappers.
+    case 0x470070: RedUpdateNearbyUnitGfx((int)cpu.reg(d2rt::R_EAX)); break;
+    case 0x46fb60: result = (uint32_t)RedAsyncLoadUnitSprites((int)a[0], (void *)(uintptr_t)cpu.reg(d2rt::R_EAX), (int)cpu.reg(d2rt::R_EBX)); break;
     // The source hook precedes the original call, including its extra filename argument.
     case 0x532240: case 0x555600: case 0x40b480: break;
     case 0x407050: result = Fog::Source::SFile::FOG_GetSavePath((char *)x, y); break;

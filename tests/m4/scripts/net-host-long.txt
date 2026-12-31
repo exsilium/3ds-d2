@@ -1,0 +1,16 @@
+# A TCP/IP game hosted that stands longer than net-host.txt (issue #178,
+# scripts/docker.sh test net): same walk, but shots out to 480s so the host is
+# still live when a joiner quits late. For task 73's stall reproduction.
+0 skipvideos
+35000 tap 400 420
+39000 tap 400 332
+43000 tap 400 190
+48000 tapuntil ingame 690 555
+50000 shot
+124000 shot
+174000 shot
+240000 shot
+300000 shot
+360000 shot
+420000 shot
+480000 shot

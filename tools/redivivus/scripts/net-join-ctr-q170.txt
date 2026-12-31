@@ -1,0 +1,25 @@
+# Variation of net-join-ctr.txt: quit at 170s script-time, just as the AOT host
+# (net-host.txt, last action at 174s) is ending. Same join walk.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 420
+24000 shot join-1-other.bmp
+25000 click 400 332
+29000 shot join-2-tcpip.bmp
+30000 click 400 247
+34000 shot join-3-join.bmp
+36000 type 127.0.0.1
+40000 shot join-4-typed.bmp
+42000 key Return
+50000 shot join-5-after-enter.bmp
+55000 click 115 500
+60000 shot join-6-chars.bmp
+62000 click 400 290
+65000 type Tester
+69000 shot join-7-name.bmp
+71000 key Return
+80000 shot join-8-after-ok.bmp
+95000 shot join-9-ingame.bmp
+120000 shot join-10-late.bmp
+170000 quit

@@ -10,6 +10,49 @@ alone), **uncertain** (best candidate, not verified). Data roots have no name in
 files (they name function starts only), so they are marked by the same layout/usage/order evidence
 as red-accessors.md.
 
+## What the red build uses
+
+The numbered map below records the original investigation. Its line numbers
+and its proposed hooks refer to the tree before attachment. One correction
+matters when following it. The GDI table in §2 is in the Windows branch of
+the selector. The **POSIX** branch of D2GFX.cpp (329–337) selects
+`UniFunctionTable` at index 2. That is the table in D2Uni/Src/uniCore.cpp,
+including the empty POSIX scale callback. The SDL surface in sdlCore.cpp
+is passed to the tile helpers by `nfpFillYBufferTable` and to the port by
+`RedPresent`. Its base, width, height and pitch are `gpUniBackBuffer`,
+`gnUniScreenWidth`, `gnUniScreenHeight` and `gnUniBackBufferWidth`.
+No GDI address or inferred executable data address is needed.
+
+* At each present, `src/red/red_app.cpp` reads the shared settings, checks the
+  model and sets the presentation options. The shared input and presentation
+  units handle panel fading and the slider. `red_present.cpp` hands the frame
+  and tags to the shared scaler.
+* `src/red/red_depth.cpp` installs T1–T13 only when that table is current and
+  the mode needs tags. Each wrapper forwards to its saved function. Leaving
+  the mode restores the slots. The two scale calls in ViewDraw2 bracket the
+  world. The five sprite slots set the foot, the two shadows clear it, the
+  two walls use the tile columns, the floor slot also handles roofs, and the
+  two rectangle slots cover labels. Wall2.cpp identifies type 0xf as a roof.
+  D2Uni allocates tile data inside the draw (uniEngine.cpp and uniSprite.cpp),
+  so the wrapper walks the cached subtiles on return. The diamond offsets
+  and widths come from D2gfx's ground tile row tables.
+* Patch 0011 provides T14–T16. Both cel table lookups in CelCmp.cpp dispatch
+  format zero to DecompressRLEDispatcher. The hook runs after its argument
+  checks, skipping the fallback selected by gbCodecUseFallbackDecompressor.
+  Scoped markers cover DrawHireableIcons and both DrawImage paths through
+  DrawBubbles, including early returns.
+* `src/game/depth_writer.h` contains the walks formerly in d2_native.cpp.
+  Each core supplies a byte lookup for a 32-bit draw address. The tag
+  pictures, clipping, foot rules and stereo scaler stay shared. The
+  separate PANEL item-description lookup (B5) is outside the stereo path.
+
+Use `tools/redivivus/ctr-run.sh 235 stereo-ctr` on an isolated empty
+emulated card with the slider up and `RED_SCREENS=105` (adjust for the host).
+The script creates Tester and cycles the top-screen row. The captures
+`screens-top.bmp` and `screens-right.bmp` are the left and right eye
+before the same swap. Only stereo has the right file. Compare the log's
+steady frame windows away from captures, menu transitions and loading.
+
 ## 1. What the AOT build does, part by part
 
 ### 1.1 The picture, the tags, the two eyes (the shared code)
@@ -345,3 +388,10 @@ PROPOSALS.md, not built here.
 8. **The guest-address answer** (§3): whether the red glue translates addresses at the boundary or
    the shared tag code is parameterized by a base is a design decision this map does not take;
    `depth::span`'s arithmetic (depth_tags.h:98-124) is written against guest addresses.
+
+For the field, `RED_SCREENS=148 tools/redivivus/ctr-run.sh 210 stereo-field-ctr`
+loads the first test character and walks southeast across the bridge.
+The route depends on the map seed. Require both the level 1 and level 2
+checks before using a picture as Blood Moor evidence. This route uses a
+saved character on the emulated card. The runner clears Tester at start,
+so give the character a different name.

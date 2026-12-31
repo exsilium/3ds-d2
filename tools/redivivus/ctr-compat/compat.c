@@ -374,6 +374,14 @@ int __wrap___syscall_cond_wait_recursive(_COND_T* cond, _LOCK_RECURSIVE_T* lock,
     return err;
 }
 
+/* SDL's N3DSAUDIO_WaitDevice is the ELF's only direct CondVar_Wait caller.
+ * Closing the device sets shutdown and joins the playback thread before
+ * CloseDevice can broadcast. If no more buffers finish, let the wait loop
+ * recheck shutdown itself. A timeout never skips the buffer-ready test. */
+void __wrap_CondVar_Wait(CondVar* cv, LightLock* lock) {
+    CondVar_WaitTimeout(cv, lock, 50000000LL);
+}
+
 /* ---- threads ----
  * libctru makes the C and C++ libraries' threads (pthread_create, std::thread) at the lowest
  * priority there is, and a 3DS runs a thread of a lower priority only while every higher one
@@ -466,7 +474,9 @@ void red_end_say(void) {
 /* (The bottom screen is drawn in the buffer not shown, where it has two: the port says which it
  * drew last, and that one is written.) */
 static u64 capture_at;
-void red_bottom_shown(const void* red_bottom_last) {
+static const void* red_bottom_last;
+void red_bottom_shown(const void* buffer) { red_bottom_last = buffer; }
+void red_capture_screens(void) {
     // Capture on the drawing thread, after SDL has set up both buffers.
     if (!capture_at || svcGetSystemTick() < capture_at || !red_bottom_last) return;
     capture_at = 0;

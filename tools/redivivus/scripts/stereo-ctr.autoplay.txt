@@ -1,0 +1,16 @@
+# The first setting is stereo. Cycle off, wide and stereo through the row.
+37000 wait ingame
+# The layer typed the character name, leaving the port keyboard open.
+47000 press SELECT
+47300 release SELECT
+57000 expect level1
+62000 touchbtn tab:info
+63000 wait bottom:info
+64000 touchbtn info:options
+65000 wait bottom:options
+67000 touchbtn options:wide
+89000 touchbtn options:wide
+92000 touchbtn options:wide
+96000 touchbtn tab:map
+97000 wait bottom:map
+103000 expect level1

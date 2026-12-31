@@ -1,0 +1,5 @@
+bottom=map
+maphelp=0
+port=core2draw,screen50,dcc,tiles,limiter,stereo
+stereomode=2
+stereomax=12

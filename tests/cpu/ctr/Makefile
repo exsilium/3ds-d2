@@ -99,7 +99,7 @@ PLUGYSRC := $(notdir $(wildcard $(ROOT)/src/plugy/*.cpp))
 GAMECPUOBJ := $(OUT)/shim/mman_ctr.o $(OUT)/core/x87emu_private.o
 GAMERT := $(filter-out cpu_box86.cpp,$(RTFULL))
 GAMEOBJ := $(GAMECPUOBJ) $(addprefix $(OUT)/rt/,$(GAMERT:.cpp=.o)) $(addprefix $(OUT)/m3/,$(M3SRC:.cpp=.o)) \
-           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_present.o $(OUT)/game/ctr_input.o $(OUT)/game/ctr_settings.o $(OUT)/game/ctr_bottom.o $(OUT)/game/ctr_stats.o $(OUT)/game/ctr_session.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_video_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o $(OUT)/runner/ctr_stubs.o
+           $(addprefix $(OUT)/game/,$(GAMESRC:.cpp=.o)) $(addprefix $(OUT)/game/bink/,$(BINKSRC:.cpp=.o)) $(addprefix $(OUT)/plugy/,$(PLUGYSRC:.cpp=.o)) $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_present.o $(OUT)/game/ctr_input.o $(OUT)/game/ctr_settings.o $(OUT)/game/ctr_bottom.o $(OUT)/game/ctr_stats.o $(OUT)/game/ctr_session.o $(OUT)/game/ctr_audio.o $(OUT)/game/ctr_video_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_netplay.o $(OUT)/game/ctr_top_screen.o $(OUT)/game/ctr_uds.o $(OUT)/runner/ctr_stubs.o
 
 # The app's own objects (src/app/ctr_*.cpp), without the runtime, the game
 # code or the AOT C: a fast compile check for app-side changes (proposal 35,
@@ -107,7 +107,7 @@ GAMEOBJ := $(GAMECPUOBJ) $(addprefix $(OUT)/rt/,$(GAMERT:.cpp=.o)) $(addprefix $
 # no AOT C and no Game.exe needed.
 APPOBJ := $(OUT)/game/ctr_game_cia.o $(OUT)/game/ctr_present.o $(OUT)/game/ctr_input.o $(OUT)/game/ctr_audio.o \
           $(OUT)/game/ctr_video_audio.o $(OUT)/game/ctr_screenshot.o $(OUT)/game/ctr_writer.o $(OUT)/game/ctr_report.o \
-          $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o
+          $(OUT)/game/ctr_tls.o $(OUT)/game/ctr_uds.o $(OUT)/game/ctr_netplay.o $(OUT)/game/ctr_top_screen.o
 
 # AOT=<dir> (scripts/docker.sh package-cia with D2_AOT_BUILD=1): the AOT
 # spike's C, generated there from the user's Game.exe (issue #113,
@@ -235,6 +235,11 @@ $(OUT)/game/ctr_input.o: $(ROOT)/src/app/ctr_input.cpp $(ROOT)/src/app/ctr_input
 # The shell's shared units (issue #206): the settings file, the bottom screen's view, the
 # diagnostics, and the session — each a unit that knows nothing of the guest.
 $(OUT)/game/ctr_settings.o: $(ROOT)/src/app/ctr_settings.cpp $(ROOT)/src/app/ctr_settings.h $(ROOT)/src/app/ctr_present.h $(wildcard $(ROOT)/src/game/*.h)
+	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
+# The network game's hello and rows (issue #178, issue #206): a unit that knows nothing of the guest.
+$(OUT)/game/ctr_netplay.o: $(ROOT)/src/app/ctr_netplay.cpp $(ROOT)/src/app/ctr_netplay.h $(ROOT)/src/app/ctr_session.h $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
+	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
+$(OUT)/game/ctr_top_screen.o: $(ROOT)/src/app/ctr_top_screen.cpp $(ROOT)/src/app/ctr_top_screen.h $(ROOT)/src/app/ctr_session.h $(wildcard $(ROOT)/src/game/*.h) $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
 $(OUT)/game/ctr_bottom.o: $(ROOT)/src/app/ctr_bottom.cpp $(ROOT)/src/app/ctr_bottom.h $(ROOT)/src/app/ctr_present.h $(ROOT)/src/app/ctr_session.h $(wildcard $(ROOT)/src/game/*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@

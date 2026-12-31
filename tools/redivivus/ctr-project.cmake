@@ -20,11 +20,11 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 # The port's own units in the red build (issue #206, docs/red-parity.md): its controls, bottom
 # screen, auto-target, autoplay and game readers, compiled as they are for the AOT build, and
 # src/red, which answers for the game compiled from source what they ask of the runtime
-# (src/red/red_rt.cpp says which calls). Nothing of them reads Redivivus' headers.
+# (src/red/red_rt.cpp says which calls). The renderer adapter reads the game table beside red_input.cpp.
 set(_port_root "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(_port_units)
 foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick automap
-           cinematics mpq)
+           cinematics mpq depth_tags)
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
 endforeach()
 file(GLOB _bink_units CONFIGURE_DEPENDS "${_port_root}/src/game/bink/*.cpp")   # the port's Bink decoder
@@ -33,17 +33,19 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_present.cpp")   # the app's p
 list(APPEND _port_units "${_port_root}/src/app/ctr_input.cpp")     # the app's input: the pad to the port's controls
 list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinematic's sound
 # The settings file, the bottom screen's view, the INFO tab's figures; the session (the log, the
-# crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports.
-foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls)
+# crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports;
+# the network game's hello and rows (ctr_netplay.cpp, issue #178).
+foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen)
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
-# extras supplies plugy_picture and its embedded DC6s.
-foreach(_u stash stash_ui extras panel_ui points pages commands)
+# The stash, panels, extras, World Event and Uber Quest installers are called (red_app.cpp); extras
+# also supplies plugy_picture and its embedded DC6s.
+foreach(_u stash stash_ui extras panel_ui points pages commands world_event uber_quest)
     list(APPEND _port_units "${_port_root}/src/plugy/${_u}.cpp")
 endforeach()
 set_source_files_properties("${_port_root}/src/plugy/extras.cpp" PROPERTIES COMPILE_OPTIONS "-Wa,-I${_port_root}")
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
-list(FILTER _red_units EXCLUDE REGEX "/red_app\\.cpp$")   # (with the game itself, below: nothing else names it)
+list(FILTER _red_units EXCLUDE REGEX "/red_(app|depth)\\.cpp$")   # (with the game itself, below: nothing else names it)
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})
 set_target_properties(redivivus_ctr_port PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
 # (src/red/include before src: a header there of a name src has too is the red build's own
@@ -71,6 +73,11 @@ function(_redivivus_ctr_link)
         target_link_options(d2_modern PRIVATE "LINKER:--wrap=main")
         # The port's input into the game: it reads the layer's own header, so it is compiled
         # with the game.
+        set(_depth "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_depth.cpp")
+        target_sources(d2_modern PRIVATE "${_depth}")
+        set_source_files_properties("${_depth}" TARGET_DIRECTORY d2_modern PROPERTIES
+            INCLUDE_DIRECTORIES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src;${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/include;${CMAKE_SOURCE_DIR}"
+            COMPILE_DEFINITIONS "D2_TARGET_CLIENT=1")
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ctr-compat/red_input.cpp")
         target_sources(d2_modern PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_app.cpp")
         set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/red/red_app.cpp" TARGET_DIRECTORY d2_modern
@@ -82,7 +89,7 @@ function(_redivivus_ctr_link)
                        COMPILE_DEFINITIONS "D2_TARGET_CLIENT=1")
         # The calls ctr-compat stands in front of (compat.c says why for each): wrapped at the
         # game's own link, not in the flags every link has (CMake's test programs have no compat).
-        foreach(_w mkdir getcwd read write lseek __syscall_cond_signal __syscall_cond_broadcast __syscall_cond_wait __syscall_cond_wait_recursive __syscall_thread_create sched_yield)
+        foreach(_w mkdir getcwd read write lseek __syscall_cond_signal __syscall_cond_broadcast __syscall_cond_wait __syscall_cond_wait_recursive __syscall_thread_create CondVar_Wait sched_yield)
             target_link_options(d2_modern PRIVATE "LINKER:--wrap=${_w}")
         endforeach()
     endif()

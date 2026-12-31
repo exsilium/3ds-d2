@@ -22,6 +22,7 @@
 #include <3ds.h>
 
 #include <cstdarg>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
@@ -31,6 +32,7 @@
 #include <strings.h>
 
 #include "app/ctr_bottom.h"
+#include "game/controls_trace.h"
 #include "red/red_globals.h"
 #include "red/red_shell.h"
 #include "red_core.h"
@@ -123,11 +125,39 @@ bool host_path(const std::string &guest, bool write, std::string &host)
             host = path;
             return true;
         }
-        if (path == "plugy.tmp" || path == "PlugY/StashBtns.dc6" || path == "PlugY/SharedGoldBtns.dc6" ||
-            path == "PlugY/UnassignStatsBtns.dc6" || path == "PlugY/UnassignSkillsBtns.dc6" ||
-            path == "PlugY/EmptyPage.dc6" || path == "PlugY/StatsBackground.dc6") {
-            host = base + path;
-            return write || access(host.c_str(), F_OK) == 0;
+        // PlugY's own folder beside the saves (extras.cpp's panel_file, mod_file_native and
+        // plugy_picture, and patches/0008's mod-file hook). The mod-file check lowercases the
+        // name, so match each component without case, as the game-folder walk below does; a
+        // component not on the card yet takes the name as given when writing. What is not found
+        // here falls through, as before.
+        std::string lower = path;
+        for (char &ch : lower) ch = (char)tolower((unsigned char)ch);
+        if (lower == "plugy.tmp" || lower.compare(0, 6, "plugy/") == 0) {
+            std::string dir = base;
+            size_t at = 0;
+            bool ok = true;
+            while (at < path.size()) {
+                size_t end = path.find('/', at);
+                if (end == std::string::npos) end = path.size();
+                const std::string part = path.substr(at, end - at);
+                at = end + 1;
+                if (part.empty()) continue;
+                DIR *d = opendir(dir.c_str());
+                if (!d) { ok = false; break; }
+                std::string found;
+                while (struct dirent *e = readdir(d))
+                    if (strcasecmp(e->d_name, part.c_str()) == 0) { found = e->d_name; break; }
+                closedir(d);
+                if (found.empty()) {
+                    if (!write) { ok = false; break; }
+                    found = part;
+                }
+                dir += "/" + found;
+            }
+            if (ok) {
+                host = dir;
+                return write || access(host.c_str(), F_OK) == 0;
+            }
         }
     }
     if (write) return false;
@@ -187,12 +217,53 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
         std::memcpy(out, dialog->parts, sizeof dialog->parts);
         return true;
     }
+    // d2_menus accepts image addresses only. Keep the two Escape blocks
+    // disjoint from both the mapped globals and each other across links.
+    constexpr uint32_t head = 0x00fe0000, rows = 0x00ff0000, stride = 0x550;
+    constexpr uint32_t headPtr = 0x007bc93c, rowsPtr = 0x007bc940;
+    if (va >= head && va < 0x01000000) {
+        uint32_t header = 0, table = 0;
+        for (size_t i = 0; i < red::globals_count; ++i) {
+            const auto &g = red::globals[i];
+            if (!g.at) continue;
+            if (g.exe == headPtr) std::memcpy(&header, (const void *)g.at, 4);
+            if (g.exe == rowsPtr) std::memcpy(&table, (const void *)g.at, 4);
+        }
+        // Both point into static menu records. Like the mapped globals
+        // themselves they are in the linked image, not the game heap.
+        if (!header || !table) return false;
+        uint32_t count;
+        std::memcpy(&count, (const void *)header, 4);
+        if (!count || count > 16) return false;
+        if (game::controls_trace() && va == head) {
+            static uint32_t last;
+            if (header != last) {
+                last = header;
+                logf("menu: Escape header %08lx, rows %08lx, count %lu",
+                     (unsigned long)header, (unsigned long)table, (unsigned long)count);
+            }
+        }
+        const bool row = va >= rows;
+        const uint32_t offset = va - (row ? rows : head);
+        const uint32_t size = row ? count * stride : 8;
+        const uint32_t base = row ? table : header;
+        if (offset >= size || n > size - offset || base + offset < base) return false;
+        std::memcpy(out, (const void *)(base + offset), n);
+        return true;
+    }
     // A variable of the game's, by its address in Game.exe.
     for (size_t i = 0; i < red::globals_count; i++) {
         const red::Global &g = red::globals[i];
         if (va >= g.exe && va - g.exe < g.size) {
             const uint32_t off = va - g.exe;
             if (off + n > g.size || !g.at) return false;
+            if (n == 4 && (va == headPtr || va == rowsPtr)) {
+                uint32_t ptr;
+                std::memcpy(&ptr, (const void *)g.at, 4);
+                if (ptr) ptr = va == headPtr ? head : rows;
+                std::memcpy(out, &ptr, 4);
+                return true;
+            }
             const uint32_t there = off < g.have ? (g.have - off < n ? g.have - off : n) : 0;
             std::memcpy(out, (const uint8_t *)g.at + off, there);
             std::memset((uint8_t *)out + there, 0, n - there);

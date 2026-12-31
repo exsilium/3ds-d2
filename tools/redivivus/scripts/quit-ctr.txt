@@ -1,0 +1,4 @@
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 quit

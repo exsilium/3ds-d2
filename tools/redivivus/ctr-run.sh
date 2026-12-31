@@ -16,6 +16,46 @@
 # CTR_RUN_OUT=<dir> puts what comes back there instead of build/redivivus/ctr/run/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card.
+# Keep the pictures and save manifests, discard the card with its Tester.
+if [ "${1:-}" = --fixture ]; then
+    [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR SCRIPT ..." >&2; exit 1; }
+    game="$(cd "$2" && pwd)"
+    shift 2
+    az="${AZAHAR:-$("$ROOT/scripts/fetch-azahar.sh")}"
+    base="$ROOT/build/redivivus/ctr"
+    mkdir -p "$base"
+    suite="$(mktemp -d "$base/suite.XXXXXX")"
+    echo "Fixture results: $suite"
+    card="$suite/portable"
+    mkdir -p "$card/user/config"
+    trap 'rm -rf "$card"' EXIT
+    case "$az" in
+    */Azahar.app/Contents/MacOS/*)
+        cp -R "${az%/Contents/MacOS/*}" "$card/Azahar.app"
+        export AZAHAR="$card/Azahar.app/Contents/MacOS/azahar" ;;
+    *.AppImage)
+        cp "$az" "$card/azahar.AppImage"
+        export AZAHAR="$card/azahar.AppImage" ;;
+    *) echo "Fixture needs Azahar.app or an AppImage" >&2; exit 1 ;;
+    esac
+    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=0\n[Miscellaneous]\ncheck_for_update_on_start\\default=false\ncheck_for_update_on_start=false\n' > "$card/user/config/qt-config.ini"
+    export AZAHAR_SDMC="$card/user/sdmc"
+    root="$AZAHAR_SDMC/3ds/3ds-d2"
+    mkdir -p "$root"
+    ln -s "$game" "$root/game"
+    save="$root/save/Diablo II/Save"
+    i=0
+    for name in world "$@"; do
+        [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
+        export CTR_RUN_OUT="$suite/$i-$name"
+        RED_FIXTURE=1 "$ROOT/tools/redivivus/ctr-run.sh" "${FIXTURE_SECONDS:-180}" "$name"
+        [ -s "$save/Tester.d2s" ] || { echo "Missing fixture character" >&2; exit 1; }
+        (cd "$save" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort) > "$CTR_RUN_OUT/save.sha256"
+        i=$((i + 1))
+    done
+    exit 0
+fi
 secs="${1:-90}" script="${2:-title-ctr}"
 elf="$ROOT/build/redivivus/ctr/b/diablo2.elf" cia="${3:-}"
 if [ -n "$cia" ]; then
@@ -75,7 +115,8 @@ rm -f "$red/input.txt"
 [ ! -f "$ROOT/tools/redivivus/scripts/$script.input.txt" ] || cp "$ROOT/tools/redivivus/scripts/$script.input.txt" "$red/input.txt"
 # (The characters are the AOT build's folder's too, so nothing there is removed but the one the
 # scripts make: a script that makes "Tester" finds no other of that name.)
-rm -rf "$red/Save"; rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*
+rm -rf "$red/Save"
+[ -n "${RED_FIXTURE:-}" ] || rm -f "$SD/3ds/3ds-d2/save/Diablo II/Save"/Tester.*
 cp "$ROOT/tools/redivivus/scripts/$script.txt" "$red/script.txt"
 # (A copy under a name of this run's own: the instance started for it is found by that name, and
 # no other Azahar on this machine is touched.)
@@ -122,6 +163,8 @@ case "$AZ" in
 */Azahar.app/Contents/MacOS/*) open -n "${AZ%/Contents/MacOS/*}" --args "$run" ;;
 *) "$AZ" "$run" & ;;
 esac
+sleep 1
+echo "Azahar pid: $(mine)"
 echo "the red build in Azahar for $secs s (script $script)"
 for _ in $(seq 1 "$secs"); do
     sleep 1

@@ -72,6 +72,8 @@ CMD   ?= game.exe -w
 .PHONY: FORCE run run-built host clean
 host: $(HOST)
 
+# (M4_OWN_VERDICT=1: the lane judges the run itself and its script has no checks of its own, as
+# the net lane's host and join scripts have none: no result line is then no failure.)
 define RUN_GAME
 	@test -f $(GAME)/Game.exe || { echo "no Game.exe in $(GAME)"; exit 2; }
 	@test -x $(HOST) || { echo "no $(HOST): make host first"; exit 2; }
@@ -82,7 +84,7 @@ define RUN_GAME
 	 echo "--- stdout:"; tail -40 $(OUT)/out.txt; echo "--- write root:"; find $(OUT)/write -type f | head -40; echo "--- shots:"; ls $(OUT)/shots; \
 	 grep -E '^\[rt\] RESULT script' $(OUT)/err.txt; \
 	 if grep -q '^\[rt\] RESULT script FAIL' $(OUT)/err.txt; then exit 4; fi; \
-	 if [ -n "$$M4_SCRIPT" ] && ! grep -q '^\[rt\] RESULT script PASS' $(OUT)/err.txt; then \
+	 if [ -n "$$M4_SCRIPT" ] && [ -z "$$M4_OWN_VERDICT" ] && ! grep -q '^\[rt\] RESULT script PASS' $(OUT)/err.txt; then \
 	   echo "script lane: no RESULT script PASS (the run produced no result line)"; exit 4; \
 	 fi   # a script lane without its PASS failed (proposal 27, issue #206); the plain menu run (no M4_SCRIPT) expects no RESULT line
 endef

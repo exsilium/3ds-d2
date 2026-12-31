@@ -93,6 +93,7 @@ void crash_report(const uint32_t r[16], uint32_t far)
 
 void at_end()
 {
+    std::fprintf(stderr, "red: entering session exit handler\n");
     input::stop_input_sampler();
     red_end_say();
     std::fflush(stdout);
@@ -156,6 +157,6 @@ extern "C" int __wrap_main(int argc, char **argv)
     g_to_log = true;
     red_start_say();
     gfxExit();
-    std::atexit(at_end);
+    if (std::atexit(at_end)) std::fprintf(stderr, "red: cannot register session exit handler\n");
     return __real_main(argc, argv);
 }

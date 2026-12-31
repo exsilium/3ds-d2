@@ -15,6 +15,8 @@
 // PANEL and ZOOM, the map's places, the notices, the profiler's rows.
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"
+#include "app/ctr_netplay.h"
+#include "app/ctr_top_screen.h"
 #include "app/ctr_session.h"
 #include "app/ctr_settings.h"
 #include "app/ctr_stats.h"
@@ -28,6 +30,8 @@
 #include "game/item_pick.h"
 #include "game/osk.h"
 #include "game/second_screen.h"
+#include "game/depth_tags.h"
+#include "plugy/stash.h"
 #include "red/red_shell.h"
 #include "runtime/cpu.h"
 #include "runtime/rt_host.h"
@@ -97,7 +101,7 @@ void setup()
     h.map_places = [](game::Pad &, bool, bool, uint64_t) {};
     h.apply_controls = settings::apply_controls;
     h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
-    h.notices = [] {};
+    h.notices = [] { g_ss.set_notice(plugy::take_load_notice()); };
     h.request_shot = session::request_shot;
     h.shot_result = session::shot_result;
     h.controls_cost = [](uint64_t, size_t) {};
@@ -122,6 +126,8 @@ void setup()
         settings::load();
         red::install_stash(g_ss);
         red::install_panels(g_ss);
+        red::install_extras(g_ss);   // PlugY's extras, the World Event and the Uber Quest (task 31)
+        red::install_events(g_ss);
     }
     {
         stats::Shell st;
@@ -155,6 +161,22 @@ void setup()
             session::logline(r == 1 ? "network: no memory for the socket service's buffer" : "network: the socket service did not start");
         return r == 0;
     });
+    // The network game's hello and rows (issue #178), the app's own unit as the AOT build uses it
+    // (ctr_game.cpp): this console's rows said in its hello, the host's read when joined, the rows in
+    // effect written where the input reads them. What applying them does on this core's account: the
+    // controls' options (PlugY's own rows are followed by its glue at each server frame, src/red/red_extras.cpp; the gold pickup is not this build's yet).
+    {
+        netplay::Shell ns;
+        ns.screen = &g_ss;
+        ns.play_now = &g_play_now;
+        netplay::Hooks nh;
+        nh.apply_rows = [](uint32_t, const game::PlayNumbers &) { settings::apply_controls(); };
+        netplay::setup(ns, nh);
+        topscreen::Hooks th;   // this core takes the depth tags in the renderer's slots (red_depth.cpp)
+        th.depth_tags_want = [](int want) { red_depth_present(want); };
+        topscreen::setup(&g_ss, th);
+        netplay::start();
+    }
     load_autoplay();
     std::printf("red: render core at input setup: %d\n", present::render_core());
 }
@@ -215,6 +237,11 @@ void frame_size(int width, int height)
 
 void before_stage(const rt::Frame &f)
 {
+    // The network game's hello and rows (ctr_netplay.cpp), as ctr_game.cpp's own hook does.
+    netplay::step();
+    // The top screen's wide row and 3D mode (ctr_top_screen.cpp), as ctr_game.cpp's own hook does.
+    topscreen::step();
+
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
     game::automap_frame(f.pixels, f.width, f.height, f.stride);
@@ -227,6 +254,7 @@ present::BottomDraw draw_bottom_view(const present::BottomFrame &frame)
 {
     const present::BottomDraw r = bottom::draw_view(frame);
     if (r.drawn) red_bottom_shown(bottom::shown_buffer());   // (for the screens' test picture)
+    red_capture_screens();
     return r;
 }
 
@@ -234,7 +262,13 @@ void show_stats(float fps, float draw_ms, float worst_ms)
 {
     stats::show_stats(fps, draw_ms, worst_ms);
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
-    if (n++ % 10 == 0) std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms\n", fps, draw_ms, worst_ms);
+    if (n++ % 10 == 0) {
+        uint32_t worlds, calls, runs;
+        game::depth_tags_stats(worlds, calls, runs);
+        if (worlds) std::printf("red: depth: %lu worlds, %lu draws, %lu runs\n",
+                                (unsigned long)worlds, (unsigned long)calls, (unsigned long)runs);
+        std::printf("red: frames: %.1f a second, %.1f ms to draw one, the longest gap %.0f ms\n", fps, draw_ms, worst_ms);
+    }
 }
 
 }   // namespace red

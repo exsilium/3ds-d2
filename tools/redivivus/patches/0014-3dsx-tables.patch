@@ -1,0 +1,172 @@
+--- a/Source/D2Headers/d2_platform.h
++++ b/Source/D2Headers/d2_platform.h
+@@ -63,6 +63,16 @@
+ #    define D2_PACKED_BEGIN
+ #    define D2_PACKED_END
+ #  endif
++#endif
++
++// Only in-memory tables with static pointers. A 3dsx relocation needs
++// a word-aligned slot in every row. Keep file and wire records packed.
++#if defined(__3DS__)
++#  define D2_POINTER_TABLE struct
++#  define D2_POINTER_TABLE_END
++#else
++#  define D2_POINTER_TABLE D2_PACKED_BEGIN struct __attribute__((packed))
++#  define D2_POINTER_TABLE_END D2_PACKED_END
+ #endif
+ 
+ // Core type aliases MUST come before system headers to prevent
+--- a/Source/globals/globals.h
++++ b/Source/globals/globals.h
+@@ -1012,12 +1012,12 @@
+ 
+ #ifndef D2_DEFINED_D2UIConfigTabEntryStrc
+ #define D2_DEFINED_D2UIConfigTabEntryStrc
+-D2_PACKED_BEGIN struct __attribute__((packed)) D2UIConfigTabEntryStrc {
++D2_POINTER_TABLE D2UIConfigTabEntryStrc {
+     /* 0x00 */ uint16_t nLabelStringId; // String table SID for this column/tab label - read by ControlConfigCalcColumnBounds and DrawConfigControlsMenu
+     /* 0x02 */ void (*pfnAction)(); // Function called when this tab's button is clicked (unaligned - the table is packed)
+     /* 0x06 */ int nTabId; // Tab identifier (1=keys, 2=mouse, 3=gamepad)
+     /* 0x0A */ int32_t aBounds[4]; // Four ints: left, right, top, bottom of this column, filled in by ControlConfigCalcColumnBounds
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ #endif // D2_DEFINED_D2UIConfigTabEntryStrc
+ 
+ #ifndef D2_DEFINED_D2UIFlagDescStrc
+--- a/Source/D2Client/D2Client.h
++++ b/Source/D2Client/D2Client.h
+@@ -166,12 +166,12 @@
+ // Data types
+ #ifndef D2_DEFINED_BetaScreenEntry
+ #define D2_DEFINED_BetaScreenEntry
+-D2_PACKED_BEGIN struct __attribute__((packed)) BetaScreenEntry {
++D2_POINTER_TABLE BetaScreenEntry {
+     /* 0x00 */ uint32_t lastLoadTick; // last GetTickCount when slide was loaded
+     /* 0x04 */ struct DC6 * cachedImage; // cached DC6 image
+     /* 0x08 */ uint8_t paletteIndex; // palette override ID
+     /* 0x09 */ char * fileName; // path token for wsprintf
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ #endif // D2_DEFINED_BetaScreenEntry
+ #ifndef D2_DEFINED_ButtonImplementation
+ #define D2_DEFINED_ButtonImplementation
+@@ -486,12 +486,12 @@
+ #endif // D2_DEFINED_D2CharSelSaveDataStrc
+ #ifndef D2_DEFINED_D2ChatCommandStrc
+ #define D2_DEFINED_D2ChatCommandStrc
+-D2_PACKED_BEGIN struct __attribute__((packed)) D2ChatCommandStrc {
++D2_POINTER_TABLE D2ChatCommandStrc {
+     /* 0x00 */ char * pszCommand; // command text, e.g. "/players"
+     /* 0x04 */ short nCommandType; // 3 = whole-line match, otherwise prefix match; low byte is the value returned through pbCommandType
+     /* 0x06 */ int bTakesParameter; // non-zero: tokenize a parameter after the command
+     /* 0x0A */ int bAllowedInSinglePlayer; // zero: skipped unless the game type is not GAMETYPE_SINGLEPLAYER
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ #endif // D2_DEFINED_D2ChatCommandStrc
+ #ifndef D2_DEFINED_D2ChatPacketBuildStrc
+ #define D2_DEFINED_D2ChatPacketBuildStrc
+@@ -2584,13 +2584,13 @@
+ #endif // D2_DEFINED_D2NpcGreetingSoundsStrc
+ #ifndef D2_DEFINED_D2NpcMenuOptions
+ #define D2_DEFINED_D2NpcMenuOptions
+-D2_PACKED_BEGIN struct __attribute__((packed)) D2NpcMenuOptions {
++D2_POINTER_TABLE D2NpcMenuOptions {
+     /* 0x00 */ int nNpcId;
+     /* 0x04 */ int nOptionsCount;
+     /* 0x08 */ short nOptionStringId[5];
+     /* 0x12 */ D2NpcMenuOptionFunc nOptionCallback[5];
+     /* 0x26 */ uint8_t bEnabled;
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ #endif // D2_DEFINED_D2NpcMenuOptions
+ #ifndef D2_DEFINED_D2NpcQuestCallbackEntry
+ #define D2_DEFINED_D2NpcQuestCallbackEntry
+@@ -2615,7 +2615,7 @@
+ #endif // D2_DEFINED_D2NpcShopButtonStrc
+ #ifndef D2_DEFINED_D2NPCSpeechStrc
+ #define D2_DEFINED_D2NPCSpeechStrc
+-D2_PACKED_BEGIN struct __attribute__((packed)) D2NPCSpeechStrc {
++D2_POINTER_TABLE D2NPCSpeechStrc {
+     /* 0x00 */ int nNpcID;
+     /* 0x04 */ uint8_t nAct;
+     /* 0x05 */ struct D2SpeechBankStrc * pBank;
+@@ -2626,7 +2626,7 @@
+     /* 0x13 */ bool bActPortal; // npc is a 'act portal'
+     /* 0x14 */ bool bNoIntro; // npc doesnt have an introduction
+     /* 0x15 */ uint8_t bGreeting;
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ #endif // D2_DEFINED_D2NPCSpeechStrc
+ #ifndef D2_DEFINED_D2ObjectRngShrines
+ #define D2_DEFINED_D2ObjectRngShrines
+--- a/Source/D2Client/Game/Game.h
++++ b/Source/D2Client/Game/Game.h
+@@ -41,12 +41,12 @@
+ // Data types
+ #ifndef D2_DEFINED_BetaScreenEntry
+ #define D2_DEFINED_BetaScreenEntry
+-D2_PACKED_BEGIN struct __attribute__((packed)) BetaScreenEntry {
++D2_POINTER_TABLE BetaScreenEntry {
+     /* 0x00 */ uint32_t lastLoadTick; // last GetTickCount when slide was loaded
+     /* 0x04 */ struct DC6 * cachedImage; // cached DC6 image
+     /* 0x08 */ uint8_t paletteIndex; // palette override ID
+     /* 0x09 */ char * fileName; // path token for wsprintf
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ 
+ #endif // D2_DEFINED_BetaScreenEntry
+ #if !defined(D2_MODULE_LIBRARIES) || defined(D2_MODULE_D2Client)
+--- a/Source/D2Client/UI/Chat.h
++++ b/Source/D2Client/UI/Chat.h
+@@ -65,12 +65,12 @@
+ #endif // D2_MODULE_D2Client
+ #ifndef D2_DEFINED_D2ChatCommandStrc
+ #define D2_DEFINED_D2ChatCommandStrc
+-D2_PACKED_BEGIN struct __attribute__((packed)) D2ChatCommandStrc {
++D2_POINTER_TABLE D2ChatCommandStrc {
+     /* 0x00 */ char * pszCommand; // command text, e.g. "/players"
+     /* 0x04 */ short nCommandType; // 3 = whole-line match, otherwise prefix match; low byte is the value returned through pbCommandType
+     /* 0x06 */ int bTakesParameter; // non-zero: tokenize a parameter after the command
+     /* 0x0A */ int bAllowedInSinglePlayer; // zero: skipped unless the game type is not GAMETYPE_SINGLEPLAYER
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ 
+ #endif // D2_DEFINED_D2ChatCommandStrc
+ #ifndef D2_DEFINED_D2ChatPacketBuildStrc
+--- a/Source/D2Client/UI/npcmenu.h
++++ b/Source/D2Client/UI/npcmenu.h
+@@ -58,13 +58,13 @@
+ #endif // D2_DEFINED_D2HirelingHireData
+ #ifndef D2_DEFINED_D2NpcMenuOptions
+ #define D2_DEFINED_D2NpcMenuOptions
+-D2_PACKED_BEGIN struct __attribute__((packed)) D2NpcMenuOptions {
++D2_POINTER_TABLE D2NpcMenuOptions {
+     /* 0x00 */ int nNpcId;
+     /* 0x04 */ int nOptionsCount;
+     /* 0x08 */ short nOptionStringId[5];
+     /* 0x12 */ D2NpcMenuOptionFunc nOptionCallback[5];
+     /* 0x26 */ uint8_t bEnabled;
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ 
+ #endif // D2_DEFINED_D2NpcMenuOptions
+ #ifndef D2_DEFINED_D2NpcQuestCallbackEntry
+@@ -80,7 +80,7 @@
+ #endif // D2_DEFINED_D2NpcQuestCallbackEntry
+ #ifndef D2_DEFINED_D2NPCSpeechStrc
+ #define D2_DEFINED_D2NPCSpeechStrc
+-D2_PACKED_BEGIN struct __attribute__((packed)) D2NPCSpeechStrc {
++D2_POINTER_TABLE D2NPCSpeechStrc {
+     /* 0x00 */ int nNpcID;
+     /* 0x04 */ uint8_t nAct;
+     /* 0x05 */ struct D2SpeechBankStrc * pBank;
+@@ -91,7 +91,7 @@
+     /* 0x13 */ bool bActPortal; // npc is a 'act portal'
+     /* 0x14 */ bool bNoIntro; // npc doesnt have an introduction
+     /* 0x15 */ uint8_t bGreeting;
+-}; D2_PACKED_END
++}; D2_POINTER_TABLE_END
+ 
+ #endif // D2_DEFINED_D2NPCSpeechStrc
+ #ifndef D2_DEFINED_D2SpeechBankStrc

@@ -45,11 +45,11 @@ let said = "";
 const drafts = new Map<number, string>();
 let logOpen: boolean | null = null;   // the session's log: open while it is worked on, unless said
 
-const WORD: Record<string, string> = { offered: "offered", working: "working", waiting: "waiting for a decision", done: "done", failed: "failed", cancelled: "cancelled" };
-const ICON: Record<string, string> = { offered: "◌", working: "●", waiting: "?", done: "✓", failed: "✕", cancelled: "–" };
-const ORDER: Record<string, number> = { waiting: 0, working: 1, offered: 2, failed: 3, done: 4, cancelled: 5 };
+const WORD: Record<string, string> = { offered: "offered", working: "working", quiet: "not heard from", waiting: "waiting for a decision", done: "done", failed: "failed", cancelled: "cancelled" };
+const ICON: Record<string, string> = { offered: "◌", working: "●", quiet: "…", waiting: "?", done: "✓", failed: "✕", cancelled: "–" };
+const ORDER: Record<string, number> = { waiting: 0, working: 1, quiet: 1, offered: 2, failed: 3, done: 4, cancelled: 5 };
 const nowS = () => Math.floor(Date.now() / 1000);
-const live = (t: Task) => t.status === "working" || t.status === "offered";
+const live = (t: Task) => t.status === "working" || t.status === "quiet" || t.status === "offered";
 
 function badge(t: Task): HTMLElement {
   return h("span", { class: `task-badge is-${t.status}`, title: t.error ?? "" }, h("i", null, ICON[t.status] ?? "·"), WORD[t.status] ?? t.status);
@@ -57,10 +57,11 @@ function badge(t: Task): HTMLElement {
 /** How long it has taken, counted on while it is worked on (the element is kept up by tick()). */
 function clock(t: Task): HTMLElement {
   const el = h("span", { class: "task-clock" });
-  // (Counted on only while it is worked on: an offered task is not, and shows no live clock — one
-  // resumed before a resume cleared its last round's started still has it in the data, and must
-  // not count up from then as if it were being worked on now.)
-  const counting = t.status === "working" && t.started != null;
+  // (Counted on while it is worked on or its agent is not heard from — the round may be going
+  // on: an offered task is not, and shows no live clock — one resumed before a resume cleared
+  // its last round's started still has it in the data, and must not count up from then as if it
+  // were being worked on now.)
+  const counting = (t.status === "working" || t.status === "quiet") && t.started != null;
   if (t.started != null && (counting || t.ended != null)) {
     el.dataset.from = String(t.started);
     if (t.ended != null) el.dataset.to = String(t.ended);
@@ -96,7 +97,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   // ---- the head: what there is, and a task given ----
   const count = (s: string) => tasks.filter((t) => t.status === s).length;
   const pills = h("div", { class: "task-pills" });
-  const drawPills = () => pills.replaceChildren(...(["waiting", "working", "offered", "done", "failed"] as const).filter((s) => count(s))
+  const drawPills = () => pills.replaceChildren(...(["waiting", "working", "quiet", "offered", "done", "failed"] as const).filter((s) => count(s))
     .map((s) => h("span", { class: `task-badge is-${s}` }, h("i", null, ICON[s]), `${count(s)} ${s === "waiting" ? (count(s) === 1 ? "waits for a decision" : "wait for a decision") : WORD[s]}`)));
   drawPills();
 
@@ -173,7 +174,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   const thread = talk(own ? messageActs(() => open?.task.issue ?? null) : undefined), threadBox = thread.el, headBox = h("div"), logBox = h("pre", { class: "term" }), waitBox = h("div");
   let shownStatus = "";
   const steps = (t: Task): HTMLElement => {
-    const at = t.status === "offered" ? 0 : t.status === "working" ? 1 : t.status === "waiting" ? 2 : 3;
+    const at = t.status === "offered" ? 0 : t.status === "working" || t.status === "quiet" ? 1 : t.status === "waiting" ? 2 : 3;
     const names = ["Given", "Worked on", t.status === "waiting" ? "A decision" : "Its answer", t.status === "failed" ? "Failed" : t.status === "cancelled" ? "Cancelled" : "Done"];
     return h("div", { class: `task-steps is-${t.status}` }, names.map((n, i) => h("div", { class: `step${i < at ? " past" : i === at ? " now" : ""}` }, h("i", null, i < at ? "✓" : String(i + 1)), h("span", null, n))));
   };
@@ -183,7 +184,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
     if (t.status !== shownStatus) {
       shownStatus = t.status;
       const buttons: HTMLElement[] = [];
-      if (own && ["offered", "working", "waiting"].includes(t.status))
+      if (own && ["offered", "working", "quiet", "waiting"].includes(t.status))
         buttons.push(h("button", { type: "button", onclick: () => { if (window.confirm(`Cancel task ${t.id}?`)) void act(() => api(`/api/tasks/${t.id}/cancel`, {})); } }, "Cancel"));
       if (own && t.status === "failed")
         buttons.push(h("button", { type: "button", class: "primary", onclick: () => void act(() => api(`/api/tasks/${t.id}/resume`, {})) }, "Offer it again"));
@@ -197,7 +198,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           fact("Machine", h("span", { class: "mono" }, t.agent)), fact("Branch", h("span", { class: "mono" }, t.branch)), fact("Cut from", h("span", { class: "mono" }, t.base)),
           fact("Round", String(t.round || "–")), t.session ? fact("Session", h("span", { class: "mono" }, t.session)) : null, fact("Took", clock(t)), fact("Turns, at most", String(t.turns)), fact("Time, at most", `${t.minutes ?? 60} min a round`),
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
-        t.error ? h("p", { class: "error" }, t.error) : null,
+        t.error ? h("p", { class: t.status === "quiet" ? "dim" : "error" }, t.error) : null,
         (() => {
           const c = cost(t);
           if (!c) return null;
@@ -219,7 +220,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
         t.clone ? h("div", { class: "task-clone" }, h("span", null, "Its clone on ", h("span", { class: "mono" }, t.agent), `: ${gb(t.clone.bytes)}, `,
           t.clone.pushed ? "nothing in it that is not at the remote (nothing is lost with it)." : h("b", { class: "error" }, "it holds work that is nowhere else: commits not pushed, or changed files.")),
           t.drop_clone ? h("span", { class: "chip st-running" }, "to be removed at the agent's next call")
-            : own && !["working", "offered"].includes(t.status) ? h("button", { type: "button", class: "chip danger", onclick: () => {
+            : own && !["working", "offered", "quiet"].includes(t.status) ? h("button", { type: "button", class: "chip danger", onclick: () => {
               if (window.confirm(t.clone!.pushed ? `Remove task ${t.id}'s clone on ${t.agent}?` : `Remove task ${t.id}'s clone on ${t.agent}? It holds work that was NOT pushed: the commits and changes in it are lost for good.`)) void act(() => api(`/api/tasks/${t.id}/drop-clone`, {}));
             } }, "Drop the clone") : null) : null,
         t.issue ? h("details", { class: "task-words task-issue" },

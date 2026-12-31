@@ -1128,6 +1128,58 @@ try {
     }
   }
 
+  // ---- an agent not heard from, and back (task 84, part 1) ----
+  // A hand-driven machine, "quietly": its last_seen is put back by hand, as a machine that slept
+  // or lost the network would leave it. The task is quiet — not failed — and says what is known;
+  // the agent's next call that says the task is still running brings it back to working, with how
+  // long it was away said in the thread, and the chief is told once each way, not at every poll.
+  {
+    const madeQ = mintToken(labRoot, "quietly");
+    const tk = (await open(madeQ.token)).json.token as string;
+    eq("quietly registers", (await j("POST", "/api/agent/register", { name: "quietly", protocol: 1, spec: {}, can: { work: true, tests: true, targets: [], why_not: {} } }, tk)).status, 200);
+    const oneQ = async (id: number) => (await j("GET", `/api/tasks/${id}`)).json;
+    const pollQ = (more: Record<string, unknown> = {}) => j("POST", "/api/agent/poll", { name: "quietly", ...more }, tk);
+    const back = (seconds: number) => { const d = openDb(path.join(tmp, "lab.db")); d.prepare("UPDATE agents SET last_seen = ? WHERE name = 'quietly'").run(Math.floor(Date.now() / 1000) - seconds); d.close(); };
+    const events = async () => (await j("GET", "/api/chief/wait?since=0&timeout=0")).json.events as any[];
+
+    const t = await j("POST", "/api/tasks", { agent: "quietly", title: "A quiet task", goal: "g", done_when: "d", branch: "task/quiet-one" });
+    const id = t.json.id as number;
+    await pollQ();   // (takes the task)
+    eq("the task is taken", (await oneQ(id)).task.status, "working");
+    back(200);
+    const quiet = await until("the task goes quiet", async () => { const x = (await oneQ(id)).task; return x.status === "quiet" ? x : null; }, 15000);
+    check("quiet, not failed, and says what is known", !!quiet && /its agent has not been heard from for .+: the round may be going on/.test(quiet.error ?? ""), quiet?.error);
+    check("the tasks list says it too", /the round may be going on/.test(((await j("GET", "/api/tasks")).json as any[]).find((x) => x.id === id)?.error ?? ""));
+    check("the Floor shows the machine at the quiet task", ((await j("GET", "/api/floor")).json.machines as any[]).find((m) => m.name === "quietly")?.task?.status === "quiet");
+    eq("the chief is told once when it goes quiet", (await events()).filter((e) => e.kind === "task-quiet" && e.ref === `task-${id}`).length, 1);
+    eq("a note while quiet is taken (the round may be going on)", (await j("POST", "/api/agent/quietly/board", { thread: `task-${id}`, text: "the network dropped; still here." }, tk)).status, 200);
+    back(150);
+    eq("the call that says it is still running is not a cancel", (await pollQ({ running_task: id })).json.cancel, false);
+    eq("back to working", (await oneQ(id)).task.status, "working");
+    check("the thread says how long the agent was away", ((await oneQ(id)).messages as any[]).some((m) => m.author === "chief" && /was not heard from for 2 min \d+ s; its call says the round is still running/.test(m.text)), ((await oneQ(id)).messages as any[]).map((m) => m.text.slice(0, 70)));
+    eq("the chief is told once when it returns", (await events()).filter((e) => e.kind === "task-back" && e.ref === `task-${id}`).length, 1);
+    await pollQ({ running_task: id });
+    eq("and not at every poll", (await events()).filter((e) => e.kind === "task-back" && e.ref === `task-${id}`).length, 1);
+
+    // A tests job, the same: quiet with what is known, back to running at the call that says so.
+    const tj = await j("POST", "/api/tests", { agent: "quietly", commit: "0123abc", lanes: ["host"] });
+    const jid = tj.json.id as number;
+    await pollQ();   // (takes the job)
+    eq("the job is taken", (await j("GET", `/api/tests/${jid}`)).json.job.status, "running");
+    back(200);
+    const qj = await until("the job goes quiet", async () => { const x = (await j("GET", `/api/tests/${jid}`)).json.job; return x.status === "quiet" ? x : null; }, 15000);
+    check("the job is quiet, not failed, and says what is known", !!qj && /its agent has not been heard from for .+: the run may be going on/.test(qj.error ?? ""), qj?.error);
+    eq("the chief is told once when the job goes quiet", (await events()).filter((e) => e.kind === "tests-quiet" && e.ref === `tests-${jid}`).length, 1);
+    back(150);
+    eq("the call that says the job is still running is not a cancel", (await pollQ({ running_tests: jid })).json.cancel, false);
+    eq("the job is running again", (await j("GET", `/api/tests/${jid}`)).json.job.status, "running");
+    eq("the chief is told once when the job returns", (await events()).filter((e) => e.kind === "tests-back" && e.ref === `tests-${jid}`).length, 1);
+
+    // (Cleanup: nothing of quietly's is left running.)
+    await j("POST", `/api/tasks/${id}/cancel`, {});
+    await j("POST", `/api/tests/${jid}/cancel`, {});
+  }
+
   // ---- a commit's test lanes on the agent (#210) ----
   const tests = (more: Record<string, unknown>) => j("POST", "/api/tests", { agent: "far", commit: "0123abc", ...more });
   const tjob = async (id: number, q = "") => (await j("GET", `/api/tests/${id}${q}`)).json;

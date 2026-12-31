@@ -8,9 +8,11 @@
 //
 // A task is a goal, its scope, the branch to work on and what done means, given to one agent.
 // Only the lab's own machine makes one. Its states: offered (it waits for the agent), working
-// (the agent has taken it: its coding agent runs), waiting (the worker asked for a decision and
-// stopped; an answer in its thread and "resume" offer it again), done (sent back the same way,
-// with a note on what was wrong, where the review found the work unverified), failed, cancelled.
+// (the agent has taken it: its coding agent runs), quiet (its agent has not been heard from for
+// a while: the round may be going on — not failed, and back to working at the agent's next call
+// that says the task is still running), waiting (the worker asked for a decision and stopped; an
+// answer in its thread and "resume" offer it again), done (sent back the same way, with a note on
+// what was wrong, where the review found the work unverified), failed, cancelled.
 // What the worker leaves is in the task's folder (build/lab/tasks/<id>): what it said, its
 // REPORT.md or QUESTION.md, and result.json (the branch, its last commit, whether it is pushed).
 import fs from "node:fs";
@@ -20,6 +22,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { Refused } from "./refused.ts";
 import { putFile, SILENT_S } from "./agents.ts";
 import { readCost, readMark } from "../kinds.ts";
+import { howLong } from "../time.ts";
 import type { Core } from "./experiments.ts";
 
 export const THREAD = /^(general|task-[1-9]\d{0,8}|proposal-[1-9]\d{0,8}|issue-[1-9]\d{0,6}|experiment-[1-9]\d{0,8}|commit-[0-9a-f]{7,40})$/;
@@ -127,7 +130,10 @@ export interface Work {
   /** An agent's session, as its call has just said: what the agent writes from here on is that session's. */
   calls(agent: string, session: string): void;
   take(agent: string): TaskJob | null;
-  stopAsked(agent: string, id: number): boolean;
+  /** Whether the one it runs is to stop; a quiet task whose agent's call says it is still
+   * running goes back to working, said in its thread and to the chief. `heard` is when the agent
+   * was last heard from before this call. */
+  stopAsked(agent: string, id: number, heard?: number): boolean;
   lost(agent: string): void;
   file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
   done(agent: string, id: number, b: Record<string, unknown>): { status: string };
@@ -182,7 +188,14 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const c = held?.list?.find((x) => x.task === r.id);
       if (c) clone = { bytes: c.bytes, pushed: c.pushed };
     } catch { /* none said */ }
-    return { ...rest, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone, usage };
+    // (While its agent is not heard from, what is known is said where the task is shown: not
+    // failed — the round may be going on.)
+    let error = r.error;
+    if (r.status === "quiet") {
+      const a = db.prepare("SELECT last_seen FROM agents WHERE name = ?").get(r.agent) as { last_seen: number } | undefined;
+      error = `its agent has not been heard from for ${howLong(core.now() - (a?.last_seen ?? core.now()))}: the round may be going on`;
+    }
+    return { ...rest, error, thread: `task-${r.id}`, result: res, messages: n, last: last ?? null, clone, usage };
   };
   // What a message, a task or a package must never carry: checked for what the lab itself holds.
   const clean = (text: string, what: string) => {
@@ -266,16 +279,23 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     const r = row(id);
     if (!r || r.agent !== agent) throw new Refused(404, `no task ${id} of ${agent}'s`);
     const late = r.status === "failed" && r.error === SILENT;
-    if (r.status !== "working" && r.status !== "cancelled" && !late) throw new Refused(409, `task ${id} is ${r.status}`);
+    if (r.status !== "working" && r.status !== "quiet" && r.status !== "cancelled" && !late) throw new Refused(409, `task ${id} is ${r.status}`);
     return r;
   };
 
-  // An agent that stopped asking while it worked on one: the task has failed. What it brings later is still taken.
+  // An agent not heard from while it worked on one: the task is quiet — not failed, for the
+  // round may be going on (the machine slept, the network dropped). It goes back to working at
+  // the agent's next call that says the task is still running (stopAsked), and becomes failed
+  // only when the agent returns without it or the owner or the chief says so. The chief is told
+  // once, when it goes quiet.
   const watch = setInterval(() => {
     const rows = db.prepare(`
-      SELECT t.id FROM tasks t JOIN agents a ON a.name = t.agent
-      WHERE t.status = 'working' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number }[];
-    for (const r of rows) set(r.id, { status: "failed", ended: core.now(), error: SILENT });
+      SELECT t.id, t.agent, a.last_seen FROM tasks t JOIN agents a ON a.name = t.agent
+      WHERE t.status = 'working' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number; agent: string; last_seen: number }[];
+    for (const r of rows) {
+      set(r.id, { status: "quiet" });
+      tell("task-quiet", `task-${r.id}`, `Task ${r.id} on ${r.agent}: the agent has not been heard from for ${howLong(core.now() - r.last_seen)}; the round may be going on.`);
+    }
   }, 5000);
   watch.unref();
 
@@ -391,7 +411,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const r = row(id);
       if (!r) throw new Refused(404, `no task ${id}`);
       if (r.status === "offered" || r.status === "waiting") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled."); }
-      else if (r.status === "working") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
+      else if (r.status === "working" || r.status === "quiet") { set(id, { status: "cancelled", ended: core.now() }); add(`task-${id}`, "chief", "Cancelled: the worker is told to stop."); }
       else throw new Refused(409, `task ${id} is ${r.status}`);
       return { removed: false, task: shown(row(id)!) };
     },
@@ -432,7 +452,7 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     dropClone(id) {
       const r = row(id);
       if (!r) throw new Refused(404, `no task ${id}`);
-      if (r.status === "working" || r.status === "offered") throw new Refused(409, `task ${id} is ${r.status}: its clone is in use`);
+      if (r.status === "working" || r.status === "offered" || r.status === "quiet") throw new Refused(409, `task ${id} is ${r.status}: its clone is in use`);
       db.prepare("UPDATE tasks SET drop_clone = 1 WHERE id = ?").run(id);
       return { task: id, agent: r.agent };
     },
@@ -458,9 +478,18 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
         thread: messages(`task-${next.id}`).map((m) => ({ author: m.author, text: m.text, created: m.created })),
       };
     },
-    stopAsked(agent, id) {
+    stopAsked(agent, id, heard) {
       const r = row(id);
-      return !r || r.agent !== agent || r.status === "cancelled";
+      if (!r || r.agent !== agent) return true;
+      // (The agent's call says the task is still running: a quiet task is working again, and the
+      // thread says how long the agent was away. The chief is told once, not at every poll.)
+      if (r.status === "quiet" && typeof heard === "number") {
+        const away = Math.max(0, core.now() - heard);
+        set(id, { status: "working", error: null });
+        add(`task-${id}`, "chief", `The agent was not heard from for ${howLong(away)}; its call says the round is still running: working again.`);
+        tell("task-back", `task-${id}`, `Task ${id} on ${agent}: the agent was away for ${howLong(away)}; the round goes on.`);
+      }
+      return r.status === "cancelled";
     },
     lost(agent) {
       for (const r of db.prepare("SELECT id FROM tasks WHERE status = 'working' AND agent = ?").all(agent) as { id: number }[]) {
@@ -584,9 +613,10 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
       const id = Number(/^task-(\d+)$/.exec(thread)?.[1]);
       const r = row(id);
       if (!r || r.agent !== agent) throw new Refused(404, `thread: a task of ${agent}'s own`);
-      // (A round taken up after its agent died writes on after the silence failure, as its end is.)
+      // (A round taken up after its agent died writes on after the silence failure, as its end is;
+      // and while its agent is not heard from, the round may be going on.)
       const late = r.status === "failed" && r.error === SILENT;
-      if (r.status !== "working" && !late) throw new Refused(409, `task ${id} is ${r.status}: a worker writes in its thread while it works on it`);
+      if (r.status !== "working" && r.status !== "quiet" && !late) throw new Refused(409, `task ${id} is ${r.status}: a worker writes in its thread while it works on it`);
       return add(thread, agent, clean(words(b.text, "text", MESSAGE_MOST), "text"));
     },
     // ---- the agents' word on a proposal of the chief's (#224) ----

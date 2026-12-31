@@ -86,7 +86,7 @@ export async function boardPage(arg: string): Promise<HTMLElement> {
         h("div", { class: "board-thread-top" }, h("b", null, named(t)), h("span", { class: "spacer" }), h("span", { class: "dim" }, when(t.last))),
         h("div", { class: "task-last" }, avatar(t.last_author), h("span", null, first(t.last_text ?? "", 130))),
         h("div", { class: "board-thread-foot" }, issueChip(t), h("span", { class: "chip" }, `${t.messages} ${t.messages === 1 ? "message" : "messages"}`),
-          t.status ? h("span", { class: `task-badge is-${t.status}` }, t.status === "waiting" ? "waits for a decision" : t.status) : null))))
+          t.status ? h("span", { class: `task-badge is-${t.status}` }, t.status === "waiting" ? "waits for a decision" : t.status === "quiet" ? "not heard from" : t.status) : null))))
       : [h("div", { class: "dim" }, threads.length ? "No thread of that kind." : "No thread yet.")]));
   };
   drawList();

@@ -298,8 +298,8 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       // is started again under the new one.)
       const busy = [
         ...(db.prepare("SELECT id FROM experiments WHERE agent = ? AND status = 'running'").all(a) as { id: number }[]).map((r) => `experiment ${r.id}`),
-        ...(db.prepare("SELECT id FROM test_jobs WHERE agent = ? AND status = 'running'").all(a) as { id: number }[]).map((r) => `tests job ${r.id}`),
-        ...(db.prepare("SELECT id FROM tasks WHERE agent = ? AND status = 'working'").all(a) as { id: number }[]).map((r) => `task ${r.id}`),
+        ...(db.prepare("SELECT id FROM test_jobs WHERE agent = ? AND status IN ('running', 'quiet')").all(a) as { id: number }[]).map((r) => `tests job ${r.id}`),
+        ...(db.prepare("SELECT id FROM tasks WHERE agent = ? AND status IN ('working', 'quiet')").all(a) as { id: number }[]).map((r) => `task ${r.id}`),
       ];
       if (busy.length) throw new Refused(409, `${a} has work running (${busy.slice(0, 3).join(", ")}${busy.length > 3 ? ", …" : ""}): it ends before the name is changed`);
       const target = db.prepare("SELECT * FROM agents WHERE name = ?").get(b) as Record<string, unknown> | undefined;
@@ -450,11 +450,14 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
     },
     poll(b) {
       const name = known(b.name);
+      // (When the agent was last heard from before this call: a quiet task or job its call says
+      // is still running goes back to working, and the thread says how long it was away.)
+      const heard = (db.prepare("SELECT last_seen FROM agents WHERE name = ?").get(name) as { last_seen: number }).last_seen;
       seen(name);
       // (A tests job it runs, #210: asked the same way whether to stop.)
-      if (b.running_tests != null) return { job: null, cancel: tests ? tests.stopAsked(name, Number(b.running_tests)) : true };
+      if (b.running_tests != null) return { job: null, cancel: tests ? tests.stopAsked(name, Number(b.running_tests), heard) : true };
       // (A task its coding agent works on, #224: the same.)
-      if (b.running_task != null) return { job: null, cancel: work ? work.stopAsked(name, Number(b.running_task)) : true };
+      if (b.running_task != null) return { job: null, cancel: work ? work.stopAsked(name, Number(b.running_task), heard) : true };
       // (A view round on a proposal of the chief's, #224: the same; a decided proposal ends it.)
       if (b.running_view != null) return { job: null, cancel: work ? work.viewStopAsked(name, Number(b.running_view)) : true };
       if (b.running != null) {

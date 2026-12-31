@@ -11,7 +11,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { startServer } from "../src/dash/server.ts";
 import { mintToken } from "../src/dash/agents.ts";
 import { openDb } from "../src/dash/db.ts";
-import { checkEntryStart, imageTag, startAgent } from "../src/agent/main.ts";
+import { checkEntryStart, ccacheDir, imageTag, startAgent } from "../src/agent/main.ts";
 
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
@@ -1464,5 +1464,9 @@ check("an agent's image tag is its name in lower case", imageTag("Derelict-React
 check("two units of a machine have tags of their own", imageTag("Derelict-Reactor-Unit-2") !== imageTag("Derelict-Reactor"));
 check("what a tag cannot hold becomes a dash", imageTag("A b/C") === "a-b-c", imageTag("A b/C"));
 check("a name with nothing a tag can hold gives the plain tag", imageTag("//") === "local", imageTag("//"));
+// The red build's object cache is a folder under the agent's own checkout's build/, so every task
+// clone it starts shares one cache and two agents on a machine each have their own.
+check("an agent's cache is under its own checkout's build", ccacheDir("/x/agent") === "/x/agent/build/ccache", ccacheDir("/x/agent"));
+check("two agents' caches are apart", ccacheDir("/x/agent-a") !== ccacheDir("/x/agent-b"));
 console.log(`${failed ? "FAILED" : "ok"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

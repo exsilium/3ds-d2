@@ -11,8 +11,8 @@
 // The pad's sampling, the controls' turn, the on-screen keyboard's pump and autoplay's stepping
 // are the app's own unit (src/app/ctr_input.cpp, the one the AOT build uses); this file hands it
 // the red build's objects and answers what it asks of the app around it. What is answered with
-// nothing yet: HOME and the settings' save (service), screenshots, the item's description for
-// PANEL and ZOOM, the map's places, the notices, the profiler's rows.
+// nothing yet: the item's description for
+// PANEL and ZOOM, the map's places, the profiler's rows.
 #include "red/red_reads.h"
 #include "app/ctr_bottom.h"
 #include "app/ctr_input.h"

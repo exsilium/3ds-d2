@@ -30,7 +30,7 @@ void red::install_stash(game::SecondScreen &ss)
     configure();
 }
 
-// Network play and gold pickup are not installed yet.
+// Gold pickup is not installed yet.
 void game::set_gold_panel(uint32_t, bool) {}
 // (rt::net_role is the sockets' own answer now: src/red/red_net.cpp.)
 void rt::host_path_changed(const std::string &) {}

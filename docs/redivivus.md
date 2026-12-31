@@ -210,3 +210,51 @@ paced", and no player-modes lines. Save hashes are identical across the
 on/off runs. The memory-ctr walk did not reach the Blood Moor in this run
 (autoplay "expect level2" FAILED — the map seed varies); monster mode
 requests still came from monster-class units near the camp.
+
+### The fixture suite judges itself (#206, task 87, proposal 132)
+
+`tools/redivivus/ctr-run.sh --fixture <game-dir> <script> ...` runs world first and then the
+named scripts on one fresh portable card, and now judges each run itself instead of leaving the
+reading of the logs to a person. The judging lives in `tools/redivivus/ctr-judge.sh`, sourced by
+`ctr-run.sh` and by the red lane (`ctr-lane.sh`, whose own checks — Azahar's log, the read-past
+self-test — stay beside it); `tools/redivivus/ctr-judge-test.sh` checks the log checks against
+made-up runs. Each run gets one verdict line and the suite an exit status: **0** where every
+script PASSes, **1** where one plainly FAILs, **2** where the runs are only inconclusive.
+
+The cap per run is `FIXTURE_SECONDS` where it is set; otherwise the script's own last step says
+how long it needs: that time twice over, plus a minute (`judge_cap` in ctr-judge.sh, proposal
+135 — the old flat default of 180 s cut panels-ctr, whose quit is at 185 s, and stereo-ctr,
+whose close was still pending at 180 s). The margin's why: the script's clock is the emulated
+one (`SDL_GetTicks`), which runs slower than the wall's under load — about 1.2-1.3 to one seen
+(net-stash-ctr.txt's header), and task 81 saw a 148 s script still unclosed at 180 s wall and
+needed 300 s wall for a 185 s one — and the session close after the quit takes its own time.
+The runner prints the cap it gave each script before the run. A script with no step at all
+falls back to the old default of 180 s.
+
+A PASS says: the session closed (`session: closed` in game.log) within the cap; the script's own
+quit was seen (`Win32Posix: script <ms> ms: quit` in stderr.txt), not the cap; where the script
+has an autoplay beside it (`<script>.autoplay.txt`), game.log carries its result line
+(`autoplay: script done: N checks, M failed: PASS`) and no `autoplay: FAILED:` line; every
+picture the script asks for by name (`<ms> shot <name>.bmp`) was kept; no `red: fault` in
+game.log; no unmapped access in stderr.txt. A plain FAIL names what failed. Two verdicts are
+inconclusive rather than pass or fail:
+
+- **CUT** — the cap expired first: `cut by the cap at <s> s before its quit at <s> s` (or
+  `after its quit at <s> s, before the session closed`, when the quit was seen but the close was
+  still pending). ctr-run.sh records in each run's `run-status.txt` whether the cap expired,
+  whether the emulator was gone before the session closed (a faulted run no longer sleeps out
+  the cap), and the wall seconds the run took.
+- **LAYOUT** — a script marked `# fixture-mark: layout` in its own file (memory-ctr,
+  stereo-field-ctr, and the two pacing scripts that share memory-ctr's walk) whose autoplay
+  failed only on `expect levelN` checks: `walk did not arrive on this layout`. The mark says
+  the script's result depends on which of the camp's three layouts the new character drew
+  (tasks 68 and 79), so a missed walk is not a failure of what the script is about; any other
+  failed check on a marked script is still a plain FAIL. A script whose last step is not a quit
+  (cost-moor2.txt) waits for commands appended while it runs; the runner says so instead of
+  failing it for a quit it never had.
+
+What a verdict cannot tell: that a kept frame looks right (the check is that the picture was
+kept, not what is in it); what Azahar itself logged (the fixture verdict reads the run's own
+game.log and stderr.txt, not Azahar's log — the lane keeps that check); which layout a marked
+script drew (a LAYOUT verdict says the walk missed, not which of the three it was); and, for a
+PASS, that the walk went where a person would have walked.

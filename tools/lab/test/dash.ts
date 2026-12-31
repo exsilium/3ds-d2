@@ -64,7 +64,7 @@ function eq(what: string, got: unknown, want: unknown): void {
 {
   const sound = (over: Record<string, unknown> = {}) => ({
     worker: "gone", report: false, notes: false,
-    clone: { branch: "task/x", detached: false, commit: "abcdef123456", statusOk: true, lockStale: false, lockHeld: false,
+    clone: { scanned: true, branch: "task/x", detached: false, commit: "abcdef123456", statusOk: true, lockStale: false, lockHeld: false,
       fsckOk: true, fetched: true, remoteTip: "abcdef123456", behind: 0, unpushed: 0, dirty: 0, files: [], ...over },
   });
   const wanted = (over: Record<string, unknown> = {}) => ({ status: "working", branch: "task/x", base: "development", recoveries: 0, merged: false, ...over });
@@ -82,6 +82,7 @@ function eq(what: string, got: unknown, want: unknown): void {
     ["fsck does not pass: start again", sound({ fsckOk: false }), wanted(), "start-again", /fsck does not pass/],
     ["a live process holds the index lock: start again", sound({ lockHeld: true }), wanted(), "start-again", /holds its index lock/],
     ["a stale index lock, removed at the scan and said: still continue", sound({ lockStale: true }), wanted(), "continue"],
+    ["an older agent's scan, saying nothing of soundness: waits — not judged, not guessed", sound({ scanned: false }), wanted(), "waits", /says nothing of the clone's soundness/],
     ["the remote not reached at the scan (behind not known), otherwise sound: continue, taken as it is", sound({ fetched: false, behind: null, remoteTip: null }), wanted(), "continue", /not reached at the scan/],
     ["the branch already merged into its base at the remote: let go", sound(), wanted({ merged: true }), "let-go", /already merged into development/],
     ["merged wins over the once-only limit: let go, not waits", sound(), wanted({ merged: true, recoveries: 1 }), "let-go"],

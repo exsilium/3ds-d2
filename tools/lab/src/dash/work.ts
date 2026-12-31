@@ -231,11 +231,17 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
   };
   // What the chief is to be told of: written as it happens, read by the chief's wait.
   const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
-  /** What an agent says it left for a task, in words (task 84, part 3): the worker gone or none
-   * started, the clone there or not with its branch, last commit, commits not at the remote and
-   * uncommitted changes (their names, not their contents), and whether REPORT.md or NOTES.md
-   * were written. Nothing: the agent says nothing of the task — nothing is left of it here. */
-  interface LeftSeen { worker: string; clone: { branch: string; commit: string; unpushed: number; dirty: number; files: string[] } | null; report: boolean; notes: boolean }
+  /** What an agent says it left for a task, in words (task 84, part 3, with the soundness facts
+   * of task 85): the worker gone or none started, the clone there or not with its branch, last
+   * commit, commits not at the remote and uncommitted changes (their names, not their contents),
+   * and — where the agent's scan carries them — whether git answers in it, a stale index lock
+   * removed, fsck, detached, the remote reached, its tip and how far behind, and whether REPORT.md
+   * or NOTES.md were written. Nothing: the agent says nothing of the task — nothing is left of it
+   * here. `scanned` false: an agent of an older checkout, whose clone entry says none of the
+   * soundness facts. */
+  interface LeftSeen { worker: string; clone: { scanned: boolean; branch: string; detached: boolean; commit: string;
+    statusOk: boolean; lockStale: boolean; lockHeld: boolean; fsckOk: boolean; fetched: boolean;
+    remoteTip: string | null; behind: number | null; unpushed: number; dirty: number; files: string[] } | null; report: boolean; notes: boolean }
   const describeLeft = (e: LeftSeen | undefined): string => {
     if (!e) return "nothing is left of it on the machine";
     const parts = [e.worker === "gone" ? "its worker is gone" : "no worker was started for it"];
@@ -248,6 +254,20 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
     } else parts.push("the clone is not there");
     if (e.report) parts.push("REPORT.md was written");
     if (e.notes) parts.push("NOTES.md was written");
+    // (The soundness facts, where the scan carries them — appended after the words task 84 had.)
+    if (e.clone?.scanned) {
+      const c = e.clone;
+      const extra: string[] = [];
+      if (c.detached) extra.push("its HEAD is detached");
+      if (!c.statusOk) extra.push("git does not answer in it");
+      if (c.lockStale) extra.push("a stale index lock was removed");
+      if (c.lockHeld) extra.push("a live process holds its index lock");
+      if (!c.fsckOk) extra.push("git fsck does not pass");
+      if (c.behind != null && c.behind > 0) extra.push(`${c.behind} commit${c.behind === 1 ? "" : "s"} behind its remote`);
+      if (c.remoteTip) extra.push(`its remote's branch is at ${c.remoteTip}`);
+      if (!c.fetched) extra.push("the remote was not reached at the scan");
+      if (extra.length) parts.push(extra.join("; "));
+    }
     return parts.join("; ");
   };
   type ProposalRow = Omit<Proposal, "thread" | "messages" | "tasks" | "views" | "awaiting">;
@@ -553,8 +573,18 @@ export function startWork(db: DatabaseSync, core: Core, o: { secrets?: () => str
           task,
           worker: e.worker === "alive" || e.worker === "gone" ? e.worker : "none",
           clone: c ? {
+            // (scanned: the soundness facts are said at all — an older agent's entry says none.)
+            scanned: typeof c.statusOk === "boolean",
             branch: clean(c.branch, 120),
+            detached: c.detached === true,
             commit: typeof c.commit === "string" && /^[0-9a-f]{7,40}$/.test(c.commit) ? c.commit : "",
+            statusOk: c.statusOk === true,
+            lockStale: c.lockStale === true,
+            lockHeld: c.lockHeld === true,
+            fsckOk: c.fsckOk === true,
+            fetched: c.fetched === true,
+            remoteTip: typeof c.remoteTip === "string" && /^[0-9a-f]{7,40}$/.test(c.remoteTip) ? c.remoteTip : null,
+            behind: Number.isInteger(c.behind) ? Math.max(0, c.behind as number) : null,
             unpushed: Number.isInteger(c.unpushed) ? Math.max(0, c.unpushed as number) : 0,
             dirty: Number.isInteger(c.dirty) ? Math.max(0, c.dirty as number) : 0,
             files: (Array.isArray(c.files) ? c.files : []).filter((f): f is string => typeof f === "string").slice(0, 20).map((f) => clean(f, 120)),

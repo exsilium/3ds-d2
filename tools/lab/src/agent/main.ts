@@ -936,24 +936,75 @@ export function startAgent(o: AgentOpts): Running {
   interface LeftEntry {
     task: number;
     worker: "alive" | "gone" | "none";
-    clone: { branch: string; commit: string; unpushed: number; dirty: number; files: string[] } | null;
+    clone: { scanned: boolean; branch: string; detached: boolean; commit: string; statusOk: boolean; lockStale: boolean; lockHeld: boolean;
+      fsckOk: boolean; fetched: boolean; remoteTip: string | null; behind: number | null;
+      unpushed: number; dirty: number; files: string[] } | null;
     report: boolean; notes: boolean;
   }
-  /** A task's clone as git has it. Null: the clone is not there. */
+  /** A task's clone as git has it, with the facts the recovery rule looks at (task 85): null: the
+   * clone is not there. The scan is facts only — counts, names, commit ids, never file contents.
+   * A stale index lock (one no live process holds) is removed here and said; a best-effort fetch
+   * refreshes the remote's refs so "behind" is judged against the remote's tip as it is now. */
   async function cloneState(id: number): Promise<LeftEntry["clone"]> {
     const dir = path.join(workDir, `task-${id}`);
     if (!fs.existsSync(path.join(dir, ".git"))) return null;
-    const g = async (...a: string[]) => (await outOf("git", ["-C", dir, ...a])).trim();
-    try {
-      const branch = await g("rev-parse", "--abbrev-ref", "HEAD");
-      const commit = await g("rev-parse", "--short=12", "HEAD");
-      const unpushed = Number(await g("rev-list", "--count", "HEAD", "--not", "--remotes")) || 0;
-      // (.lab-used: work.sh's own mark, not a change. The porcelain lines keep their leading
-      // status columns — the whole output is not trimmed, or the first file loses a letter.)
-      const dirty = (await outOf("git", ["-C", dir, "status", "--porcelain"])).split("\n").filter((l) => l.trim() && l.trim() !== "?? .lab-used");
-      const files = dirty.map((l) => { const f = l.slice(3).trim(); return (f.includes(" -> ") ? f.split(" -> ")[1] : f).replace(/[^\x20-\x7e]/g, "?").slice(0, 120); }).slice(0, 20);
-      return { branch: branch.replace(/[^\x20-\x7e]/g, "?").slice(0, 120), commit, unpushed, dirty: dirty.length, files };
-    } catch { return { branch: "", commit: "", unpushed: 0, dirty: 0, files: [] }; }
+    try { return await cloneScan(dir, id); } catch {
+      // (There, but not readable at all: said as present and unanswering, which the rule takes as not sound.)
+      return { scanned: true, branch: "", detached: false, commit: "", statusOk: false, lockStale: false, lockHeld: false,
+        fsckOk: false, fetched: false, remoteTip: null, behind: null, unpushed: 0, dirty: 0, files: [] };
+    }
+  }
+  /** The scan of one clone's folder (cloneState's try). */
+  async function cloneScan(dir: string, id: number): Promise<NonNullable<LeftEntry["clone"]>> {
+    const run = (args: string[], timeout = 60000): Promise<{ ok: boolean; out: string }> => new Promise((done) => {
+      const c = spawn("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"] });
+      let out = "";
+      c.stdout.on("data", (d) => { out += d; });
+      const timer = setTimeout(() => { try { c.kill("SIGKILL"); } catch { /* gone */ } }, timeout);
+      c.on("error", () => { clearTimeout(timer); done({ ok: false, out: "" }); });
+      c.on("close", (code) => { clearTimeout(timer); done({ ok: code === 0, out }); });
+    });
+    const clean = (v: string, most = 120) => v.replace(/[^\x20-\x7e]/g, "?").slice(0, most);
+    // (The index lock: held by a live process whose command line names this clone (git -C …, as
+    // work.sh runs it), or stale — a dead process's — and removed, and said.)
+    let lockStale = false, lockHeld = false;
+    const lock = path.join(dir, ".git/index.lock");
+    if (fs.existsSync(lock)) {
+      let held = false;
+      try {
+        const ps = execFileSync("ps", ["axo", "command="], { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+        held = ps.split("\n").some((l) => /\bgit\b/.test(l) && l.includes(dir));
+      } catch { /* not said: taken as stale */ }
+      if (held) lockHeld = true;
+      else { try { fs.rmSync(lock, { force: true }); lockStale = true; log(`task ${id}: a stale index lock in its clone was removed`); } catch { /* left, and said as held below */ lockHeld = true; } }
+    }
+    const status = await run(["status", "--porcelain"]);
+    const statusOk = status.ok;
+    // (.lab-used: work.sh's own mark, not a change. The porcelain lines keep their leading
+    // status columns — the whole output is not trimmed, or the first file loses a letter.)
+    const dirty = status.out.split("\n").filter((l) => l.trim() && l.trim() !== "?? .lab-used");
+    const files = dirty.map((l) => { const f = l.slice(3).trim(); return clean(f.includes(" -> ") ? f.split(" -> ")[1] : f); }).slice(0, 20);
+    const head = await run(["rev-parse", "--abbrev-ref", "HEAD"]);
+    const branch = head.ok ? clean(head.out.trim()) : "";
+    const detached = head.ok && head.out.trim() === "HEAD";
+    const commit = (await run(["rev-parse", "--short=12", "HEAD"])).out.trim();
+    const fsckOk = (await run(["fsck", "--connectivity-only"], 120000)).ok;
+    // (The remote's refs, refreshed where it can be reached: no origin (a half-made clone, a
+    // test's) means no fetch and nothing known of the remote.)
+    const hasOrigin = (await run(["remote"])).out.split("\n").some((l) => l.trim() === "origin");
+    const fetched = hasOrigin ? (await run(["fetch", "--quiet", "--prune", "origin"], 45000)).ok : false;
+    let remoteTip: string | null = null, behind: number | null = null;
+    if (!detached && branch) {
+      const tip = await run(["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}`]);
+      if (tip.ok && /^[0-9a-f]{7,40}$/.test(tip.out.trim())) {
+        remoteTip = tip.out.trim().slice(0, 12);
+        const b = await run(["rev-list", "--count", `HEAD..refs/remotes/origin/${branch}`]);
+        behind = b.ok ? Number(b.out.trim()) || 0 : null;
+      } else if (fetched) behind = 0;   // (fetched, and no such branch at the remote: nothing to be behind of)
+    }
+    const unpushed = Number((await run(["rev-list", "--count", "HEAD", "--not", "--remotes"])).out.trim()) || 0;
+    return { scanned: true, branch, detached, commit, statusOk, lockStale, lockHeld, fsckOk, fetched, remoteTip, behind,
+      unpushed, dirty: dirty.length, files };
   }
   /** What this machine left, for each task it has traces of. A live worker wins over a dead one
    * of the same task (two round folders), and a clone says its state beside the round's. */

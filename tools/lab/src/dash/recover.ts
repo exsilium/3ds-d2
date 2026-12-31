@@ -35,6 +35,9 @@ export interface RecoveryScan {
   worker: "alive" | "gone" | "none";
   /** The clone as the scan found it; null: there is none (no repository, or the folder half made). */
   clone: null | {
+    /** Whether the scan carried the soundness facts below (an agent of an older checkout says
+     * none of them: the rule will not judge a clone it knows nothing of). */
+    scanned: boolean;
     /** The branch HEAD is on; "" where not known. */
     branch: string;
     /** HEAD is not on a branch. */
@@ -97,6 +100,8 @@ export function recovery(scan: RecoveryScan | null, task: RecoveryTask | null): 
     return { outcome: "waits", reason: "it was recovered by itself once already and no round has ended since: the chief or the owner chooses" };
   const c = scan?.clone ?? null;
   if (!c) return { outcome: "start-again", reason: "the clone is not there" };
+  // (An older agent's scan says nothing of soundness: not judged, not guessed — a person chooses.)
+  if (!c.scanned) return { outcome: "waits", reason: "the scan says nothing of the clone's soundness (an agent of an older checkout): the chief or the owner chooses" };
   const unsound: string[] = [];
   if (!c.statusOk) unsound.push("git does not answer in it");
   if (c.lockHeld) unsound.push("a live process holds its index lock");

@@ -147,6 +147,14 @@ else
   session="lab-task-$id"
   if [ "${LAB_WORKER_TMUX:-1}" != 0 ] && command -v tmux >/dev/null; then
     tmux kill-session -t "$session" 2>/dev/null || true
+    # A detached tmux session does not take its client's environment: a new session copies the
+    # server's global environment, which was set when the server started (proposals 149, 151) —
+    # the coding agent in it saw no D2_IMAGE_TAG where the server predated the agent. The two
+    # variables the agent set for everything it starts go into the global environment first, so
+    # the session copies them. Set only where they are set here: an empty value would overwrite
+    # the server's own with nothing.
+    [ -z "${D2_IMAGE_TAG:-}" ] || tmux set-environment -g D2_IMAGE_TAG "$D2_IMAGE_TAG"
+    [ -z "${D2_CCACHE_DIR:-}" ] || tmux set-environment -g D2_CCACHE_DIR "$D2_CCACHE_DIR"
     tmux new-session -d -s "$session" -x 200 -y 50 "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
     echo "work.sh: the coding agent runs in the tmux session $session on $(hostname -s): tmux attach -r -t $session"
     tail -n +1 -f "$dir/session.log" & tailer=$!

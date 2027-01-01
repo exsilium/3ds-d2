@@ -1992,6 +1992,55 @@ try {
       eq("and it all went with the name", [counts("busy").experiments, counts("busier").experiments, counts("busier").test_jobs, counts("busier").tasks], [0, 1, 1, 1]);
     }
   }
+
+  // ---- the worker's own image tag and cache folder reach what the agent starts (proposals 149, 151) ----
+  // An agent that is not described sets D2_IMAGE_TAG and D2_CCACHE_DIR on its own process.env at its
+  // start, and everything it starts inherits them through childEnv(). The fake worker writes what it
+  // sees to env.json in the round's folder; the test reads it back from the lab's copy.
+  {
+    const savedTag = process.env.D2_IMAGE_TAG, savedCcache = process.env.D2_CCACHE_DIR;
+    delete process.env.D2_IMAGE_TAG; delete process.env.D2_CCACHE_DIR;
+    try {
+      // (The probe points at a dead server: the two are set synchronously at its start, before any
+      // call; its failed register is caught by its own loop and said to its own log.)
+      const probeRoot = path.join(tmp, "envprobe");
+      fs.mkdirSync(probeRoot, { recursive: true });
+      const probe = startAgent({ server: "http://127.0.0.1:9", name: "EnvProbe", token: "not-a-real-token", root: probeRoot,
+        fetchSubmodules: false, installGnuSed: false, fetchSaves: false, fetchGame: false, docker: null, log: () => {}, pollMs: 100 });
+      eq("an agent not described sets D2_IMAGE_TAG on its own process", process.env.D2_IMAGE_TAG, imageTag("EnvProbe"));
+      eq("and D2_CCACHE_DIR under its own checkout's build", process.env.D2_CCACHE_DIR, ccacheDir(probeRoot));
+      await probe.stop();
+      // (The two are still on this process's env; a described agent leaves them as they are, and
+      // its worker inherits them through childEnv() as a real agent's would.)
+      const envRoot = path.join(tmp, "envworker");
+      fs.mkdirSync(envRoot, { recursive: true });
+      const madeEnv = mintToken(labRoot, "envworker");
+      const envAgent = startAgent({ server: base, name: "envworker", token: madeEnv.token, root: envRoot,
+        described: machine("envworker", 90), fetchSaves: false, pollMs: 150, syncMs: 250,
+        workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"),
+        log: () => {} });
+      try {
+        await until("the env agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "envworker" && a.online), 30000);
+        const t = await j("POST", "/api/tasks", { agent: "envworker", title: "Env check", goal: "Do the one thing.", done_when: "It is done.", branch: "task/env-check" });
+        eq("a task for the env agent is taken", t.status, 200);
+        const done = await until(`task ${t.json.id} is done`, async () => {
+          const task = (await j("GET", `/api/tasks/${t.json.id}`)).json?.task;
+          return task && ["done", "failed"].includes(task.status) ? task : null;
+        }, 40000);
+        check("the env task ends done", !!done && done.status === "done", done?.status);
+        const envFile = path.join(labRoot, "build/lab/tasks", String(t.json.id), "round-1/env.json");
+        check("the worker's env.json reached the lab", fs.existsSync(envFile), envFile);
+        if (fs.existsSync(envFile)) {
+          const seen = JSON.parse(fs.readFileSync(envFile, "utf8"));
+          eq("the worker saw D2_IMAGE_TAG in its environment", seen.D2_IMAGE_TAG, imageTag("EnvProbe"));
+          eq("the worker saw D2_CCACHE_DIR in its environment", seen.D2_CCACHE_DIR, ccacheDir(probeRoot));
+        }
+      } finally { await envAgent.stop(); }
+    } finally {
+      if (savedTag === undefined) delete process.env.D2_IMAGE_TAG; else process.env.D2_IMAGE_TAG = savedTag;
+      if (savedCcache === undefined) delete process.env.D2_CCACHE_DIR; else process.env.D2_CCACHE_DIR = savedCcache;
+    }
+  }
 } finally {
   if (agent) await agent.stop();
   await dash.close();

@@ -63,6 +63,20 @@ void feed_limiter(unsigned gain_q16);
 // session's peak.
 void feed_peak(unsigned peak);
 
+// ---- the plain counters, independent of the setting ------------------------
+// Fed always, whether diagnostics are on or off: they answer whether the
+// mixer runs at all, which the setting-gated feeds above cannot — a feed
+// behind a check that is off reads zero either way. Session totals, never
+// reset; the host differences them between two lines.
+void feed_cb_call();   // DeviceCallback entered
+void feed_mix_call();  // MixLocked entered
+// Samples in one grain that were not zero.
+void feed_nonzero(unsigned long long samples);
+
+// The plain line, logged beside the sondiag line whatever the setting:
+// "sondiag-raw: callbacks=N mixes=M nonzero-samples=K". Returns bytes written.
+int raw_line(char *out, unsigned n);
+
 // The 10 s window line, in the AOT build's own format (ds_emul.cpp's
 // diag_line). Returns bytes written, 0 when diagnostics are off. Takes the
 // window: each counter reads as its value since the last call and resets.

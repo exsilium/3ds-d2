@@ -23,6 +23,9 @@ std::atomic<unsigned long long> d_late{0}, d_gap35{0}, d_gapMax{0}, d_lockMax{0}
 std::atomic<unsigned long long> c_peak{0}, c_peakall{0};
 // Starved grains since start (the host differences it itself).
 std::atomic<unsigned long long> c_famine{0};
+// The plain counters: fed whatever the setting (the header says why).
+// Session totals, never taken by a line.
+std::atomic<unsigned long long> c_cb{0}, c_mix{0}, c_nonzero{0};
 
 inline void d_max(std::atomic<unsigned long long> &a, unsigned long long v)
 {
@@ -99,6 +102,22 @@ void feed_peak(unsigned peak)
     d_max(c_peakall, peak);
 }
 
+void feed_cb_call() { c_cb.fetch_add(1, std::memory_order_relaxed); }
+void feed_mix_call() { c_mix.fetch_add(1, std::memory_order_relaxed); }
+void feed_nonzero(unsigned long long samples)
+{
+    if (samples) c_nonzero.fetch_add(samples, std::memory_order_relaxed);
+}
+
+int raw_line(char *out, unsigned n)
+{
+    if (!out || !n) return 0;
+    int r = std::snprintf(out, n, "sondiag-raw: callbacks=%llu mixes=%llu nonzero-samples=%llu",
+        c_cb.load(std::memory_order_relaxed), c_mix.load(std::memory_order_relaxed),
+        c_nonzero.load(std::memory_order_relaxed));
+    return r < 0 ? 0 : r;
+}
+
 int diag_line(char *out, unsigned n)
 {
     if (!g_diag.load(std::memory_order_relaxed) || !out || !n) return 0;
@@ -141,5 +160,8 @@ void RedSondiagWriteTime(unsigned long long us) { sondiag::feed_write_time(us); 
 void RedSondiagClip(unsigned long long samples, int grain_had_any) { sondiag::feed_clip(samples, grain_had_any != 0); }
 void RedSondiagOverScale(unsigned long long sum_q16) { sondiag::feed_over_scale(sum_q16); }
 void RedSondiagPeak(unsigned peak) { sondiag::feed_peak(peak); }
+void RedSondiagCbCall() { sondiag::feed_cb_call(); }
+void RedSondiagMixCall() { sondiag::feed_mix_call(); }
+void RedSondiagNonZero(unsigned long long n) { sondiag::feed_nonzero(n); }
 
 }

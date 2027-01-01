@@ -1,8 +1,8 @@
 diff --git a/Source/StormMac/Win32Posix/DirectSound.cpp b/Source/StormMac/Win32Posix/DirectSound.cpp
-index 7162ef11c..ede0fb9b0 100644
+index 7162ef11c..376b5adf2 100644
 --- a/Source/StormMac/Win32Posix/DirectSound.cpp
 +++ b/Source/StormMac/Win32Posix/DirectSound.cpp
-@@ -56,6 +56,22 @@
+@@ -56,6 +56,27 @@
  #include <mutex>
  #include <new>
  
@@ -10,6 +10,8 @@ index 7162ef11c..ede0fb9b0 100644
 +// The 3DS port's sound diagnostics (src/app/ctr_sondiag.cpp, issue #206 row F3):
 +// the shared counters the mixer feeds, switched on by the profiler's "sound
 +// clipping" row as on the AOT build. Thin wrappers over the shared unit.
++// The last three are the plain counters: fed whether or not diagnostics are
++// on, they answer whether the mixer runs at all.
 +extern "C" {
 +void RedSondiagLockHold(unsigned long long us);
 +void RedSondiagMixTime(unsigned long long us);
@@ -19,23 +21,27 @@ index 7162ef11c..ede0fb9b0 100644
 +void RedSondiagClip(unsigned long long samples, int grain_had_any);
 +void RedSondiagOverScale(unsigned long long sum_q16);
 +void RedSondiagPeak(unsigned peak);
++void RedSondiagCbCall();
++void RedSondiagMixCall();
++void RedSondiagNonZero(unsigned long long samples);
 +}
 +#endif
 +
  namespace {
  
  // ---- DirectSound's numbers (dsound.h) ----
-@@ -581,6 +597,9 @@ void MixBuffer(SoundBufferObject* pBuffer, float* pOut, int nFrames, int nMixRat
+@@ -581,6 +602,10 @@ void MixBuffer(SoundBufferObject* pBuffer, float* pOut, int nFrames, int nMixRat
  
  void MixLocked(DirectSoundObject* pDevice, float* pOut, int nFrames) {
      size_t nSamples = (size_t)nFrames * kMixChannels;
 +#if defined(__3DS__)
++    RedSondiagMixCall();   // the plain counter: the mixer ran, whatever the setting
 +    const uint64_t tMix0 = SDL_GetPerformanceCounter();
 +#endif
      memset(pOut, 0, sizeof(pOut[0]) * nSamples);
      for (size_t i = 0; i < pDevice->nBuffers; i++) {
          SoundBufferObject* pBuffer = pDevice->apBuffers[i];
-@@ -588,6 +607,36 @@ void MixLocked(DirectSoundObject* pDevice, float* pOut, int nFrames) {
+@@ -588,6 +613,39 @@ void MixLocked(DirectSoundObject* pDevice, float* pOut, int nFrames) {
              MixBuffer(pBuffer, pOut, nFrames, pDevice->nMixRate);
          }
      }
@@ -47,9 +53,11 @@ index 7162ef11c..ede0fb9b0 100644
 +    {
 +        unsigned long long nClip = 0;
 +        unsigned long long overSum = 0;
++        unsigned long long nNonZero = 0;
 +        unsigned peak = 0;
 +        for (size_t i = 0; i < nSamples; i++) {
 +            const float v = pOut[i];
++            if (v != 0.0f) nNonZero++;   // the plain counter: sound was mixed
 +            const float a = v < 0.0f ? -v : v;
 +            if (a > 1.0f) {
 +                nClip++;
@@ -59,6 +67,7 @@ index 7162ef11c..ede0fb9b0 100644
 +            const unsigned p = (unsigned)(a * 32767.0f);
 +            if (p > peak) peak = p;
 +        }
++        RedSondiagNonZero(nNonZero);
 +        if (nClip) {
 +            RedSondiagClip(nClip, 1);
 +            RedSondiagOverScale(overSum);
@@ -72,7 +81,7 @@ index 7162ef11c..ede0fb9b0 100644
      for (size_t i = 0; i < nSamples; i++) {
          pOut[i] = pOut[i] > 1.0f ? 1.0f : pOut[i] < -1.0f ? -1.0f : pOut[i];
      }
-@@ -661,6 +710,20 @@ void Capture(DirectSoundObject* pDevice, const float* pMix, int nFrames, int nRa
+@@ -661,6 +719,21 @@ void Capture(DirectSoundObject* pDevice, const float* pMix, int nFrames, int nRa
  
  void SDLCALL DeviceCallback(void* pUser, SDL_AudioStream* pStream, int nAdditional, int nTotal) {
      (void)nTotal;
@@ -80,6 +89,7 @@ index 7162ef11c..ede0fb9b0 100644
 +    // The port's sound diagnostics (issue #206 row F3): the gap since the last
 +    // callback, the lock hold, and how long the output call took — the same
 +    // questions ds_emul's sortie-vite/trou/verrou-max counters answer on AOT.
++    RedSondiagCbCall();   // the plain counter: the device pulled the callback
 +    static uint64_t sLastCallbackUs = 0;
 +    const uint64_t tCb0 = SDL_GetPerformanceCounter();
 +    const uint64_t nFreq = SDL_GetPerformanceFrequency();
@@ -93,7 +103,7 @@ index 7162ef11c..ede0fb9b0 100644
      DirectSoundObject* pDevice = (DirectSoundObject*)pUser;
      int nFrames = nAdditional / (int)(kMixChannels * sizeof(float));
      if (nFrames <= 0) {
-@@ -676,12 +739,28 @@ void SDLCALL DeviceCallback(void* pUser, SDL_AudioStream* pStream, int nAddition
+@@ -676,12 +749,28 @@ void SDLCALL DeviceCallback(void* pUser, SDL_AudioStream* pStream, int nAddition
      }
      int nRate;
      {
@@ -122,3 +132,60 @@ index 7162ef11c..ede0fb9b0 100644
  }
  
  SDL_AudioSpec MixSpec(int nRate) {
+@@ -1549,6 +1638,11 @@ const DirectSoundVtbl gDirectSoundVtbl = {
+ }  // namespace
+ 
+ extern "C" int32_t DirectSoundCreate(const GUID* pcGuidDevice, struct IDirectSound** ppDS, struct IUnknown* pUnkOuter) {
++#if defined(__3DS__)
++    // The port's sound diagnostics (issue #206 row F3): the call itself, so the
++    // log says whether the game opened a sound device at all.
++    printf("red: audio: DirectSoundCreate\n");
++#endif
+     if (!ppDS) {
+         return kInvalidParam;
+     }
+@@ -1560,6 +1654,10 @@ extern "C" int32_t DirectSoundCreate(const GUID* pcGuidDevice, struct IDirectSou
+         return kNoDriver;
+     }
+     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
++#if defined(__3DS__)
++        // The port's sound diagnostics (issue #206 row F3): where the stream stops.
++        printf("red: audio: SDL_InitSubSystem(SDL_INIT_AUDIO) failed: %s\n", SDL_GetError());
++#endif
+         return kNoDriver;
+     }
+     void* pMemory = calloc(1, sizeof(DirectSoundObject));
+@@ -1586,12 +1684,33 @@ extern "C" int32_t DirectSoundCreate(const GUID* pcGuidDevice, struct IDirectSou
+     SDL_AudioSpec tSpec = MixSpec(kDefaultMixRate);
+     pDevice->pStream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &tSpec, DeviceCallback, pDevice);
+     if (!pDevice->pStream) {
++#if defined(__3DS__)
++        printf("red: audio: SDL_OpenAudioDeviceStream failed: %s (driver=%s)\n",
++            SDL_GetError(), SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?");
++#endif
+         pDevice->~DirectSoundObject();
+         free(pDevice);
+         SDL_QuitSubSystem(SDL_INIT_AUDIO);
+         return kNoDriver;
+     }
+     SDL_ResumeAudioStreamDevice(pDevice->pStream);
++#if defined(__3DS__)
++    // The port's sound diagnostics (issue #206 row F3): where the stream stops,
++    // said once at the open — the driver, the device, its format, paused or not.
++    {
++        const SDL_AudioDeviceID devId = SDL_GetAudioStreamDevice(pDevice->pStream);
++        SDL_AudioSpec devSpec;
++        int devFrames = 0;
++        const bool haveFmt = SDL_GetAudioDeviceFormat(devId, &devSpec, &devFrames);
++        const char* drv = SDL_GetCurrentAudioDriver();
++        const char* devName = SDL_GetAudioDeviceName(devId);
++        printf("red: audio: driver=%s device=%u name=%s format=%s %dHz %dch frames=%d paused=%d\n",
++            drv ? drv : "?", (unsigned)devId, devName ? devName : "?",
++            haveFmt ? SDL_GetAudioFormatName(devSpec.format) : "?",
++            haveFmt ? devSpec.freq : 0, haveFmt ? devSpec.channels : 0, devFrames,
++            SDL_AudioDevicePaused(devId) ? 1 : 0);
++    }
++#endif
+     *ppDS = (struct IDirectSound*)pDevice;
+     return kOk;
+ }

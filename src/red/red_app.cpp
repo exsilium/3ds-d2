@@ -340,6 +340,11 @@ void show_stats(float fps, float draw_ms, float worst_ms)
         // Sound diagnostics (issue #206 row F3): the sondiag line each 10 s
         // window, in the AOT build's own format, as its heartbeat logs it.
         char son[640];
+        // The plain counters beside it, logged whatever the setting: they
+        // answer whether the mixer runs at all, which the setting-gated
+        // counters cannot.
+        if (sondiag::raw_line(son, sizeof son) > 0)
+            std::printf("[rt] %s\n", son);
         if (sondiag::diag_line(son, sizeof son) > 0)
             std::printf("[rt] %s%s\n", son, sondiag::limiter_on() ? " (limiter on)" : " (limiter off)");
         file_lines();

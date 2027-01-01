@@ -161,6 +161,21 @@ static void vm_leave(void) {
 }
 static unsigned malloc_sample_max;
 
+/* A held bot read must stay in committed game pages, including across boundaries. */
+int red_arena_read(uint32_t address, void *out, uint32_t size) {
+    if (!vm_ready || !size || address + size < address) return 0;
+    LightLock_Lock(&vm_lock);
+    int ok = vm_at && address >= vm_at && address + size <= vm_at + vm_pages * PAGE;
+    if (ok) {
+        size_t last = (address + size - 1 - vm_at) / PAGE;
+        for (size_t i = (address - vm_at) / PAGE; i <= last; ++i)
+            if (vm_page[i] != VM_COMMITTED) { ok = 0; break; }
+        if (ok) memcpy(out, (const void *)(uintptr_t)address, size);
+    }
+    LightLock_Unlock(&vm_lock);
+    return ok;
+}
+
 /* The arena's figures, in KiB, for the port's INFO tab (include/red_core.h). */
 void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most, unsigned* arena, unsigned* malloc_used, unsigned* heap) {
     struct mallinfo m = mallinfo();

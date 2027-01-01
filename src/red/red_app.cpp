@@ -16,6 +16,7 @@
 #include "red/red_reads.h"
 #include "red/red_pacing.h"
 #include "app/ctr_bottom.h"
+#include "app/ctr_bot.h"
 #include "app/ctr_input.h"
 #include "app/ctr_netplay.h"
 #include "app/ctr_top_screen.h"
@@ -99,7 +100,11 @@ void setup()
     shell.autoplay_on = &g_autoplay_on;
     input::Hooks h;
     h.service = session::apt_service;   // HOME, the settings' save, the close
-    h.bot_port_pump = [] {};
+    h.bot_port_pump = [] {
+        bot::follow(g_ss, (g_ss.port_options() & game::kPortBotPort) != 0, nullptr);
+        static d2rt::Cpu cpu;
+        game::bot_port_pump(cpu);
+    };
     h.now_ms = now_ms;
     h.log = [](const char *line) { std::printf("%s\n", line); };
     h.show_status = [](const char *line) { std::printf("%s\n", line); };
@@ -253,6 +258,8 @@ void load_settings()
     sh.draw_phases_set = [](bool) {};
     settings::setup(ss, sh);
     settings::load();
+    if (settings::knobs().bot_port)
+        g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
     d2rt::Cpu reads;
     start_files(reads);
     game::install_sound_defer(reads, settings::knobs().sound_defer);

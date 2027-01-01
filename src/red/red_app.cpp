@@ -1,3 +1,4 @@
+#include "red/red_bot.h"
 // The port's side of the red build while its game runs (issue #206; docs/red-parity.md rows B1
 // and C1): what is done from the game's message pump (RedPump: include/red_core.h), and the
 // bottom screen.
@@ -69,7 +70,7 @@ bool g_autoplay_on;
 uint32_t g_prof_on, g_heap_room = ~0u, g_heap_room_low = ~0u, g_heap_refused, g_heap_refused_first;
 uint64_t g_base_us;   // the port's clock: from the first pump with the game's window there
 
-uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us) / 1000 : 0; }
+uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us - game::bot::paused_us()) / 1000 : 0; }
 
 void load_autoplay()
 {
@@ -101,7 +102,7 @@ void setup()
     input::Hooks h;
     h.service = session::apt_service;   // HOME, the settings' save, the close
     h.bot_port_pump = [] {
-        bot::follow(g_ss, (g_ss.port_options() & game::kPortBotPort) != 0, nullptr);
+        bot::follow(g_ss, (g_ss.port_options() & game::kPortBotPort) != 0);
         static d2rt::Cpu cpu;
         game::bot_port_pump(cpu);
     };
@@ -200,6 +201,7 @@ void pump()
 {
     if (!red_input_ready()) return;
     if (!g_base_us) {
+        game::bot::install_clock();
         g_base_us = rt::now_us();
         setup();
     }

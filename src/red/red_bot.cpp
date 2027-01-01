@@ -1,36 +1,60 @@
+#include "red/red_bot.h"
 #include "game/bot_backend.h"
 #include "red/red_globals.h"
 #include "runtime/rt_host.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 extern "C" int red_arena_read(uint32_t address, void *out, uint32_t size);
 
 namespace rt { bool readable_for_red(uint32_t, uint32_t); }
 
+// Win32PosixClock.h. Leave wall time and the port's own timeout clock alone.
+extern "C" uint64_t (*gpfnWin32PosixClockHook)(uint32_t, uint64_t, const void *);
 namespace game::bot {
+static std::atomic<uint64_t> paused{0};
+uint64_t paused_us() { return paused.load(); }
+static uint64_t adjusted(uint32_t clock, uint64_t value, const void *)
+{
+    if (clock == 1 || clock == 2) return value - paused_us() / 1000;
+    if (clock == 3) return value - paused_us() * 10;
+    return value;
+}
+void install_clock() { gpfnWin32PosixClockHook = adjusted; }
+void held(uint64_t us) { paused.fetch_add(us); }
+
+static std::vector<uint8_t> buffer;
+uint32_t scratch(uint32_t size)
+{
+    if (buffer.empty()) buffer.resize(size);
+    return reinterpret_cast<uint32_t>(buffer.data());
+}
+static bool in_buffer(uint32_t at, uint32_t n)
+{
+    const auto offset = at - reinterpret_cast<uint32_t>(buffer.data());
+    return offset < buffer.size() && n <= buffer.size() - offset;
+}
+bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
+{
+    if (!in_buffer(at, n)) return false;
+    std::memcpy(reinterpret_cast<void *>(at), data, n);
+    return true;
+}
+
 bool allowed(uint8_t op)
 {
     switch (op) {
-    case 1: case 2: case 5: case 6: case 7: case 10:
+    case 1: case 2: case 5: case 6: case 7: case 8: case 10: case 11: case 12: case 18: case 19: case 3:
         return true;
     default:
-        rt::logf("bot port: refused op %u (held reads only, no mutations)", unsigned(op));
+        rt::logf("bot port: refused op %u", unsigned(op));
         return false;
     }
 }
-bool allow_free()
-{
-    rt::logf("bot port: refused free mode (held reads only)");
-    return false;
-}
-uint32_t scratch(uint32_t) { return 0; }
+bool allow_free() { return true; }
 uint32_t base() { return red::kExeImageBegin; }
-void held(uint64_t) {}  // The source reads the system clock directly.
-
-// Unreachable through allowed(), including in batches.
-bool write(d2rt::Cpu &, uint32_t, const void *, uint32_t) { return false; }
 bool mapped(d2rt::Cpu &, uint32_t) { return false; }
 uint32_t call_game(d2rt::Cpu &, uint32_t, uint32_t, const uint32_t *, const std::vector<uint32_t> &, uint32_t &)
 {
@@ -89,6 +113,10 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
         else if (!red_arena_read(lo, out + (lo - va), len))
             out = nullptr;
     };
+    if (in_buffer(va, n)) {
+        field(va, n, reinterpret_cast<const void *>(va));
+        return out;
+    }
     auto scalar = [&](uint32_t at, uint32_t value) { field(at, 4, &value); };
     constexpr uint32_t playerKey = 0x7a6a70, actKey = 0x7a0634;
     const auto player = load(global(playerKey, 4)), act = load(global(actKey, 4));

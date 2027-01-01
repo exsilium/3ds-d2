@@ -11,7 +11,9 @@ const port = await Port.connect("127.0.0.1", 4777, 120, 500);
 const word = async (address) => (await port.read(address, 4)).readUInt32LE();
 try {
   const info = await port.info();
-  assert.equal(info.scratchSize, 0);
+  assert.equal(info.scratchSize, 256 << 10);
+  await port.write(info.scratch, words(123));
+  assert.equal(await word(info.scratch), 123);
   const root = info.exeBase + 0x3a6a70;
   for (let i = 0; i < 100 && !(await word(root)); i++) await port.wait(1000);
   await port.wait(2000);
@@ -51,11 +53,11 @@ try {
     }
   }
   for (const [op, payload] of [
-    [Op.mode, words(1)], [Op.write, words(0)], [Op.call, words(0, 0, 0)],
-    [Op.input, words(0, 0, 0)], [Op.read, words(0x7c0c68, 4)], [Op.read, words(0xfffffffe, 4)],
+    [Op.write, words(0, 1)], [Op.call, words(0, 0, 0)],
+    [Op.read, words(0x7c0c68, 4)], [Op.read, words(0xfffffffe, 4)],
   ]) await assert.rejects(port.request(op, payload), PortError);
-  const batch = await port.request(Op.batch, Buffer.concat([words(1, 5), Buffer.of(Op.write), words(0)]));
-  assert.equal(batch[8], 2);
+  const batch = await port.request(Op.batch, Buffer.concat([words(1, 9), Buffer.of(Op.write), words(0, 1)]));
+  assert.equal(batch[8], 1);
   console.log("PASS held player", name, "level", stats[12], "area", area, "attributes", stats[0], stats[1], stats[2], stats[3]);
 } finally {
   port.close();

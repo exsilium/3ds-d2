@@ -972,16 +972,7 @@ void setup_session()
 // that is one's own, and off again at the game's next start.
 void bot_port_follow(bool want)
 {
-    bot::follow(g_ss, want, [](void (*main)()) {
-        static void (*entry)() = nullptr;
-        entry = main;
-        s32 prio = 0x30;
-        svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-        for (int core : {2, 1})
-            if (threadCreate([](void *) { entry(); }, nullptr, 32 * 1024, prio + 2, core, true))
-                return true;
-        return false;
-    });
+    bot::follow(g_ss, want);
 }
 
 // The rows in effect applied on the AOT core's account (netplay::Hooks::apply_rows, ctr_netplay.h):

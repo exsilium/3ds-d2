@@ -24,8 +24,9 @@ const laneChip = (r: LaneResult, onclick?: () => void) =>
     title: `${r.lane}: ${r.state}${r.seconds != null ? `, ${mss(r.seconds)}` : ""}${r.line ? `\n${r.line}` : ""}` }, r.lane);
 // How a job stands, in a word: what it is while it goes, and what its lanes came to once it is over.
 function verdict(j: Job): HTMLElement {
-  const [text, cls] = j.status === "done" ? (j.all_passed ? ["passed", "st-done"] : [`${j.failed} failed`, "st-failed"]) : [j.status, `st-${j.status}`];
-  return h("span", { class: `chip st ${cls}` }, text);
+  const [text, cls] = j.status === "done" ? (j.all_passed ? ["passed", "st-done"] : [`${j.failed} failed`, "st-failed"])
+    : j.status === "quiet" ? ["not heard from", "st-queued"] : [j.status, `st-${j.status}`];
+  return h("span", { class: `chip st ${cls}`, title: j.status === "quiet" ? (j.error ?? "") : "" }, text);
 }
 
 // A followed branch's job against the commit before it on the same machine: the lanes that came out otherwise.
@@ -115,7 +116,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
         h("td", { class: "n" }, when(j.created)),
         h("td", { class: "n" }, j.started ? mss((j.ended ?? Math.floor(Date.now() / 1000)) - j.started) : "–"),
         h("td", null,
-          j.status === "queued" || j.status === "running"
+          j.status === "queued" || j.status === "running" || j.status === "quiet"
             ? h("button", { type: "button", disabled: !control, onclick: () => act(() => api(`/api/tests/${j.id}/cancel`, {})) }, "Cancel")
             : h("button", { type: "button", onclick: () => act(async () => { if (open?.id === j.id) open = null; await api(`/api/tests/${j.id}`, undefined, "DELETE"); }) }, "Remove")))))))));
   }
@@ -133,7 +134,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
     openBox.replaceChildren(h("section", { class: "card", style: "margin-top:8px" },
       h("header", null, h("h3", null, `#${j.id}${j.label ? ` ${j.label}` : ""}`), verdict(j), laneNote(j), h("span", { class: "dim" }, `${j.agent} · ${j.commit_asked}`), h("span", { class: "spacer" }),
         h("button", { type: "button", onclick: () => { open = null; history.replaceState(null, "", "#/tests"); void refresh(); } }, "Close")),
-      j.error ? h("div", { class: "error" }, j.error) : null,
+      j.error ? h("div", { class: j.status === "quiet" ? "dim" : "error" }, j.error) : null,
       j.since ? h("header", null, h("span", { class: "dim" }, `Against ${j.since.commit.slice(0, 12)} (#${j.since.id}) on ${j.agent}: `, j.since.changed.length ? "" : "every lane came out the same"), changedSince(j)) : null,
       h("div", { class: "scroll" }, h("table", null,
         h("thead", null, h("tr", null, h("th", null, "Lane"), h("th", null, ""), h("th", { class: "n" }, "Took", h("small", null, "m:ss")), h("th", null, "Its result"))),
@@ -163,7 +164,7 @@ export async function testsPage(arg: string): Promise<HTMLElement> {
   const timer = setInterval(() => {
     if (root.isConnected) seen = true;
     else if (seen || ++waited > 5) { clearInterval(timer); return; }
-    if (list.some((j) => j.status === "queued" || j.status === "running")) void refresh();
+    if (list.some((j) => j.status === "queued" || j.status === "running" || j.status === "quiet")) void refresh();
   }, 3000);
 
   root.append(

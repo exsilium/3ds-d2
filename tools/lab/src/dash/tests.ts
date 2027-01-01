@@ -12,13 +12,16 @@ import { AGENT_NAME, COMMIT, tailLines } from "./experiments.ts";
 import type { Core } from "./experiments.ts";
 import { putFile, SILENT_S } from "./agents.ts";
 import { Refused } from "./refused.ts";
+import { howLong } from "../time.ts";
 import { LANES, LANE_NAMES, readResults, usualLanes } from "../lanes.ts";
 import type { LaneResult } from "../lanes.ts";
 
 export interface TestsRow {
   id: number; created: number; label: string; agent: string; commit_asked: string; lanes: string;
-  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  status: "queued" | "running" | "quiet" | "done" | "failed" | "cancelled";
   started: number | null; ended: number | null; exit_status: number | null; out_dir: string | null; error: string | null;
+  /** When the agent was last heard from before the job went quiet; null: not quiet. */
+  quiet_since: number | null;
   /** The branch it was queued for by the lab itself (follow.ts); null: asked for by hand. */
   auto: string | null;
   /** Why these lanes: the rule of the table (src/lanes.ts) that chose them; null: the usual ones, or asked by hand. */
@@ -28,7 +31,7 @@ export interface TestsRow {
 export interface Since { id: number; commit: string; changed: { lane: string; was: string; now: string }[] }
 /** What an agent is told of one: words, as with an experiment. */
 export interface TestsJob { id: number; commit: string; lanes: string[] }
-export type TestsShown = Omit<TestsRow, "lanes" | "out_dir"> & { lanes: string[]; results: LaneResult[]; passed: number; failed: number; all_passed: boolean; since: Since | null };
+export type TestsShown = Omit<TestsRow, "lanes" | "out_dir" | "quiet_since"> & { lanes: string[]; results: LaneResult[]; passed: number; failed: number; all_passed: boolean; since: Since | null };
 
 export interface Tests {
   lanes(): typeof LANES;
@@ -40,8 +43,10 @@ export interface Tests {
   // ---- the agent's side (the caller has seen to its token and its name) ----
   /** The oldest one waiting for this agent, now its to run. */
   take(agent: string): TestsJob | null;
-  /** Whether the one it runs is to stop: cancelled here, or not its own any more. */
-  stopAsked(agent: string, id: number): boolean;
+  /** Whether the one it runs is to stop: cancelled here, or not its own any more. A quiet job
+   * whose agent's call says it is still running goes back to running. `heard` is when the agent
+   * was last heard from before this call. */
+  stopAsked(agent: string, id: number, heard?: number): boolean;
   /**
    * A followed branch is at this commit: its lanes queued for an agent, unless they were
    * already. One of the branch's that still waits is for a commit overtaken, and is dropped.
@@ -51,7 +56,8 @@ export interface Tests {
   follow(branch: string, commit: string, agent: string | null, choice?: { lanes: string[]; note: string | null }): { id: number | null; agent: string | null; why: string | null };
   /** The commit the branch's last tests job that ran was for, or nothing where it has had none. */
   lastFollowed(branch: string): string | null;
-  /** The agent began again: one it ran has ended there without a word. */
+  /** The agent began again: one it ran has ended there without a word — its machine started
+   * again in the middle of it, and an unfinished lane's result means nothing. */
   lost(agent: string): void;
   file(agent: string, id: number, rel: string, offset: number, bytes: Buffer): { size: number };
   done(agent: string, id: number, b: Record<string, unknown>): { status: string };
@@ -84,26 +90,42 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
   };
   const shown = (r: TestsRow): TestsShown => {
     const lanes = lanesOf(r);
-    const over = r.status !== "queued" && r.status !== "running";
+    const over = r.status !== "queued" && r.status !== "running" && r.status !== "quiet";
     const res = results(r, lanes, over);
     const passed = res.filter((x) => x.state === "pass").length, failed = res.filter((x) => x.state === "fail").length;
     const { lanes: _l, out_dir: _o, ...rest } = r;
-    return { ...rest, lanes, results: res, passed, failed, all_passed: over && lanes.length > 0 && passed === lanes.length, since: since(r, res) };
+    // (While its agent is not heard from, what is known is said where the job is shown: not
+    // failed — the run may be going on. Counted from when the agent was last heard before it
+    // went quiet, kept in quiet_since.)
+    let error = r.error;
+    if (r.status === "quiet") {
+      const since = r.quiet_since ?? (db.prepare("SELECT last_seen FROM agents WHERE name = ?").get(r.agent) as { last_seen: number } | undefined)?.last_seen ?? core.now();
+      error = `its agent has not been heard from for ${howLong(core.now() - since)}: the run may be going on`;
+    }
+    return { ...rest, error, lanes, results: res, passed, failed, all_passed: over && lanes.length > 0 && passed === lanes.length, since: since(r, res) };
   };
   const mine = (agent: string, id: number): TestsRow => {
     const r = row(id);
     if (!r || r.agent !== agent) throw new Refused(404, `no tests job ${id} of ${agent}'s`);
     const late = r.status === "failed" && r.error === SILENT;
-    if (r.status !== "running" && r.status !== "cancelled" && !late) throw new Refused(409, `tests job ${id} is ${r.status}`);
+    if (r.status !== "running" && r.status !== "quiet" && r.status !== "cancelled" && !late) throw new Refused(409, `tests job ${id} is ${r.status}`);
     return r;
   };
 
-  // An agent that stopped asking while it ran one: the job has failed. What it brings later is still taken.
+  // What the chief is to be told of, as work.ts tells it (the same table; tests jobs have no thread).
+  const tell = (kind: string, ref: string, text: string) => { db.prepare("INSERT INTO chief_events (at, kind, ref, text) VALUES (?, ?, ?, ?)").run(core.now(), kind, ref, text.slice(0, 300)); };
+
+  // An agent not heard from while it ran one: the job is quiet — not failed, for the run may be
+  // going on. It goes back to running at the agent's next call that says the job is still running
+  // (stopAsked). The chief is told once, when it goes quiet.
   const watch = setInterval(() => {
     const rows = db.prepare(`
-      SELECT t.id FROM test_jobs t JOIN agents a ON a.name = t.agent
-      WHERE t.status = 'running' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number }[];
-    for (const r of rows) set(r.id, { status: "failed", ended: core.now(), error: SILENT });
+      SELECT t.id, t.agent, a.last_seen FROM test_jobs t JOIN agents a ON a.name = t.agent
+      WHERE t.status = 'running' AND a.local = 0 AND a.last_seen < ?`).all(core.now() - SILENT_S) as { id: number; agent: string; last_seen: number }[];
+    for (const r of rows) {
+      set(r.id, { status: "quiet", quiet_since: r.last_seen });
+      tell("tests-quiet", `tests-${r.id}`, `Tests job ${r.id} on ${r.agent}: the agent has not been heard from for ${howLong(core.now() - r.last_seen)}; the run may be going on.`);
+    }
   }, 5000);
   watch.unref();
 
@@ -144,14 +166,15 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
       const r = row(id);
       if (!r) throw new Refused(404, `no tests job ${id}`);
       if (r.status === "queued") { db.prepare("DELETE FROM test_jobs WHERE id = ?").run(id); return { removed: true, job: null }; }
-      // (One that runs is the agent's to stop: it is told at its next asking, and says when it has.)
-      if (r.status === "running") set(id, { status: "cancelled", ended: core.now() });
+      // (One that runs — or may be running, its agent not heard from — is the agent's to stop: it
+      // is told at its next asking, and says when it has.)
+      if (r.status === "running" || r.status === "quiet") set(id, { status: "cancelled", ended: core.now(), quiet_since: null });
       return { removed: false, job: shown(row(id)!) };
     },
     remove(id) {
       const r = row(id);
       if (!r) throw new Refused(404, `no tests job ${id}`);
-      if (r.status === "queued" || r.status === "running") throw new Refused(409, `tests job ${id} is ${r.status}: cancel it first`);
+      if (r.status === "queued" || r.status === "running" || r.status === "quiet") throw new Refused(409, `tests job ${id} is ${r.status}: cancel it first`);
       db.prepare("DELETE FROM test_jobs WHERE id = ?").run(id);
       // (Its folder is the lab's own, under build/lab/tests, by the job's number alone.)
       if (r.out_dir && path.resolve(r.out_dir) === folder(id)) fs.rmSync(r.out_dir, { recursive: true, force: true });
@@ -167,9 +190,18 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
       set(next.id, { status: "running", started: core.now(), out_dir: dir });
       return { id: next.id, commit: next.commit_asked, lanes: JSON.parse(next.lanes) as string[] };
     },
-    stopAsked(agent, id) {
+    stopAsked(agent, id, heard) {
       const r = row(id);
-      return !r || r.agent !== agent || r.status === "cancelled";
+      if (!r || r.agent !== agent) return true;
+      // (The agent's call says the job is still running: a quiet job is running again. The chief
+      // is told once, not at every poll; the away is counted from quiet_since, when the agent was
+      // last heard before it went quiet.)
+      if (r.status === "quiet" && (typeof heard === "number" || r.quiet_since != null)) {
+        const away = Math.max(0, core.now() - (r.quiet_since ?? heard!));
+        set(id, { status: "running", error: null, quiet_since: null });
+        tell("tests-back", `tests-${id}`, `Tests job ${id} on ${agent}: the agent was away for ${howLong(away)}; the run goes on.`);
+      }
+      return r.status === "cancelled";
     },
     follow(branch, commit, agent, choice) {
       if (db.prepare("SELECT id FROM test_jobs WHERE auto = ? AND commit_asked = ? LIMIT 1").get(branch, commit)) return { id: null, agent: null, why: null };
@@ -196,7 +228,7 @@ export function startTests(db: DatabaseSync, core: Core): Tests {
     },
     lost(agent) {
       for (const r of db.prepare("SELECT id FROM test_jobs WHERE status = 'running' AND agent = ?").all(agent) as { id: number }[])
-        set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+        set(r.id, { status: "failed", ended: core.now(), error: "its machine started again" });
     },
     file(agent, id, rel, offset, bytes) {
       return putFile(mine(agent, id).out_dir!, rel, offset, bytes);

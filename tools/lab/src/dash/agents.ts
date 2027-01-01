@@ -298,8 +298,8 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       // is started again under the new one.)
       const busy = [
         ...(db.prepare("SELECT id FROM experiments WHERE agent = ? AND status = 'running'").all(a) as { id: number }[]).map((r) => `experiment ${r.id}`),
-        ...(db.prepare("SELECT id FROM test_jobs WHERE agent = ? AND status = 'running'").all(a) as { id: number }[]).map((r) => `tests job ${r.id}`),
-        ...(db.prepare("SELECT id FROM tasks WHERE agent = ? AND status = 'working'").all(a) as { id: number }[]).map((r) => `task ${r.id}`),
+        ...(db.prepare("SELECT id FROM test_jobs WHERE agent = ? AND status IN ('running', 'quiet')").all(a) as { id: number }[]).map((r) => `tests job ${r.id}`),
+        ...(db.prepare("SELECT id FROM tasks WHERE agent = ? AND status IN ('working', 'quiet')").all(a) as { id: number }[]).map((r) => `task ${r.id}`),
       ];
       if (busy.length) throw new Refused(409, `${a} has work running (${busy.slice(0, 3).join(", ")}${busy.length > 3 ? ", …" : ""}): it ends before the name is changed`);
       const target = db.prepare("SELECT * FROM agents WHERE name = ?").get(b) as Record<string, unknown> | undefined;
@@ -437,9 +437,12 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
       const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
       const spec = JSON.stringify(obj(b.spec)), can = JSON.stringify(obj(b.can));
       if (spec.length > 65536 || can.length > 8192) throw new Refused(413, "spec: more than a machine's description");
+      // (last_seen is not refreshed here: it is when the agent was last heard from *asking*, and
+      // a call that says a running task is still running says how long the agent was away — from
+      // before it started again, not from this register. The first poll after refreshes it.)
       db.prepare(`
         INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, ?, ?, ?, ?, ?)
-        ON CONFLICT (name) DO UPDATE SET protocol = excluded.protocol, spec = excluded.spec, can = excluded.can, last_seen = excluded.last_seen`)
+        ON CONFLICT (name) DO UPDATE SET protocol = excluded.protocol, spec = excluded.spec, can = excluded.can`)
         .run(b.name, PROTOCOL, spec, can, core.now(), core.now());
       if (typeof b.session === "string") {
         db.prepare("UPDATE agents SET session = ? WHERE name = ?").run(b.session, b.name);
@@ -450,11 +453,14 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
     },
     poll(b) {
       const name = known(b.name);
+      // (When the agent was last heard from before this call: a quiet task or job its call says
+      // is still running goes back to working, and the thread says how long it was away.)
+      const heard = (db.prepare("SELECT last_seen FROM agents WHERE name = ?").get(name) as { last_seen: number }).last_seen;
       seen(name);
       // (A tests job it runs, #210: asked the same way whether to stop.)
-      if (b.running_tests != null) return { job: null, cancel: tests ? tests.stopAsked(name, Number(b.running_tests)) : true };
+      if (b.running_tests != null) return { job: null, cancel: tests ? tests.stopAsked(name, Number(b.running_tests), heard) : true };
       // (A task its coding agent works on, #224: the same.)
-      if (b.running_task != null) return { job: null, cancel: work ? work.stopAsked(name, Number(b.running_task)) : true };
+      if (b.running_task != null) return { job: null, cancel: work ? work.stopAsked(name, Number(b.running_task), heard) : true };
       // (A view round on a proposal of the chief's, #224: the same; a decided proposal ends it.)
       if (b.running_view != null) return { job: null, cancel: work ? work.viewStopAsked(name, Number(b.running_view)) : true };
       if (b.running != null) {
@@ -463,18 +469,26 @@ export function startAgents(db: DatabaseSync, core: Core, tests?: Tests, package
         return { job: null, cancel: !e || e.agent !== name || e.status === "cancelled" };
       }
       // A run of its own the lab still holds as running, which the agent no longer has: it ended
-      // there without a word (the agent was restarted).
+      // there without a word (the agent was restarted, its machine with it). An unfinished run's
+      // result means nothing; it may be queued again by whoever asked for it.
       for (const r of db.prepare("SELECT id FROM experiments WHERE status = 'running' AND agent = ?").all(name) as { id: number }[])
-        core.set(r.id, { status: "failed", ended: core.now(), error: "the agent began again without it" });
+        core.set(r.id, { status: "failed", ended: core.now(), error: "its machine started again" });
       tests?.lost(name);
-      // (A task is lost only to an agent that says it has just begun: a poll with nothing running
-      // is also what an agent sends between taking a task and starting on it.)
-      if (b.began === true) work?.lost(name);
+      // (A task is taken up only from what the agent says it left: one that says what it found
+      // gets the interrupted flow (task 84); one that says nothing — an agent of an older
+      // checkout — keeps the old answer. A poll with nothing running is also what an agent sends
+      // between taking a task and starting on it, so this is asked only of one that says it has
+      // just begun.)
+      if (b.began === true) {
+        if (Array.isArray(b.left)) work?.began(name, b.left);
+        else work?.lost(name);
+      }
       // The task clones it holds, when it says (#224), and the ones it is to remove.
       let held: number[] | null = null;
       if (Array.isArray(b.clones)) {
         const list = (b.clones as Record<string, unknown>[]).slice(0, 200).filter((c) => Number.isInteger(c?.task) && Number.isFinite(c?.bytes))
-          .map((c) => ({ task: c.task as number, bytes: Math.max(0, Math.round(c.bytes as number)), pushed: c.pushed === true }));
+          .map((c) => ({ task: c.task as number, bytes: Math.max(0, Math.round(c.bytes as number)), pushed: c.pushed === true,
+            ...(typeof c.aside === "string" && c.aside ? { aside: c.aside.replace(/[^\x20-\x7e]/g, "?").slice(0, 120) } : {}) }));
         db.prepare("UPDATE agents SET clones = ? WHERE name = ?").run(JSON.stringify({ at: core.now(), list }), name);
         held = list.map((c) => c.task);
       }

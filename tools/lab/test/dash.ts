@@ -16,6 +16,7 @@ import { parseLog, splitBuildId } from "../src/dash/parse.ts";
 import { METRICS, PLAY_NOISE_PCT, judge, played, stats, summarize } from "../src/dash/metrics.ts";
 import { startServer } from "../src/dash/server.ts";
 import { roundUsage } from "../src/dash/work.ts";
+import { recovery } from "../src/dash/recover.ts";
 import { kindOf, runScript } from "../src/kinds.ts";
 
 let failed = 0, passed = 0;
@@ -56,6 +57,50 @@ function eq(what: string, got: unknown, want: unknown): void {
   eq("files the table does not name: the usual lanes, as before", lanesForFiles(["Makefile", "third_party/kolbot"]), { lanes: usual, note: null });
   eq("what changed cannot be said: no choice (the usual lanes)", lanesForFiles(null), null);
   eq("no files changed: no choice", lanesForFiles([]), null);
+}
+
+// ---- the rule that chooses what becomes of a task whose machine started again in the middle of
+// a round (task 85): every row of it by table, in the one function that chooses (src/dash/recover.ts) ----
+{
+  const sound = (over: Record<string, unknown> = {}) => ({
+    worker: "gone", report: false, notes: false,
+    clone: { scanned: true, branch: "task/x", detached: false, commit: "abcdef123456", statusOk: true, lockStale: false, lockHeld: false,
+      fsckOk: true, fetched: true, remoteTip: "abcdef123456", behind: 0, unpushed: 0, dirty: 0, files: [], ...over },
+  });
+  const wanted = (over: Record<string, unknown> = {}) => ({ status: "working", branch: "task/x", base: "development", recoveries: 0, merged: false, ...over });
+  const rows: [string, unknown, unknown, string, RegExp?][] = [
+    ["a sound clone at exactly the remote tip, nothing uncommitted: continue, with nothing to keep", sound(), wanted(), "continue", /nothing in it that is not at the remote/],
+    ["a sound clone ahead of its remote, with work not pushed: continue", sound({ unpushed: 2, dirty: 2, files: ["a.txt", "b.txt"] }), wanted(), "continue", /2 commits not pushed, 2 uncommitted changes/],
+    ["a quiet task with a sound clone: continue (quiet is still wanted)", sound(), wanted({ status: "quiet" }), "continue"],
+    ["an interrupted task with a sound clone and no recovery yet: continue", sound(), wanted({ status: "interrupted" }), "continue"],
+    ["the clone behind its remote: start again", sound({ behind: 3, remoteTip: "ffffff000000" }), wanted(), "start-again", /3 commits behind its remote/],
+    ["the clone on another branch: start again", sound({ branch: "task/other" }), wanted(), "start-again", /not the task's task\/x/],
+    ["a detached head: start again", sound({ detached: true, branch: "" }), wanted(), "start-again", /detached/],
+    ["no clone there: start again", { worker: "none", clone: null, report: false, notes: false }, wanted(), "start-again", /not there/],
+    ["nothing left on the machine at all: start again", null, wanted(), "start-again", /not there/],
+    ["git does not answer in the clone: start again", sound({ statusOk: false }), wanted(), "start-again", /git does not answer/],
+    ["fsck does not pass: start again", sound({ fsckOk: false }), wanted(), "start-again", /fsck does not pass/],
+    ["a live process holds the index lock: start again", sound({ lockHeld: true }), wanted(), "start-again", /holds its index lock/],
+    ["a stale index lock, removed at the scan and said: still continue", sound({ lockStale: true }), wanted(), "continue"],
+    ["an older agent's scan, saying nothing of soundness: waits — not judged, not guessed", sound({ scanned: false }), wanted(), "waits", /says nothing of the clone's soundness/],
+    ["the remote not reached at the scan (behind not known), otherwise sound: continue, taken as it is", sound({ fetched: false, behind: null, remoteTip: null }), wanted(), "continue", /not reached at the scan/],
+    ["the branch already merged into its base at the remote: let go", sound(), wanted({ merged: true }), "let-go", /already merged into development/],
+    ["merged wins over the once-only limit: let go, not waits", sound(), wanted({ merged: true, recoveries: 1 }), "let-go"],
+    ["cancelled at the lab while the machine was away: let go", sound(), wanted({ status: "cancelled" }), "let-go", /cancelled at the lab/],
+    ["done at the lab while the machine was away: let go", sound(), wanted({ status: "done" }), "let-go", /done at the lab/],
+    ["the lab's task deleted: let go", sound(), null, "let-go", /no such task/],
+    ["the base branch moved on meanwhile changes nothing: the same outcome on another base", sound(), wanted({ base: "feature/moved-on" }), "continue"],
+    ["merged is judged against the task's own base: let go, naming it", sound(), wanted({ base: "feature/moved-on", merged: true }), "let-go", /merged into feature\/moved-on/],
+    ["recovered by itself once, no round ended since (the second interruption): waits for the chief", sound(), wanted({ recoveries: 1 }), "waits", /once already and no round has ended since/],
+    ["a worker still alive: waits — the agent takes the round up itself, no recovery", { ...sound(), worker: "alive" }, wanted(), "waits", /still alive/],
+    ["offered: no round was running, nothing done", sound(), wanted({ status: "offered" }), "leave"],
+    ["waiting for a decision: nothing done", sound(), wanted({ status: "waiting" }), "leave"],
+    ["failed: nothing done", sound(), wanted({ status: "failed" }), "leave"],
+  ];
+  for (const [what, scan, task, outcome, reason] of rows) {
+    const got = recovery(scan as never, task as never);
+    check(`the rule: ${what} — ${outcome}${reason ? ` (${reason})` : ""}`, got.outcome === outcome && (!reason || reason.test(got.reason)), got);
+  }
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-dash-"));

@@ -9,4 +9,4 @@
 50000 shot skill-b.bmp
 58000 shot skill-run.bmp
 70000 shot skill-inv.bmp
-85000 quit
+115000 quit

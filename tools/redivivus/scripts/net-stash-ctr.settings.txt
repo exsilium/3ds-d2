@@ -1,0 +1,3 @@
+play=stash,commands
+skillpad=0
+nettrace=1

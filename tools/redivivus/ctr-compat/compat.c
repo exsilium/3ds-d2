@@ -22,6 +22,7 @@
 #include <sys/lock.h>
 #include <3ds.h>
 #include "red-build.h"   /* RED_BUILD_ID, RED_VERSION: written by ctr-build.sh */
+#include "red_core.h"    /* the seam's list: red_readpast_start, called from red_start_say below */
 
 #define PAGE 0x1000u
 
@@ -158,13 +159,18 @@ static void vm_leave(void) {
                (unsigned long)(reserved * 4), (unsigned long)(committed * 4), (unsigned long)(vm_pages * 4), (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10));
     }
 }
+static unsigned malloc_sample_max;
+
 /* The arena's figures, in KiB, for the port's INFO tab (include/red_core.h). */
 void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most, unsigned* arena, unsigned* malloc_used, unsigned* heap) {
     struct mallinfo m = mallinfo();
+    vm_enter();
     *reserved = (unsigned)(vm_reserved * 4); *committed = (unsigned)(vm_committed * 4); *reserved_most = (unsigned)(vm_reserved_most * 4);
     *arena = (unsigned)(vm_pages * 4);
     *malloc_used = (unsigned)((m.uordblks - vm_pages * PAGE) >> 10);
     *heap = (unsigned)(__ctru_heap_size >> 10);
+    if (*malloc_used > malloc_sample_max) malloc_sample_max = *malloc_used;
+    vm_leave();
 }
 void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
     (void)offset;
@@ -459,6 +465,7 @@ int futimens(int fd, const struct timespec times[2]) { (void)fd; (void)times; re
 /* What the run used, said at its end: the C library's heap and the game's arena. */
 void red_end_say(void) {
     struct mallinfo m = mallinfo();
+    printf("red: peak sampled malloc beside arena %u KiB\n", malloc_sample_max);
     printf("red: ended; malloc has %lu KiB in use beside the arena; the game's memory: at most %lu KiB reserved and %lu KiB committed of an arena of %lu KiB\n",
            (unsigned long)((m.uordblks - vm_pages * PAGE) >> 10), (unsigned long)(vm_reserved_most * 4), (unsigned long)(vm_committed_most * 4), (unsigned long)(vm_pages * 4));
 #ifdef RED_PROF
@@ -502,6 +509,39 @@ static void red_screens_start(void) {
     if (!f) return;
     if (fscanf(f, "%d", &secs) == 1 && secs > 0) capture_at = svcGetSystemTick() + (u64)secs * SYSCLOCK_ARM11;
     fclose(f);
+}
+/* ---- a fault made on purpose (a test) ----
+ * With a file sdmc:/3ds/3ds-d2/red/fault.txt holding a number of seconds, a thread of the
+ * port's own sleeps that long from the start and then writes to an address nothing is mapped
+ * at (the IO page at 0x50000000): a data abort, which the session's exception handler
+ * (src/app/ctr_session.cpp's on_cpu_exception, installed at start_log) is there to report in
+ * the log as the "crash:" lines, with the red build's answer (src/red/red_main.cpp's
+ * crash_report) as the "red: fault:" lines beside them. No game source is touched: the file is
+ * written by tools/redivivus/ctr-run.sh (RED_FAULT=<seconds>), beside screens.txt, and a run
+ * whose card has no such file never starts the thread. The file is read in the constructor
+ * (before the game's own, which read the card's variables) and the thread made in
+ * red_start_say, once the log is there and the handler installed. The store is inline assembly
+ * so that it is exactly one instruction, whatever the compiler does around it. */
+static int red_fault_secs;
+static void red_fault_thread(void* arg) {
+    svcSleepThread((s64)(uintptr_t)arg * 1000000000LL);
+    asm volatile("str r0, [r1]" :: "r"(0xDEADBEEFu), "r"(0x50000000u) : "memory");
+}
+static void red_fault_start(void) {
+    FILE* f = fopen(RED_DIR "/fault.txt", "r");
+    int secs = 0;
+    if (!f) return;
+    if (fscanf(f, "%d", &secs) == 1 && secs > 0) red_fault_secs = secs;
+    fclose(f);
+}
+/* Made from red_start_say, after the session's log is open and its exception handler
+ * installed: a thread at the maker's priority that faults red_fault_secs seconds from here. */
+static void red_fault_thread_start(void) {
+    if (!red_fault_secs) return;
+    s32 priority = 0x30;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    Thread t = threadCreate(red_fault_thread, (void*)(uintptr_t)red_fault_secs, 4096, priority, 0, false);
+    printf("red: fault: a thread of the port's own faults in %d s (%s)\n", red_fault_secs, t ? "started" : "NOT started");
 }
 /* The game's own video settings, where the player has not chosen: the cheaper ones the AOT
  * build's app gives its game (src/app/ctr_game.cpp's registry_dwords): 640x480 in play, the
@@ -570,6 +610,7 @@ __attribute__((constructor(101))) static void redivivus_ctr_start(void) {
     /* (A scripted run, where a script is there: Win32Posix's own, D2_POSIX_SCRIPT.) */
     if (access(RED_DIR "/script.txt", F_OK) == 0) setenv("D2_POSIX_SCRIPT", RED_DIR "/script.txt", 0);
     red_screens_start();
+    red_fault_start();
 #ifdef RED_PROF
     red_prof_init();
 #endif
@@ -585,6 +626,8 @@ void red_start_say(void) {
     { volatile int here = 0; printf("red: the main thread's stack is near %p, %lu KiB asked for\n", (void*)&here, (unsigned long)(__stacksize__ >> 10)); }
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
     vm_say();
+    red_fault_thread_start();
+    red_readpast_start();   /* task 78: the read-past-the-end case, behind red/readpast.txt */
 #ifdef RED_PROF
     printf("red: prof: function profiling on (the main thread alone)\n");
 #endif

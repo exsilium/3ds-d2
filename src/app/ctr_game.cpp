@@ -47,8 +47,10 @@
 #include "app/ctr_bottom.h"     // the bottom screen's view and the message path to it (issue #206)
 #include "app/ctr_stats.h"      // the INFO tab's figures and the heartbeat's app lines (issue #206)
 #include "app/ctr_session.h"    // the log, the storage, HOME, the session's start and end (issue #206)
+#include "app/ctr_archives.h"   // the game's archives as a number, for the kept sprite headers
 #include "app/ctr_netplay.h"    // the network game's hello and rows (issue #206)
 #include "app/ctr_top_screen.h" // the top screen's wide and 3D modes from the rows (issue #206)
+#include "app/ctr_uds.h"        // the local wireless carrier (issue #178, issue #206)
 #include "app/ctr_report.h"     // the session's reports (ctr_report.cpp)
 #include "game/autoplay.h"
 #include "game/bot_port.h"
@@ -270,12 +272,6 @@ rt::VideoAudio *video_sink();   // ctr_video_audio.cpp
 namespace tls {
 int console_sockets_acquire();   // ctr_tls.cpp
 }
-namespace uds {
-void enable();     // ctr_uds.cpp
-void shutdown();
-std::vector<std::string> choice_lines();
-void choose(int row);
-}
 
 namespace {
 
@@ -349,17 +345,7 @@ void bot_port_follow(bool want);   // the OPTIONS page's row (below)
 uint64_t g_archives_sig = 0;    // the archives' sizes, for the kept headers to be this copy's
 void note_archives(const std::string &game_dir)
 {
-    uint64_t sig = 0;
-    if (DIR *d = opendir(game_dir.c_str())) {
-        while (const dirent *e = readdir(d)) {
-            const size_t n = std::strlen(e->d_name);
-            struct stat st;
-            if (n > 4 && strcasecmp(e->d_name + n - 4, ".mpq") == 0 && stat((game_dir + "/" + e->d_name).c_str(), &st) == 0)
-                sig += ((uint64_t)st.st_size + n) * 1099511628211ull;
-        }
-        closedir(d);
-    }
-    g_archives_sig = sig;
+    g_archives_sig = archive_set::signature(game_dir);   // (ctr_archives.h: both cores')
 }
 
 // The time-based profile sampler (rt::profile_tick): every 2 ms, from core 2
@@ -722,19 +708,7 @@ void map_places_hook(game::Pad &pad, bool in_game, bool panel_open, uint64_t now
 // notice; and the shell's own notices.
 void notices_hook()
 {
-    g_ss.set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
-    g_ss.set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
-    if (const int row = g_ss.take_choice(); row != -1)
-        uds::choose(row);
-    if (g_net_rows_off.exchange(false, std::memory_order_relaxed))
-        g_ss.set_notice({"Network game: PlugY's shared stash is", "off until you leave it.", "",
-                         "Its pages are single player's. Your", "own pages, points, gold pickup and", "the rest follow the host's rows."});
-    if (rt::net_take_refusal())
-        g_ss.set_notice({"No network game with PlugY's big", "stash on, for now.", "",
-                         "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
-    if (session::take_home_refused())
-        g_ss.set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
-                         "Leave the game first (Save and Exit", "Game), then press HOME."});
+    netplay::notices();   // the app's own unit (ctr_netplay.cpp), which both cores use
 }
 
 

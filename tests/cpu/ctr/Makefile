@@ -204,7 +204,7 @@ $(OUT)/game/ctr_report.o: $(ROOT)/src/app/ctr_report.cpp $(wildcard $(ROOT)/src/
 $(OUT)/game/report.o: $(ROOT)/src/game/report.cpp $(ROOT)/src/game/report.h
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -Os -I$(ROOT)/src -c $< -o $@
 # Local wireless as the carrier of the game's connections (issue #178).
-$(OUT)/game/ctr_uds.o: $(ROOT)/src/app/ctr_uds.cpp $(wildcard $(ROOT)/src/runtime/rt_*.h)
+$(OUT)/game/ctr_uds.o: $(ROOT)/src/app/ctr_uds.cpp $(ROOT)/src/app/ctr_uds.h $(wildcard $(ROOT)/src/runtime/rt_*.h)
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -O2 -I$(ROOT)/src -c $< -o $@
 $(OUT)/game/ctr_tls.o: $(ROOT)/src/app/ctr_tls.cpp $(ROOT)/src/tls/tls_module.h
 	@mkdir -p $(@D); $(CXX) $(CXXFLAGS) -Os -I$(ROOT)/src -c $< -o $@

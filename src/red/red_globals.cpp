@@ -10,7 +10,12 @@
 static const uint32_t layout_check = 0x007A5204;
 
 namespace red {
+// The installer writes its scratch address here. Fog passes StormRate's
+// return value to the source setter, so its original destination is local.
+static uint32_t stormSlot, stormRate;
 const Global globals[] = {
+    {0x006cb7dc, 4, 4, (uintptr_t)&stormSlot},
+    {0x0077904c, 4, 4, (uintptr_t)&stormRate},
     {0x0045B450u, 4, 4, (uintptr_t)&layout_check},
 #include "red_globals_table.inc"
     {0, 0, 0, 0}};

@@ -6,6 +6,8 @@
 // through src/red's table of them, by the addresses the AOT build's stub calls.
 #include "game/automap_mem.h"
 
+#include "plugy/stash.h"
+#include "red/red_native.h"
 #include "runtime/cpu.h"
 #include "runtime/rt_host.h"
 
@@ -28,6 +30,14 @@ uint8_t *capture_buffer(uint32_t size)
 
 extern "C" void RedAutomapPass(void)
 {
+    // A network game: this console's PlugY commands go to the server from the client's frame,
+    // as src/game/automap_aot.cpp's pass_decide does on the AOT build (issue #178) — every UI
+    // pass, before the map's own capture below. The Frame gives the stand-in CPU the stack that
+    // send_command's Below borrows under; in single player the call returns at once (no role).
+    {
+        red::Frame frame;
+        plugy::stash_client_frame(frame.cpu);
+    }
     if (!game::automap_capture_due()) return;
     static d2rt::Cpu cpu;
     if (rt::guest_call(cpu, 0x0045ae90, {}) == 3) return;   // the border the game draws no map with

@@ -216,6 +216,28 @@ namespace D2Game::Monster::AI::Baal {
 void ThinkBaalCrab(::SGAMEDATA *pGame, D2UnitStrc *pUnit, D2AiParamStrc *pAiParam);
 }   // namespace D2Game::Monster::AI::Baal
 
+// ---- task 59: the stash's network calls (patch 0012, S26-S40) -------------------
+// Each declared as its source declares it, in its own namespace.
+
+namespace D2Client::GAME::SCmd {
+// SCmd.h:632, __fastcall.
+void SCmdConnectionState(uint8_t *, uint32_t);
+}
+namespace D2Net::SRC::Client {
+// Client.h:337, __stdcall.
+uint32_t SendPacketAfterChecks(uint32_t, int32_t, char *);
+}
+namespace D2Net::Game::Server {
+// Server.h:37, __stdcall.
+int32_t SendPacketToClient(uint8_t, int32_t, char *, uint32_t);
+}
+namespace D2Client::GAME::Msg {
+// Msg.h:204, __stdcall: the extern entry for the client's packet sender (sD2GSSend itself keeps
+// its unit's linkage). stash.cpp's kSendToServer reaches it by 0x478350's places: EDI the size,
+// the data on the stack.
+void NET_D2GS_CLIENT_Send_Extern(uint8_t *, int32_t);
+}
+
 namespace red {
 namespace {
 
@@ -678,10 +700,63 @@ uint32_t call_ThinkBaalCrab(uint32_t ecx, uint32_t edx, const uint32_t *args, ui
     return 0;
 }
 
+// ---- task 59: the stash's network calls (patch 0012, S26-S40) -------------------
+// The natives in src/plugy/stash.cpp call these by their Game.exe address; each declared at the
+// top of this file as its source declares it.
+
+// 0x0045C850, receive_native's fall-through: the client's packet reader. CONFIRMED: the port
+// sets ECX to the packet and EDX to its size (receive_native's fast_call); the fastcall takes
+// pBytes in ECX and nSize in EDX (SCmd.cpp:1360, SCmdConnectionState).
+uint32_t call_SCmdConnectionState(uint32_t ecx, uint32_t edx, const uint32_t *, uint32_t)
+{
+    D2Client::GAME::SCmd::SCmdConnectionState((uint8_t *)(uintptr_t)ecx, edx);
+    return 0;
+}
+
+// 0x0052AE50, send_files_native's sender: the client's packet to the server. CONFIRMED: the
+// port pushes {size, 0, data} (send_files_native's std_call); __stdcall puts nSize, Unused,
+// pBytes on the stack in that order (Client.h:337, SendPacketAfterChecks).
+uint32_t call_SendPacketAfterChecks(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return D2Net::SRC::Client::SendPacketAfterChecks(
+        nargs > 0 ? args[0] : 0,
+        nargs > 1 ? (int32_t)args[1] : 0,
+        nargs > 2 ? (char *)(uintptr_t)args[2] : nullptr);
+}
+
+// 0x0052B330, send_next_native's sender: the server's packet to a client. CONFIRMED: the port
+// pushes {0, id, data, size} (send_next_native's std_call); __stdcall puts nMode, nClientId,
+// pBytes, nSize on the stack in that order (Server.h:37, SendPacketToClient).
+uint32_t call_SendPacketToClient(uint32_t, uint32_t, const uint32_t *args, uint32_t nargs)
+{
+    return (uint32_t)D2Net::Game::Server::SendPacketToClient(
+        nargs > 0 ? (uint8_t)args[0] : 0,
+        nargs > 1 ? (int32_t)args[1] : 0,
+        nargs > 2 ? (char *)(uintptr_t)args[2] : nullptr,
+        nargs > 3 ? args[3] : 0);
+}
+
 }   // namespace
 
 // Calls needing EAX or EDI go through the full CPU below.
+extern "C" unsigned RedPlaying(unsigned);
+extern "C" int RedRequestSprite(void *);
+extern "C" int RedCheckSprite(void *);
+extern "C" int RedReadHeader(char *, void *);
+// Patch 0019-pacing.patch (Gfx.cpp): the wrappers the PlayerModes native's guest_call reaches.
+extern "C" void RedUpdateNearbyUnitGfx(int);
+extern "C" int RedAsyncLoadUnitSprites(int, void *, int);
 const Call calls[] = {
+    {0x006004E0u, [](uint32_t, uint32_t, const uint32_t *args, uint32_t) -> uint32_t {
+        return RedRequestSprite(reinterpret_cast<void *>(args[0]));
+    }},
+    {0x006001F0u, [](uint32_t, uint32_t, const uint32_t *args, uint32_t) -> uint32_t {
+        return RedCheckSprite(reinterpret_cast<void *>(args[0]));
+    }},
+    {0x0060BF20u, [](uint32_t name, uint32_t record, const uint32_t *, uint32_t) -> uint32_t {
+        return RedReadHeader(reinterpret_cast<char *>(name), reinterpret_cast<void *>(record));
+    }},
+    {0x004DF9D0u, [](uint32_t id, uint32_t, const uint32_t *, uint32_t) -> uint32_t { return RedPlaying(id); }},
     {0x00462D00u, &call_ClickMap},
     {0x00466FE0u, &call_ClearSelectedUnit},
     {0x00462920u, &call_ClearRecursionClick},
@@ -729,6 +804,10 @@ const Call calls[] = {
     {0x005F78B0u, &call_ThinkMephisto},
     {0x005E9170u, &call_ThinkDiablo},
     {0x005FCFE0u, &call_ThinkBaalCrab},
+    // Task 59: the stash's network calls (patch 0012).
+    {0x0045C850u, &call_SCmdConnectionState},
+    {0x0052AE50u, &call_SendPacketAfterChecks},
+    {0x0052B330u, &call_SendPacketToClient},
 };
 const size_t calls_count = sizeof calls / sizeof calls[0];
 }   // namespace red
@@ -842,6 +921,12 @@ bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result
     switch (va) {
     case 0x49c760: D2Client::UI::Waypoint::sSetWaypointArea(cpu.reg(d2rt::R_EAX)); break;
     case 0x52d310: D2Game::GAME::Server::sFreeUnusedItemsPeriodic((SGAMEDATA *)cpu.reg(d2rt::R_EDI)); break;
+    // Task 74 (patch 0019): the PlayerModes native's guest_call targets. 0x470070
+    // (sUpdateNearbyUnitGfx) takes bShowLoadingUi in EAX; 0x46fb60 (AsyncLoadUnitSprites)
+    // takes nAsyncBlockId on the stack, pUnit in EAX, nAnimMode in EBX. Both are static in
+    // Gfx.cpp, reached through the patch's extern "C" wrappers.
+    case 0x470070: RedUpdateNearbyUnitGfx((int)cpu.reg(d2rt::R_EAX)); break;
+    case 0x46fb60: result = (uint32_t)RedAsyncLoadUnitSprites((int)a[0], (void *)(uintptr_t)cpu.reg(d2rt::R_EAX), (int)cpu.reg(d2rt::R_EBX)); break;
     // The source hook precedes the original call, including its extra filename argument.
     case 0x532240: case 0x555600: case 0x40b480: break;
     case 0x407050: result = Fog::Source::SFile::FOG_GetSavePath((char *)x, y); break;
@@ -856,6 +941,11 @@ bool stash_call(d2rt::Cpu &cpu, uint32_t va, const uint32_t *a, uint32_t &result
         (SGAMEDATA *)x, (D2UnitStrc *)y, (uint8_t *)a[0], a[1], a[2], a[3], (uint32_t *)a[4]); break;
     case 0x6313e0: result = SerializeItem((D2UnitStrc *)a[0], (uint8_t *)a[1], a[2], (D2StatListExStrc *)a[3], a[4], a[5]); break;
     case 0x53b280: RedQueuePacket((void *)cpu.reg(d2rt::R_EDI), (uint8_t *)a[0], a[1]); break;
+    // stash.cpp's kSendToServer (EDI size, stack {data}): the client's packet to the server —
+    // send_command's, for this console's PlugY commands in a network game (stash_client_frame).
+    case 0x478350:
+        D2Client::GAME::Msg::NET_D2GS_CLIENT_Send_Extern((uint8_t *)(uintptr_t)a[0], (int32_t)cpu.reg(d2rt::R_EDI));
+        break;
     // Round 5 (task 31): the calls that carry arguments in EDI/EBX and EAX, which the Call
     // signature does not carry; their wrappers are lines in patches/0008 (0006's pattern).
     case 0x5a09e0:   // world_event.cpp's and uber_quest.cpp's kSpawnSuperUnique (EDI game, EBX which; room, 0, x, y, -1, 0)

@@ -1,0 +1,56 @@
+# Waits for the first hosted game (the script beside this one walks the menus: Other Multiplayer,
+# TCP/IP Game, Host Game, the character, into the game), then works by verified states.
+20000 wait ingame
+30000 units
+35000 seek bank
+36000 tapobject last ui25
+40000 expect ui25
+41000 shot
+# An item moved between pages, as tests/m4/scripts/net-stash.txt does: the item of page 1 picked
+# up (147 240), the next page chosen with the bottom screen's row (223 400), the item put down
+# there (90 97), back to page 1 (191 400). The page commands go to the host in packet 0x3a
+# (stash_client_frame, called from RedAutomapPass) and the host answers with PlugY's 0x9d.
+45000 tap 147 240
+48000 tap 223 400
+51000 tap 90 97
+54000 shot
+55000 tap 191 400
+58000 shot
+60000 expect ui25
+# /save, the port's chat command (play=commands): the host saves every player (commands.cpp's
+# kSaveGame -> SaveAllPlayers), which queues the .d2x for the client (S33), sends it before the
+# .d2s (S35) and writes it beside the save when the .d2s arrives whole (S37, S38) — "written
+# from the host's" in the log. The first START is Escape: it closes the stash panel; R+SELECT
+# opens the bottom screen's keyboard (panels-ctr's pattern).
+65000 press START
+65200 release START
+66000 press R
+66200 press SELECT
+66500 release SELECT
+66700 release R
+67000 wait bottom:keyboard
+68000 type /save
+72000 touchbtn key:ok
+73000 wait bottom:!keyboard
+80000 shot
+# Leave the game (the menu's exit item; the save is already made) and host again: at the join the
+# .d2x goes to the host (S26, S27) and the pages are loaded from it (S29) — the item now on the
+# page it was moved to. After a hosted game's exit the TCP/IP screen is showing, Host Game where
+# the walk above left it. One START opens the menu (the panel is closed); the exit item is where
+# tests/m4/scripts/net-stash.txt's Save and Exit Game is.
+85000 press START
+85200 release START
+87000 expect ui9
+88000 tap 320 200
+110000 wait menus
+111000 shot
+115000 tap 400 190
+120000 tap 690 555
+125000 tap 400 285
+130000 wait ingame
+140000 units
+145000 seek bank
+146000 tapobject last ui25
+150000 expect ui25
+151000 shot
+155000 expect ui25

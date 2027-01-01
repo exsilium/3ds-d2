@@ -1,0 +1,67 @@
+--- a/Source/D2Client/Engine/Gfx.cpp
++++ b/Source/D2Client/Engine/Gfx.cpp
+@@ -194,6 +194,18 @@
+ #include "Source/D2Game/Monster/Ai/AI.h"
+ #include "Source/D2Win/Src/D2WinFont.h"
+ #include "Source/D2Headers/D2UnitAccess.h"
++
++#ifdef __3DS__
++// Task 74 (0019-pacing.patch): the port's pacing hooks and the wrappers its
++// PlayerModes native reaches through rt::guest_call (src/red/red_calls.cpp's
++// stash_call). RedMonsterPaceInterval is set by the port at install
++// (monsterpace= knob: 100 on, the game's 600 off).
++extern "C" int RedMonsterMode(unsigned, void *, int);
++extern "C" void RedPlayerModes(int);
++extern "C" unsigned RedMonsterPaceInterval;
++extern "C" void RedUpdateNearbyUnitGfx(int);
++extern "C" int RedAsyncLoadUnitSprites(int, void *, int);
++#endif
+ 
+ #define DEFAULT_SECURITY_COOKIE 0xBB40E64E
+ 
+@@ -1916,6 +1928,9 @@
+     for (uint32_t nModeIdx = 0; nModeIdx < gnMonsterModePrecacheCount; ++nModeIdx) {
+       const uint32_t nModeId = gaMonsterModePrecacheEntries[nModeIdx];
+       if (pMonStatsEx->mDT[nModeId >> 3] & Fog::BitBuffer::gadwBitMasks[nModeId & 7]) {
++#ifdef __3DS__
++        if (RedMonsterMode(nModeId, pUnit, nAsyncBlockId) == -1) continue;
++#endif
+         sAsyncLoadMonsterSprites(nAsyncBlockId, nModeId, pUnit);
+       }
+     }
+@@ -2053,14 +2068,35 @@
+     if (!gnGfxThrottleUpdateFrameCountDynamic) {
+       DWORD nTickCount;
+       nTickCount = GetTickCount();
++#ifdef __3DS__
++      if (nTickCount < gnGfxThrottleUpdateFrame + RedMonsterPaceInterval) {
++#else
+       if (nTickCount < gnGfxThrottleUpdateFrame + 600U) {
++#endif
+         return;
+       }
+     }
+ 
++#ifdef __3DS__
++    RedPlayerModes(bShowLoadingUi);
++#else
+     sUpdateNearbyUnitGfx(bShowLoadingUi);
++#endif
+     gnGfxThrottleUpdateFrame = GetTickCount();
++}
++
++#ifdef __3DS__
++// Task 74 (0019-pacing.patch): the wrappers the port's PlayerModes native reaches through
++// rt::guest_call. Both targets are static above. RedMonsterPaceInterval is defined here and set
++// by the port at install (monsterpace= knob: 100 on, 600 off).
++extern "C" unsigned RedMonsterPaceInterval = 600;
++extern "C" void RedUpdateNearbyUnitGfx(int bShowLoadingUi) {
++    sUpdateNearbyUnitGfx(bShowLoadingUi);
++}
++extern "C" int RedAsyncLoadUnitSprites(int nAsyncBlockId, void *pUnit, int nAnimMode) {
++    return AsyncLoadUnitSprites(nAsyncBlockId, static_cast<D2UnitStrc *>(pUnit), nAnimMode);
+ }
++#endif
+ 
+ // The flag bit as the original's header getter returns it: a value of its own, tested in a register.
+ static D2_FORCEINLINE uint32_t FlagBit_D2UnitStrc_eUnitFlagsEx_18(D2UnitStrc * p) {

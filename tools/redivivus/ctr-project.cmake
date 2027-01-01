@@ -23,8 +23,9 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 # (src/red/red_rt.cpp says which calls). The renderer adapter reads the game table beside red_input.cpp.
 set(_port_root "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(_port_units)
-foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick automap
-           cinematics mpq depth_tags)
+foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick gold_pickup automap
+           cinematics mpq depth_tags sound_defer storm_reads frame_reads tiles_ahead sprites_ahead sprite_headers draw_miss sprite_governor
+           monster_pace player_modes)
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
 endforeach()
 file(GLOB _bink_units CONFIGURE_DEPENDS "${_port_root}/src/game/bink/*.cpp")   # the port's Bink decoder
@@ -34,18 +35,20 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_input.cpp")     # the app's i
 list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinematic's sound
 # The settings file, the bottom screen's view, the INFO tab's figures; the session (the log, the
 # crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports;
-# the network game's hello and rows (ctr_netplay.cpp, issue #178).
-foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen)
+# the network game's hello and rows (ctr_netplay.cpp, issue #178); the top screen's modes
+# (ctr_top_screen.cpp); the local wireless carrier (ctr_uds.cpp, issue #178, issue #206 row I2).
+foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen ctr_uds)
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
-# The stash, panels, extras, World Event and Uber Quest installers are called (red_app.cpp); extras
-# also supplies plugy_picture and its embedded DC6s.
+# The stash, panels, extras, World Event, Uber Quest and commands installers are called
+# (red_app.cpp and red_panels.cpp); extras also supplies plugy_picture and its embedded DC6s.
 foreach(_u stash stash_ui extras panel_ui points pages commands world_event uber_quest)
     list(APPEND _port_units "${_port_root}/src/plugy/${_u}.cpp")
 endforeach()
 set_source_files_properties("${_port_root}/src/plugy/extras.cpp" PROPERTIES COMPILE_OPTIONS "-Wa,-I${_port_root}")
 file(GLOB _red_units CONFIGURE_DEPENDS "${_port_root}/src/red/*.cpp")
 list(FILTER _red_units EXCLUDE REGEX "/red_(app|depth)\\.cpp$")   # (with the game itself, below: nothing else names it)
+list(APPEND _port_units "${_port_root}/src/runtime/rt_read_core.cpp")
 add_library(redivivus_ctr_port STATIC ${_port_units} ${_red_units})
 set_target_properties(redivivus_ctr_port PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
 # (src/red/include before src: a header there of a name src has too is the red build's own

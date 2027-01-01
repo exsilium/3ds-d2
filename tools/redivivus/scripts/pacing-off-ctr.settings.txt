@@ -1,0 +1,6 @@
+sdmodel=0
+bottom=map
+maphelp=0
+spritemb=2
+monsterpace=0
+playermodes=0

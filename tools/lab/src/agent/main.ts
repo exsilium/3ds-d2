@@ -118,6 +118,11 @@ export function imageTag(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[.-]+/, "").slice(0, 60) || "local";
 }
 
+/** The red build's object cache: a folder under a checkout's own build/ (scripts/docker.sh, D2_CCACHE_DIR). */
+export function ccacheDir(root: string): string {
+  return path.join(root, "build", "ccache");
+}
+
 export function startAgent(o: AgentOpts): Running {
   const root = path.resolve(o.root ?? REPO_ROOT);
   const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
@@ -136,6 +141,11 @@ export function startAgent(o: AgentOpts): Running {
   // own, and neither builds over the other's images nor ends the other's containers. Everything
   // the agent starts inherits it. A tag set by whoever started the agent is left as it is.
   if (!o.described && !process.env.D2_IMAGE_TAG) process.env.D2_IMAGE_TAG = imageTag(o.name);
+  // The red build's compiled objects are cached (scripts/docker.sh, D2_CCACHE_DIR): a folder
+  // under this checkout's own build/, so every task clone the agent starts shares one cache
+  // and two agents on a machine each have their own. A folder set by whoever started the
+  // agent is left as it is.
+  if (!o.described && !process.env.D2_CCACHE_DIR) process.env.D2_CCACHE_DIR = ccacheDir(root);
   // The Docker containers a run starts belong to the daemon, not to the run's process group: when
   // the run is stopped they keep running orphaned, and once two containers from a stopped run
   // compiled in the same build directory as a new run (proposal 85). They are this agent's own by

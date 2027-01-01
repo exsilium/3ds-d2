@@ -7,6 +7,7 @@
 #include <cstdint>
 bool red_cpu_read(uint32_t va, void *out, uint32_t n);          // src/red/red_rt.cpp
 bool red_cpu_write(uint32_t va, const void *in, uint32_t n);
+namespace rt { bool readable_for_red(uint32_t, uint32_t); }
 namespace d2rt {
 enum Reg { R_EAX, R_ECX, R_EDX, R_EBX, R_ESP, R_EBP, R_ESI, R_EDI, R_EIP, R_EFLAGS, R_COUNT };
 class Cpu {
@@ -17,7 +18,11 @@ public:
     // as it is). What cannot be read reads as nothing, as an unmapped page of the guest does
     // not for the AOT build: the units check their pointers first.
     uint32_t read_u32(uint32_t va) const { uint32_t v = 0; red_cpu_read(va, &v, 4); return v; }
-    void read(uint32_t va, void *out, uint32_t n) const { red_cpu_read(va, out, n); }
+    // Sound records are native heap pointers, never image globals.
+    void *hostptr(uint32_t va, uint32_t n) const {
+        return rt::readable_for_red(va, n) ? reinterpret_cast<void *>(va) : nullptr;
+    }
+    bool read(uint32_t va, void *out, uint32_t n) const { return red_cpu_read(va, out, n); }
     void write_u32(uint32_t va, uint32_t v) { red_cpu_write(va, &v, 4); }
     void regs_gp(uint32_t *out) const {
         for (int i = 0; i < 8; ++i) out[i] = regs_[i];

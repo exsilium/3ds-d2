@@ -845,10 +845,26 @@ uint32_t enter_fn(Fn &F, Cpu &c)
 // checked); a function the natives changed since it was compiled isn't
 // hooked, and stays nested; one the probe left to Box86 still runs in C here
 // (the run costs more than any compiled function).
+//
+// CpuAot (the native check's "the game's code", issue #206): the image is
+// unchanged, so the compiled function at va IS the original code; a native
+// bound to it is bypassed here, where Box86 runs a trampoline's x86 instead.
 bool direct_fn(Cpu &c, uint32_t va, uint32_t *regs)
 {
-    if (g_mode != AotMode::Sig)
+    if (g_mode != AotMode::Sig && !g_cpu_aot)
         return false;
+    if (g_cpu_aot) {
+        if (!rt::entry_native(va))
+            return false;   // no native bound: the dispatcher's, not a guest_call's
+        const auto it = g_all_at.find(va);
+        if (it == g_all_at.end() || aot_funcs[it->second].pops == AOT_POPS_LOOSE)
+            return false;
+        g_cpu = &c;
+        g_no_exit++;
+        aot_funcs[it->second].sig(regs);
+        g_no_exit--;
+        return true;
+    }
     const auto it = g_fn_at.find(va);
     if (it == g_fn_at.end())
         return false;

@@ -1,0 +1,14 @@
+# The way out found by the game's own state (issue #206, task 75): from the Rogue
+# Encampment (level 1) into the Blood Moor (level 2) and back, by the room links,
+# not by fixed walks. For a save with a character in the camp (BeforeCh1End):
+#   M4_SAVE=dist/save/BeforeCh1End/save \
+#       M4_SCRIPT="$(cat tests/m4/scripts/way-out.txt)" scripts/docker.sh test m4 dist/game 240000
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+42000 expect level1
+45000 leave 2
+47000 expect level2
+50000 leave 1
+52000 expect level1

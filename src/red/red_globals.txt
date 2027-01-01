@@ -269,7 +269,9 @@
 #   pTxtExperience — probable.
 # - 0x883D70 (extras.cpp's kPlayersVa): the /players number — uncertain, no name isolated;
 #   should become a call of CommandPlayersX (0x535780) instead of a write.
-# - 0x7A05C4 (stash.cpp's kClientCharName): the client's character-name global — probable.
+# - 0x7A05C4 (stash.cpp's kClientCharName): the client's character-name global — CONFIRMED, the
+#   row at the end of this file (D2Game::Save::szSaveCharacterName; the source labels the
+#   definition lpBuffer_007a05c4, Game.cpp:182).
 #
 # No red equivalent by design:
 # - 0x6CBFE0..0x6CBFE8 (extras.cpp's kFlags/kFlagBigStash): the port's own flag bytes in .text
@@ -308,3 +310,40 @@
 # guard string names it (ItemTbls.cpp:53). One row spans both fields, so the native's read of
 # the count and its store of the table pointer both land.
 0096CA98 8 8 D2Common::DATATBLS::ItemTbls::nTxtRunesSize
+
+# SoundHdr.cpp, the table and the asynchronous loader's accounting.
+007BC9A0 4 4 pTxtSounds
+007BC9A4 4 4 nTxtSoundsSize
+007BC9C0 4 4 gdwLastSoundAsyncLoadTick
+007BC9C8 4 4 gnSoundAsyncLoadCount
+007BC9CC 4 4 gnSoundBufferMaxBytes
+007BC9D0 4 4 gnSoundBufferBytesLoaded
+
+# extras.cpp's kPlayersVa (0x883d70): the /players number. CONFIRMED — CommandPlayersX
+# (0x535780, Source/D2Game/Player/Player.cpp:763) writes PlayerCountOverride, a file-scope
+# static declared at Player.cpp:53 before the namespace block, so the row's name is its bare
+# name (the round-2 rule for a static at file scope outside any namespace). The port's
+# extras_frame writes the number here; with the row the write lands on the red build's own
+# variable and CountPlayers reads it back.
+00883D70 4 4 PlayerCountOverride
+# stash.cpp's kClientCharName (0x7a05c4): the name of the character the client plays, read to
+# build the .d2x's file name when the .d2x is sent to the host at a join (send_files_native) and
+# written back (save_client_native). CONFIRMED — the source's own global for it is
+# D2Game::Save::szSaveCharacterName, char[16] (Source/D2Client/Game/Game.data.h:42), whose
+# definition carries the label lpBuffer_007a05c4 (Game.cpp:182) and which Msg.cpp copies into
+# the join packet's szCharName and the .d2s path. Without the row the read is refused, the name
+# comes back empty and the join sends PlugY's empty 14-byte .d2x instead of the character's.
+007A05C4 16 16 D2Game::Save::szSaveCharacterName
+
+# ---- task 77: the "not named" 63-byte reads are not Game.exe addresses -------------------
+# Some red runs log "red: a read of Game.exe's <addr> (63 bytes): not named in the red build
+# yet". These are NOT Game.exe variables needing rows here. The 63-byte read is
+# mod_file_native (src/plugy/extras.cpp): it reads a file-name string through c.read(), which
+# in the red build goes to guest_read. The pointer is a HOST pointer (the red build's own
+# address, passed by RedModFile from the SFileOpenFileEx hook); guest_read treats its numeric
+# value as a Game.exe address. When that value falls in an unmapped gap between the red
+# build's LOAD segments, readable() fails and the refusal is logged. The logged addresses
+# change with every build's link layout — they are build-specific host pointers, not fixed
+# Game.exe addresses, so no row here can name them. The fix belongs in the port's code:
+# natives receiving host pointers should dereference them directly (Cpu::hostptr) instead of
+# routing them through guest_read. See the task 77 report.

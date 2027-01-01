@@ -4,6 +4,8 @@ Issue #206, task 29, round 1, on `task/red-network-map`. A map to work from, by 
 
 **Updated in task 41 (on `task/red-net-join`).** Two things the map predates: the sockets' core is `src/runtime/rt_net_core.cpp` now — divided out of the AOT build's shim, which is only the compiled Game.exe's glue beside the red build's `src/red/red_net.cpp` — and the per-frame hello/rows wiring has moved out of `ctr_game.cpp` into `src/app/ctr_netplay.cpp`, a unit of the app that knows nothing of the guest and that both builds compile, each glue handing it its objects. Where the map below cites `rt_shims_net.cpp` for the core's own behaviour, the code is in `rt_net_core.cpp`; the line numbers are the map's own, from task 29, and have not been re-counted.
 
+**Updated in task 57 (on `task/red-net-wireless`).** The UDS carrier `src/app/ctr_uds.cpp` is compiled into the red build now (row I2): its declarations moved into `src/app/ctr_uds.h` so both glues include them, `uds::enable()` is called from red_app.cpp's setup() before `netplay::start()`, the choice lines are wired into red_app.cpp's notices hook, and `uds::shutdown()` from red_main.cpp's at_end(). The carrier's `rt::logf` and `rt::net_set_link` are answered by each core's glue.
+
 ## 1. What the AOT build does, part by part
 
 ### 1.1 How the game's own socket calls are answered
@@ -33,7 +35,7 @@ They are answered by `src/runtime/rt_shims_net.cpp`: `install_net` (rt_shims_net
 | The stream layer | `src/runtime/rt_net_link.cpp/.h` | Yes — pure C++ over a `Carrier` interface, no `Cpu`, no 3DS call; only its wiring to the shims is AOT's |
 | The hello's format and the rows' arithmetic | `src/game/play_options.h:253-274` | Yes — a pure header, already compiled into red (second_screen.cpp is in red's unit list, tools/redivivus/ctr-project.cmake:26-28) |
 | The bottom screen's rows and choice list | `src/game/second_screen.cpp`, `second_screen.h:298-302` | Yes — shared, already in red |
-| The UDS carrier | `src/app/ctr_uds.cpp` | The `Radio` class yes (libctru app code); its calls to `rt::net_set_link`/`rt::logf` tie it to the AOT runtime (ctr_uds.cpp:8-9, 291-294) |
+| The UDS carrier | `src/app/ctr_uds.cpp` (declarations in `src/app/ctr_uds.h`) | **Yes — both builds compile it** (task 57): the `Radio` class is libctru app code, and its calls to `rt::net_set_link`/`rt::logf` are answered by each core's glue (the AOT runtime's, `src/red/red_rt.cpp` and `src/red/red_net.cpp`'s for red) |
 | The soc:U bring-up | `src/app/ctr_tls.cpp:192-227` | Yes — pure libctru app code |
 | The sleep/HOME hold | `src/app/ctr_session.cpp:141-153` | Yes — pure libctru app code, once ctr_session.cpp is the red build's too (red-parity.md row A7) |
 | The sockets' core | `src/runtime/rt_net_core.cpp` | **Yes — divided out of the AOT shim on this branch (issue #206)**: it knows nothing of the guest and waits through a call its core gives it; both builds compile it |
@@ -83,10 +85,10 @@ Under the package's "One code, two cores": one shared file, a thin glue per core
 | I1c. The hosted game's own client | rt_shims_net.cpp:84-90, 779-800 (inside-process pair) | **No shared home.** The game connects over real TCP to its own address (ClientModeInGame.cpp:242) — what Azahar answered with EOF at once. The same inside-process answer must be re-expressed as a patch: in the layer's `Connect` (detect a connect to this process's own listening port) or in D2Net's client | M, patch | I1a, I1b |
 | I1d. Silent option failures | rt_shims_net.cpp:1093-1121 (the shim keeps RCVTIMEO itself) | Nothing to build to start: the game ignores the failures (Safesock.cpp:101-105). Whether the missing 3 s send timeout matters shows only in a run against a dead peer — a check, not a change | check | I1c |
 | I1e. Host + join run | docs/network.md:55-61 (the lane's two-process test) | The first trial red-parity.md I1 asks for: host and join on two ends | S (the check) | I1a–I1c |
-| I2. Local wireless | rt_net_link.cpp (shared), ctr_uds.cpp (carrier), rt_shims_net.cpp:727-776 (the interception) | The stream layer compiles as it is; the UDS carrier is app code reusable with its `rt::` calls re-pointed; the interception of connects to `10.255.0.x` has no red home — in AOT it is the shim's branch; in red it would be a patch in `SocketsBsd::Connect` or port-owned code with hooks | L | I1, B1 |
+| I2. Local wireless | rt_net_link.cpp (shared), ctr_uds.cpp (carrier), rt_shims_net.cpp:727-776 (the interception) | **Done in task 57**: the stream layer compiles as it is; the UDS carrier is compiled into the red build (ctr-project.cmake) with its `rt::` calls answered by each core's glue; enabled from red_app.cpp's setup() and notices hook, shut down from red_main.cpp's at_end(). The interception of connects to `10.255.0.x` is the core's (`rt_net_core.cpp`), reached through each glue. | done | I1, B1 |
 | I3. The hello and the rows | rt_net_core.cpp (the hello service at port + 1); `src/app/ctr_netplay.cpp` (the per-frame wiring); play_options.h | **Done in task 41**: the hello service is the core's, reached through each glue (`rt_shims_net.cpp`, `red_net.cpp`); the per-frame wiring is `src/app/ctr_netplay.cpp`, a unit both builds compile, each glue handing it its objects | done | I1, H6 |
 | I4. No sleep/HOME while live | ctr_session.cpp:141-153; rt_shims_net.cpp:249-258, 1198 | `net_hold_service` is pure libctru — share it as-is once ctr_session.cpp is red's too (row A7); the live-socket count needs a red-side source (a patch exporting the layer's open-fd count, or port-owned counting at the layer's socket/close) | S | A7, I1 |
-| The bottom-screen notices | ctr_game.cpp:837-848 | The choice-list machinery is shared (second_screen.h:298-302); the notices mirror into red_app.cpp's empty `notices` hook (src/red/red_app.cpp:95) | S | I2, I3 |
+| The bottom-screen notices | ctr_game.cpp:837-848 | The choice-list machinery is shared (second_screen.h:298-302); the local-wireless choice lines are wired into red_app.cpp's `notices` hook (task 57), as ctr_game.cpp's notices hook does for the AOT build | done (task 57) | I2, I3 |
 
 ## 4. An order to do it in, and how each step could be shown
 

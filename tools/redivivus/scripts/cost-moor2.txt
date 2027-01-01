@@ -1,0 +1,15 @@
+# Frame cost, walking (issue #206, task 51), driven step by step: the BeforeCh1End save's
+# character loaded as in cost-camp.txt, then holds appended to the run's script copy
+# (build/redivivus/arm32-game-clang/shots/script.txt, re-read every 200 ms) while the
+# framelog's level/x/y lines are watched, steering him out of the camp over the bridge into
+# the Blood Moor, then walking on there; the quit is appended last. (No step may sit ahead of
+# an appended one: steps dispatch in read order.) In the task-51 run he never found the exit:
+# every level line stayed 1 and the position advanced only a few subtiles per burst, so that
+# run's walking figures are inside the Rogue Encampment. Pairs with tests/m4/scripts/cost-moor.txt.
+#   WHAT=game CC=clang SCRIPT=cost-moor2 SECONDS_RUN=900 scripts/docker.sh redivivus-arm32-run <game-dir>
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+42000 click 400 285

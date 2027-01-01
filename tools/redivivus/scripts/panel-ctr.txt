@@ -12,4 +12,4 @@
 9000 click 400 300 right
 50000 shot panel-inv.bmp
 60000 shot panel-zoom.bmp
-75000 quit
+115000 quit

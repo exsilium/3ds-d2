@@ -1,0 +1,28 @@
+# The red build hosting a TCP/IP game over local wireless (issue #206;
+# docs/red-parity.md row I2): net-host-ctr.txt's walk with GAMEPLAY's
+# "TCP/IP games over local wireless" row on (wireless=1 in
+# net-wireless-host-ctr.settings.txt). The carrier (src/app/ctr_uds.cpp)
+# makes a UDS network when the game begins to listen; its log lines say so.
+# nettrace=1 puts each socket call in the log too.
+# (The two opening videos, which the port's player now plays, skipped by a
+# right click each: on the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 420
+23000 shot wh-other.bmp
+24000 click 400 332
+27000 shot wh-tcpip.bmp
+28000 click 400 190
+33000 shot wh-chars.bmp
+34000 click 690 555
+40000 shot wh-after-ok.bmp
+41000 click 400 285
+80000 shot wh-hosted-1.bmp
+120000 shot wh-hosted-2.bmp
+180000 shot wh-hosted-3.bmp
+190000 key Escape
+193000 shot wh-menu.bmp
+194000 click 320 200
+205000 shot wh-left.bmp
+207000 quit

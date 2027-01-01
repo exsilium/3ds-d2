@@ -47,6 +47,47 @@ void RedStashFrame(void *game);
 void RedQueuePacket(void *client, uint8_t *bytes, uint32_t size);
 int RedDuplicate(void *item, void *bin, void *first);
 
+/* PlugY's stash in a network game (patches/0012; docs/red-plugy.md's sites S26-S40): the
+ * character's .d2x sent from a joining console to the host and back, so its pages travel
+ * with it. The natives are registered by src/plugy/stash.cpp's install_stash, as the
+ * single-player ones are; these wrappers call them from the source hooks. */
+/* S26: the client's upload of its .d2x beside its .d2s (buffer, size), after the game's own
+ * save-path call in sReadSaveFileToBuffer. */
+void RedSendFiles(void *buf, uint32_t size);
+/* S27: the server's taking of a client's .d2x pieces (the client+packet, as esi points at
+ * it); answers the packet's number, past the handler's cases for a piece taken here. */
+uint32_t RedReceiveFiles(void *esi);
+/* S29: the server's load of the pages from the received .d2x (the character); 0, or the
+ * game's "unable to enter" number. */
+uint32_t RedLoadMP(void *ch);
+/* S33: the server's save of the .d2x queued for the client (the character, its client),
+ * after the .d2s is written to its buffer. */
+void RedSaveMP(void *ch, void *client);
+/* S35: the server's sender of a save to a client (the client), a piece each time its count
+ * runs out; 0 if a .d2x piece went first (the game's own then skipped), else the .d2s. */
+uint32_t RedSendNext(void *client);
+/* S37: the client's taking of .d2x pieces (the packet, its size); 1 if taken, else the
+ * game's own reader's answer. */
+uint32_t RedReceive(void *msg, uint32_t size);
+/* S38: the client's write of the received .d2x beside its save (the .d2s in eax), where the
+ * .d2s that follows has arrived whole; answers eax. */
+uint32_t RedSaveClient(uint32_t eax);
+
+/* Proposal 72: the autoplay's shot verb wired to the scripted run's frame capture. Sets the
+ * Win32Posix script's shot path, so the game's own renderer saves the next presented frame
+ * as a BMP (Win32Posix_TakeShotRequest), at the verified game state the autoplay reached. */
+void RedScriptShot(const char *path);
+
+/* The gold pickup (patches/0017; docs/red-parity.md row C6). The server frame's turn, beside
+ * RedStashFrame and RedExtrasFrame: the GoldSweep native src/game/gold_pickup.cpp registers,
+ * invoked with the game in EDI as the AOT build's site at ServerGameLoop+0xFC has it. The native
+ * makes the frame's expiry sweep itself (answered by red_calls.cpp's 0x52d310 case) — the game's
+ * own call at the end of ServerGameLoop still runs, and the sweep's own every-1500-frames check
+ * makes the two calls' work fall in adjacent frames, not twice in one — then PlugY's frames (also
+ * called by the two hooks above; both consume their asks, so the second call is a no-op), and
+ * every fifth frame, with the GAMEPLAY row on, the scans for gold near the player. */
+void RedGoldSweepFrame(void *game);
+
 /* PlugY's extras (patches/0008; docs/red-plugy.md's sites E1-E30). The AOT build keeps the
  * option flags as bytes at 0x6cbfe0-0x6cbfe8 in Game.exe's .text slack; here they are the
  * port's own array (src/red/red_extras.cpp), written by the unchanged src/plugy/extras.cpp
@@ -137,6 +178,10 @@ void red_request_quit(void);
  * (compat.c; src/red/red_main.cpp calls them around the game's main). */
 void red_start_say(void);
 void red_end_say(void);
+
+/* The read-past-the-end case made on purpose (task 78, issue #206): behind red/readpast.txt on
+ * the card, said once the log is open (called from red_start_say in compat.c; src/red/red_rt.cpp). */
+void red_readpast_start(void);
 
 /* What the port has run from the pump (one function; NULL for none). */
 void red_set_pump(void (*pump)(void));

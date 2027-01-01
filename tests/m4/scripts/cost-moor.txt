@@ -1,0 +1,53 @@
+# Frame cost, walking in the Rogue Encampment by mouse holds (issue #206, task 51): the
+# BeforeCh1End save's character loaded (M4_SAVE=<a copy of the save folder>, as in
+# cost-camp.txt), the pad centered, then the left button held at screen spots in turn
+# (hover moves the cursor, press A holds the left button, release A lets go) — the same
+# input the red side's Win32Posix script gives with its down/up holds (the driven run in
+# tools/redivivus/scripts/cost-moor2.txt appended them while watching its position lines).
+# The "units all" checkpoints log the level (no. 1) and the units near the player; the
+# player's own position comes from triangulating the preset lines' distances
+# (build/cost/playerpos.py in the task clone) — a walking scene shows it changing across
+# them (measured: 60-130 subtiles per hold, still after release). Pairs with
+# the red side's camp walking — the Blood Moor was not reached on either build.
+#   M4_SAVE=<save copy> M4_SCRIPT="$(cat tests/m4/scripts/cost-moor.txt)" \
+#       M4_OUT=build/m4-cost-moor scripts/docker.sh test m4 <game-dir> 180000
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+41000 circle 0 0
+43000 units all
+45000 hover 600 240
+45000 press A
+60000 release A
+60000 units all
+60000 hover 560 380
+60000 press A
+75000 release A
+75000 units all
+75000 hover 320 430
+75000 press A
+90000 release A
+90000 units all
+90000 hover 80 380
+90000 press A
+105000 release A
+105000 units all
+105000 hover 40 240
+105000 press A
+120000 release A
+120000 units all
+120000 hover 80 100
+120000 press A
+135000 release A
+135000 units all
+135000 hover 320 50
+135000 press A
+150000 release A
+150000 units all
+150000 hover 560 100
+150000 press A
+165000 release A
+165000 units all
+165000 circle 0 0
+178000 units all

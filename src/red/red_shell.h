@@ -10,10 +10,12 @@ class SecondScreen;
 }   // namespace game
 
 namespace red {
+void load_settings();
 void install_panels(game::SecondScreen &screen);
 void install_stash(game::SecondScreen &screen);
 void install_extras(game::SecondScreen &screen);   // PlugY's extras (red_extras.cpp)
 void install_events(game::SecondScreen &screen);   // the World Event and the Uber Quest (red_events.cpp)
+void install_gold();                               // the gold pickup's native (red_gold.cpp)
 void present(const rt::Frame &f);                                     // a frame to the presentation (red_present.cpp)
 void frame_size(int width, int height);                               // each frame's, from RedPresent
 void before_stage(const rt::Frame &f);                                // the frame to those that read it (the automap)

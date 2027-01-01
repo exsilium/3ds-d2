@@ -1,24 +1,32 @@
+diff --git a/Source/D2Client/UI/Waypoint.cpp b/Source/D2Client/UI/Waypoint.cpp
 --- a/Source/D2Client/UI/Waypoint.cpp
 +++ b/Source/D2Client/UI/Waypoint.cpp
-@@ -216,5 +216,5 @@
+@@ -215,7 +215,7 @@
+ }
  
  // 1.14d mac: 000fc417
 -static void sSetWaypointArea(int32_t nAct) {
 +void sSetWaypointArea(int32_t nAct) {
      BOOL bQuestComplete;
      eD2Quests eQuestId;
+     eD2QuestState eQuestState;
+diff --git a/Source/D2Game/Game/Server.cpp b/Source/D2Game/Game/Server.cpp
 --- a/Source/D2Game/Game/Server.cpp
 +++ b/Source/D2Game/Game/Server.cpp
-@@ -1244,5 +1244,5 @@
+@@ -1250,7 +1250,7 @@
+ }
  
  // Frees unused dropped items every 1500 frames (60 seconds at 25 FPS). When dwGameFrame is exact multiple of 0x5dc (1500), iterates all 5 acts and calls FreeUnusedItems + FreeUnusedItems for each. Removes items that have been on ground too long or in inactive state. Prevents memory leaks from abandoned loot in long-running games. Returns frame counter / 1500.
 -static void sFreeUnusedItemsPeriodic(::SGAMEDATA * pGamee) {
 +void sFreeUnusedItemsPeriodic(::SGAMEDATA * pGamee) {
      if (pGamee->dwGameFrame % 0x5dc) {
        return;
+     }
+diff --git a/Source/D2Client/UI/ui.cpp b/Source/D2Client/UI/ui.cpp
 --- a/Source/D2Client/UI/ui.cpp
 +++ b/Source/D2Client/UI/ui.cpp
-@@ -4392,4 +4392,35 @@
+@@ -4394,6 +4394,37 @@
+ 
  // @sourcefile .\UI\ui.cpp
  // 1.14d mac: 000f9167
 +#if defined(__3DS__)
@@ -54,3 +62,4 @@
 +
  void __fastcall ShowGoldTransactionDialog(int32_t nTransactionType) {
      uint16_t* pwszPrompt;
+     D2TextLineStrc* pWordWrapLine;

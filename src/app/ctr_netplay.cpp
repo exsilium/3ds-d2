@@ -4,7 +4,9 @@
 #include "app/ctr_netplay.h"
 
 #include "app/ctr_session.h"    // the log's line
+#include "app/ctr_uds.h"        // local wireless: the choice among games nearby
 #include "game/second_screen.h" // the GAMEPLAY page's rows, as the shell's screen holds them
+#include "plugy/stash.h"        // a load PlugY's natives refused, and why
 #include "runtime/rt_host.h"    // the network functions, which each core answers
 
 #include <string>
@@ -92,6 +94,26 @@ void step()
         if (g_hooks.apply_rows)
             g_hooks.apply_rows(play, numbers);
     }
+}
+
+void notices()
+{
+    game::SecondScreen *ss = g_shell.screen;
+    if (!ss)
+        return;
+    ss->set_notice(plugy::take_load_notice());   // a character its natives refused to load, and why
+    ss->set_choice(uds::choice_lines());   // local wireless: several games nearby, the one to join
+    if (const int row = ss->take_choice(); row != -1)
+        uds::choose(row);
+    if (g_shell.rows_off && g_shell.rows_off->exchange(false, std::memory_order_relaxed))
+        ss->set_notice({"Network game: PlugY's shared stash is", "off until you leave it.", "",
+                        "Its pages are single player's. Your", "own pages, points, gold pickup and", "the rest follow the host's rows."});
+    if (rt::net_take_refusal())
+        ss->set_notice({"No network game with PlugY's big", "stash on, for now.", "",
+                        "Turn \"PlugY: big stash\" off on the", "GAMEPLAY page and start 3ds-d2 again."});
+    if (session::take_home_refused())
+        ss->set_notice({"HOME is off in a network game:", "the others would lose this console.", "",
+                        "Leave the game first (Save and Exit", "Game), then press HOME."});
 }
 
 }  // namespace netplay

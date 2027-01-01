@@ -36,17 +36,10 @@ static bool in_buffer(uint32_t at, uint32_t n)
     const auto offset = at - reinterpret_cast<uint32_t>(buffer.data());
     return offset < buffer.size() && n <= buffer.size() - offset;
 }
-bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
-{
-    if (!in_buffer(at, n)) return false;
-    std::memcpy(reinterpret_cast<void *>(at), data, n);
-    return true;
-}
-
 bool allowed(uint8_t op)
 {
     switch (op) {
-    case 1: case 2: case 5: case 6: case 7: case 8: case 10: case 11: case 12: case 18: case 19: case 3:
+    case 1: case 2: case 5: case 6: case 7: case 8: case 10: case 11: case 12: case 18: case 19: case 3: case 4:
         return true;
     default:
         rt::logf("bot port: refused op %u", unsigned(op));
@@ -55,12 +48,6 @@ bool allowed(uint8_t op)
 }
 bool allow_free() { return true; }
 uint32_t base() { return red::kExeImageBegin; }
-bool mapped(d2rt::Cpu &, uint32_t) { return false; }
-uint32_t call_game(d2rt::Cpu &, uint32_t, uint32_t, const uint32_t *, const std::vector<uint32_t> &, uint32_t &)
-{
-    return 0;
-}
-
 // Wire addresses select fields, never native pointers. Only named globals
 // and committed allocations reached through them supply bytes.
 static const uint8_t *global(uint32_t key, uint32_t size)
@@ -85,6 +72,57 @@ static uint32_t word(uint32_t address)
     uint32_t value = 0;
     red_arena_read(address, &value, 4);
     return value;
+}
+
+static constexpr uint32_t clickFields[] = {0x7a6a78, 0x7a6a8c, 0x7a6a94, 0x7a6aac, 0x7a6ab0};
+bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
+{
+    if (in_buffer(at, n)) {
+        std::memcpy(reinterpret_cast<void *>(at), data, n);
+        return true;
+    }
+    for (auto key : clickFields) {
+        if (at != key || n != 4) continue;
+        auto p = global(key, 4);
+        if (!p) return false;
+        std::memcpy(const_cast<uint8_t *>(p), data, 4);
+        return true;
+    }
+    return false;
+}
+
+// Only the first option of Warriv's Act I row is Talk. A wire token
+// indexes that table, never an address supplied by the controller.
+using Option = int (*)();
+static Option talk(uint32_t token)
+{
+    if (!token || token > 48 * 5 || (token - 1) % 5) return nullptr;
+    auto row = global(0x726c48 + (token - 1) / 5 * 44, 44);
+    if (!row || load(row) != 155 || (load(row + 8) & 0xffff) != 0xd35) return nullptr;
+    return reinterpret_cast<Option>(load(row + 20));
+}
+bool mapped(d2rt::Cpu &, uint32_t va)
+{
+    if (va == 0x462d00 || va == 0x466de0 || talk(va)) return true;
+    rt::logf("bot port: refused call %08lx", (unsigned long)va);
+    return false;
+}
+uint32_t call_game(d2rt::Cpu &, uint32_t va, uint32_t mask, const uint32_t *regs,
+                   const std::vector<uint32_t> &args, uint32_t &)
+{
+    if (auto callback = talk(va))
+        return args.empty() && load(global(0x7a27e0, 4)) ? callback() : 0;
+    if (va == 0x466de0) {
+        // The controller only uses SetSelectedUnit(NULL).
+        if (regs[0] || regs[1] || !args.empty()) return 0;
+        va = 0x466fe0;
+    } else if (va != 0x462d00 || (mask & 6) != 6 || args.size() != 2 || regs[1] > 5) {
+        return 0;
+    }
+    for (size_t i = 0; i < red::calls_count; ++i)
+        if (red::calls[i].exe == va)
+            return red::calls[i].call(regs[1], regs[2], args.data(), args.size());
+    return 0;
 }
 
 const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
@@ -120,6 +158,9 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     auto scalar = [&](uint32_t at, uint32_t value) { field(at, 4, &value); };
     constexpr uint32_t playerKey = 0x7a6a70, actKey = 0x7a0634;
     const auto player = load(global(playerKey, 4)), act = load(global(actKey, 4));
+    for (auto key : clickFields) scalar(key, load(global(key, 4)));
+    for (uint32_t key : {0x7a6a98, 0x7a0660, 0x7a5208, 0x7a520c})
+        scalar(key, load(global(key, 4)));
     scalar(playerKey, player);
     scalar(actKey, act);
     scalar(0x7d55bc, load(global(0x7d55bc, 4)));
@@ -132,7 +173,7 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
             for (unsigned i = 0; i < rows; ++i, table += 44) {
                 const auto row = menu + i * 39;
                 field(row, 18, table);
-                // Opaque nonzero identifiers for present callbacks. Calls stay disabled.
+                // Opaque nonzero identifiers for present callbacks. Only Talk is callable.
                 for (unsigned j = 0; j < 5; ++j)
                     scalar(row + 18 + j * 4, load(table + 20 + j * 4) ? 1 + i * 5 + j : 0);
                 field(row + 38, 1, table + 40);

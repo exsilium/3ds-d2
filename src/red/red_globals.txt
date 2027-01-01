@@ -365,3 +365,7 @@
 0096D628 4 4 D2Common::Txt::Cube::pTxtCubeMain
 0096D62C 4 4 D2Common::Txt::Cube::nTxtCubeMainSize
 00725A74 4 4 D2Client::NPC::D2NpcMenuOptionsCount
+
+# The controller saves the held selection and chooses the walk/run flag.
+007A6A98 4 4 D2Client::_Selection::bCanSelectUnit
+007A0660 4 4 D2Client::GAME::Game::gnAlwaysRun

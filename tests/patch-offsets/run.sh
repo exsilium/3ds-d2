@@ -43,9 +43,7 @@ for p in "$patches"/*.patch; do
     # Any "offset" or "fuzz" in patch's verbose output is a hunk that did not land at its line.
     offsets=$(echo "$out" | grep -iE 'offset|fuzz' || true)
     if [ -n "$offsets" ]; then
-        while IFS= read -r line; do
-            echo "FAIL $name: $line"
-        done <<< "$offsets"
+        echo "$offsets" | sed "s/^/FAIL $name: /"
         failed=1
     fi
 done

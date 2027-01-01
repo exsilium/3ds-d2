@@ -14,6 +14,8 @@ try {
   assert.equal(info.scratchSize, 256 << 10);
   await port.write(info.scratch, words(123));
   assert.equal(await word(info.scratch), 123);
+  await assert.rejects(port.call(0x625480), PortError); // GetUnitStat is still refused.
+  await assert.rejects(port.write(info.scratch + info.scratchSize - 1, words(0)), PortError);
   const root = info.exeBase + 0x3a6a70;
   for (let i = 0; i < 100 && !(await word(root)); i++) await port.wait(1000);
   await port.wait(2000);

@@ -103,10 +103,92 @@ static Option talk(uint32_t token)
     if (!row || load(row) != 155 || (load(row + 8) & 0xffff) != 0xd35) return nullptr;
     return reinterpret_cast<Option>(load(row + 20));
 }
+// Legacy calls and stubs in docs/red-rest.md section 1.7. These names
+// are diagnostic only. A port wrapper elsewhere does not authorize a call.
+static const char *refused_name(uint32_t va)
+{
+    switch (va) {
+    case 0x0044C6B0: return "CloseInteract";
+    case 0x0044DCD0: return "GetDifficulty";
+    case 0x0044DD60: return "ExitGame";
+    case 0x004538D0: return "GetUiVar_I";
+    case 0x00454080: return "PerformGoldDialogAction";
+    case 0x00455F20: return "SetUIVar";
+    case 0x00457B00: return "AddAutomapCell";
+    case 0x00457C30: return "NewAutomapCell";
+    case 0x00458D40: return "InitAutomapLayer_I";
+    case 0x00458F40: return "RevealAutomapRoom";
+    case 0x0045ADF0: return "GetUnitX";
+    case 0x0045AE20: return "GetUnitY";
+    case 0x00463DD0: return "GetPlayerUnit";
+    case 0x00467A10: return "GetSelectedUnit";
+    case 0x004680A0: return "GetCursorItem";
+    case 0x00479080: return "GetUnitHPPercent";
+    case 0x00479150: return "GetMonsterOwner";
+    case 0x00479FC0: return "LeaveParty";
+    case 0x0048A0D0: return "Transmute";
+    case 0x0048C060: return "GetItemName";
+    case 0x0048DD90: return "LoadItemDesc";
+    case 0x0048FFE0: return "LeftClickItem_I";
+    case 0x004A17D0: return "CloseNPCTalk";
+    case 0x004B1620: return "GetCurrentInteractingNPC";
+    case 0x004B2370: return "SubmitItem";
+    case 0x004B32D0: return "GetQuestInfo";
+    case 0x004B3870: return "ShopAction";
+    case 0x004B3F10: return "CloseNPCInteract";
+    case 0x004B4620: return "ClearScreen";
+    case 0x004B8A30: return "TradeOK";
+    case 0x004B9070: return "AcceptTrade";
+    case 0x004B90B0: return "CancelTrade";
+    case 0x004DC440: return "TestPvpFlag";
+    case 0x004F5160: return "GetScreenSize";
+    case 0x004F59A0: return "GetHwnd";
+    case 0x00524A30: return "GetLocaleText";
+    case 0x0052AEB0: return "ReceivePacket";
+    case 0x0052B920: return "GetPacketSize";
+    case 0x0061A070: return "AddRoomData";
+    case 0x0061A0C0: return "RemoveRoomData";
+    case 0x0061AAF0: return "IsTownByLevelNo";
+    case 0x0061DB70: return "GetLevelText";
+    case 0x0061E470: return "GetLayer";
+    case 0x00620BB0: return "GetRoomFromUnit";
+    case 0x00622AA0: return "CheckUnitCollision";
+    case 0x00625480: return "GetUnitStat";
+    case 0x006257D0: return "GetStatList";
+    case 0x0062BA60: return "GetItemLevelRequirement";
+    case 0x0062FDC0: return "GetItemPrice";
+    case 0x0062FE60: return "GetRepairCost";
+    case 0x006335F0: return "GetItemText";
+    case 0x00633EE0: return "GetItemMagicalMods";
+    case 0x00639DF0: return "GetUnitState";
+    case 0x0063B2C0: return "GetItemFromInventory";
+    case 0x0063DFA0: return "GetNextItemFromInventory";
+    case 0x00640E90: return "GetObjectText";
+    case 0x006424A0: return "InitLevel";
+    case 0x00643510: return "AbsScreenToMap";
+    case 0x006442A0: return "GetSkillLevel";
+    case 0x0065C310: return "GetQuestFlag";
+    case 0x00660E50: return "CheckWaypoint";
+    case 0x00661110: return "GenerateOverheadMsg";
+    case 0x006675D0: return "FreePresetUnit";
+    case 0x00464A60: return "GetUnitName_I";
+    case 0x00478350: return "SendGamePacket_I";
+    case 0x004785B0: return "MercItemAction_I";
+    case 0x00478EE0: return "GetMinionCount_I";
+    case 0x00479EB0: return "ClickParty_I";
+    case 0x0047CBDA: return "Say_I";
+    case 0x00487740: return "ClickItemRight_I";
+    case 0x00498870: return "ClickBelt_I";
+    case 0x00498A90: return "ClickBeltRight_I";
+    case 0x0049B990: return "ClickParty_II";
+    case 0x00721E58: return "BodyClickTable";
+    default: return va && va <= 240 ? "NPC menu callback" : "unknown";
+    }
+}
 bool mapped(d2rt::Cpu &, uint32_t va)
 {
     if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || talk(va)) return true;
-    rt::logf("bot port: refused call %08lx", (unsigned long)va);
+    rt::logf("bot port: refused call %s (%08lx)", refused_name(va), (unsigned long)va);
     return false;
 }
 uint32_t call_game(d2rt::Cpu &, uint32_t va, uint32_t mask, const uint32_t *regs,

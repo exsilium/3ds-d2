@@ -70,7 +70,7 @@ export interface LaneRule {
  * red build's documents alone is given the red lane and cia, not none.
  */
 export const LANE_RULES: LaneRule[] = [
-  { files: RED_FILES, lanes: ["patch-offsets", "cia", "red"], note: "patch-offsets, red and cia: only the red build's files changed" },
+  { files: RED_FILES, lanes: ["patch-offsets", "ctr-judge-test", "cia", "red"], note: "patch-offsets, ctr-judge-test, red and cia: only the red build's files changed" },
   { files: UNTESTED_FILES, lanes: ["paths"], note: "paths only: the lab's own files or the documents changed; no build lane tests them, but a machine path must not be committed in one" },
   { files: PORT_FILES, lanes: "usual", note: null },
   { files: /./, lanes: "usual", note: null },

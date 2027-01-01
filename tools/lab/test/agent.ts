@@ -1787,8 +1787,8 @@ try {
     branchAt = "d".repeat(40);
     await dash.follow!.check();
     const red = (await autos()).find((t) => t.commit_asked === "d".repeat(40));
-    eq("a commit of the red build's files alone is given patch-offsets, the red lane and cia, with the why kept beside it",
-      red ? [red.lanes, red.lane_note, red.status] : null, [["patch-offsets", "cia", "red"], "patch-offsets, red and cia: only the red build's files changed", "queued"]);
+    eq("a commit of the red build's files alone is given patch-offsets, ctr-judge-test, the red lane and cia, with the why kept beside it",
+      red ? [red.lanes, red.lane_note, red.status] : null, [["patch-offsets", "ctr-judge-test", "cia", "red"], "patch-offsets, ctr-judge-test, red and cia: only the red build's files changed", "queued"]);
     branchChanged = ["src/red/x.cpp", "src/game/y.cpp"];
     branchAt = "e".repeat(40);
     await dash.follow!.check();

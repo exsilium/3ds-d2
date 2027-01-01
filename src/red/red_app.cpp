@@ -22,6 +22,7 @@
 #include "app/ctr_session.h"
 #include "app/ctr_uds.h"
 #include "app/ctr_settings.h"
+#include "app/ctr_sondiag.h"
 #include "app/ctr_stats.h"
 #include "game/aim_settings.h"
 #include "game/automap.h"
@@ -47,6 +48,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -253,6 +256,23 @@ void load_settings()
     sh.draw_phases_set = [](bool) {};
     settings::setup(ss, sh);
     settings::load();
+    // Sound diagnostics (issue #206 row F3): a settings.txt key for a scripted
+    // run, as the profiler's "sound clipping" row is on the AOT build (where
+    // the INFO tab's checklist starts it). The shared unit's counters are fed
+    // by the patch to DirectSound.cpp (tools/redivivus/patches/0020).
+    {
+        FILE *f = std::fopen("sdmc:/3ds/3ds-d2/settings.txt", "r");
+        if (f) {
+            char line[256];
+            while (std::fgets(line, sizeof line, f)) {
+                if (std::strncmp(line, "sondiag=", 8) == 0) {
+                    sondiag::set_diag(std::atoi(line + 8) != 0);
+                    break;
+                }
+            }
+            std::fclose(f);
+        }
+    }
     d2rt::Cpu reads;
     start_files(reads);
     game::install_sound_defer(reads, settings::knobs().sound_defer);
@@ -317,6 +337,11 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     stats::show_stats(fps, draw_ms, worst_ms);
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
     if (n++ % 10 == 0) {
+        // Sound diagnostics (issue #206 row F3): the sondiag line each 10 s
+        // window, in the AOT build's own format, as its heartbeat logs it.
+        char son[640];
+        if (sondiag::diag_line(son, sizeof son) > 0)
+            std::printf("[rt] %s%s\n", son, sondiag::limiter_on() ? " (limiter on)" : " (limiter off)");
         file_lines();
         for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
         red::pacing_lines();

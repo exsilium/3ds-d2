@@ -1,0 +1,124 @@
+diff --git a/Source/StormMac/Win32Posix/DirectSound.cpp b/Source/StormMac/Win32Posix/DirectSound.cpp
+index 7162ef11c..ede0fb9b0 100644
+--- a/Source/StormMac/Win32Posix/DirectSound.cpp
++++ b/Source/StormMac/Win32Posix/DirectSound.cpp
+@@ -56,6 +56,22 @@
+ #include <mutex>
+ #include <new>
+ 
++#if defined(__3DS__)
++// The 3DS port's sound diagnostics (src/app/ctr_sondiag.cpp, issue #206 row F3):
++// the shared counters the mixer feeds, switched on by the profiler's "sound
++// clipping" row as on the AOT build. Thin wrappers over the shared unit.
++extern "C" {
++void RedSondiagLockHold(unsigned long long us);
++void RedSondiagMixTime(unsigned long long us);
++void RedSondiagWriteLate();
++void RedSondiagWriteGap(unsigned long long us);
++void RedSondiagWriteTime(unsigned long long us);
++void RedSondiagClip(unsigned long long samples, int grain_had_any);
++void RedSondiagOverScale(unsigned long long sum_q16);
++void RedSondiagPeak(unsigned peak);
++}
++#endif
++
+ namespace {
+ 
+ // ---- DirectSound's numbers (dsound.h) ----
+@@ -581,6 +597,9 @@ void MixBuffer(SoundBufferObject* pBuffer, float* pOut, int nFrames, int nMixRat
+ 
+ void MixLocked(DirectSoundObject* pDevice, float* pOut, int nFrames) {
+     size_t nSamples = (size_t)nFrames * kMixChannels;
++#if defined(__3DS__)
++    const uint64_t tMix0 = SDL_GetPerformanceCounter();
++#endif
+     memset(pOut, 0, sizeof(pOut[0]) * nSamples);
+     for (size_t i = 0; i < pDevice->nBuffers; i++) {
+         SoundBufferObject* pBuffer = pDevice->apBuffers[i];
+@@ -588,6 +607,36 @@ void MixLocked(DirectSoundObject* pDevice, float* pOut, int nFrames) {
+             MixBuffer(pBuffer, pOut, nFrames, pDevice->nMixRate);
+         }
+     }
++#if defined(__3DS__)
++    // The port's sound diagnostics (issue #206 row F3): what the clamp below
++    // cuts, the grains whose sum exceeded full scale, and the grain's peak —
++    // the same questions ds_emul's counters answer on the AOT build. The float
++    // sum is scaled to the 16-bit range for the counters (1.0f = 32767).
++    {
++        unsigned long long nClip = 0;
++        unsigned long long overSum = 0;
++        unsigned peak = 0;
++        for (size_t i = 0; i < nSamples; i++) {
++            const float v = pOut[i];
++            const float a = v < 0.0f ? -v : v;
++            if (a > 1.0f) {
++                nClip++;
++                const unsigned long long s = (unsigned long long)(a * 32767.0f);
++                if (s > overSum) overSum = s;
++            }
++            const unsigned p = (unsigned)(a * 32767.0f);
++            if (p > peak) peak = p;
++        }
++        if (nClip) {
++            RedSondiagClip(nClip, 1);
++            RedSondiagOverScale(overSum);
++        }
++        RedSondiagPeak(peak);
++        const uint64_t tMix1 = SDL_GetPerformanceCounter();
++        const uint64_t freq = SDL_GetPerformanceFrequency();
++        RedSondiagMixTime((tMix1 - tMix0) * 1000000ull / freq);
++    }
++#endif
+     for (size_t i = 0; i < nSamples; i++) {
+         pOut[i] = pOut[i] > 1.0f ? 1.0f : pOut[i] < -1.0f ? -1.0f : pOut[i];
+     }
+@@ -661,6 +710,20 @@ void Capture(DirectSoundObject* pDevice, const float* pMix, int nFrames, int nRa
+ 
+ void SDLCALL DeviceCallback(void* pUser, SDL_AudioStream* pStream, int nAdditional, int nTotal) {
+     (void)nTotal;
++#if defined(__3DS__)
++    // The port's sound diagnostics (issue #206 row F3): the gap since the last
++    // callback, the lock hold, and how long the output call took — the same
++    // questions ds_emul's sortie-vite/trou/verrou-max counters answer on AOT.
++    static uint64_t sLastCallbackUs = 0;
++    const uint64_t tCb0 = SDL_GetPerformanceCounter();
++    const uint64_t nFreq = SDL_GetPerformanceFrequency();
++    const uint64_t nowUs = tCb0 * 1000000ull / nFreq;
++    if (sLastCallbackUs) {
++        const uint64_t gapUs = nowUs - sLastCallbackUs;
++        RedSondiagWriteGap(gapUs);
++    }
++    sLastCallbackUs = nowUs;
++#endif
+     DirectSoundObject* pDevice = (DirectSoundObject*)pUser;
+     int nFrames = nAdditional / (int)(kMixChannels * sizeof(float));
+     if (nFrames <= 0) {
+@@ -676,12 +739,28 @@ void SDLCALL DeviceCallback(void* pUser, SDL_AudioStream* pStream, int nAddition
+     }
+     int nRate;
+     {
++#if defined(__3DS__)
++        const uint64_t tLock0 = SDL_GetPerformanceCounter();
++#endif
+         std::lock_guard<std::mutex> tLock(pDevice->tLock);
++#if defined(__3DS__)
++        const uint64_t tLock1 = SDL_GetPerformanceCounter();
++        RedSondiagLockHold((tLock1 - tLock0) * 1000000ull / nFreq);
++#endif
+         MixLocked(pDevice, pDevice->pScratch, nFrames);
+         nRate = pDevice->nMixRate;
+     }
+     Capture(pDevice, pDevice->pScratch, nFrames, nRate);
++#if defined(__3DS__)
++    const uint64_t tPut0 = SDL_GetPerformanceCounter();
++#endif
+     SDL_PutAudioStreamData(pStream, pDevice->pScratch, nFrames * (int)(kMixChannels * sizeof(float)));
++#if defined(__3DS__)
++    const uint64_t tPut1 = SDL_GetPerformanceCounter();
++    const uint64_t putUs = (tPut1 - tPut0) * 1000000ull / nFreq;
++    RedSondiagWriteTime(putUs);
++    if (putUs < 2000) RedSondiagWriteLate();
++#endif
+ }
+ 
+ SDL_AudioSpec MixSpec(int nRate) {

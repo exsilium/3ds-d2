@@ -204,6 +204,15 @@ with_autoplay "$d"
 line=$(run_case "$d"); code=$?
 check "no sound mark, no sondiag-raw line" 0 "$code" "$line" "verdict case: PASS"
 
+# 23b. The counters are session totals: the first sondiag-raw line can read zero (the heartbeat
+# logged before the mixer produced sound) while the last carries the run's final counts. The
+# check reads the last line.
+LOG_SOUND_MULTI=$'session: start\nautoplay: script done: 9 checks, 0 failed: PASS\n[rt] sondiag-raw: callbacks=327 mixes=327 nonzero-samples=0\n[rt] sondiag-raw: callbacks=3669 mixes=3669 nonzero-samples=3127996\nsession: closed'
+d=$(case_dir sound-multi "$SOUND_MARKED" "$LOG_SOUND_MULTI" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check "sound mark, last line carries the counts" 0 "$code" "$line" "callbacks=3669"
+
 # 24. The sound-mark reader against the project's own scripts.
 check_eq "sondiag-world-ctr carries the sound mark" 0 "$(judge_sound_marked "$ROOT/tools/redivivus/scripts/sondiag-world-ctr.txt" 2>/dev/null; echo $?)"
 check_eq "world carries no sound mark" 1 "$(judge_sound_marked "$ROOT/tools/redivivus/scripts/world.txt"; echo $?)"

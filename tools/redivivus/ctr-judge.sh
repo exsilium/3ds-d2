@@ -164,9 +164,11 @@ judge_run() {
     # The sound mark: the run asked for sound, so the sondiag-raw line must show the mixer
     # running — callbacks going on through the run and samples that are not zero. A card
     # without the DSP firmware reads zero counters (the emulated console has no sound).
+    # The counters are session totals, never reset: the last line carries the run's final
+    # counts, the first line the counts when the heartbeat first logged (possibly still zero).
     if judge_sound_marked "$script"; then
         local raw_line
-        raw_line="$(grep -m1 'sondiag-raw: callbacks=' "$log" 2>/dev/null || true)"
+        raw_line="$(grep 'sondiag-raw: callbacks=' "$log" 2>/dev/null | tail -1 || true)"
         if [ -z "$raw_line" ]; then
             problems="$problems${problems:+; }sound mark: no sondiag-raw line in game.log (the mixer did not run)"
         else
@@ -196,7 +198,7 @@ judge_run() {
     if [ "$nframes" != 0 ]; then line="$line; $nframes/$nframes shots kept"; fi
     if judge_sound_marked "$script"; then
         local raw_line
-        raw_line="$(grep -m1 'sondiag-raw: callbacks=' "$log" 2>/dev/null || true)"
+        raw_line="$(grep 'sondiag-raw: callbacks=' "$log" 2>/dev/null | tail -1 || true)"
         line="$line; sound: $raw_line"
     fi
     line="$line; no red: fault; no unmapped access in stderr)"

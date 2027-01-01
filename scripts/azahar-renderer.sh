@@ -28,13 +28,24 @@
 
 # The renderer's name (software|opengl|vulkan) this machine runs with: AZAHAR_RENDERER if set,
 # otherwise the default by machine. Dies on an AZAHAR_RENDERER that is none of the three.
+# The host the default is chosen for: the system and its processor. A shell run under Rosetta on an
+# Apple silicon Mac says x86_64 of itself: the machine is asked (hw.optional.arm64), so that such a
+# Mac is not taken for an Intel one and given the software renderer.
+azahar_renderer_host() {
+    local s m
+    [ -n "${AZAHAR_RENDERER_HOST:-}" ] && { printf '%s\n' "$AZAHAR_RENDERER_HOST"; return 0; }
+    s="$(uname -s)"; m="$(uname -m)"
+    if [ "$s" = Darwin ] && [ "$m" = x86_64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then m=arm64; fi
+    printf '%s:%s\n' "$s" "$m"
+}
+
 azahar_renderer_name() {
     case "${AZAHAR_RENDERER:-}" in
         "") ;;
         software|opengl|vulkan) printf '%s\n' "$AZAHAR_RENDERER"; return 0 ;;
         *) echo "azahar-renderer.sh: AZAHAR_RENDERER is vulkan, opengl or software, not '${AZAHAR_RENDERER}'" >&2; return 1 ;;
     esac
-    case "${AZAHAR_RENDERER_HOST:-$(uname -s):$(uname -m)}" in
+    case "$(azahar_renderer_host)" in
         Darwin:x86_64) printf 'software\n' ;;   # an Intel Mac: Vulkan stalls there, macOS has no OpenGL 4.3
         *) printf 'vulkan\n' ;;                 # everything else, as the seed always was
     esac
@@ -62,7 +73,7 @@ azahar_renderer_dry() {
     local name api host why
     name="$(azahar_renderer_name)" || return 1
     api="$(azahar_renderer_api "$name")" || return 1
-    host="${AZAHAR_RENDERER_HOST:-$(uname -s):$(uname -m)}"
+    host="$(azahar_renderer_host)"
     if [ -n "${AZAHAR_RENDERER:-}" ]; then
         why="AZAHAR_RENDERER=$AZAHAR_RENDERER says it outright"
     elif [ "$name" = software ]; then

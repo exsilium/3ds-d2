@@ -1,6 +1,7 @@
 # Sound diagnostics on red, into a game (issue #206 row F3, round 2): world.txt
 # with sondiag=1 in the settings beside it, on a card that has the DSP
 # firmware (dspfirm.cdc), to show the counters move when sound plays.
+# fixture-mark: sound
 # (The two opening videos, which the port's player now plays, skipped by a right click each: on
 # the menu after them a right click does nothing.)
 3000 click 400 300 right

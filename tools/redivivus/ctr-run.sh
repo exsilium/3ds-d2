@@ -26,6 +26,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/scripts/azahar-renderer.sh"
+. "$ROOT/scripts/azahar-dspfirm.sh"
 if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
     # Says what this run would write into the qt-config.ini beside the emulated SD card, and starts
     # nothing (no fetch, no Azahar).
@@ -95,6 +96,10 @@ if [ "${1:-}" = --fixture ]; then
     no_update_check "$card/user/config/qt-config.ini"
     azahar_renderer_write "$card/user/config/qt-config.ini"
     export AZAHAR_SDMC="$card/user/sdmc"
+    # The DSP firmware on the fresh card, as run-game-azahar.sh puts it on the AOT card
+    # (scripts/azahar-dspfirm.sh): without it the emulated console has no sound and a
+    # sound-marked script reads zero counters.
+    azahar_dspfirm "$AZAHAR_SDMC"
     root="$AZAHAR_SDMC/3ds/3ds-d2"
     mkdir -p "$root"
     ln -s "$game" "$root/game"
@@ -175,6 +180,9 @@ no_update_check "$(dirname "$SD")/config/qt-config.ini"
 # The renderer for this run too, in the same file: AZAHAR_RENDERER says it outright, otherwise the
 # default by machine (scripts/azahar-renderer.sh).
 azahar_renderer_write "$(dirname "$SD")/config/qt-config.ini"
+# The DSP firmware on the card, as run-game-azahar.sh puts it on the AOT card
+# (scripts/azahar-dspfirm.sh): without it the emulated console has no sound.
+azahar_dspfirm "$SD"
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)

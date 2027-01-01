@@ -1,0 +1,21 @@
+# Sound diagnostics on red, into a game (issue #206 row F3, round 2): world.txt
+# with sondiag=1 in the settings beside it, on a card that has the DSP
+# firmware (dspfirm.cdc), to show the counters move when sound plays.
+# (The two opening videos, which the port's player now plays, skipped by a right click each: on
+# the menu after them a right click does nothing.)
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+30000 click 400 330
+33000 type Tester
+36000 shot create.bmp
+37000 click 690 555
+70000 shot world-1.bmp
+72000 down 560 380
+76000 up 560 380
+78000 shot world-2.bmp
+80000 key I
+84000 shot inventory.bmp
+86000 key Escape
+88000 quit

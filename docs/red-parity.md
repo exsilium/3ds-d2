@@ -9,13 +9,13 @@
 | C Controls | 6 | 1 | 0 | 0 | 0 | 7 |
 | D Speed | 6 | 0 | 1 | 2 | 0 | 9 |
 | E Cinematics | 1 | 0 | 0 | 0 | 0 | 1 |
-| F Sound | 1 | 1 | 1 | 0 | 0 | 3 |
+| F Sound | 0 | 2 | 1 | 0 | 0 | 3 |
 | G Saves | 2 | 0 | 1 | 0 | 0 | 3 |
 | H PlugY | 4 | 2 | 0 | 0 | 0 | 6 |
 | I Network | 1 | 3 | 0 | 0 | 0 | 4 |
 | J Test hooks | 2 | 1 | 0 | 1 | 0 | 4 |
 | K Other | 2 | 0 | 1 | 0 | 0 | 3 |
-| **Total** | 36 | 11 | 6 | 3 | 0 | 56 |
+| **Total** | 35 | 12 | 6 | 3 | 0 | 56 |
 
 ### Remaining work in dependency order
 
@@ -24,7 +24,7 @@ Sizes cover the next check or change, including unfinished parts of working rows
 1. **Shell** — A1 (S), A2 (S), A3 (S), A5 (M), A7 (S–M), I4 (S), A9 (S), A4 (L), G3 (S), K3 (M).
 2. **Screens and controls** — B1 (M), B2 (M), C1 (S), C2 (S), C3 (M), C4 (M), C5 (M–L), C6 (M), B5 (M), B6 (S), B7 (S–M), A6 (M).
 3. **Speed** — J4 (L), D1 (L), D2 (M–L), D4 (M), D3 (M), D5 (S–M), D7 (S–M), D8 (M), D9 (S), A8 (L).
-4. **Cinematics and sound** — E1 (S), F1 (S–M), F2 (S), B3 (L).
+4. **Cinematics and sound** — E1 (S), F1 (S–M), F2 (S), F3 (S), B3 (L).
 5. **The rest** — G2 (M), H1 (L), H2 (M–L), H3 (L), H4 (M), H5 (M), H6 (M), I1 (S), I2 (L), I3 (M), J1 (S), J2 (L), J3 (M), K1 (S).
 
 ## How to read the rows
@@ -98,7 +98,7 @@ First checked at `737103a`, and each row brought up to date by the task that cha
 | --- | --- | --- | --- | --- | --- |
 | F1 | Sound and music out: the ndsp sink under the runtime's DirectSound emulation, the mixer with its limiter | `src/app/ctr_audio.cpp`, the runtime's DirectSound shims (`src/runtime/`, WinVita's ds_emul) | nothing of the game at all (host audio behind the runtime's shims) | the game's own, through SDL3's audio driver — an SDL sound thread exists in the Azahar runs (docs/redivivus.md's sched_yield fix); whether sound is heard and right is not verified on the branch | small if SDL3's audio suffices; the port's mixer, limiter and diagnostics medium; deps a verification run |
 | F2 | A cinematic's soundtrack on its own ndsp channel | `src/app/ctr_audio.cpp`, `src/game/cinematics.cpp` | nothing of the game at all | **attached but not shown** — red_rt.cpp connects the shared ctr_video_audio.cpp sink on ndsp channel 1. The opening run records sound opening only. | small — listen through both logos, check sync and verify silence on skip (E1). |
-| F3 | Sound diagnostics: clipping, the mixer's peaks, the `sondiag` lines | `src/app/ctr_sondiag.cpp` (shared: the counters, the feed functions, the line's format — ds_emul.cpp's own on AOT), `src/app/ctr_game.cpp` (the profiler checklist, AOT), `src/red/red_app.cpp` (red glue: the settings key, the line at show_stats) | nothing of the game at all | **working** — The shared unit `src/app/ctr_sondiag.cpp` holds the counters and formats the `sondiag(10s)` line in ds_emul's own format; patch 0020 feeds them from Redivivus' DirectSound.cpp (MixLocked: clipped samples, grains over full scale, the peak, the mix time; DeviceCallback: the gap between callbacks, the lock hold, the write time). Turned on by `sondiag=1` in settings.txt (a scripted run's key; the INFO tab's profiler checklist is not wired on red yet). Shown in Azahar (sondiag-ctr, fixture PASS): the red game.log carries `[rt] sondiag(10s): sortie-vite=0 trou>35ms=0 trou-max=0us sortie-min=-us verrou-max=0us melange-max=0us ecretes=0/0grains \| flux: depasse=0 reprise=0 fin=0 rejoue=0Kio avance-min=- \| rejoue: crete=0 nonnul=0/0 reprise-ms=0/max0 fin-ms=0/max0 \| somme>pleine-echelle=0grains max=0 limiteur=0grains gain-min=100% \| crete=0 (limiter off)` every 10 s. All counters zero in the Azahar run — the emulator's SDL audio either plays no sound in these runs or does not pull the device callback; a console run with sound playing is the check that they move. The red mixer has no limiter (limiter off) and no streaming-voice ring (the flux:/rejoue: fields stay zero). | small — a console run with sound playing, to see the counters move; wiring the INFO tab's profiler row (A6). |
+| F3 | Sound diagnostics: clipping, the mixer's peaks, the `sondiag` lines | `src/app/ctr_sondiag.cpp` (shared: the counters, the feed functions, the line's format — ds_emul.cpp's own on AOT), `src/app/ctr_game.cpp` (the profiler checklist, AOT), `src/red/red_app.cpp` (red glue: the settings key, the line at show_stats) | nothing of the game at all | **attached but not shown** — The shared unit `src/app/ctr_sondiag.cpp` holds the counters and formats the `sondiag(10s)` line in ds_emul's own format; patch 0020 feeds them from Redivivus' DirectSound.cpp (MixLocked: clipped samples, grains over full scale, the peak, the mix time; DeviceCallback: the gap between callbacks, the lock hold, the write time). Turned on by `sondiag=1` in settings.txt (a scripted run's key; the INFO tab's profiler checklist is not wired on red yet). What is shown, in Azahar (sondiag-ctr, fixture PASS): the red game.log carries the line every 10 s in the AOT build's own format — `[rt] sondiag(10s): sortie-vite=0 trou>35ms=0 trou-max=0us sortie-min=-us verrou-max=0us melange-max=0us ecretes=0/0grains \| flux: depasse=0 reprise=0 fin=0 rejoue=0Kio avance-min=- \| rejoue: crete=0 nonnul=0/0 reprise-ms=0/max0 fin-ms=0/max0 \| somme>pleine-echelle=0grains max=0 limiteur=0grains gain-min=100% \| crete=0 (limiter off)`. What is not shown: any counter moving — every counter read zero in every Azahar run, so the line is written but the diagnostics measure nothing yet. The red mixer has no limiter (limiter off) and no streaming-voice ring (the flux:/rejoue: fields stay zero). | small — why every counter reads zero in Azahar (this task, round 2); a console run with sound playing; wiring the INFO tab's profiler row (A6). |
 
 ## Saves
 

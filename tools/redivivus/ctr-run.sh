@@ -19,11 +19,55 @@
 # of tools/redivivus/scripts (Win32Posix's scripted run: frames kept as .bmp, clicks, quit).
 # AZAHAR=<binary> and AZAHAR_SDMC=<sdmc folder> override the portable copy and its card (a lane
 # that builds in a clone runs the main checkout's Azahar, where the game files are).
+# AZAHAR_RENDERER=vulkan|opengl|software picks the renderer this run writes into Azahar's settings
+# (scripts/azahar-renderer.sh); not set, the default by machine — an Intel Mac the software
+# renderer, everything else Vulkan.
 # CTR_RUN_OUT=<dir> puts what comes back there instead of build/redivivus/ctr/run/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card.
-# Keep the pictures and save manifests, discard the card with its Tester.
+. "$ROOT/scripts/azahar-renderer.sh"
+if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
+    # Says what this run would write into the qt-config.ini beside the emulated SD card, and starts
+    # nothing (no fetch, no Azahar).
+    azahar_renderer_dry
+    echo "target: the qt-config.ini beside the emulated SD card this run starts on"
+    exit 0
+fi
+# Azahar's update check off, for every run: one that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
+# check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
+# in bash alone — the file's own line ends (CRLF on Windows) are kept, and no tool beyond bash is
+# needed; a setting not there yet goes in as a section at the end (Qt reads a repeated group as one).
+no_update_check() {
+    local cfg="$1" line cr="" seen=0 tmp="$1.new.$$"
+    mkdir -p "$(dirname "$cfg")"
+    : > "$tmp"
+    if [ -f "$cfg" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in *$'\r') cr=$'\r'; line="${line%"$cr"}" ;; *) cr="" ;; esac
+            case "$line" in
+                check_for_update_on_start=*)          line="check_for_update_on_start=false"; seen=1 ;;
+                check_for_update_on_start\\default=*) line="check_for_update_on_start\\default=false"; seen=1 ;;
+            esac
+            printf '%s%s\n' "$line" "$cr" >> "$tmp"
+        done < "$cfg"
+    fi
+    if [ "$seen" = 0 ]; then
+        printf '[Miscellaneous]%s\ncheck_for_update_on_start=false%s\ncheck_for_update_on_start\\default=false%s\n' "$cr" "$cr" "$cr" >> "$tmp"
+    fi
+    mv "$tmp" "$cfg"
+}
+
+# --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card (world first, then
+# the scripts in order), judges each run and gives the suite an exit status (the judging is
+# tools/redivivus/ctr-judge.sh): 0 where every script PASSes, 1 where one plainly FAILs, 2 where
+# the runs are only inconclusive (cut by the cap, or a layout-marked walk miss). Keep the
+# pictures and save manifests, discard the card with its Tester. The cap per run is
+# FIXTURE_SECONDS where it is set, otherwise the script's own last step twice over plus a
+# minute (judge_cap in ctr-judge.sh: the script's clock is the emulated one, which runs slower
+# than the wall's under load, and the session close after the quit takes its own time). The
+# update check off and the renderer this machine runs with are written into the fresh card's
+# qt-config.ini by the same helpers every run uses below (scripts/azahar-renderer.sh).
 if [ "${1:-}" = --fixture ]; then
     [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR SCRIPT ..." >&2; exit 1; }
     game="$(cd "$2" && pwd)"
@@ -45,22 +89,60 @@ if [ "${1:-}" = --fixture ]; then
         export AZAHAR="$card/azahar.AppImage" ;;
     *) echo "Fixture needs Azahar.app or an AppImage" >&2; exit 1 ;;
     esac
-    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=0\n[Miscellaneous]\ncheck_for_update_on_start\\default=false\ncheck_for_update_on_start=false\n' > "$card/user/config/qt-config.ini"
+    # The update check off and the renderer this machine runs with, written into the fresh card's
+    # qt-config.ini by the same helpers every run uses below (scripts/azahar-renderer.sh); the inner
+    # runs write them again before each start.
+    no_update_check "$card/user/config/qt-config.ini"
+    azahar_renderer_write "$card/user/config/qt-config.ini"
     export AZAHAR_SDMC="$card/user/sdmc"
     root="$AZAHAR_SDMC/3ds/3ds-d2"
     mkdir -p "$root"
     ln -s "$game" "$root/game"
     save="$root/save/Diablo II/Save"
-    i=0
+    . "$ROOT/tools/redivivus/ctr-judge.sh"
+    i=0 npass=0 nfail=0 ncut=0 nlayout=0 suite_status=0
     for name in world "$@"; do
         [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
+        script_file="$ROOT/tools/redivivus/scripts/$name.txt"
+        [ -f "$script_file" ] || { echo "fixture: no script $script_file" >&2; exit 1; }
+        # The cap: FIXTURE_SECONDS where it is set; otherwise the script's own last step says
+        # how long it needs — that time twice over plus a minute (judge_cap in ctr-judge.sh,
+        # with the why: the emulated clock runs slower than the wall's under load, and the
+        # session close after the quit takes its own time).
+        if [ -n "${FIXTURE_SECONDS:-}" ]; then
+            cap="$FIXTURE_SECONDS"; cap_why="FIXTURE_SECONDS"
+        else
+            last="$(judge_last_step "$script_file")"
+            if [ -n "$last" ]; then
+                cap="$(judge_cap "${last%% *}")"
+                cap_why="the script's last step at ${last%% *} ms, twice over plus a minute"
+            else
+                cap=180; cap_why="no step in the script: the old default"
+            fi
+        fi
+        echo "fixture $i-$name: cap $cap s ($cap_why)"
         export CTR_RUN_OUT="$suite/$i-$name"
-        RED_FIXTURE=1 "$ROOT/tools/redivivus/ctr-run.sh" "${FIXTURE_SECONDS:-180}" "$name"
+        run_code=0
+        RED_FIXTURE=1 "$ROOT/tools/redivivus/ctr-run.sh" "$cap" "$name" || run_code=$?
         [ -s "$save/Tester.d2s" ] || { echo "Missing fixture character" >&2; exit 1; }
         (cd "$save" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort) > "$CTR_RUN_OUT/save.sha256"
+        verdict=""; vcode=0
+        if verdict="$(judge_run "$name" "$script_file" "$CTR_RUN_OUT")"; then vcode=0; else vcode=$?; fi
+        echo "$verdict"
+        if [ "$run_code" != 0 ]; then echo "fixture $i-$name: the run itself exited $run_code"; fi
+        case "$vcode" in
+        0) npass=$((npass + 1)) ;;
+        1) nfail=$((nfail + 1)); if [ "$suite_status" = 0 ]; then suite_status=1; fi ;;
+        2) case "$verdict" in
+           *LAYOUT*) nlayout=$((nlayout + 1)) ;;
+           *) ncut=$((ncut + 1)) ;;
+           esac
+           if [ "$suite_status" = 0 ]; then suite_status=2; fi ;;
+        esac
         i=$((i + 1))
     done
-    exit 0
+    echo "fixture suite: $i scripts - $npass PASS, $nfail FAIL, $ncut CUT, $nlayout LAYOUT - exit $suite_status"
+    exit $suite_status
 fi
 secs="${1:-90}" script="${2:-title-ctr}"
 elf="$ROOT/build/redivivus/ctr/b/diablo2.elf" cia="${3:-}"
@@ -88,6 +170,11 @@ else
     esac
 fi
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
+# The update check off for this run, in the qt-config.ini beside the card this run starts on.
+no_update_check "$(dirname "$SD")/config/qt-config.ini"
+# The renderer for this run too, in the same file: AZAHAR_RENDERER says it outright, otherwise the
+# default by machine (scripts/azahar-renderer.sh).
+azahar_renderer_write "$(dirname "$SD")/config/qt-config.ini"
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)
@@ -174,11 +261,34 @@ esac
 sleep 1
 echo "Azahar pid: $(mine)"
 echo "the red build in Azahar for $secs s (script $script)"
-for _ in $(seq 1 "$secs"); do
+# The loop ends when the session closed, when this run's emulator is gone (after it was seen:
+# a run whose program faulted does not sleep out the cap), or when the cap expires. What
+# happened is recorded in run-status.txt for the judging (ctr-judge.sh).
+closed=0 capped=0 gone=0 seen=0 wall=0
+for tick in $(seq 1 "$secs"); do
     sleep 1
-    [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null && break
+    wall=$tick
+    if [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null; then
+        closed=1; break
+    fi
+    pids="$(mine)"
+    if [ -n "$pids" ]; then
+        seen=1
+    elif [ "$seen" = 1 ]; then
+        gone=1; break
+    fi
 done
+if [ "$closed" = 0 ] && [ "$gone" = 0 ]; then capped=1; fi
 end_mine
+# A session run to its close on the project's own copy (not a fixture's card, not an AZAHAR named
+# from outside): an earlier Azahar version this one's card was copied from has done its part.
+if [ "$closed" = 1 ] && [ -z "${AZAHAR:-}" ]; then "$ROOT/scripts/fetch-azahar.sh" --ran-clean || true; fi
+{
+    echo "cap=$secs"
+    echo "capped=$capped"
+    echo "gone=$gone"
+    echo "wall=$wall"
+} > "$out/run-status.txt"
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"
 cp "$st" "$out/settings-after.txt" 2>/dev/null || true

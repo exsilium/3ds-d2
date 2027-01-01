@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # The red lane (issue #206): the red build built from this commit, packed as a CIA, and run in
-# Azahar by its scripts (title-ctr, world, load-ctr) from the installed CIA. Each run passes when
-# its game.log has "session: closed", its stderr.txt has the script's quit line, every frame the
-# script names was kept, and Azahar's log has no unmapped access. load-ctr needs a character in
-# the card's save folder: one is put there from the lab's saves and what was there is restored.
+# Azahar by its scripts (title-ctr, world, load-ctr) from the installed CIA. Each run is judged
+# by tools/redivivus/ctr-judge.sh, the same judging the fixture mode prints verdicts with:
+# game.log and "session: closed", the script's own quit seen in stderr.txt, the autoplay's
+# result where the script has one, every frame the script names kept, no "red: fault" in
+# game.log, no unmapped access in stderr.txt — and, the lane's own check beside it, no unmapped
+# access in Azahar's log. load-ctr needs a character in the card's save folder: one is put there
+# from the lab's saves and what was there is restored.
 # title-ctr also runs the read-past self-test (RED_READPAST=1): its game.log must show the 63-byte
 # reads answered and the control read from the gap refused (task 80, proposal 127).
 #
@@ -24,6 +27,7 @@ main_root="${1:-}" game_dir="${2:-}" saves_dir="${3:-}" out_dir="${4:-build/redi
     echo "ctr-lane.sh <main-root> <game-dir> <saves-dir> [out-dir]" >&2; exit 2;
 }
 clone_root="$PWD"
+. "$clone_root/tools/redivivus/ctr-judge.sh"
 cd "$main_root" && main_root="$PWD" && cd "$clone_root"
 [ -d "$main_root/build/azahar" ] || { echo "ctr-lane.sh: no Azahar in $main_root/build/azahar" >&2; exit 2; }
 [ -f "$game_dir/Game.exe" ] || { echo "ctr-lane.sh: no game files in $game_dir" >&2; exit 2; }
@@ -58,9 +62,6 @@ cia="$(ls -t dist/cia/3ds-d2-red-*.cia 2>/dev/null | head -1)"
 [ -n "$cia" ] && [ -f "$cia" ] || { echo "RESULT red FAIL (no CIA in dist/cia)"; exit 1; }
 cia="$(cd "$(dirname "$cia")" && pwd)/$(basename "$cia")"
 echo "ctr-lane: CIA $cia"
-
-# The frames a script names (lines "<ms> shot <name>.bmp").
-frames_of() { sed -En 's/^[0-9]+ shot ([^ ]+\.bmp).*/\1/p' "tools/redivivus/scripts/$1.txt"; }
 
 # The save folder on the card, put aside and restored around load-ctr.
 save_backup=""
@@ -140,24 +141,16 @@ for script in title-ctr world load-ctr; do
     fi
     run_code=$?
     if [ "$script" = load-ctr ]; then restore_save; fi
-    # What the run left: game.log, stderr.txt, the .bmp frames.
+    # The shared judging (ctr-judge.sh): what the run left — game.log, stderr.txt, the frames.
     ok=1; why=""
-    if [ ! -f "$run_out/game.log" ]; then ok=0; why="no game.log";
-    elif ! grep -q '^session: closed' "$run_out/game.log"; then ok=0; why="game.log has no session: closed"; fi
-    if [ "$ok" = 1 ]; then
-        # The script's quit step, echoed by the scripted run as it is taken (UserScript.cpp).
-        if [ ! -f "$run_out/stderr.txt" ]; then ok=0; why="no stderr.txt";
-        elif ! grep -qE 'Win32Posix: script [0-9]+ ms: quit' "$run_out/stderr.txt"; then ok=0; why="stderr.txt has no quit line"; fi
-    fi
-    if [ "$ok" = 1 ]; then
-        for f in $(frames_of "$script"); do
-            [ -f "$run_out/$f" ] || { ok=0; why="frame $f was not kept"; break; }
-        done
-    fi
+    verdict=""; vcode=0
+    if verdict="$(judge_run "$script" "$clone_root/tools/redivivus/scripts/$script.txt" "$run_out")"; then vcode=0; else vcode=$?; fi
+    if [ "$vcode" != 0 ]; then ok=0; why="$verdict"; fi
     if [ "$ok" = 1 ]; then
         # No unmapped memory access in what Azahar logged for this run ("Unmapping unmapped
-        # buffer" is a host-side line about its own buffers, not a guest fault).
-        bad="$(log_new | grep -iE 'unmapped|data abort' | grep -viE 'unmapping unmapped buffer')"
+        # buffer" is a host-side line about its own buffers, not a guest fault) — the lane's own
+        # check, beside the judge's stderr.txt one.
+        bad="$(log_new | grep -iE 'unmapped|data abort' | grep -viE 'unmapping unmapped buffer' || true)"
         [ -z "$bad" ] || { ok=0; why="Azahar's log: $(printf '%s' "$bad" | head -2 | tr '\n' ' ')"; }
     fi
     if [ "$ok" = 1 ] && [ "$script" = title-ctr ]; then

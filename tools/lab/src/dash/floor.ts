@@ -32,6 +32,8 @@ export interface FloorMachine {
   could_not_update: string | null;
   /** Its coding agent, as its spec says it (kind, command, version); null: none named. */
   worker: { kind: string | null; command: string | null; version: string | null } | null;
+  /** The renderer its Azahar runs with, as its spec says it (software, opengl, vulkan); null: none said. */
+  renderer: string | null;
   /** The task it is at now; null: none. */
   task: FloorWorkingTask | null;
   /** The tasks queued behind it, in the order they are taken. */
@@ -118,7 +120,8 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     // (As the Tasks page's form lists them: an agent beside the lab with a coding agent.)
     if (!parse<{ work?: boolean }>(r.can, {}).work) continue;
     const name = r.name as string;
-    const spec = parse<{ worker?: { kind?: string | null; command?: string | null; version?: string | null } | null }>(r.spec, {});
+    const spec = parse<{ worker?: { kind?: string | null; command?: string | null; version?: string | null } | null;
+      azahar?: { renderer?: { name?: string } | null } | null }>(r.spec, {});
     const w = spec.worker ?? null;
     // (A quiet task — its agent not heard from — is shown as at, for the round may be going on.)
     const t = db.prepare("SELECT * FROM tasks WHERE agent = ? AND status IN ('working', 'quiet') ORDER BY id DESC LIMIT 1").get(name) as Record<string, unknown> | undefined;
@@ -130,6 +133,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
       online: now - (r.last_seen as number) <= 60,
       could_not_update: parse<{ refused?: string } | null>(r.updated, null)?.refused ?? null,
       worker: w ? { kind: w.kind ?? null, command: w.command ?? null, version: w.version ?? null } : null,
+      renderer: spec.azahar?.renderer?.name ?? null,
       task: t ? {
         id: t.id as number, title: t.title as string, issue: (t.issue as number | null) ?? null, issue_url: (t.issue_url as string | null) ?? null,
         status: t.status as string,

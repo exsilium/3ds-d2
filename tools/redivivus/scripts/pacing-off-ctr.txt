@@ -1,5 +1,10 @@
 # New Barbarian on an empty card. The walk assumes a southeast bridge.
 # Check the area lines as the map varies with the seed.
+# fixture-mark: layout
+# (The mark is the runner's, not the game's -- ctr-judge.sh reads it: this is memory-ctr's walk,
+# and its crossings depend on which of the camp's three layouts the character drew, tasks 68
+# and 79, so a missed walk is judged as "walk did not arrive on this layout", not as a failure
+# of what the script is about.)
 3000 click 400 300 right
 6000 click 400 300 right
 9000 click 400 300 right

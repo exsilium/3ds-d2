@@ -2,6 +2,7 @@
 #include "game/bot_backend.h"
 #include "red/red_globals.h"
 #include "runtime/rt_host.h"
+#include "runtime/cpu.h"
 
 #include <algorithm>
 #include <atomic>
@@ -39,7 +40,8 @@ static bool in_buffer(uint32_t at, uint32_t n)
 bool allowed(uint8_t op)
 {
     switch (op) {
-    case 1: case 2: case 5: case 6: case 7: case 8: case 10: case 11: case 12: case 18: case 19: case 3: case 4:
+    case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8:
+    case 10: case 11: case 12: case 13: case 18: case 19:
         return true;
     default:
         rt::logf("bot port: refused op %u", unsigned(op));
@@ -103,7 +105,7 @@ static Option talk(uint32_t token)
 }
 bool mapped(d2rt::Cpu &, uint32_t va)
 {
-    if (va == 0x462d00 || va == 0x466de0 || talk(va)) return true;
+    if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || talk(va)) return true;
     rt::logf("bot port: refused call %08lx", (unsigned long)va);
     return false;
 }
@@ -112,7 +114,11 @@ uint32_t call_game(d2rt::Cpu &, uint32_t va, uint32_t mask, const uint32_t *regs
 {
     if (auto callback = talk(va))
         return args.empty() && load(global(0x7a27e0, 4)) ? callback() : 0;
-    if (va == 0x466de0) {
+    if (va == 0x52ae50) {
+        // SendPacketAfterChecks halts on oversized local packets.
+        if (args.size() != 3 || !args[0] || args[0] > 0x204 || !in_buffer(args[2], args[0]))
+            return 0;
+    } else if (va == 0x466de0) {
         // The controller only uses SetSelectedUnit(NULL).
         if (regs[0] || regs[1] || !args.empty()) return 0;
         va = 0x466fe0;
@@ -352,3 +358,9 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     return out;
 }
 }  // namespace game::bot
+
+extern "C" void red_bot_packet(const char *data, uint32_t size)
+{
+    d2rt::Cpu cpu;
+    game::bot::packet(cpu, reinterpret_cast<uint32_t>(data), size);
+}

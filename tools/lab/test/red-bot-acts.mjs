@@ -51,6 +51,14 @@ try {
     assert.equal(Boolean(await ui(1)), open);
   }
   console.log("PASS scratch and inventory key");
+  // Discard initial synchronization. The quest refresh should elicit a fresh log.
+  await port.packets();
+  await port.write(scratch, Buffer.of(0x40));
+  const sent = await port.call(0x52ae50, {}, [1, 1, scratch]);
+  await port.wait(1000);
+  const packets = await port.packets();
+  console.log("send", sent.eax, "received", packets.map(p => [p[0],p.length]));
+  assert(packets.some(p => p[0] === 0x52 && p.length === 42));
   const npc = await findWarriv();
   const start = await position(player), target = await position(npc);
   console.log("start", start, "Warriv", target);

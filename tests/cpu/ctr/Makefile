@@ -80,8 +80,12 @@ LDFLAGS := -specs=3dsx.specs -g $(ARCH) -L$(CTRULIB)/lib -Wl,-Map,$(OUT)/3ds-d2-
 # arena is mapped, and the 80-bit conversions aot_rt.h uses.)
 # The full Win32 runtime: everything build.sh compiles except the native-thread
 # scheduler and sockets (not used; they need Linux APIs), and Box86's Cpu.
+# (The [ -f ] guard: this is read at parse time, for every target, so one that
+# needs none of the runtime — the TLS module, made by scripts/docker.sh
+# redivivus-ctr-cia in a clone without the AOT armv6 tree — must not run sed on
+# a build.sh that is not there. Where it is, the sed runs as before.)
 RTFULL := $(filter-out sched_native.cpp win32_shims_wsock32.cpp,\
-          $(notdir $(shell sed -n '/^RT_SRC="/,/^"/p' $(W)/build.sh | grep -o '\$$RT/[a-z0-9_]*\.cpp')))
+          $(notdir $(shell [ -f $(W)/build.sh ] && sed -n '/^RT_SRC="/,/^"/p' $(W)/build.sh | grep -o '\$$RT/[a-z0-9_]*\.cpp')))
 
 M3SRC := $(notdir $(wildcard $(ROOT)/src/runtime/rt_*.cpp))
 

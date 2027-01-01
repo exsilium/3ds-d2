@@ -7,6 +7,8 @@
 
 extern "C" int red_arena_read(uint32_t address, void *out, uint32_t size);
 
+namespace rt { bool readable_for_red(uint32_t, uint32_t); }
+
 namespace game::bot {
 bool allowed(uint8_t op)
 {
@@ -161,20 +163,26 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
             count = relative ? member(t.count) :
                 load(global(t.count == 0x8426ec ? 0x96ca58 : t.count, 4));
             scalar(base + t.count, count);
-        } else if (records) {
+        } else if (records && rt::readable_for_red(records, 28)) {
             for (unsigned i = 0; i < 7; ++i)
-                count = std::max(count, word(records + 4 * i));
+                count = std::max(count, load(reinterpret_cast<const uint8_t *>(uintptr_t(records)) + 4 * i));
             count += 2;
         }
-        if (count <= UINT32_MAX / t.stride)
-            field(records, count * t.stride);
+        // CompileTxt also allocates outside the VirtualAlloc arena. Check
+        // only the requested intersection of the named table's live rows.
+        if (count > UINT32_MAX / t.stride || !overlaps(records, count * t.stride))
+            continue;
+        const auto first = std::max(records, va);
+        const auto length = std::min(records + count * t.stride, va + n) - first;
+        if (rt::readable_for_red(first, length))
+            field(first, length, reinterpret_cast<const void *>(uintptr_t(first)));
     }
 
     constexpr uint32_t client = 0x7a5270, server = 0x7a5e70;
     for (auto key : {client, server})
         if (auto buckets = global(key, 3072)) field(key, 3072, buckets);
 
-    if (player && va >= 0x1000000 && !out) {
+    if (player && va >= 0x1000000 && va < 0xf0000000) {
         // Keep the 136-byte controller view separate from the 116-byte
         // allocation. A held walk visits buckets in a fixed order.
         uint32_t slot = 0xe1000000;

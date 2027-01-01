@@ -176,7 +176,7 @@ export async function agentsPage(): Promise<HTMLElement> {
         fact("Token", token ? h("span", null, h("span", { class: "mono" }, token.fingerprint), h("span", { class: "dim" }, ` · made ${when(token.made)} · ${token.sessions} live ${token.sessions === 1 ? "session" : "sessions"}`)) : h("span", { class: "error" }, "none: it cannot call"))),
       // The task clones it holds: how much of its disk, and which tasks'.
       a.clones?.list.length ? h("div", { class: "agent-clones" }, h("b", null, `Task clones: ${gb(a.clones.list.reduce((n, c) => n + c.bytes, 0))}`),
-        a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Nothing is in it alone (no commit the remote has not, no changed file): nothing is lost with the clone. Dropped from the task's page." : "It holds work that is nowhere else: commits not pushed, or changed files. Dropped from the task's page." }, `task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · work not pushed"}`))) : null,
+        a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Nothing is in it alone (no commit the remote has not, no changed file): nothing is lost with the clone. Dropped from the task's page." : "It holds work that is nowhere else: commits not pushed, or changed files. Dropped from the task's page." }, `${c.aside ? "put aside · " : ""}task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · work not pushed"}`))) : null,
       // Its sessions, the latest first: each start of its agent.
       (() => {
         const mine = kept.filter((x) => x.agent === a.name).slice(0, 6);

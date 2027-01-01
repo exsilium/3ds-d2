@@ -16,12 +16,12 @@ export interface FloorMachine {
   /** The last update refused: the new checkout did not start, and the agent stays on its code. */
   could_not_update: string | null;
   worker: { kind: string | null; command: string | null; version: string | null } | null;
-  task: { id: number; title: string; issue: number | null; issue_url: string | null; started: number; minutes: number; round: number;
+  task: { id: number; title: string; issue: number | null; issue_url: string | null; status: string; started: number; minutes: number; round: number;
     last: { author: string; text: string; created: number } | null;
     /** The round's cost so far, as its folder says it; null: not known yet. */
     cost: { input: number; output: number } | null } | null;
   queued: { id: number; title: string }[];
-  tests: { id: number; commit_asked: string; label: string; started: number | null } | null;
+  tests: { id: number; commit_asked: string; label: string; started: number | null; status: string } | null;
   tests_queued: number;
   experiment: { id: number; label: string; target: string } | null;
 }
@@ -93,8 +93,8 @@ export function machineRow(m: FloorMachine, now: number): MachineRow {
   return {
     name: m.name, worker: workerName(m.worker), online: m.online, state, idle: state === "idle",
     couldNotUpdate: m.could_not_update ?? null,
-    at: m.task ? `task #${m.task.id}: ${m.task.title}`
-      : m.tests ? `tests job #${m.tests.id}: ${m.tests.label || m.tests.commit_asked.slice(0, 12)}`
+    at: m.task ? `task #${m.task.id}: ${m.task.title}${m.task.status === "quiet" ? " — its agent not heard from; the round may be going on" : ""}`
+      : m.tests ? `tests job #${m.tests.id}: ${m.tests.label || m.tests.commit_asked.slice(0, 12)}${m.tests.status === "quiet" ? " — its agent not heard from; the run may be going on" : ""}`
       : m.experiment ? `experiment #${m.experiment.id}: ${m.experiment.label}`
       : state === "waiting" ? queuedWord : "",
     href: m.task ? `#/tasks/${m.task.id}` : m.tests ? `#/tests/${m.tests.id}` : m.experiment ? `#/experiments/${m.experiment.id}` : null,
@@ -126,7 +126,7 @@ export function waitRows(w: FloorAnswer["waits"]): WaitRow[] {
       word: p.author === "chief" ? "the chief's own" : p.author === "owner" ? "the owner's own" : p.status === "escalated" ? "passed to the owner" : "with the chief",
       who: p.about === "lab" ? "the lab" : "3ds-d2", href: `#/board/proposal-${p.id}` })),
     ...tasks.map((t) => ({ kind: "task" as const, id: t.id, title: t.title,
-      word: t.status === "waiting" ? "waits for an answer" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),
+      word: t.status === "waiting" ? "waits for an answer" : t.status === "interrupted" ? "interrupted: its machine started again" : "failed", who: t.agent, href: `#/tasks/${t.id}` })),
   ];
 }
 

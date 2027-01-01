@@ -54,7 +54,7 @@ export interface Agent {
   /** Its session at the lab now (#224): each start of an agent has one. */
   session?: string | null; protocol?: number;
   /** Whether it updates by itself when it is not at the lab's commit, and the task clones it holds as it last said. */
-  auto_update?: boolean; clones?: { at: number; list: { task: number; bytes: number; pushed: boolean }[] } | null;
+  auto_update?: boolean; clones?: { at: number; list: { task: number; bytes: number; pushed: boolean; aside?: string }[] } | null;
   spec: {
     worker?: { kind?: string | null; command?: string; version?: string | null } | null; soloplay?: boolean; kolbot?: boolean; saves?: string[];
     host?: string; arch?: string; memory_mb?: number; gpu?: string | null; gpus?: string[]; node?: string; virtual?: boolean | null;

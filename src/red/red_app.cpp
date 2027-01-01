@@ -305,6 +305,8 @@ void before_stage(const rt::Frame &f)
 
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
+    if (!f.yuv[0])
+        game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);
     game::automap_frame(f.pixels, f.width, f.height, f.stride);
     game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
 }

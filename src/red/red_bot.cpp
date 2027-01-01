@@ -35,27 +35,42 @@ uint32_t call_game(d2rt::Cpu &, uint32_t, uint32_t, const uint32_t *, const std:
     return 0;
 }
 
-// Only the fields in the held player walk (docs/red-bot-structs.md). A whole
-// native page may also contain items or unrelated allocations. Leave gaps
-// zero even there, and never interpret an address from the wire as a pointer.
-const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
+// Wire addresses select fields, never native pointers. Only named globals
+// and committed allocations reached through them supply bytes.
+static const uint8_t *global(uint32_t key, uint32_t size)
 {
-    constexpr uint32_t root = 0x007a6a70;
-    if (!n || n > 4096 || va + n < va || bytes + n > (1u << 20))
-        return nullptr;
-    uint32_t player = 0;
     for (size_t i = 0; i < red::globals_count; ++i) {
         const auto &g = red::globals[i];
-        if (g.exe == root && g.at && g.have >= sizeof player) {
-            std::memcpy(&player, reinterpret_cast<const void *>(g.at), sizeof player);
-            break;
-        }
+        if (g.exe <= key && key - g.exe < g.have && size <= g.have - (key - g.exe) && g.at)
+            return reinterpret_cast<const uint8_t *>(g.at) + (key - g.exe);
     }
+    return nullptr;
+}
 
+static uint32_t load(const uint8_t *p)
+{
+    uint32_t value = 0;
+    if (p) std::memcpy(&value, p, 4);
+    return value;
+}
+
+static uint32_t word(uint32_t address)
+{
+    uint32_t value = 0;
+    red_arena_read(address, &value, 4);
+    return value;
+}
+
+const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
+{
+    if (!n || n > 4096 || va + n < va || bytes + n > (1u << 20))
+        return nullptr;
     uint8_t *out = nullptr;
-    auto field = [&](uint32_t at, uint32_t size) {
-        if (!at || at + size < at || at >= va + n || at + size <= va)
-            return;
+    auto overlaps = [&](uint32_t at, uint32_t size) {
+        return at && size && at + size >= at && at < va + n && at + size > va;
+    };
+    auto field = [&](uint32_t at, uint32_t size, const void *source = nullptr) {
+        if (!overlaps(at, size)) return;
         const uint32_t lo = std::max(at, va), len = std::min(at + size, va + n) - lo;
         if (!out) {
             if (dest) {
@@ -67,54 +82,196 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
                 bytes += n;
             }
         }
-        if (at == root)
-            std::memcpy(out + (lo - va), reinterpret_cast<const uint8_t *>(&player) + (lo - at), len);
+        if (source)
+            std::memcpy(out + (lo - va), static_cast<const uint8_t *>(source) + (lo - at), len);
         else if (!red_arena_read(lo, out + (lo - va), len))
             out = nullptr;
     };
-    auto word = [](uint32_t at) {
-        uint32_t value = 0;
-        red_arena_read(at, &value, sizeof value);
-        return value;
-    };
-    field(root, 4);
-    if (player && va >= red::kExeImageEnd) {
-        field(player, 0x18);
-        field(player + 0x18, 1);
-        field(player + 0x2c, 4);
-        field(player + 0x5c, 4);
-        field(word(player + 0x14), 16);
+    auto scalar = [&](uint32_t at, uint32_t value) { field(at, 4, &value); };
+    constexpr uint32_t playerKey = 0x7a6a70, actKey = 0x7a0634;
+    const auto player = load(global(playerKey, 4)), act = load(global(actKey, 4));
+    scalar(playerKey, player);
+    scalar(actKey, act);
+    scalar(0x7d55bc, load(global(0x7d55bc, 4)));
+    if (auto flags = global(0x7a27c0, 152)) field(0x7a27c0, 152, flags);
 
-        const uint32_t path = word(player + 0x2c);
-        if (path) {
-            field(path + 0x1c, 4);
-            const uint32_t room = word(path + 0x1c);
-            if (room) {
+    constexpr uint32_t menu = 0x726c48, rows = 48;
+    if (auto table = global(menu, rows * 44)) {
+        scalar(0x725a74, std::min(rows, load(global(0x725a74, 4))));
+        if (overlaps(menu, rows * 39)) {
+            for (unsigned i = 0; i < rows; ++i, table += 44) {
+                const auto row = menu + i * 39;
+                field(row, 18, table);
+                // Opaque nonzero identifiers for present callbacks. Calls stay disabled.
+                for (unsigned j = 0; j < 5; ++j)
+                    scalar(row + 18 + j * 4, load(table + 20 + j * 4) ? 1 + i * 5 + j : 0);
+                field(row + 38, 1, table + 40);
+            }
+        }
+    }
+
+    // sgptDataTable points into static storage. Give it a protocol
+    // address so its offsets never alias a linked image or arena page.
+    constexpr uint32_t header = 0xe0000000;
+    const auto data = load(global(0x744304, 4));
+    scalar(0x744304, data ? header : 0);
+    auto member = [&](uint32_t offset) {
+        return data ? load(reinterpret_cast<const uint8_t *>(uintptr_t(data)) + offset) : 0u;
+    };
+    // Pointer, count and row stride from docs/red-bot-structs.md.
+    struct Table { uint32_t ptr, count, stride; };
+    static constexpr Table tables[] = {
+        {0x8426f0, 0x8426ec, 424}, // items
+        {0xa78, 0xa80, 424}, // monstats
+        {0xb8c, 0xb94, 288}, // skilldesc
+        {0xb98, 0xba0, 572}, // skills
+        {0x96d470, 0x96d474, 448}, // objects
+        {0xb64, 0xb6c, 420}, // missiles
+        {0xa90, 0xa98, 308}, // monstats2
+        {0xbcc, 0xbd4, 324}, // itemstatcost
+        {0xc58, 0xc5c, 544}, // levels
+        {0xc60, 0xc5c, 156}, // leveldefs
+        {0x96ca08, 0x96ca0c, 28}, // lvlmaze
+        {0x96ca10, 0x96ca14, 348}, // lvlsub
+        {0x96ca00, 0x96ca04, 48}, // lvlwarp
+        {0xc64, 0xc68, 432}, // lvlprest
+        {0x96c9f0, 0x96c9fc, 1928}, // lvltypes
+        {0xbc4, 0xbc8, 196}, // charstats
+        {0xc18, 0xc1c, 440}, // setitems
+        {0xc24, 0xc28, 332}, // uniqueitems
+        {0xc0c, 0xc10, 296}, // sets
+        {0xbf8, 0xbfc, 228}, // itemtypes
+        {0x96ca9c, 0x96ca98, 288}, // runes
+        {0x96d628, 0x96d62c, 328}, // cubemain
+        {0x96ca94, 0x96ca90, 192}, // gems
+        {0x96c8a8, 0x0, 32}, // experience
+        {0xbe8, 0xbf0, 224}, // pettable
+        {0xad4, 0xadc, 52}, // superuniques
+        {0xb70, 0xb74, 120}, // monlvl
+    };
+    for (const auto &t : tables) {
+        const bool relative = t.ptr < 0x10000;
+        const auto base = relative ? header : 0u;
+        const auto alias = t.ptr == 0x8426f0 ? 0x96ca5c : t.ptr;
+        const auto records = relative ? member(t.ptr) :
+            !t.count ? member(0xc78) : load(global(alias, 4));
+        scalar(base + t.ptr, records);
+        uint32_t count = 0;
+        if (t.count) {
+            count = relative ? member(t.count) :
+                load(global(t.count == 0x8426ec ? 0x96ca58 : t.count, 4));
+            scalar(base + t.count, count);
+        } else if (records) {
+            for (unsigned i = 0; i < 7; ++i)
+                count = std::max(count, word(records + 4 * i));
+            count += 2;
+        }
+        if (count <= UINT32_MAX / t.stride)
+            field(records, count * t.stride);
+    }
+
+    constexpr uint32_t client = 0x7a5270, server = 0x7a5e70;
+    for (auto key : {client, server})
+        if (auto buckets = global(key, 3072)) field(key, 3072, buckets);
+
+    if (player && va >= 0x1000000 && !out) {
+        // Keep the 136-byte controller view separate from the 116-byte
+        // allocation. A held walk visits buckets in a fixed order.
+        uint32_t slot = 0xe1000000;
+        auto unit = [&](uint32_t u, uint32_t type) {
+            field(u, 0x14);
+            field(u + 0x18, 1);
+            field(u + 0x1c, 4);
+            field(u + 0x2c, 4);
+            field(u + 0x5c, 8);
+            field(u + 0x94, 8);
+            field(u + 0xc8, 4);
+            field(u + 0xe4, 8);
+            const auto info = word(u + 0x14);
+            if (type == 4 && info) {
+                scalar(u + 0x14, slot);
+                if (overlaps(slot, 0x88)) {
+                    uint8_t view[0x88] = {};
+                    if (red_arena_read(info, view, 116)) {
+                        const auto inv = load(view + 0x5c);
+                        const auto owner = inv ? word(inv + 8) : 0;
+                        std::memcpy(view + 0x84, &owner, 4);
+                        field(slot, sizeof view, view);
+                    }
+                }
+                slot += 0x100;
+            } else {
+                field(u + 0x14, 4);
+                if (type == 0) field(info, 16);
+                if (type == 1 && info) {
+                    field(info + 0x16, 1);
+                    field(info + 0x1c, 9);
+                    field(info + 0x26, 2);
+                }
+                if (type == 2 && info) {
+                    field(info, 5);
+                    field(info + 0x28, 16);
+                }
+            }
+            const auto path = word(u + 0x2c);
+            const bool dynamic = type < 2 || type == 3;
+            if (path) {
+                field(path, dynamic ? 0x20 : 0x14);
+                if (dynamic) field(path + 0x64, 1);
+            }
+            const auto inv = word(u + 0x60);
+            if (inv) {
+                field(inv, 4);
+                field(inv + 8, 8);
+                field(inv + 0x28, 4);
+            }
+            // clientState also checks FirstControl, loaded act, inventory
+            // and level. Never return the client's sound flag as pUpdateUnit.
+            scalar(u + 0x70, u == player && (!act || act != word(u + 0x1c) || !path || !inv));
+            const auto stats = word(u + 0x5c);
+            if (stats) {
+                field(stats + 0x10, 4);
+                auto vector = [&](uint32_t at) {
+                    field(at, 8);
+                    field(word(at), (word(at + 4) & 0xffff) * 8);
+                };
+                vector(stats + 0x24);
+                if (word(stats + 0x10) & 0x80000000u) vector(stats + 0x48);
+            }
+        };
+        unit(player, 0);
+        if (act) {
+            field(act + 0xc, 9);
+            field(act + 0x48, 4);
+            auto room = word(act + 0x10);
+            for (unsigned i = 0; room && i < 256; ++i, room = word(room + 0x7c)) {
                 field(room + 0x10, 4);
-                const uint32_t roomEx = word(room + 0x10);
-                if (roomEx) {
-                    field(roomEx + 0x58, 4);
-                    const uint32_t level = word(roomEx + 0x58);
-                    if (level) field(level + 0x1d0, 4);
+                field(room + 0x4c, 16);
+                field(room + 0x74, 4);
+                field(room + 0x7c, 4);
+                const auto ex = word(room + 0x10);
+                if (!ex) continue;
+                field(ex + 0x58, 4);
+                const auto level = word(ex + 0x58);
+                if (level) field(level + 0x1d0, 4);
+            }
+        }
+        unsigned remaining = 4096;
+        for (unsigned type = 0; type < 6 && remaining; ++type) {
+            const auto buckets = global((type == 3 ? client : server) + type * 512, 512);
+            if (!buckets) continue;
+            for (unsigned i = 0; i < 128 && remaining; ++i) {
+                auto u = load(buckets + 4 * i);
+                while (u && remaining && word(u) == type) {
+                    --remaining;
+                    if (u != player) unit(u, type);
+                    u = word(u + 0xe4);
                 }
             }
         }
-
-        const uint32_t stats = word(player + 0x5c);
-        if (stats) {
-            field(stats + 0x10, 4);
-            auto vector = [&](uint32_t at) {
-                field(at, 8);
-                field(word(at), (word(at + 4) & 0xffff) * 8);
-            };
-            vector(stats + 0x24);
-            if (word(stats + 0x10) & 0x80000000u)
-                vector(stats + 0x48);
-        }
     }
     if (!out)
-        rt::logf("bot port: refused range %08lx +%lu (no NPC menus or item ownership)",
-                 (unsigned long)va, (unsigned long)n);
+        rt::logf("bot port: refused range %08lx +%lu", (unsigned long)va, (unsigned long)n);
     return out;
 }
 }  // namespace game::bot

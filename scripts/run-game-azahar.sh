@@ -348,6 +348,9 @@ if [ -n "$why" ]; then
     close_mine
     wait "$runner" 2>/dev/null || true
     echo "run-game-azahar.sh: Azahar closed: $why" >&2
+    # A session run to its close on the project's own copy: an earlier Azahar version this one's
+    # card was copied from has done its part (scripts/fetch-azahar.sh --ran-clean).
+    if [ "$code" = 0 ] && [ "$system" != 1 ]; then "$ROOT/scripts/fetch-azahar.sh" --ran-clean || true; fi
     exit $code
 fi
 # Azahar closed on its own: its status is the run's, as when the script exec'd it.

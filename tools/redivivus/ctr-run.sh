@@ -280,6 +280,9 @@ for tick in $(seq 1 "$secs"); do
 done
 if [ "$closed" = 0 ] && [ "$gone" = 0 ]; then capped=1; fi
 end_mine
+# A session run to its close on the project's own copy (not a fixture's card, not an AZAHAR named
+# from outside): an earlier Azahar version this one's card was copied from has done its part.
+if [ "$closed" = 1 ] && [ -z "${AZAHAR:-}" ]; then "$ROOT/scripts/fetch-azahar.sh" --ran-clean || true; fi
 {
     echo "cap=$secs"
     echo "capped=$capped"

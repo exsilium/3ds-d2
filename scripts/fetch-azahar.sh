@@ -33,6 +33,28 @@ if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
     exit 0
 fi
 
+# scripts/fetch-azahar.sh --ran-clean: said by a run script after a session of this version closed
+# in order. Where this version's user/ was copied from an earlier version's (below), the new one
+# has now been seen to work with the copy: the earlier version is removed, its program and its
+# user/ folder (the emulated card, the NAND, the settings: all of it is in the copy). Only a
+# version folder under build/azahar that is not this one is ever removed, and it is said.
+if [ "${1:-}" = --ran-clean ]; then
+    mark="$(find "$DEST" -maxdepth 3 -name .carried-from -type f 2>/dev/null | head -1)"
+    [ -n "$mark" ] || exit 0
+    old="$(sed -n '1p' "$mark")"
+    case "$old" in
+    "$ROOT/build/azahar/"*)
+        oldver="${old#"$ROOT/build/azahar/"}"; oldver="${oldver%%/*}"
+        if [ -n "$oldver" ] && [ "$oldver" != "$VERSION" ] && [ -d "$ROOT/build/azahar/$oldver" ]; then
+            size="$(du -sh "$ROOT/build/azahar/$oldver" 2>/dev/null | cut -f1)"
+            rm -rf "$ROOT/build/azahar/$oldver"
+            echo "fetch-azahar.sh: Azahar $VERSION ran a session to its close on the card copied from $oldver: $oldver removed (build/azahar/$oldver, $size)" >&2
+        fi ;;
+    esac
+    rm -f "$mark"
+    exit 0
+fi
+
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*) asset="azahar-windows-msvc-$VERSION.zip" ;;
 Darwin) asset="azahar-macos-universal-$VERSION.zip" ;;
@@ -88,6 +110,31 @@ case "$bin" in
     if [ -d "$old" ] && [ ! -e "$user" ]; then mv "$old" "$user"; fi ;;
 *)  user="$(dirname "$bin")/user" ;;
 esac
+# A new version starts with the earlier one's user/ folder, copied: the emulated SD card (the
+# game's files, the saves), the NAND with what is installed, the settings. The newest earlier
+# version under build/azahar that has one is taken. The earlier version stays as it is until this
+# one has run a session to its close (--ran-clean, above), and is removed then. (On a Mac the
+# copy is a clone where the file system has them: at once, and no second 2 GB until they differ.)
+if [ ! -e "$user" ]; then
+    prev=""
+    for d in $(ls -1dt "$ROOT/build/azahar"/*/ 2>/dev/null); do
+        d="${d%/}"
+        [ "$d" = "$DEST" ] && continue
+        u="$(find "$d" -maxdepth 3 -name user -type d 2>/dev/null | head -1)"
+        [ -n "$u" ] && { prev="$u"; break; }
+    done
+    if [ -n "$prev" ]; then
+        echo "fetch-azahar.sh: Azahar $VERSION starts with a copy of ${prev#"$ROOT/"} ($(du -sh "$prev" 2>/dev/null | cut -f1)); the earlier version is removed once this one has run a session to its close" >&2
+        mkdir -p "$(dirname "$user")"
+        # Into a name beside it first, so that a copy cut short is never taken for the card.
+        rm -rf "$user.copying"
+        if [ "$(uname -s)" = Darwin ] && cp -Rc "$prev" "$user.copying" 2>/dev/null; then :
+        else rm -rf "$user.copying"; cp -Rp "$prev" "$user.copying" || { rm -rf "$user.copying"; die "could not copy $prev"; }
+        fi
+        mv "$user.copying" "$user"
+        printf '%s\n%s\n' "$prev" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$user/.carried-from"
+    fi
+fi
 mkdir -p "$user"
 # Its first settings: the renderer this machine runs with (scripts/azahar-renderer.sh: AZAHAR_RENDERER
 # says it outright, otherwise the default by machine — an Intel Mac the software renderer, everything

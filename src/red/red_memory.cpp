@@ -47,6 +47,7 @@ extern "C" uint32_t RedPoolBlockSize(uint32_t original, uint32_t unit)
 }
 
 extern "C" uint32_t RedSpriteBeat(decltype(&step), uint32_t);
+extern "C" void RedPoolStateSay();
 
 namespace red {
 void sprite_beat(unsigned free_kib)
@@ -58,5 +59,13 @@ void sprite_beat(unsigned free_kib)
     if (next != beat.limit)
         std::printf("sprite cache limit %u KiB (arena free %u KiB, working set %u KiB)\n",
                     unsigned(next >> 10), free_kib, unsigned(governor.working_set() >> 10));
+}
+
+// Task 100 (proposal 154, row D5): the pool's state over a session, said every
+// 10 s from the port's beat beside the arena figures. RedPoolStateSay is
+// defined in the patch (0022-pool-state.patch) for the D2PoolManagerStrc type.
+void pool_beat()
+{
+    RedPoolStateSay();
 }
 }

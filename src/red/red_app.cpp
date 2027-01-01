@@ -235,6 +235,7 @@ struct Start {
 
 namespace red {
 void sprite_beat(unsigned free_kib);
+void pool_beat();
 
 game::SecondScreen &second_screen() { return g_ss; }
 game::Osk &keyboard() { return g_osk; }
@@ -310,6 +311,7 @@ void before_stage(const rt::Frame &f)
         static uint64_t last_beat;
         if (now_ms - last_beat >= 10000) {
             sprite_beat(arena - reserved);
+            pool_beat();
             last_beat = now_ms;
         }
         previous = level;

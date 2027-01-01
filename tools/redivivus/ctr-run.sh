@@ -19,9 +19,45 @@
 # of tools/redivivus/scripts (Win32Posix's scripted run: frames kept as .bmp, clicks, quit).
 # AZAHAR=<binary> and AZAHAR_SDMC=<sdmc folder> override the portable copy and its card (a lane
 # that builds in a clone runs the main checkout's Azahar, where the game files are).
+# AZAHAR_RENDERER=vulkan|opengl|software picks the renderer this run writes into Azahar's settings
+# (scripts/azahar-renderer.sh); not set, the default by machine — an Intel Mac the software
+# renderer, everything else Vulkan.
 # CTR_RUN_OUT=<dir> puts what comes back there instead of build/redivivus/ctr/run/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$ROOT/scripts/azahar-renderer.sh"
+if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
+    # Says what this run would write into the qt-config.ini beside the emulated SD card, and starts
+    # nothing (no fetch, no Azahar).
+    azahar_renderer_dry
+    echo "target: the qt-config.ini beside the emulated SD card this run starts on"
+    exit 0
+fi
+# Azahar's update check off, for every run: one that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
+# check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
+# in bash alone — the file's own line ends (CRLF on Windows) are kept, and no tool beyond bash is
+# needed; a setting not there yet goes in as a section at the end (Qt reads a repeated group as one).
+no_update_check() {
+    local cfg="$1" line cr="" seen=0 tmp="$1.new.$$"
+    mkdir -p "$(dirname "$cfg")"
+    : > "$tmp"
+    if [ -f "$cfg" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in *$'\r') cr=$'\r'; line="${line%"$cr"}" ;; *) cr="" ;; esac
+            case "$line" in
+                check_for_update_on_start=*)          line="check_for_update_on_start=false"; seen=1 ;;
+                check_for_update_on_start\\default=*) line="check_for_update_on_start\\default=false"; seen=1 ;;
+            esac
+            printf '%s%s\n' "$line" "$cr" >> "$tmp"
+        done < "$cfg"
+    fi
+    if [ "$seen" = 0 ]; then
+        printf '[Miscellaneous]%s\ncheck_for_update_on_start=false%s\ncheck_for_update_on_start\\default=false%s\n' "$cr" "$cr" "$cr" >> "$tmp"
+    fi
+    mv "$tmp" "$cfg"
+}
+
 # --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card (world first, then
 # the scripts in order), judges each run and gives the suite an exit status (the judging is
 # tools/redivivus/ctr-judge.sh): 0 where every script PASSes, 1 where one plainly FAILs, 2 where
@@ -29,7 +65,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # pictures and save manifests, discard the card with its Tester. The cap per run is
 # FIXTURE_SECONDS where it is set, otherwise the script's own last step twice over plus a
 # minute (judge_cap in ctr-judge.sh: the script's clock is the emulated one, which runs slower
-# than the wall's under load, and the session close after the quit takes its own time).
+# than the wall's under load, and the session close after the quit takes its own time). The
+# update check off and the renderer this machine runs with are written into the fresh card's
+# qt-config.ini by the same helpers every run uses below (scripts/azahar-renderer.sh).
 if [ "${1:-}" = --fixture ]; then
     [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR SCRIPT ..." >&2; exit 1; }
     game="$(cd "$2" && pwd)"
@@ -51,7 +89,11 @@ if [ "${1:-}" = --fixture ]; then
         export AZAHAR="$card/azahar.AppImage" ;;
     *) echo "Fixture needs Azahar.app or an AppImage" >&2; exit 1 ;;
     esac
-    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=0\n[Miscellaneous]\ncheck_for_update_on_start\\default=false\ncheck_for_update_on_start=false\n' > "$card/user/config/qt-config.ini"
+    # The update check off and the renderer this machine runs with, written into the fresh card's
+    # qt-config.ini by the same helpers every run uses below (scripts/azahar-renderer.sh); the inner
+    # runs write them again before each start.
+    no_update_check "$card/user/config/qt-config.ini"
+    azahar_renderer_write "$card/user/config/qt-config.ini"
     export AZAHAR_SDMC="$card/user/sdmc"
     root="$AZAHAR_SDMC/3ds/3ds-d2"
     mkdir -p "$root"
@@ -128,6 +170,11 @@ else
     esac
 fi
 [ -d "$SD/3ds/3ds-d2/game" ] || { echo "ctr-run.sh: no game files on the emulated SD card ($SD/3ds/3ds-d2/game): scripts/run-game-azahar.sh --install <game-dir>" >&2; exit 1; }
+# The update check off for this run, in the qt-config.ini beside the card this run starts on.
+no_update_check "$(dirname "$SD")/config/qt-config.ini"
+# The renderer for this run too, in the same file: AZAHAR_RENDERER says it outright, otherwise the
+# default by machine (scripts/azahar-renderer.sh).
+azahar_renderer_write "$(dirname "$SD")/config/qt-config.ini"
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)

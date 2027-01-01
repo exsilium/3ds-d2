@@ -16,6 +16,8 @@ export interface FloorMachine {
   /** The last update refused: the new checkout did not start, and the agent stays on its code. */
   could_not_update: string | null;
   worker: { kind: string | null; command: string | null; version: string | null } | null;
+  /** The renderer its Azahar runs with, as its spec says it (software, opengl, vulkan); null: none said. */
+  renderer: string | null;
   task: { id: number; title: string; issue: number | null; issue_url: string | null; status: string; started: number; minutes: number; round: number;
     last: { author: string; text: string; created: number } | null;
     /** The round's cost so far, as its folder says it; null: not known yet. */
@@ -69,7 +71,7 @@ export function workerName(w: FloorMachine["worker"]): string {
 
 export type FloorState = "working" | "tests" | "experiment" | "waiting" | "idle" | "offline";
 export interface MachineRow {
-  name: string; worker: string; online: boolean; state: FloorState;
+  name: string; worker: string; renderer: string | null; online: boolean; state: FloorState;
   /** Plainly marked: connected, with nothing to do and nothing queued — the chief's first look. */
   idle: boolean;
   at: string;              // what it is at now, in words ("": idle or offline)
@@ -91,7 +93,7 @@ export function machineRow(m: FloorMachine, now: number): MachineRow {
   const queuedWord = [m.queued.length ? `${m.queued.length} ${m.queued.length === 1 ? "task" : "tasks"} queued` : "",
     m.tests_queued ? `${m.tests_queued} tests ${m.tests_queued === 1 ? "job" : "jobs"} queued` : ""].filter(Boolean).join(" · ");
   return {
-    name: m.name, worker: workerName(m.worker), online: m.online, state, idle: state === "idle",
+    name: m.name, worker: workerName(m.worker), renderer: m.renderer ?? null, online: m.online, state, idle: state === "idle",
     couldNotUpdate: m.could_not_update ?? null,
     at: m.task ? `task #${m.task.id}: ${m.task.title}${m.task.status === "quiet" ? " — its agent not heard from; the round may be going on" : ""}`
       : m.tests ? `tests job #${m.tests.id}: ${m.tests.label || m.tests.commit_asked.slice(0, 12)}${m.tests.status === "quiet" ? " — its agent not heard from; the run may be going on" : ""}`
@@ -237,9 +239,10 @@ export async function floorPage(): Promise<HTMLElement> {
 
   // ---- the machines ----
   const machineTable = h("table", { class: "floor-machines" },
-    h("thead", null, h("tr", null, ["Machine", "Coding agent", "Connected", "At now", "Queued behind", "Last note in its task's thread"].map((x) => h("th", null, x)))),
+    h("thead", null, h("tr", null, ["Machine", "Renderer", "Coding agent", "Connected", "At now", "Queued behind", "Last note in its task's thread"].map((x) => h("th", null, x)))),
     h("tbody", null, rows.map((r) => h("tr", { class: `floor-machine is-${r.state}` },
       h("td", null, h("span", { class: "mono" }, r.name)),
+      h("td", null, r.renderer ? h("span", { title: "The renderer its Azahar runs with, as its spec says it: a result from software rendering is not one from the machine's graphics" }, r.renderer) : h("span", { class: "dim" }, "–")),
       h("td", null, r.worker || h("span", { class: "dim" }, "–")),
       h("td", null, h("span", { class: `dot ${r.online ? "is-online" : "is-out"}` }), r.online ? "connected" : h("span", { class: "dim" }, "not heard from")),
       h("td", null, r.idle

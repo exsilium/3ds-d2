@@ -33,10 +33,14 @@
 # first use into build/azahar/<version>/, its SD card in user/sdmc next to the
 # binary, on macOS next to Azahar.app), unless --system-azahar picks an
 # installed one instead. AZAHAR=<azahar binary> and AZAHAR_SDMC=<emulated SD
-# folder> override both. On macOS the game is started through `open` on the
+# folder> override both. AZAHAR_RENDERER=vulkan|opengl|software picks the renderer
+# this run writes into Azahar's settings (scripts/azahar-renderer.sh); not set,
+# the default by machine — an Intel Mac the software renderer, everything else
+# Vulkan. On macOS the game is started through `open` on the
 # app bundle: run directly, the binary first shows a dialog saying so.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$(dirname "${BASH_SOURCE[0]}")/azahar-renderer.sh"
 die() { echo "run-game-azahar.sh: $*" >&2; exit 1; }
 
 install="" save="" autoplay="" no_autoplay=0 build=1 system=0 cia="" keep_reports=0 timeout=""
@@ -56,6 +60,14 @@ while [ $# -gt 0 ]; do
     esac
 done
 [[ -z "$timeout" || "$timeout" =~ ^[0-9]+$ ]] || die "--timeout wants a number of seconds"
+
+if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
+    # Says what this run would write into the qt-config.ini beside the emulated SD card, and starts
+    # nothing (no fetch, no build, no Azahar).
+    azahar_renderer_dry
+    echo "target: the qt-config.ini beside the emulated SD card this run starts on"
+    exit 0
+fi
 
 windows=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
@@ -91,6 +103,31 @@ portable_user() {
     esac
 }
 
+# Azahar's update check off, for every run: one that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
+# check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
+# in bash alone — the file's own line ends (CRLF on Windows) are kept, and no tool beyond bash is
+# needed; a setting not there yet goes in as a section at the end (Qt reads a repeated group as one).
+no_update_check() {
+    local cfg="$1" line cr="" seen=0 tmp="$1.new.$$"
+    mkdir -p "$(dirname "$cfg")"
+    : > "$tmp"
+    if [ -f "$cfg" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in *$'\r') cr=$'\r'; line="${line%"$cr"}" ;; *) cr="" ;; esac
+            case "$line" in
+                check_for_update_on_start=*)          line="check_for_update_on_start=false"; seen=1 ;;
+                check_for_update_on_start\\default=*) line="check_for_update_on_start\\default=false"; seen=1 ;;
+            esac
+            printf '%s%s\n' "$line" "$cr" >> "$tmp"
+        done < "$cfg"
+    fi
+    if [ "$seen" = 0 ]; then
+        printf '[Miscellaneous]%s\ncheck_for_update_on_start=false%s\ncheck_for_update_on_start\\default=false%s\n' "$cr" "$cr" "$cr" >> "$tmp"
+    fi
+    mv "$tmp" "$cfg"
+}
+
 # Starts Azahar on <file>, and returns when it closes. On macOS through `open`
 # on the app bundle (-W waits for it, -n a new instance).
 run_azahar() {
@@ -120,6 +157,12 @@ AZ="$(find_azahar)"
 case "$AZ" in "$ROOT"/build/azahar/*) mkdir -p "$(portable_user "$AZ")/sdmc" ;; esac   # the portable copy's SD card
 SDMC="$(find_sdmc "$AZ")"
 [ -n "$SDMC" ] || die "no emulated SD card found: start Azahar once, or set AZAHAR_SDMC"
+# The update check off for this run, in the qt-config.ini beside the card this run starts on.
+no_update_check "$(dirname "$SDMC")/config/qt-config.ini"
+# The renderer for this run too, in the same file: AZAHAR_RENDERER says it outright, otherwise the
+# default by machine (scripts/azahar-renderer.sh) — which also mends a copy whose settings carry a
+# renderer that stalls on this machine (an Intel Mac seeded with Vulkan).
+azahar_renderer_write "$(dirname "$SDMC")/config/qt-config.ini"
 SD="$SDMC/3ds/3ds-d2"
 
 if [ -n "$install" ]; then

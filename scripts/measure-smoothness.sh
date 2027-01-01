@@ -26,6 +26,7 @@
 # for comparing builds and settings with each other, not the console's own:
 # a change that evens the frames here is then checked on the console.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/azahar-renderer.sh"   # the renderer rule, named in one place
 cd "$(dirname "$0")/.."
 
 cia="" out="" seconds=270 script=tests/m4/scripts/smooth-walk.txt save=BeforeCh1End cpu=100 install="" renderer=""
@@ -40,22 +41,43 @@ while [ $# -gt 0 ]; do
     --save) save="$2"; shift 2 ;;
     --cpu) cpu="$2"; shift 2 ;;
     --install) install="$2"; shift 2 ;;
-    # Azahar's renderer from this run on: 0 software, 1 OpenGL, 2 Vulkan. Not given: as its settings have it.
+    # Azahar's renderer from this run on: 0 software, 1 OpenGL, 2 Vulkan. Not given: AZAHAR_RENDERER
+    # if set, otherwise the default by machine (scripts/azahar-renderer.sh) — an Intel Mac the
+    # software renderer, everything else Vulkan; the runner ensures it on every run. The flag wins
+    # over AZAHAR_RENDERER for the run.
     # (An Intel Mac with an AMD GPU can use neither Vulkan nor OpenGL, docs/build-and-run.md: Vulkan
     # there stood 16 minutes at its first buffer and the game never drew, a lab agent's first run.)
-    --renderer) renderer="$2"; shift 2 ;;   # the game's files into the emulated card first, where they are not yet (run-game-azahar.sh)
+    --renderer) renderer="$2"; [[ "$renderer" =~ ^[012]$ ]] || { echo "measure-smoothness.sh: --renderer is 0 (software), 1 (OpenGL) or 2 (Vulkan)" >&2; exit 2; }; shift 2 ;;   # the game's files into the emulated card first, where they are not yet (run-game-azahar.sh)
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+renderer_name=""
+[ -z "$renderer" ] || renderer_name="$(azahar_renderer_name_of "$renderer")"
+if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
+  # Says what this run would write, and measures nothing (no CIA needed, nothing started).
+  if [ -n "$renderer_name" ]; then
+    echo "host: ${AZAHAR_RENDERER_HOST:-$(uname -s):$(uname -m)}"
+    echo "renderer: $renderer_name (graphics_api=$renderer) — --renderer says it outright for this run"
+    printf 'would write into the qt-config.ini:\n[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n' "$renderer"
+  else
+    azahar_renderer_dry
+  fi
+  echo "target: the qt-config.ini beside the emulated SD card (the runner ensures it on every run)"
+  exit 0
+fi
 [ -n "$cia" ] || cia=$(ls -t dist/cia/*.cia | head -1)
 [ -n "$out" ] || out="build/smooth/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 
-# The portable copy's SD card (scripts/fetch-azahar.sh), unless AZAHAR_SDMC.
+# The portable copy's SD card (scripts/fetch-azahar.sh), unless AZAHAR_SDMC. The version is named
+# in one place only — VERSION in scripts/fetch-azahar.sh — read here as scripts/version.sh reads
+# the package's version from scripts/package-cia.sh.
+version="$(sed -n 's/^VERSION=\(.*\)$/\1/p' scripts/fetch-azahar.sh)"
+[ -n "$version" ] || { echo "measure-smoothness.sh: no VERSION in scripts/fetch-azahar.sh" >&2; exit 1; }
 case "$(uname -s)" in
-Darwin) user=build/azahar/2127.0.1/azahar-macos-universal-2127.0.1/user ;;   # next to Azahar.app
-Linux)  user=build/azahar/2127.0.1/user ;;                                 # next to the AppImage
-*)      user=build/azahar/2127.0.1/azahar-windows-msvc-2127.0.1/user ;;
+Darwin) user="build/azahar/$version/azahar-macos-universal-$version/user" ;;   # next to Azahar.app
+Linux)  user="build/azahar/$version/user" ;;                                 # next to the AppImage
+*)      user="build/azahar/$version/azahar-windows-msvc-$version/user" ;;
 esac
 sdmc="${AZAHAR_SDMC:-$user/sdmc}/3ds/3ds-d2"
 mkdir -p "$sdmc"
@@ -121,19 +143,57 @@ set_cpu() {
   "$SED" -b -i -e "s/^cpu_clock_percentage\\\\default=[a-z]*/cpu_clock_percentage\\\\default=$is_default/" \
          -e "s/^cpu_clock_percentage=[0-9]*/cpu_clock_percentage=$1/" "$config"
 }
+# Azahar's update check off, for every run: one that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there. The setting is [Miscellaneous]
+# check_for_update_on_start in the qt-config.ini beside the emulated SD card. Written line by line
+# in bash alone — the file's own line ends (CRLF on Windows) are kept, and no tool beyond bash is
+# needed; a setting not there yet goes in as a section at the end (Qt reads a repeated group as one).
+no_update_check() {
+  local cfg="$1" line cr="" seen=0 tmp="$1.new.$$"
+  mkdir -p "$(dirname "$cfg")"
+  : > "$tmp"
+  if [ -f "$cfg" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in *$'\r') cr=$'\r'; line="${line%"$cr"}" ;; *) cr="" ;; esac
+      case "$line" in
+        check_for_update_on_start=*)          line="check_for_update_on_start=false"; seen=1 ;;
+        check_for_update_on_start\\default=*) line="check_for_update_on_start\\default=false"; seen=1 ;;
+      esac
+      printf '%s%s\n' "$line" "$cr" >> "$tmp"
+    done < "$cfg"
+  fi
+  if [ "$seen" = 0 ]; then
+    printf '[Miscellaneous]%s\ncheck_for_update_on_start=false%s\ncheck_for_update_on_start\\default=false%s\n' "$cr" "$cr" "$cr" >> "$tmp"
+  fi
+  mv "$tmp" "$cfg"
+}
 set_cpu "$cpu"
 if [ -n "$renderer" ]; then
-  [[ "$renderer" =~ ^[012]$ ]] || { echo "measure-smoothness.sh: --renderer is 0 (software), 1 (OpenGL) or 2 (Vulkan)" >&2; exit 2; }
   if [ -f "$config" ] && grep -q '^graphics_api=' "$config"; then
     "$SED" -b -i -e "s/^graphics_api\\\\default=[a-z]*/graphics_api\\\\default=false/" -e "s/^graphics_api=[0-9]*/graphics_api=$renderer/" "$config"
-  else   # no settings yet (the emulator is fetched by the runner below): its first ones
+  else   # no settings yet (the emulator is fetched by the runner below): its first ones, as
+         # fetch-azahar.sh seeds them — the renderer, and the update check off
     mkdir -p "$(dirname "$config")"
-    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n' "$renderer" >> "$config"
+    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n[Miscellaneous]\ncheck_for_update_on_start=false\ncheck_for_update_on_start\\default=false\n' "$renderer" >> "$config"
   fi
 fi
+# The update check off for this run too, where the settings file is already there (a copy fetched
+# fresh gets it from fetch-azahar.sh's seed, and the runner — run-game-azahar.sh — sets it on the
+# copy it starts either way).
+if [ -f "$config" ]; then no_update_check "$config"; fi
 
 echo "measuring $cia for ${seconds} s (${settings[*]:-default settings}, cpu ${cpu}%) -> $out"
-scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1 &
+# The runner ensures the renderer on every run (AZAHAR_RENDERER, or the default by machine); a
+# --renderer given here goes on as AZAHAR_RENDERER so the ensure writes the flag's value, not the
+# machine's default.
+run_runner() {
+  if [ -n "$renderer_name" ]; then
+    AZAHAR_RENDERER="$renderer_name" scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1
+  else
+    scripts/run-game-azahar.sh --cia "$cia" ${install:+--install "$install"} --save "dist/save/$save/save" --autoplay "$script" > "$out/runner.txt" 2>&1
+  fi
+}
+run_runner &
 runner=$!
 # (The runner ends at once where it cannot start the game: said then, not after the run's whole time.
 # Copying the game's files into a new card is minutes, and it is alive meanwhile.)

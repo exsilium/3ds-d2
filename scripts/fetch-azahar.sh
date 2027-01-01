@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# A portable Azahar for this project only, under build/azahar/<version>/: the
-# release recorded in docs/compatibility.md, for this host (macOS, Linux, or
+# A portable Azahar for this project only, under build/azahar/<version>/: the release pinned in
+# VERSION below — the one place the version is named; scripts/measure-smoothness.sh and the lab's
+# agent (tools/lab/src/agent/spec.ts) read it from here — for this host (macOS, Linux, or
 # Windows under Git Bash). A user/ folder makes Azahar portable: its settings
 # and emulated SD card stay in it, apart from any Azahar installed on the
 # machine. Azahar looks for it next to its binary (an AppImage: next to the
@@ -12,13 +13,25 @@
 #
 # Each download is checked against packaging/azahar.sha256 when the file
 # names it; a download it does not name is recorded there (first fetch).
+# The renderer a fresh copy is seeded with is chosen by scripts/azahar-renderer.sh:
+# AZAHAR_RENDERER=vulkan|opengl|software says it outright; not set, the default by
+# machine — an Intel Mac the software renderer, everything else Vulkan, as before.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION=2127.0.1
+. "$(dirname "${BASH_SOURCE[0]}")/azahar-renderer.sh"
+VERSION=2127.1.1
 BASE="https://github.com/azahar-emu/azahar/releases/download/$VERSION"
 DEST="$ROOT/build/azahar/$VERSION"
 SUMS="$ROOT/packaging/azahar.sha256"
 die() { echo "fetch-azahar.sh: $*" >&2; exit 1; }
+
+if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
+    # Says what a fresh copy's seed would carry, and fetches and writes nothing.
+    azahar_renderer_dry
+    printf '[Miscellaneous]\ncheck_for_update_on_start=false\ncheck_for_update_on_start\\default=false\n'
+    echo "seed target: the fresh copy's user/config/qt-config.ini under $DEST"
+    exit 0
+fi
 
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*) asset="azahar-windows-msvc-$VERSION.zip" ;;
@@ -76,11 +89,18 @@ case "$bin" in
 *)  user="$(dirname "$bin")/user" ;;
 esac
 mkdir -p "$user"
-# Its first settings: the Vulkan renderer. On OpenGL (Windows, AMD driver)
-# Azahar locks up at the game's first video frame; Azahar fills in the rest.
+# Its first settings: the renderer this machine runs with (scripts/azahar-renderer.sh: AZAHAR_RENDERER
+# says it outright, otherwise the default by machine — an Intel Mac the software renderer, everything
+# else Vulkan), and the update check off (an Azahar that asks about an update at its start stops on
+# the dialog, and a scripted run stalls there). Why the defaults are what they are: on OpenGL
+# (Windows, AMD driver) Azahar locks up at the game's first video frame, so Vulkan is the default
+# everywhere else; on an Intel Mac Vulkan stalls at boot and macOS has no OpenGL 4.3 (graphics_api=1
+# falls back to Vulkan), so the software renderer is the default there. What is known to work where
+# is written in docs/build-and-run.md. Azahar fills in the rest.
 cfg="$user/config/qt-config.ini"
 if [ ! -f "$cfg" ]; then
     mkdir -p "$(dirname "$cfg")"
-    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=2\n' > "$cfg"
+    api="$(azahar_renderer_api "$(azahar_renderer_name)")"
+    printf '[Renderer]\ngraphics_api\\default=false\ngraphics_api=%s\n[Miscellaneous]\ncheck_for_update_on_start=false\ncheck_for_update_on_start\\default=false\n' "$api" > "$cfg"
 fi
 echo "$bin"

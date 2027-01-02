@@ -20,6 +20,8 @@ interface Script {
   listens: Set<string>;
   gone: Promise<void>;
   exitCode: number | null;
+  errorLine?: string;        // the first line of the error it ended on, when it said one (sent with its exit)
+  endedOnPurpose?: boolean;  // the broker ended its thread (a stop, or the run's cleanup): its exit code is not a failure
   reader: number;          // its number among the readers of the game's memory (the port's op 17)
   plan?: { P: number; runs: [number, number][] } | null;   // what it will read on waking (runs of pieces), said at its sleep
 }
@@ -49,6 +51,8 @@ export class Broker {
   info!: Info;
   now = 0;
   scripts: Script[] = [];
+  /** Scripts that ended nonzero without being asked to: a run with any of them is a failure (run.ts exits nonzero on them). */
+  failures: { file: string; code: number; error: string }[] = [];
   private nextId = 1;
   private order = 0;
   private world = new SharedArrayBuffer(WORLD_WORDS * 4);
@@ -247,9 +251,15 @@ export class Broker {
         worker.once("exit", (code) => {
           s.exitCode = code;
           s.state = "done";
+          // Ended nonzero without being asked to (a stop or the run's cleanup marks its threads first): a failure kept for the run.
+          if (code !== 0 && !s.endedOnPurpose) this.failures.push({ file: s.file, code, error: s.errorLine ?? "" });
           resolve();
         });
-        worker.once("error", (e) => this.log(`[lab] script ${file}: ${e instanceof Error ? e.stack : String(e)}`));
+        worker.once("error", (e) => {
+          const text = e instanceof Error ? e.stack : String(e);
+          if (!s.errorLine) s.errorLine = String(text).split("\n")[0];
+          this.log(`[lab] script ${file}: ${text}`);
+        });
       }),
     };
     this.scripts.push(s);
@@ -349,6 +359,7 @@ export class Broker {
         break;   // answered when its turn comes again
       }
       if (kind === Kind.exit) {
+        if (req && typeof req.error === "string" && !s.errorLine) s.errorLine = req.error;   // the first line of the error it ended on
         this.answerJson(s, undefined);
         await s.gone;
         break;
@@ -379,6 +390,7 @@ export class Broker {
       } else if (kind === Kind.stop) {
         for (const t of this.scripts) {
           if (t.state !== "done" && t !== s && (req.id === "all" || t.id === req.id)) {
+            t.endedOnPurpose = true;   // ended on purpose: its exit code is not a failure
             await t.worker.terminate();
             t.state = "done";
           }
@@ -521,7 +533,7 @@ export class Broker {
       if (this.opt.afterStep) await this.opt.afterStep(this.now);
       if (this.opt.tick?.(this.now) === false) break;
     }
-    for (const s of this.scripts) if (s.state !== "done") await s.worker.terminate();
+    for (const s of this.scripts) if (s.state !== "done") { s.endedOnPurpose = true; await s.worker.terminate(); }   // ended on purpose: not a failure
     this.scripts = [];
     this.first = null;
     this.firstGoneAt = 0;

@@ -20,7 +20,7 @@ export interface Spec {
   virtual: boolean | null;          // a machine inside another (a container, a hypervisor's guest)
   node: string;
   docker: { version: string; cpus: number | null; memory_mb: number | null } | null;
-  azahar: { path: string; version: string | null } | null;
+  azahar: { path: string; version: string | null; renderer: { name: string; api: number } | null } | null;
   /** The coding agent a task is worked on with (#224): its kind (vibe, codex, or script for LAB_WORKER_SH; none for a command that is no known kind), its command, and what it says its version is. */
   worker: { kind: string | null; command: string; version: string | null } | null;
   repo: { commit: string | null; branch: string | null; dirty: boolean | null };
@@ -64,7 +64,7 @@ export function bench(): { single_ms: number; work: string } {
 
 // The project's own copy first (build/azahar/<version>/…, where scripts/measure-smoothness.sh runs
 // it from), then the usual places; AZAHAR=<path> for another.
-function azahar(): Spec["azahar"] {
+function azahar(): { path: string; version: string | null } | null {
   const own: { path: string; version: string }[] = [];
   try {
     const base = path.join(REPO_ROOT, "build/azahar");
@@ -75,10 +75,11 @@ function azahar(): Spec["azahar"] {
       if (hit) own.push({ path: path.relative(REPO_ROOT, hit), version });
     }
   } catch { /* none here */ }
-  // The version the project's scripts run (scripts/measure-smoothness.sh names its folder), which they
-  // fetch themselves where it is not there yet: that one is the lab's Azahar, whatever else is beside it.
+  // The version the project's scripts run, named in one place (VERSION in scripts/fetch-azahar.sh,
+  // which scripts/measure-smoothness.sh reads too), which they fetch themselves where it is not
+  // there yet: that one is the lab's Azahar, whatever else is beside it.
   let pinned: string | null = null;
-  try { pinned = /build\/azahar\/([0-9][0-9.]*)\//.exec(fs.readFileSync(path.join(REPO_ROOT, "scripts/measure-smoothness.sh"), "utf8"))?.[1] ?? null; } catch { /* no such script */ }
+  try { pinned = /^VERSION=([0-9][0-9.]*)$/m.exec(fs.readFileSync(path.join(REPO_ROOT, "scripts/fetch-azahar.sh"), "utf8"))?.[1] ?? null; } catch { /* no such script */ }
   if (!process.env.AZAHAR && pinned) return own.find((x) => x.version === pinned) ?? { path: `build/azahar/${pinned} (fetched at the first run)`, version: pinned };
   if (!process.env.AZAHAR && own.length) return own[0];
   const places = process.platform === "darwin"
@@ -89,6 +90,28 @@ function azahar(): Spec["azahar"] {
   let version: string | null = null;
   if (process.platform === "darwin") version = say("/usr/bin/defaults", ["read", path.join(found, "Contents/Info"), "CFBundleShortVersionString"]);
   return { path: found, version };
+}
+
+/** The renderer this machine's Azahar runs with (#224, proposal 78), as scripts/azahar-renderer.sh
+ * chooses it — the rule lives in that script alone and is asked here (proposal 83), so the two
+ * cannot drift: AZAHAR_RENDERER=vulkan|opengl|software says it outright; not set, the default by
+ * machine — an Intel Mac (darwin, x64) the software renderer (graphics_api=0: Vulkan stalls at boot
+ * there and macOS has no OpenGL 4.3), everything else Vulkan (2), as the seed always was. The
+ * script reads AZAHAR_RENDERER_HOST too (a faked host, as its dry runs use). The scripts that
+ * write Azahar's settings ensure the same choice on every run, so this is what a run here uses;
+ * the lab shows it beside the machine so that a result from software rendering is not taken for
+ * one from the machine's graphics. None where the script cannot be asked (no bash, the script
+ * missing, or an AZAHAR_RENDERER it refuses). */
+export function renderer(): { name: string; api: number } | null {
+  const script = path.join(REPO_ROOT, "scripts/azahar-renderer.sh");
+  let out: string;
+  try {
+    out = execFileSync("bash", ["-c", '. "$1" && n="$(azahar_renderer_name)" && printf "%s %s" "$n" "$(azahar_renderer_api "$n")"', "azahar-renderer", script], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+  const [name, api] = out.split(" ");
+  return name && /^[0-9]+$/.test(api ?? "") ? { name, api: Number(api) } : null;
 }
 
 /** The bot the lab runs: two submodules an ordinary clone leaves out. */
@@ -144,7 +167,7 @@ export function spec(): Spec {
     virtual,
     node: process.version,
     docker,
-    azahar: azahar(),
+    azahar: (() => { const a = azahar(); return a ? { ...a, renderer: renderer() } : null; })(),
     repo: { commit: git("rev-parse", "--short=12", "HEAD"), branch: git("rev-parse", "--abbrev-ref", "HEAD"), dirty: status == null ? null : status.length > 0 },
     game_files: fs.existsSync(path.join(REPO_ROOT, "dist/game/Game.exe")),
     dspfirm: fs.existsSync(path.join(REPO_ROOT, "dist/dspfirm.cdc")),

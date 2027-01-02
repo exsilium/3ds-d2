@@ -18,6 +18,8 @@ export interface FloorSpan { from: number; to: number; kind: "task" | "tests" | 
 export interface FloorTaskLast { author: string; text: string; created: number }
 export interface FloorWorkingTask {
   id: number; title: string; issue: number | null; issue_url: string | null;
+  /** working, or quiet: its agent has not been heard from for a while and the round may be going on. */
+  status: string;
   started: number; minutes: number; round: number; last: FloorTaskLast | null;
   /** The round's cost so far, as its folder says it; null: not known yet (a Vibe round's export is written only when the round ends). */
   cost: { input: number; output: number } | null;
@@ -30,12 +32,14 @@ export interface FloorMachine {
   could_not_update: string | null;
   /** Its coding agent, as its spec says it (kind, command, version); null: none named. */
   worker: { kind: string | null; command: string | null; version: string | null } | null;
+  /** The renderer its Azahar runs with, as its spec says it (software, opengl, vulkan); null: none said. */
+  renderer: string | null;
   /** The task it is at now; null: none. */
   task: FloorWorkingTask | null;
   /** The tasks queued behind it, in the order they are taken. */
   queued: { id: number; title: string }[];
-  /** The tests job it runs now; null: none. */
-  tests: { id: number; commit_asked: string; label: string; started: number | null } | null;
+  /** The tests job it runs now; null: none. status: running, or quiet (its agent not heard from). */
+  tests: { id: number; commit_asked: string; label: string; started: number | null; status: string } | null;
   /** Tests jobs queued for it. */
   tests_queued: number;
   /** The experiment it runs now; null: none. */
@@ -116,9 +120,11 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     // (As the Tasks page's form lists them: an agent beside the lab with a coding agent.)
     if (!parse<{ work?: boolean }>(r.can, {}).work) continue;
     const name = r.name as string;
-    const spec = parse<{ worker?: { kind?: string | null; command?: string | null; version?: string | null } | null }>(r.spec, {});
+    const spec = parse<{ worker?: { kind?: string | null; command?: string | null; version?: string | null } | null;
+      azahar?: { renderer?: { name?: string } | null } | null }>(r.spec, {});
     const w = spec.worker ?? null;
-    const t = db.prepare("SELECT * FROM tasks WHERE agent = ? AND status = 'working' ORDER BY id DESC LIMIT 1").get(name) as Record<string, unknown> | undefined;
+    // (A quiet task — its agent not heard from — is shown as at, for the round may be going on.)
+    const t = db.prepare("SELECT * FROM tasks WHERE agent = ? AND status IN ('working', 'quiet') ORDER BY id DESC LIMIT 1").get(name) as Record<string, unknown> | undefined;
     const last = t
       ? (db.prepare("SELECT author, substr(text, 1, 400) AS text, created FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 1").get(`task-${t.id}`) as FloorTaskLast | undefined) ?? null
       : null;
@@ -127,15 +133,17 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
       online: now - (r.last_seen as number) <= 60,
       could_not_update: parse<{ refused?: string } | null>(r.updated, null)?.refused ?? null,
       worker: w ? { kind: w.kind ?? null, command: w.command ?? null, version: w.version ?? null } : null,
+      renderer: spec.azahar?.renderer?.name ?? null,
       task: t ? {
         id: t.id as number, title: t.title as string, issue: (t.issue as number | null) ?? null, issue_url: (t.issue_url as string | null) ?? null,
+        status: t.status as string,
         started: t.started as number, minutes: t.minutes as number, round: t.round as number, last,
         // (Known while the round runs where its kind's own record carries the tokens — Codex's
         // events — and not yet where they are written only when it ends — Vibe's export.)
         cost: roundCostSoFar((t.out_dir as string | null) ?? null),
       } : null,
       queued: db.prepare("SELECT id, title FROM tasks WHERE agent = ? AND status = 'offered' ORDER BY id").all(name) as { id: number; title: string }[],
-      tests: (db.prepare("SELECT id, commit_asked, label, started FROM test_jobs WHERE agent = ? AND status = 'running' ORDER BY id DESC LIMIT 1").get(name) as { id: number; commit_asked: string; label: string; started: number | null } | undefined) ?? null,
+      tests: (db.prepare("SELECT id, commit_asked, label, started, status FROM test_jobs WHERE agent = ? AND status IN ('running', 'quiet') ORDER BY id DESC LIMIT 1").get(name) as { id: number; commit_asked: string; label: string; started: number | null; status: string } | undefined) ?? null,
       tests_queued: (db.prepare("SELECT COUNT(*) AS n FROM test_jobs WHERE agent = ? AND status = 'queued'").get(name) as { n: number }).n,
       experiment: (db.prepare("SELECT id, label, target FROM experiments WHERE agent = ? AND status = 'running' ORDER BY id DESC LIMIT 1").get(name) as { id: number; label: string; target: string } | undefined) ?? null,
     });
@@ -153,7 +161,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
   // ---- what waits for a decision ----
   const waits = {
     proposals: db.prepare("SELECT id, title, status, about, author FROM proposals WHERE status IN ('proposed', 'escalated') ORDER BY id").all() as FloorWaitProposal[],
-    tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting') ORDER BY id DESC").all() as FloorWaitTask[],
+    tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting', 'interrupted') ORDER BY id DESC").all() as FloorWaitTask[],
   };
 
   // ---- today: tasks ended in the last 24 hours, and the sum by machine ----

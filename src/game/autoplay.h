@@ -44,6 +44,14 @@
 //                          subtiles, then let go; later events count from there.
 //                          tile:<class>: a way to another level instead (stairs, a door: "units all"
 //                          lists the level's), which "tapobject tile:<class> level<n>" then takes
+//   <ms> leave <level>     walk to the way out toward level <level> (levels.txt's number) and
+//                          through it: a tap at the screen's edge toward the opening (d2_units.h's
+//                          way_out, read from the act's warps info and the levels' coordinates), the
+//                          game finding the path there, the level checked every second; later events
+//                          count from the crossing. A way back uses the crossing kept from the way
+//                          out (the last place inside the level left, by level pair), so it walks to
+//                          the same opening; where nothing is kept, the rectangle's point is the
+//                          fallback. Fails if the level is not adjacent.
 //   <ms> seek <name>       look for an object by its objects.txt name (Waypoint): walk to
 //                          the nearest room not loaded yet until one is loaded, then to
 //                          it, until within 8 subtiles; "tapobject last" then taps it
@@ -72,6 +80,7 @@
 #include "game/d2_state.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -132,6 +141,16 @@ private:
     uint32_t goto_cls_ = 0;          // goto: the object class walked to
     uint32_t goto_type_ = 2;         // its kind: 2 an object, 5 a tile (the way to another level)
     bool goto_near() const;          // goto: the object loaded and within 8 subtiles
+    int leave_level_ = 0;            // leave: the target level (levels.txt's number)
+    bool leave_near() const;         // leave: the player is in the target level
+    double leave_tx_ = 0, leave_ty_ = 0;   // leave: the cached absolute target point
+    bool leave_cached_ = false;      // leave: the target point is cached
+    // leave: the crossing places kept by level pair ((from << 16) | to), so a
+    // way back walks to where the hero crossed before. The value is the last
+    // place inside the level left, sampled at the poll before the level changed.
+    std::map<uint32_t, std::pair<double, double>> leave_crossings_;
+    double leave_prev_x_ = 0, leave_prev_y_ = 0;   // leave: the hero's place at the previous poll
+    int leave_prev_level_ = 0;                      // leave: the level at the previous poll
     // seek: the object named, the rooms given up on, the one steered to.
     std::string seek_name_;
     std::vector<uint32_t> seek_skip_;

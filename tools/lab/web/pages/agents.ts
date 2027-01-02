@@ -169,6 +169,8 @@ export async function agentsPage(): Promise<HTMLElement> {
         fact("System", s.os?.platform ? `${s.os.platform === "darwin" ? "macOS" : s.os.platform} ${s.os.version ?? ""}` : null),
         fact("Docker", s.docker ? `${s.docker.version ?? "?"} · ${s.docker.cpus ?? "?"} CPUs` : "not running"),
         fact("Node", s.node ?? null), fact("Azahar", s.azahar?.version ?? null),
+        fact("Renderer", s.azahar?.renderer?.name ? h("span", { title: "The renderer its Azahar runs with, as its spec says it (AZAHAR_RENDERER, or the default by machine): a result from software rendering is not one from the machine's graphics" },
+          `${s.azahar.renderer.name} (graphics_api=${s.azahar.renderer.api ?? "?"})`) : null),
         fact("Bench", s.bench?.single_ms ? `${s.bench.single_ms} ms` : null),
         fact("Baseline", a.baseline?.frames_median != null ? h("span", null, `${a.baseline.frames_median} frames/window`, a.baseline_stale ? h("span", { class: "chip st-failed" }, "of another machine") : null) : null),
         fact("Saves", s.saves?.length ? `${s.saves.length}` : null),
@@ -176,7 +178,7 @@ export async function agentsPage(): Promise<HTMLElement> {
         fact("Token", token ? h("span", null, h("span", { class: "mono" }, token.fingerprint), h("span", { class: "dim" }, ` · made ${when(token.made)} · ${token.sessions} live ${token.sessions === 1 ? "session" : "sessions"}`)) : h("span", { class: "error" }, "none: it cannot call"))),
       // The task clones it holds: how much of its disk, and which tasks'.
       a.clones?.list.length ? h("div", { class: "agent-clones" }, h("b", null, `Task clones: ${gb(a.clones.list.reduce((n, c) => n + c.bytes, 0))}`),
-        a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Nothing is in it alone (no commit the remote has not, no changed file): nothing is lost with the clone. Dropped from the task's page." : "It holds work that is nowhere else: commits not pushed, or changed files. Dropped from the task's page." }, `task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · work not pushed"}`))) : null,
+        a.clones.list.map((c) => h("a", { class: `chip${c.pushed ? "" : " st-failed"}`, href: `#/tasks/${c.task}`, title: c.pushed ? "Nothing is in it alone (no commit the remote has not, no changed file): nothing is lost with the clone. Dropped from the task's page." : "It holds work that is nowhere else: commits not pushed, or changed files. Dropped from the task's page." }, `${c.aside ? "put aside · " : ""}task ${c.task} · ${gb(c.bytes)}${c.pushed ? "" : " · work not pushed"}`))) : null,
       // Its sessions, the latest first: each start of its agent.
       (() => {
         const mine = kept.filter((x) => x.agent === a.name).slice(0, 6);

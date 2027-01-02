@@ -1,0 +1,8 @@
+function main() {
+  load("threads/stopped.js");
+  delay(150);
+  var s = getScript("threads/stopped.js");
+  print("second before stop: " + (s ? "running #" + s.threadid : "gone"));
+  if (s) s.stop();
+  print("second after stop: " + (getScript("threads/stopped.js") ? "running" : "gone"));
+}

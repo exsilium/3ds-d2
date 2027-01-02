@@ -22,6 +22,7 @@
 #include <sys/lock.h>
 #include <3ds.h>
 #include "red-build.h"   /* RED_BUILD_ID, RED_VERSION: written by ctr-build.sh */
+#include "red_core.h"    /* the seam's list: red_readpast_start, called from red_start_say below */
 
 #define PAGE 0x1000u
 
@@ -159,6 +160,21 @@ static void vm_leave(void) {
     }
 }
 static unsigned malloc_sample_max;
+
+/* A held bot read must stay in committed game pages, including across boundaries. */
+int red_arena_read(uint32_t address, void *out, uint32_t size) {
+    if (!vm_ready || !size || address + size < address) return 0;
+    LightLock_Lock(&vm_lock);
+    int ok = vm_at && address >= vm_at && address + size <= vm_at + vm_pages * PAGE;
+    if (ok) {
+        size_t last = (address + size - 1 - vm_at) / PAGE;
+        for (size_t i = (address - vm_at) / PAGE; i <= last; ++i)
+            if (vm_page[i] != VM_COMMITTED) { ok = 0; break; }
+        if (ok) memcpy(out, (const void *)(uintptr_t)address, size);
+    }
+    LightLock_Unlock(&vm_lock);
+    return ok;
+}
 
 /* The arena's figures, in KiB, for the port's INFO tab (include/red_core.h). */
 void red_memory(unsigned* reserved, unsigned* committed, unsigned* reserved_most, unsigned* arena, unsigned* malloc_used, unsigned* heap) {
@@ -626,6 +642,7 @@ void red_start_say(void) {
     printf("red: started; the heap is %lu KiB, the linear heap %lu KiB\n", (unsigned long)(__ctru_heap_size >> 10), (unsigned long)(__ctru_linear_heap_size >> 10));
     vm_say();
     red_fault_thread_start();
+    red_readpast_start();   /* task 78: the read-past-the-end case, behind red/readpast.txt */
 #ifdef RED_PROF
     printf("red: prof: function profiling on (the main thread alone)\n");
 #endif

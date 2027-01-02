@@ -39,7 +39,7 @@ The second goes from the title screen through the class screen into a new game a
 Redivivus knows x86, x86-64, ARM64 and PowerPC, on Windows, macOS and Linux. What it needs to know of a 32-bit ARM and of a 3DS is ours to add, as patches:
 
 - **`tools/redivivus/source.sh`** copies the submodule at its pin into `build/redivivus/src` and applies `tools/redivivus/patches/*.patch` there, in their names' order. Every step builds from that copy. It is made again only when the pin or a patch changes.
-- **A patch is written** by editing the copy and taking `tools/redivivus/source.sh diff`, saved as `patches/NNNN-what.patch`. `source.sh fresh` makes the copy anew (edits in it are lost).
+- **A patch is written** by editing the copy and taking `tools/redivivus/source.sh diff`, saved as `patches/NNNN-what.patch`. `source.sh fresh` makes the copy anew (edits in it are lost). For an incremental change on top of the patches already applied, `tools/redivivus/source.sh diff --since NNNN` diffs the copy against the state after patch NNNN (the pin with the patches up to and including it applied, in a tree under `build/` removed after), so the patch written from it applies at offset 0.
 - **Why patches and not a branch of our own of it:** upstream moves fast, and a fork would be forever catching up; and we keep what we change, not the whole of it. Nothing outside these steps depends on the submodule: without it the recompiled build is the game.
 - **`0001-32-bit-arm.patch`**: a 32-bit ARM by name (it takes the 32-bit x86's branch wherever a branch is about layout, and `D2_ARCH_ARM32` says where the processor matters), the 32-bit time where the C library's is 64 bits, and the end of a 32-bit address space in the layer's memory.
 
@@ -51,6 +51,14 @@ The files that build it:
   - `gcc-units.txt`: units compiled by GCC in a clang build. None now.
   - `noinline-units.txt`: units not inlined in an optimised clang build. D2Game defines three functions `inline` in a header and calls them from units that do not read it.
 - **SDL3** is built in the image for 32-bit ARM as a static library with its dummy video and audio: a frame is drawn to memory, and Redivivus' own scripted run (`D2_POSIX_SCRIPT`) saves the ones a script asks for.
+
+### The build cache (task 82)
+
+A full `redivivus-ctr` build compiles ~540 units at roughly 15 seconds each. Three cases made every run cost that, and two are mended:
+
+- **A second build of the same checkout, nothing changed.** `source.sh` sees the pin and patches unchanged (the `.source-stamp`) and leaves the copy alone; `ctr-build.sh` writes its generated headers only where their content changed and clears the CMake cache only where the flags changed. Ninja then finds nothing to do: the second build compiles no unit.
+- **A patch added or changed.** `source.sh` used to remove the copy and make it again from scratch, so every file got a new time and ninja compiled all ~540 units though a patch touched two. The copy is now extracted beside the old and synced over it: a file is copied only where its content differs, and what the new tree does not have is removed. Unchanged files keep their old time, and ninja compiles what the patch really touched.
+- **A new clone** (every task of the lab's starts in one). Nothing is there, so everything compiles — unless the compiled objects are kept beside the checkout and keyed by what goes into them. **ccache** (in the `redivivus-ctr` image since task 82) does this: `cc-skip.sh`, the compiler launcher, routes every compiler call through it where `CCACHE_DIR` is set, exec'ing it so ccache sees the real compiler binary as its first argument and hashes it with the flags and the preprocessed source. `ctr-build.sh` sets `CCACHE_NODIRECT=1` — the preprocessor mode, which hashes the preprocessed source and cannot give a stale object where the direct mode's manifest can miss a conditionally-included header. `scripts/docker.sh redivivus-ctr` binds the cache folder at `/ccache`. **Where the cache is:** by default `build/ccache` of the checkout the command runs in, so a person's second build there finds the first's objects. The lab's agent sets `D2_CCACHE_DIR` for everything it starts to a folder under its own checkout's `build/` (`tools/lab/src/agent/main.ts`), so every task clone it starts shares one cache and two agents on a machine each have their own. `D2_CCACHE_DIR` overrides the folder anywhere. A host folder, not a Docker named volume: the container runs as the host user, and a named volume is root's. **Size:** 65 MB after four full builds (ccache's own report, of its 5 GB limit). **To clear it:** remove the folder (`rm -rf build/ccache`, or the folder `D2_CCACHE_DIR` names); the next build starts cold.
 
 ## What is known of 32-bit ARM
 
@@ -112,6 +120,7 @@ From `redivivus-ctr` (devkitARM, newlib, libctru, devkitPro's `3DS.cmake`):
 - **Network play: a join shown both ways, and the hello's rows in a unit both builds use** (2026-12-30; `docs/red-parity.md` rows I1 and I3, `docs/red-network.md`). Shown in Azahar (task 41): the red build joined the AOT lane's hosted game (`net-join-ctr`, the walk of tests/m4/scripts/net-join.txt — Other Multiplayer, TCP/IP Game, Join Game, the address, a new character), both characters in the camp in a picture from each side, the host's game naming the joiner on its leave; and the red build hosting (`net-host-stand-ctr`) was joined by the lane's second game through host.docker.internal (`NET_ADDR`) — Azahar lets a connection in from the machine, Docker Desktop's backend forwarding it to the Mac's loopback where Azahar holds the listener. The hello and the GAMEPLAY rows moved out of `ctr_game.cpp` into `src/app/ctr_netplay.cpp`, a unit of the app that knows nothing of the guest (the hello said from the rows when hosting, the host's read when joined and its rows applied, the big stash's refusal, the wireless want), compiled into both builds, each glue handing it its objects as ctr_settings.cpp's are. The red host now serves its hello — the lane's joiner read `3ds-d2 1 play=-` (the row set empty) where before it read an empty line — and the host's log carries the unit's own `gameplay options:` line. The AOT lanes pass before and after the move (`test net` plain and with `NET_LINK=1`, the play lane's 35 checks, the CIA). Not shown: a hello carrying rows, local wireless (row I2), two consoles.
 - **The top screen's modes in one place** (2026-12-30). A review of the integration found the 3D work had copied into the red glue what follows the OPTIONS page's wide and 3D rows (the console's model, the two 2DS checks, the modes into the presentation's options, the lines in the log), and the copies had drifted. It is one unit now, `src/app/ctr_top_screen.cpp`, with the AOT build's behaviour as it was; each core gives it only how it takes the depth tags. stereo-ctr on a fresh fixture: 5 checks, 0 failed, the mode off, wide and on again with the AOT build's own lines.
 - **Local wireless: the carrier comes up on the red build** (2026-12-31; row I2). `src/app/ctr_uds.cpp` is compiled into the red build and enabled from its glue as the AOT build's app does, its choice of a game nearby on the bottom screen's notices. In Azahar, with the GAMEPLAY row on (`net-wireless-host-ctr`, `wireless=1`): "net: the game's sockets are streams over local wireless", "wireless: hosting a network on channel 11, this console is node 1", and the hosted game entered; with the row off (`net-wireless-off-ctr`) the same walk goes over TCP/IP and closes its session. Not shown: a second console joining over it.
+- **A read that starts in mapped memory and runs past its end gives what is there** (2026-12-31; task 78, proposal 126; the lane checks it on every run since task 80, proposal 127). `src/red/red_rt.cpp`'s `guest_read` refused a read whole when any of its bytes lay outside mapped memory, which hit PlugY's mod-file check: `mod_file_native` (`src/plugy/extras.cpp`, unchanged) reads 63 bytes of a file name through `c.read()`, and on the red build that pointer is the build's own string in .rodata — a string near a segment's end is shorter than 63 bytes, so the read ran past the segment into a gap, was refused, and the name came back empty, silently, for whichever files the link put last. The reader answers such a read now: `readable_prefix`, beside `readable_for_red` and by the same `svcQueryMemory` walk, counts the bytes from the address that are mapped and readable, stopping at the first that is not; the read returns those bytes and zeroes for the rest, and succeeds. A read that starts in memory that is not there is refused and logged as before, and writes are unchanged (`red_cpu_write` and `Cpu::hostptr` keep the whole-range check). Shown in Azahar with the case made on purpose (`RED_READPAST=1` to `ctr-run.sh`, which writes `red/readpast.txt` on the card as `RED_FAULT` writes `fault.txt`; `red_readpast_start` in `src/red/red_rt.cpp`, called from `red_start_say` once the log is open, finds a mapped region whose next page is not mapped, writes a known byte at its last byte and puts it back at once, and reads 63 bytes from there through `red_cpu_read`): before the change, on the region `00783000-00b3d000` ending at a gap, both 63-byte reads (from its last byte `00b3cfff`, and from `00b3cff8` with "READPAST" written there) were refused with the buffer zeroed; after it, the first returned `a5` and 62 zeroes and succeeded, the second returned "READPAST" and zeroes, and a control read from the gap at `00b3d000` was refused as before. `extras-ctr` on a fixture card closes its session with every extras hook run and no "not named" line; the mod-file hook's own log line on a fixture card (`g2-store`, `bigstash-ctr`): "plugy: plugy\tradestash.dc6 is opened from beside the saves", the name read whole through the 63-byte read. The red lane (`tools/redivivus/ctr-lane.sh`) runs the self-test on every pass (RED_READPAST=1 on its title-ctr run) and fails when a 63-byte read comes back REFUSED or the control read from the gap comes back ANSWERED — a link layout that broke the rule fails the lane with the line that shows it.
 - The unaligned floats, with a toolchain that is GCC.
 
 
@@ -122,7 +131,7 @@ The session loads settings before the first Storm call. `0015-read-path.patch` c
 
 The two file layers share the archive ranges, sprite store, background queue and SD delay in `src/runtime/rt_read_core.cpp`. On red, Win32Posix registers read-only MPQs and checks each read against both stores. A synchronous hit advances the descriptor, an overlapped hit leaves its offset alone. The worker uses its own descriptors and a 1 MiB ring. The game thread names reads at SFile, scans nearby tiles and polls monster requests at presentation. Its wait figures cover its own timed MPQ reads only. They omit waits on Storm's thread and locks.
 
-Use `port=-tiles`, `spritesahead=0`, `spritekeep=0`, `spriteheaders=0`, `classahead=0` and `drawmiss=0` to turn those measures off. Red keeps headers in `red-sprite-headers.bin` under the port's folder, keyed to archive names, sizes and modification times. In Azahar `sdmodel=7000,170,0` models 7 ms plus 170 µs per KiB without jitter. `sdmodel=0` uses emulator timing alone. The delay stays off on hardware.
+Use `port=-tiles`, `spritesahead=0`, `spritekeep=0`, `spriteheaders=0`, `classahead=0` and `drawmiss=0` to turn those measures off. Red keeps headers in `red-sprite-headers.bin` under the port's folder, keyed to the archives' signature as the AOT build takes it (`src/app/ctr_archives.h`: the .mpq files' sizes and their names' lengths). In Azahar `sdmodel=7000,170,0` models 7 ms plus 170 µs per KiB without jitter. `sdmodel=0` uses emulator timing alone. The delay stays off on hardware.
 
 ### Escape, scripted exit and stereo on red (#206)
 
@@ -178,3 +187,173 @@ The walk then crossed into Blood Moor and back three times, passed all
 three checks and closed normally. Peaks in KiB were 34384 reserved,
 32388 committed and 32842 sampled malloc. This exercised growth.
 The walk never forced a cut under arena pressure.
+
+Patch 0019 attaches the monster and player mode pacing (docs/red-parity.md
+row D6). The shared `monster_pace.cpp` and `player_modes.cpp` compile
+unchanged; their natives are served through the red_native seam. The hooks
+are in Gfx.cpp: `RedMonsterMode` in `sPrecacheMonsterModeSprites` before
+the `sAsyncLoadMonsterSprites` call (the AOT site at 0x46ff31), `RedPlayerModes`
+replacing the `sUpdateNearbyUnitGfx` call in `ProcessGameGfxLists` (the AOT
+site at 0x470377), and the walk interval as `RedMonsterPaceInterval` (100 ms
+with `monsterpace=` on, the game's 600 off; the AOT site at 0x47036b). The
+PlayerModes native's `guest_call` targets (0x470070 `sUpdateNearbyUnitGfx`,
+0x46fb60 `AsyncLoadUnitSprites`) are reached through extern "C" wrappers in
+the patch and `stash_call` cases in `red_calls.cpp`, since both targets are
+static in Gfx.cpp and take arguments in EAX/EBX rather than ECX/EDX. The
+knobs are `monsterpace=` (0 off) and `playermodes=` (0 off, 1 the game's
+eight modes, 2 fourteen). Shown in Azahar on a fixture card (pacing-on-ctr
+and pacing-off-ctr, both from the memory-ctr walk): with the knobs on, the
+log carries the install lines and "[rt] monster pace: 22 modes asked for,
+22 let through, 489 calls left for later, 98 not paced" plus player-modes
+heartbeat lines; with them off, "monster pace: off" and every call "not
+paced", and no player-modes lines. Save hashes are identical across the
+on/off runs. The memory-ctr walk did not reach the Blood Moor in this run
+(autoplay "expect level2" FAILED — the map seed varies); monster mode
+requests still came from monster-class units near the camp.
+
+### The memory pool's sites on red (#206, row D5, tasks 99 and 100)
+
+Row D5 of [the parity list](red-parity.md) names three measures the AOT build attaches to the
+game's memory pool (`src/game/d2_memory.cpp`, sites in Fog/Memory.cpp): **block size**, **block
+rescue** and **release**. What each does on the AOT build, and whether the same thing exists on
+red:
+
+- **Block size** (`set_pool_block_size`): the AOT build rewrites the data dword at `0x409fa8`
+  that the pool system's block-sizing code reads, so blocks for units of 1 KiB and more are
+  128 KiB (`kCtrPoolBlock`) instead of the game's 512 KiB. Smaller blocks fit in a fragmented
+  pool and go empty (thus releasable) more often. **Applies differently.** On red the same
+  constant (`0x80000`) sits in `InitPoolSystem`'s source (Fog/Memory.cpp): the AOT build patches
+  a dword the compiled code reads, the red build patches the source. Attached through patch
+  0021 and `src/red/red_memory.cpp`, with a `poolblock=` settings knob.
+- **Block rescue** (`pool_block_alloc`, `heap_rescue`): when the pool system's VirtualAlloc
+  fails for a new block, the AOT build has the sprite cache let go of little-used sprites and
+  retries, then tries the large-block zone, before the game's fatal exit. **Does not apply as
+  it is.** The rescue reads the sprite cache at Game.exe addresses (`0x89db60`, its entry lists
+  at `+0x14`/`+0x1c`, the let-go call at `0x5ff4a0`); on red the cache is `gSpriteCacheMemory`
+  in SpriteCache.cpp, reached only through source hooks. A rescue would be a new hook into the
+  cache's eviction logic, not an attachment of the existing measure.
+- **Release** (`install_pool_release`, `request_pool_release`): the game gives empty pool blocks
+  back only when a game is joined or left; the AOT build adds a stub in front of pool allocation
+  that frees them on demand, checking every lock is free first (the game's own release takes the
+  manager's lock before each class's, allocation the reverse — taking them would deadlock).
+  **Applies differently, not plainly.** Redivivus' `InitMemoryManagers` (Fog/Memory.cpp) already
+  does the release and the game calls it on join and leave, but calling it from the port's
+  thread hits the same lock ordering inversion. The AOT way (check locks free, skip if busy)
+  needs the CRITICAL_SECTION internals, which the red glue does not read.
+
+Of the three, **block size** is the one attached: the simplest mechanism, through the established
+patch-and-glue pattern, shown on a fixture card with the memory script.
+
+**Attached and shown** (task 99, patch 0021-pool-block-size.patch, `src/red/red_memory.cpp`,
+`poolblock=` knob, default 128 KiB as the AOT build's `kCtrPoolBlock`). The patch asks
+`RedPoolBlockSize(0x80000, nBlockSize)` in `InitPoolSystem` for the block size of each class
+whose units are 1 KiB and more; the glue returns the knob's size, clamped to at least one unit
+(the AOT build's rule: without the clamp a 256 KiB unit would get a zero-sized block and
+`VirtualAlloc` would fail — found by a run that HALTed at `sAllocPoolBlock`). `RedPoolSay`,
+defined in the patch for the `D2PoolManagerStrc` type, logs each manager's classes at setup.
+Shown on a fixture card (`ctr-run.sh --fixture <game-dir> memory-ctr`): world PASS, memory-ctr
+LAYOUT (the walk missed on that seed — the script is layout-marked, not a failure of the
+measure; session closed, quit seen). The red log carries, for both the Global and the Client
+Pool System: `pool blocks: 128 KiB (the game's own: 512 KiB)` for classes 6-13 (units 1 KiB to
+128 KiB), `pool blocks: 128 KiB raised to one unit (256 KiB)` then `pool blocks: 256 KiB` for
+class 14 (256 KiB units), and the per-class lines (`red: pool class 6: unit 1024 bytes, 128
+units a block, 128 KiB a block, 0 blocks`, …). Classes 0-4 (units under 512 bytes) keep the
+game's own 64 KiB blocks; class 5 (512-byte units) keeps its own 128 KiB. The arena's peak in
+the same run: 27856 KiB reserved, 26028 KiB committed of 56000 KiB. Before the patch the red
+build had no pool measure at all — the game's own 512 KiB blocks for every class of 1 KiB and
+more.
+
+**The pool over a session, and what the smaller blocks save** (task 100, proposal 154, patch
+0022-pool-state.patch). `RedPoolStateSay`, defined in the patch beside `RedPoolSay`, logs every
+manager's state every 10 s from the port's beat in `src/red/red_app.cpp` (`before_stage`, beside
+`sprite_beat`): each manager's KiB held, block count and class count, then each class that holds
+any blocks with its unit size, block size and blocks held. Manager-level figures are read under
+the manager's lock (the game's own `GetMemory` pattern); each class's figures under that class's
+lock, taken one at a time and never held together with the manager's — allocation takes
+class-then-manager, release takes manager-then-class, and holding both from the port's thread
+would deadlock against either. A session's log carries, beside the arena figures:
+
+```
+sprite cache: 0 of 2048 KiB, 0 evicted, arena free 44096 KiB
+red: pool "Global Pool System": 6273 KiB held in 39 blocks, 15 classes
+red: pool class 0: unit 16 bytes, 64 KiB a block, 1 blocks held
+```
+
+The comparison, same scripts and same fixture, twice each: `poolblock=512` (the game's own
+block size) against `poolblock=128` (the default now), on the world script and on way-out-ctr
+(which walks to the Blood Moor by the room links and arrived on every run). All eight runs
+PASS. The arena's peak is the highest reserved KiB in the run's log; the pool's held memory is
+the sum over both managers (Global and Client Pool System) at a 10 s beat, at its peak and at
+the last beat; blocks are the sum of both managers' block counts.
+
+| script | poolblock | run | arena peak KiB | pool held peak KiB | pool held end KiB | blocks |
+|--------|-----------|-----|----------------|--------------------|-------------------|--------|
+| world | 512 | 1 | 24780 | 22403 | 22403 | 60 |
+| world | 512 | 2 | 24652 | 22147 | 22147 | 57 |
+| world | 128 | 1 | 24588 | 18181 | 18181 | 136 |
+| world | 128 | 2 | 24716 | 18181 | 18181 | 134 |
+| way-out-ctr | 512 | 1 | 31564 | 25027 | 25027 | 66 |
+| way-out-ctr | 512 | 2 | 34700 | 28163 | 28163 | 73 |
+| way-out-ctr | 128 | 1 | 26700 | 20229 | 20229 | 152 |
+| way-out-ctr | 128 | 2 | 32908 | 26502 | 26502 | 200 |
+
+**Plain answer: 128 KiB blocks save memory on red.** The pool holds about 4000 KiB less in the
+world script (18181 against 22147-22403 KiB, about 18% less) and about 3300 KiB less on average
+in the way-out script (20229-26502 against 25027-28163 KiB, about 12% less), because smaller
+blocks leave less memory tied up in partially-filled blocks. The cost is block count: 128 KiB
+needs about 2.3-2.5 times as many blocks (134-136 against 57-60 in world; 152-200 against 66-73
+in way-out), each with its header and usage bitmap. The arena's peak is roughly unchanged
+(24588-24780 KiB in world either way; the way-out runs spread wider with the seed-dependent
+walk, 26700-34700 KiB, and do not separate the two block sizes). The world runs are very
+consistent run to run; the way-out runs spread more (the walk path varies with the map seed),
+but the 128 runs sit below the 512 runs in both scripts. The pool's held memory was still
+growing at the last beat of every run — the game releases empty blocks only on join and leave,
+so "at the end" is the session's high-water mark, not a settled value.
+
+### The fixture suite judges itself (#206, task 87, proposal 132)
+
+`tools/redivivus/ctr-run.sh --fixture <game-dir> <script> ...` runs world first and then the
+named scripts on one fresh portable card, and now judges each run itself instead of leaving the
+reading of the logs to a person. The judging lives in `tools/redivivus/ctr-judge.sh`, sourced by
+`ctr-run.sh` and by the red lane (`ctr-lane.sh`, whose own checks — Azahar's log, the read-past
+self-test — stay beside it); `tools/redivivus/ctr-judge-test.sh` checks the log checks against
+made-up runs. Each run gets one verdict line and the suite an exit status: **0** where every
+script PASSes, **1** where one plainly FAILs, **2** where the runs are only inconclusive.
+
+The cap per run is `FIXTURE_SECONDS` where it is set; otherwise the script's own last step says
+how long it needs: that time twice over, plus a minute (`judge_cap` in ctr-judge.sh, proposal
+135 — the old flat default of 180 s cut panels-ctr, whose quit is at 185 s, and stereo-ctr,
+whose close was still pending at 180 s). The margin's why: the script's clock is the emulated
+one (`SDL_GetTicks`), which runs slower than the wall's under load — about 1.2-1.3 to one seen
+(net-stash-ctr.txt's header), and task 81 saw a 148 s script still unclosed at 180 s wall and
+needed 300 s wall for a 185 s one — and the session close after the quit takes its own time.
+The runner prints the cap it gave each script before the run. A script with no step at all
+falls back to the old default of 180 s.
+
+A PASS says: the session closed (`session: closed` in game.log) within the cap; the script's own
+quit was seen (`Win32Posix: script <ms> ms: quit` in stderr.txt), not the cap; where the script
+has an autoplay beside it (`<script>.autoplay.txt`), game.log carries its result line
+(`autoplay: script done: N checks, M failed: PASS`) and no `autoplay: FAILED:` line; every
+picture the script asks for by name (`<ms> shot <name>.bmp`) was kept; no `red: fault` in
+game.log; no unmapped access in stderr.txt. A plain FAIL names what failed. Two verdicts are
+inconclusive rather than pass or fail:
+
+- **CUT** — the cap expired first: `cut by the cap at <s> s before its quit at <s> s` (or
+  `after its quit at <s> s, before the session closed`, when the quit was seen but the close was
+  still pending). ctr-run.sh records in each run's `run-status.txt` whether the cap expired,
+  whether the emulator was gone before the session closed (a faulted run no longer sleeps out
+  the cap), and the wall seconds the run took.
+- **LAYOUT** — a script marked `# fixture-mark: layout` in its own file (memory-ctr,
+  stereo-field-ctr, and the two pacing scripts that share memory-ctr's walk) whose autoplay
+  failed only on `expect levelN` checks: `walk did not arrive on this layout`. The mark says
+  the script's result depends on which of the camp's three layouts the new character drew
+  (tasks 68 and 79), so a missed walk is not a failure of what the script is about; any other
+  failed check on a marked script is still a plain FAIL. A script whose last step is not a quit
+  (cost-moor2.txt) waits for commands appended while it runs; the runner says so instead of
+  failing it for a quit it never had.
+
+What a verdict cannot tell: that a kept frame looks right (the check is that the picture was
+kept, not what is in it); what Azahar itself logged (the fixture verdict reads the run's own
+game.log and stderr.txt, not Azahar's log — the lane keeps that check); which layout a marked
+script drew (a LAYOUT verdict says the walk missed, not which of the three it was); and, for a
+PASS, that the walk went where a person would have walked.

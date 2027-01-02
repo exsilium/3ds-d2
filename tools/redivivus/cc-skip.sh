@@ -6,6 +6,19 @@
 # CC_NO_DEBUG=1 (arm32-build.sh's default): "-g" is left out of every command. Redivivus' build
 # has it on every unit, and the debug records of one build of the whole game are several GB,
 # which filled the disk these builds are made on. A size or a run needs none of them.
+#
+# CCACHE_DIR (issue #206, task 82): where it is set and ccache is in the image, every compiler
+# call goes through ccache, so a unit compiled before is not compiled again — in a second build
+# of the same checkout, after a patch that touched other files, or in a new clone that mounts
+# the same cache. ccache sees the real compiler as its first argument (this script execs it, so
+# the compiler's own binary is what ccache hashes), and the preprocessed source and flags with
+# it: a stale object is not possible where any input changed.
+run_compiler() {
+    if [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1; then
+        exec ccache "$@"
+    fi
+    exec "$@"
+}
 if [ "${CC_NO_DEBUG:-}" = 1 ]; then
     n=$#; i=0
     while [ $i -lt $n ]; do
@@ -63,7 +76,7 @@ case "$1" in *clang*)
                         *) set -- "$@" "$cur" ;;
                         esac
                     done
-                    exec arm-linux-gnueabihf-g++ -fpermissive -U_TIME_BITS -D_FILE_OFFSET_BITS=64 "$@" ;;
+                    run_compiler arm-linux-gnueabihf-g++ -fpermissive -U_TIME_BITS -D_FILE_OFFSET_BITS=64 "$@" ;;
                 esac
             done < "$gccs" ;;
         esac
@@ -83,9 +96,9 @@ for a in "$@"; do
                     [ "$cur" = "$a" ] && cur="$empty"
                     set -- "$@" "$cur"
                 done
-                exec "$@" ;;
+                run_compiler "$@" ;;
             esac
         done < "$skip" ;;
     esac
 done
-exec "$@"
+run_compiler "$@"

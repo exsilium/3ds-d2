@@ -1,0 +1,60 @@
+diff --git a/Source/Fog/Memory.cpp b/Source/Fog/Memory.cpp
+--- a/Source/Fog/Memory.cpp
++++ b/Source/Fog/Memory.cpp
+@@ -17,6 +17,7 @@
+ // one unit); RedPoolSay, defined below, logs a manager's pools.
+ extern "C" uint32_t RedPoolBlockSize(uint32_t original, uint32_t unit);
+ extern "C" void RedPoolSay(void *manager);
++extern "C" void RedPoolStateSay();
+ #endif
+ #if !defined(_WIN32) && D2_MAC_CARBON
+ // The Mac layer's critical section is a pthread mutex (0x2c bytes, not 0x18).
+@@ -1023,4 +1024,47 @@ extern "C" void RedPoolSay(void *manager) {
+ }
+ #endif
+ 
++#ifdef __3DS__
++// Task 100 (proposal 154, row D5): the pool's state over a session, said every
++// 10 s from the port's beat (src/red/red_app.cpp, beside the arena figures).
++// Manager-level figures (dwMemory, nBlocks, nPools, szName) are read under the
++// manager's lock, the game's own GetMemory pattern. Each class's figures
++// (nAllocBlock, nBlockSize, nSize) are read under that class's lock, taken one
++// at a time and never held together with the manager's: allocation takes
++// class-then-manager (Alloc holds the class lock, sInsertBlockIntoSortedArray
++// takes the manager's), release takes manager-then-class (InitMemoryManagers),
++// and holding both from the port's thread would deadlock against either.
++extern "C" void RedPoolStateSay() {
++    if (!pGlobalPoolSystem.bInit) return;
++    const int nManagers = pGlobalPoolSystem.nManagers;
++    for (int i = 0; i < nManagers; i++) {
++        D2PoolManagerStrc *m = &pGlobalPoolSystem.pManagers[i];
++        if (!m->nPools) continue;
++        EnterCriticalSection(&m->pSync);
++        const uint32_t dwMemory = m->dwMemory;
++        const uint32_t nBlocks = m->nBlocks;
++        const uint32_t nPools = m->nPools;
++        char name[33];
++        memcpy(name, m->szName, 32);
++        name[32] = '\0';
++        LeaveCriticalSection(&m->pSync);
++        printf("red: pool \"%s\": %u KiB held in %u blocks, %u classes\n",
++               name[0] ? name : "-", (unsigned)(dwMemory >> 10),
++               (unsigned)nBlocks, (unsigned)nPools);
++        for (uint32_t j = 0; j < nPools; j++) {
++            D2PoolStrc *p = &m->pPools[j];
++            EnterCriticalSection(&p->pSync);
++            const uint32_t nAllocBlock = (uint32_t)p->nAllocBlock;
++            const uint32_t nBlockSize = p->nBlockSize;
++            const uint32_t nSize = p->nSize;
++            LeaveCriticalSection(&p->pSync);
++            if (!nAllocBlock) continue;
++            printf("red: pool class %u: unit %u bytes, %u KiB a block, %u blocks held\n",
++                   (unsigned)j, (unsigned)nBlockSize, (unsigned)(nSize >> 10),
++                   (unsigned)nAllocBlock);
++        }
++    }
++}
++#endif
++
+ } // namespace Fog::Memory
+\ No newline at end of file

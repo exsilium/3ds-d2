@@ -87,6 +87,11 @@ bool Autoplay::goto_near() const
     return goto_type_ == 5 && find_preset(goto_cls_, 5, dx, dy, d) && d <= 6;
 }
 
+bool Autoplay::leave_near() const
+{
+    return leave_level_ > 0 && player_level() == leave_level_;
+}
+
 void Autoplay::load(const std::string &script)
 {
     events_.clear();
@@ -103,6 +108,9 @@ void Autoplay::load(const std::string &script)
     retry_unit_ = 0;
     menu_unit_ = 0;
     retry_line_ = 0;
+    leave_level_ = 0;
+    leave_cached_ = false;
+    leave_prev_level_ = 0;
     click_at_ = 0;
     click_until_ = 0;
     skip_videos_ = false;
@@ -137,6 +145,7 @@ bool Autoplay::holds(const std::string &what, const GameState &state) const
            (what.size() == 4 && what.compare(0, 3, "act") == 0 && state.in_game && player_act() == what[3] - '0') ||
            (what.size() > 5 && what.compare(0, 5, "level") == 0 && state.in_game && player_level() == std::atoi(what.c_str() + 5)) ||
            (what == "goto" && state.in_game && goto_near()) || (what == "seek" && state.in_game && seek_near()) ||
+           (what == "leave" && state.in_game && leave_near()) ||
            (what == "typed" && type_.empty() && !pad_.touching);
 }
 
@@ -292,6 +301,49 @@ const Pad &Autoplay::script_step(uint64_t now_ms, Controls &controls, bool &shot
             }
             next_retry_ms_ = now_ms + 1000;
         }
+        if (waiting_for_ == "leave" && !met && now_ms >= next_retry_ms_) {
+            // Steer towards the way out: a tap at the screen's edge its way,
+            // the game finding the path there (round a wall, through a gap).
+            // The target point is cached on the first read and held fixed, so
+            // the hero walks to one point and not after a moving one.
+            // The hero's place and level are kept at each poll, so a crossing
+            // (the level changing) records the last place inside the level left.
+            double dx, dy, d;
+            {
+                double px, py;
+                if (player_place(px, py)) {
+                    leave_prev_x_ = px;
+                    leave_prev_y_ = py;
+                    leave_prev_level_ = player_level();
+                }
+            }
+            if (!leave_cached_) {
+                if (way_out(leave_level_, dx, dy, d, &leave_tx_, &leave_ty_))
+                    leave_cached_ = true;
+                else
+                    rt::logf("autoplay: leave %d: no way out to that level from this one", leave_level_);
+            }
+            if (leave_cached_) {
+                // The offset from the hero's current place to the cached target.
+                double px, py;
+                if (player_place(px, py)) {
+                    dx = leave_tx_ - px;
+                    dy = leave_ty_ - py;
+                    d = std::sqrt(dx * dx + dy * dy);
+                }
+                const double sx = (dx - dy) * 16, sy = (dx + dy) * 8, len = std::sqrt(sx * sx + sy * sy);
+                if (len > 0) {
+                    const double k = std::min(240.0, len) / len;
+                    int x = 320 + (int)std::lround(sx * k), y = 197 + (int)std::lround(sy * k);
+                    x = x < kEdgeX0 ? kEdgeX0 : x > kEdgeX1 ? kEdgeX1 : x;
+                    y = y < kEdgeY0 ? kEdgeY0 : y > kEdgeY1 ? kEdgeY1 : y;
+                    controls.warp_cursor(x, y);
+                    click_at_ = now_ms + kHoverMs;
+                    rt::logf("autoplay: leave %d, %.1f subtiles away, tap %d %d", leave_level_, d, x, y);
+                }
+            }
+            next_retry_ms_ = now_ms + 1000;
+        }
         if (!met) {
             if (retry_tap_ && now_ms >= next_retry_ms_ && !click_until_ && !click_at_ && retry_unit_) {
                 // tapunit: where the unit is now; one off the screen is
@@ -331,8 +383,19 @@ const Pad &Autoplay::script_step(uint64_t now_ms, Controls &controls, bool &shot
             click_until_ = 0;
         }
         rt::logf("autoplay: %s reached", waiting_for_.c_str());
-        if (waiting_for_ == "goto" || waiting_for_ == "seek")
+        if (waiting_for_ == "goto" || waiting_for_ == "seek" || waiting_for_ == "leave")
             pad_.circle_x = pad_.circle_y = 0;
+        if (waiting_for_ == "leave") {
+            // The level became the target: keep the last place inside the level
+            // left, by level pair, so a way back walks to this crossing.
+            if (leave_prev_level_ > 0 && leave_prev_level_ != leave_level_) {
+                leave_crossings_[(uint32_t)((leave_prev_level_ << 16) | leave_level_)] = {leave_prev_x_, leave_prev_y_};
+                rt::logf("autoplay: leave: crossing %d->%d kept at %.1f,%.1f", leave_prev_level_, leave_level_, leave_prev_x_,
+                         leave_prev_y_);
+            }
+            leave_cached_ = false;
+            leave_prev_level_ = 0;
+        }
         if (waiting_for_ == "seek") {
             UnitSpot u;
             if (find_object_named(seek_name_.c_str(), u))
@@ -488,6 +551,29 @@ const Pad &Autoplay::script_step(uint64_t now_ms, Controls &controls, bool &shot
             goto_type_ = std::strncmp(arg, "tile:", 5) == 0 ? 5 : 2;
             goto_cls_ = (uint32_t)std::strtoul(goto_type_ == 5 ? arg + 5 : arg, nullptr, 10);
             waiting_for_ = "goto";
+            wait_at_ = script_at;
+            next_retry_ms_ = now_ms;
+            break;
+        } else if (v == "leave" && std::sscanf(ev, "%*s %*s %15s", arg) == 1) {
+            leave_level_ = (int)std::strtol(arg, nullptr, 10);
+            if (leave_level_ <= 0) {
+                rt::logf("autoplay: leave %s: not a level number", arg);
+                continue;
+            }
+            leave_cached_ = false;
+            leave_prev_level_ = 0;
+            // A way back: if the hero crossed from the target level into this
+            // one before, walk to the place kept from that crossing (at the
+            // opening) instead of the rectangle's closest point.
+            const int cur = player_level();
+            const auto it = leave_crossings_.find((uint32_t)((leave_level_ << 16) | cur));
+            if (cur > 0 && it != leave_crossings_.end()) {
+                leave_tx_ = it->second.first;
+                leave_ty_ = it->second.second;
+                leave_cached_ = true;
+                rt::logf("autoplay: leave %d: back by the crossing kept at %.1f,%.1f", leave_level_, leave_tx_, leave_ty_);
+            }
+            waiting_for_ = "leave";
             wait_at_ = script_at;
             next_retry_ms_ = now_ms;
             break;

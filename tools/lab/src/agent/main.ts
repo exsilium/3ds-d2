@@ -23,6 +23,7 @@ import { pipeline } from "node:stream/promises";
 import { capabilities, hasKolbot, hasSoloPlay, spec } from "./spec.ts";
 import { checkOwnProfile } from "../dash/solo.ts";
 import { LANE_NAMES } from "../lanes.ts";
+import { howLong } from "../time.ts";
 
 export const PROTOCOL = 1;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -87,6 +88,9 @@ export interface AgentOpts {
   /** Whether GNU sed is installed on a Mac where it is missing (false: LAB_INSTALL_GNU_SED=0). */
   installGnuSed?: boolean;
   pollMs?: number; syncMs?: number;
+  /** How often the "the lab was not reached" line is written while a run goes on (a minute by
+   * default; a test's is shorter). The trying goes on every syncMs whatever this says. */
+  retryLogMs?: number;
   /** The runner of a task's coding agent in place of scripts/work.sh (LAB_WORK_CMD says the same). */
   workCmd?: string;
   /** The runner of a view round in place of scripts/view.sh (LAB_VIEW_CMD says the same). */
@@ -118,6 +122,52 @@ export function imageTag(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[.-]+/, "").slice(0, 60) || "local";
 }
 
+/** The red build's object cache: a folder under a checkout's own build/ (scripts/docker.sh, D2_CCACHE_DIR). */
+export function ccacheDir(root: string): string {
+  return path.join(root, "build", "ccache");
+}
+
+/** What a program this agent starts is given of its own surroundings: all but the lab's token and
+ * the waiter's mark. LAB_UNDER_WAITER (src/restart.ts) marks a process as a lab agent's or
+ * server's working process under its waiter: one that merely inherited the mark ends on an
+ * update, expecting the waiter above to start the next in its place, and there is none above
+ * what this agent starts. Taken out here, the one place every child's environment is made;
+ * work.sh takes it out too, as a second net (proposal 163). */
+export function childEnv(root: string): NodeJS.ProcessEnv {
+  const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root };
+  delete e.LAB_AGENT_TOKEN;
+  delete e.LAB_UNDER_WAITER;
+  return e;
+}
+
+/** The words of a recovery in the round's TASK.md (task 85): what happened, what the lab's rule
+ * chose and why, what the scan found, and where to begin — in the same clone (continue), or in a
+ * new one from the remote tip with the earlier clone put aside (start again). */
+function recoveryWords(job: TaskJob, asideName: string | null): string {
+  const r = job.recovery!;
+  const c = r.scan?.clone ?? null;
+  const who = r.by === "lab" ? "The lab's rule chose by itself" : r.by === "owner" ? "The owner chose" : "The chief chose";
+  const found = r.what;
+  if (r.outcome === "start-again") {
+    return [
+      `Its machine started again in the middle of the last round. What the scan found at the agent's start: ${found}.`, "",
+      `${who} to **start again from the remote**: ${r.reason}`, "",
+      asideName
+        ? `The earlier clone was put aside, not deleted, as \`build/lab/agent/work/${asideName}\` — whatever was in it alone (commits not pushed, changes not committed) is there if anyone wants it. This round starts in a new clone made from the branch's remote tip, which has whatever was pushed${c?.remoteTip ? ` (at ${c.remoteTip})` : " — the branch is not at the remote yet"}.`
+        : "There was no earlier clone to put aside: this round starts in a new clone made from the branch's remote tip, which has whatever was pushed.",
+      "",
+      "Begin by looking at `git status` and `git log`, and go on with the task from its thread and notes below — not from the top.",
+    ].join("\n");
+  }
+  return [
+    `Its machine started again in the middle of the last round. What the scan found at the agent's start: ${found}.`, "",
+    `${who} to **continue in the same clone**: ${r.reason}`, "",
+    `This round starts again here, in the same clone, as round ${job.round} of the same task.`,
+    "",
+    "Begin by looking at `git status` and `git log`, commit what is worth keeping, push, and then go on with the task from its thread and notes below — not from the top.",
+  ].join("\n");
+}
+
 export function startAgent(o: AgentOpts): Running {
   const root = path.resolve(o.root ?? REPO_ROOT);
   const cmd = o.cmd ?? process.env.LAB_SESSION_CMD ?? SESSION_SH;
@@ -136,6 +186,11 @@ export function startAgent(o: AgentOpts): Running {
   // own, and neither builds over the other's images nor ends the other's containers. Everything
   // the agent starts inherits it. A tag set by whoever started the agent is left as it is.
   if (!o.described && !process.env.D2_IMAGE_TAG) process.env.D2_IMAGE_TAG = imageTag(o.name);
+  // The red build's compiled objects are cached (scripts/docker.sh, D2_CCACHE_DIR): a folder
+  // under this checkout's own build/, so every task clone the agent starts shares one cache
+  // and two agents on a machine each have their own. A folder set by whoever started the
+  // agent is left as it is.
+  if (!o.described && !process.env.D2_CCACHE_DIR) process.env.D2_CCACHE_DIR = ccacheDir(root);
   // The Docker containers a run starts belong to the daemon, not to the run's process group: when
   // the run is stopped they keep running orphaned, and once two containers from a stopped run
   // compiled in the same build directory as a new run (proposal 85). They are this agent's own by
@@ -181,6 +236,28 @@ export function startAgent(o: AgentOpts): Running {
     return json;
   }
   const mine = (id: number, what: string, kind = "jobs") => `/api/agent/${encodeURIComponent(o.name)}/${kind}/${id}/${what}`;
+
+  /** The lab not reached while a run goes on (task 84, part 2): the trying goes on as often as
+   * before — every syncMs, so the work does not wait and a cancel arrives soon after the lab is
+   * back — but said quietly: the first failure, then one line a minute with the count and how
+   * long, and one line when the lab answers again, with how long it was gone. */
+  const quietLog = (what: string, goesOn: string) => {
+    let since = 0, count = 0, lastSaid = 0;
+    const every = o.retryLogMs ?? 60000;
+    return {
+      failed(e: unknown) {
+        const now = Date.now();
+        if (!since) { since = now; count = 1; lastSaid = now; log(`${what}: the lab was not reached (${(e as Error).message}); ${goesOn}`); return; }
+        count++;
+        if (now - lastSaid >= every) { lastSaid = now; log(`${what}: the lab was not reached ${count} times in ${howLong((now - since) / 1000)}; ${goesOn}`); }
+      },
+      answered() {
+        if (!since) return;
+        log(`${what}: the lab answers again after ${howLong((Date.now() - since) / 1000)} (${count} ${count === 1 ? "failure" : "failures"})`);
+        since = 0; count = 0;
+      },
+    };
+  };
 
   // The save folders a session starts from are the lab's to give: this machine has the game's files
   // of its own, and what else a run needs it takes from the lab. One that is here is left as it is.
@@ -301,7 +378,7 @@ export function startAgent(o: AgentOpts): Running {
         else {
           log("GNU sed is not installed: asking Homebrew for it (brew install gnu-sed)");
           try {
-            execFileSync("brew", ["install", "gnu-sed"], { stdio: ["ignore", "ignore", "pipe"], timeout: 10 * 60 * 1000, env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1" } });
+            execFileSync("brew", ["install", "gnu-sed"], { stdio: ["ignore", "ignore", "pipe"], timeout: 10 * 60 * 1000, env: { ...childEnv(root), HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1" } });
             log(has("gsed") ? "GNU sed is here" : "GNU sed is still not here: the emulator's script will not run on this machine");
           } catch (e) {
             log(`GNU sed was not installed (the emulator's script will not run here): ${last(e)}`);
@@ -371,8 +448,6 @@ export function startAgent(o: AgentOpts): Running {
 
   // A command of the lab's own run to its end, its files sent as they are made and the lab asked
   // meanwhile whether to stop. `st` is the run's state, which the caller reads after.
-  // What a program this agent starts is given of its own surroundings: all but the lab's token.
-  const childEnv = (): NodeJS.ProcessEnv => { const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root }; delete e.LAB_AGENT_TOKEN; return e; };
   /** The Docker containers a run started, stopped with it where the run is stopped (proposal 85).
    * `before` is the snapshot taken when the run began: what was already running is not the run's
    * and is left alone. Where no `before` is given — a round taken up after this agent's own death
@@ -393,7 +468,7 @@ export function startAgent(o: AgentOpts): Running {
     const node = /\.(mjs|js|ts)$/.test(x.program);
     // (The containers already running when the run begins are not its own: proposal 85.)
     const containersBefore = docker?.running() ?? new Set<string>();
-    const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: childEnv() });
+    const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: childEnv(root) });
     fs.closeSync(fd);
     // (The round's worker pid, for an agent that starts again to take the round up — proposal 84.
     // scripts/work.sh writes the same; the file is taken away once the round's end is at the lab.)
@@ -408,6 +483,7 @@ export function startAgent(o: AgentOpts): Running {
     let ended = false;
     void over.then(() => { ended = true; });
     let asked = 0;
+    const quiet = quietLog(x.what, "the run goes on");
     while (!ended) {
       await Promise.race([over, sleep(o.syncMs ?? 1500)]);
       try {
@@ -422,8 +498,9 @@ export function startAgent(o: AgentOpts): Running {
             setTimeout(() => { if (!ended) group("SIGKILL"); }, 5000).unref();
           }
         }
+        quiet.answered();
       } catch (e) {
-        log(`${x.what}: the lab was not reached (${(e as Error).message}); the run goes on`);
+        quiet.failed(e);
       }
     }
     child = null;
@@ -549,7 +626,10 @@ export function startAgent(o: AgentOpts): Running {
     }
   }
 
-  interface TaskJob { minutes?: number; issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[] }
+  interface TaskJob { minutes?: number; issue_title?: string | null; issue_url?: string | null; issue_text?: string | null; id: number; round: number; title: string; goal: string; scope: string; done_when: string; branch: string; base: string; issue: number | null; turns: number; thread: { author: string; text: string; created: number }[];
+    /** The last round was interrupted (its machine started again in the middle of it): the clone was left in the middle. */ interrupted?: boolean
+    /** A recovery (task 85): the lab's rule chose what becomes of the task now that this machine started again mid-round — continue in the same clone, or start again from the remote with the earlier clone put aside — with the reason, who chose, what the scan found in words, and the scan's facts. */
+    recovery?: { outcome: string; reason: string; by: string; what: string; scan: { worker: string; clone: { branch: string; remoteTip: string | null; unpushed: number; dirty: number } | null; report: boolean; notes: boolean } | null } }
   /** A view of a proposal of the chief's (#224): its words, and the small round's limits. */
   interface ViewJob { proposal: number; title: string; text: string; about: string; turns: number; minutes: number }
   async function runTask(job: TaskJob, want?: { common: number; own: number }): Promise<void> {
@@ -567,6 +647,20 @@ export function startAgent(o: AgentOpts): Running {
       let pkg = "";
       try { pkg = fs.readFileSync(path.join(packageDir, "PACKAGE.md"), "utf8"); } catch { /* said below */ }
       if (!pkg.trim()) throw new Error("this machine has no package from the lab: a worker is not started without it");
+      // (A recovery (task 85): the lab's rule chose what becomes of the task now that this machine
+      // started again mid-round. Start again: the earlier clone is put aside under a name that
+      // says so — not deleted; someone may want what is in it, and the lab's way of dropping a
+      // clone removes it — and work.sh makes a new one from the branch's remote tip. Continue: the
+      // round goes on in the same clone.)
+      let asideName: string | null = null;
+      if (job.recovery?.outcome === "start-again") {
+        const clone = path.join(workDir, `task-${job.id}`);
+        if (fs.existsSync(clone)) {
+          asideName = `task-${job.id}-aside-${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}`;
+          try { fs.renameSync(clone, path.join(workDir, asideName)); log(`${what}: the earlier clone is put aside as ${asideName} (not deleted)`); }
+          catch (e) { asideName = null; log(`${what}: the earlier clone could not be put aside (${(e as Error).message}): the round starts in it as it is`); }
+        }
+      }
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "PACKAGE.md"), pkg);
       const at = (t: number) => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16);
@@ -574,7 +668,9 @@ export function startAgent(o: AgentOpts): Running {
         `# Task ${job.id}: ${job.title}`, "",
         `- Branch: \`${job.branch}\`, cut from \`${job.base}\``,
         ...(job.issue ? [`- For issue #${job.issue}${job.issue_title ? `: ${job.issue_title}` : ""}${job.issue_url ? ` (${job.issue_url})` : ""}. The issue is the guidance this task is a part of: it is at the end of this file as it read when the task was given.`] : []),
-        `- Round ${job.round}${job.round > 1 ? ": this task was worked on before. The work so far is on the branch, and what was said since is below." : ""}`, "",
+        `- Round ${job.round}${job.round > 1 ? ": this task was worked on before. The work so far is on the branch, and what was said since is below." : ""}`,
+        ...(job.interrupted ? ["- The last round was interrupted: its machine started again in the middle of it. The clone was left in the middle — look at `git status` before anything else, and commit what is worth keeping first. What was in it is said in the thread below."] : []),
+        ...(job.recovery ? ["", "## What happened: this machine started again in the middle of the last round", "", recoveryWords(job, asideName), ""] : []), "",
         "## The goal", "", job.goal, "",
         ...(job.scope ? ["## The scope", "", job.scope, ""] : []),
         "## Done when", "", job.done_when, "",
@@ -593,17 +689,18 @@ export function startAgent(o: AgentOpts): Running {
     await finishRound(job.id, dir, st, send, what);
   }
 
-  // ---- an orphaned round taken up (proposal 84) ----
+  // ---- an orphaned round taken up (proposal 84), and what a crash left (task 84) ----
   // A round whose agent process died mid-round is orphaned: scripts/work.sh survives (spawned
   // detached, in a process group and session of its own) and the coding agent keeps working in
-  // its tmux session, but nobody is left to relay its notes or to send its report, and the lab
-  // marks the task failed ("the agent went silent") while the worker keeps working. work.sh
+  // its tmux session, but nobody is left to relay its notes or to send its report. work.sh
   // writes its pid in the round's folder (worker.pid) and this agent writes the same around the
   // run, and takes the file away only once the round's end is at the lab: a file still there at
   // this agent's start means a round whose end was not brought to the lab. One whose worker is
   // still alive is taken up — its notes relayed, its files sent as they are made, the lab asked
-  // meanwhile whether to stop, and its end sent when the worker ends; one whose worker has
-  // already ended has its files and its end sent now.
+  // meanwhile whether to stop, and its end sent when the worker ends. One whose worker is gone
+  // (the machine went down in the middle) is not ended by itself and not started again: it is
+  // said at the agent's start (whatWasLeft, below), and the lab sets the task to interrupted
+  // with what is in the clone, for the chief or the owner to send on or let go.
   const workProgram = o.workCmd ?? process.env.LAB_WORK_CMD ?? WORK_SH;
   interface Orphan { id: number; dir: string; pid: number; running: boolean }
   /** Whether a pid is a live process whose command line names the work command rounds run with
@@ -637,47 +734,45 @@ export function startAgent(o: AgentOpts): Running {
     }
     return out;
   }
-  /** An orphaned round taken up: its notes relayed (from where the last agent's relay ended),
-   * its files sent as they are made, the lab asked meanwhile whether to stop — and its end sent
-   * when the worker ends. One whose worker has already ended has its files and its end sent now. */
+  /** An orphaned round whose worker is still alive, taken up: its notes relayed (from where the
+   * last agent's relay ended), its files sent as they are made, the lab asked meanwhile whether
+   * to stop — and its end sent when the worker ends. */
   async function adoptRound(x: Orphan): Promise<void> {
     runsBegun++;
     const send = sender(x.id, "tasks");
     const st: Driven = { problem: null, code: null, signal: null, cancelled: false };
     const what = `task ${x.id} (taken up)`;
     const relay = makeRelay(x.dir, x.id);
-    if (x.running) {
-      log(`${what}: an orphaned round, its worker still alive (pid ${x.pid}): taken up`);
-      workerPid = x.pid;
-      const group = (sig: NodeJS.Signals) => { try { process.kill(-x.pid, sig); } catch { /* gone */ } };
-      try {
-        for (;;) {
-          let alive = true;
-          try { process.kill(x.pid, 0); } catch { alive = false; }
-          if (!alive) break;
-          await sleep(o.syncMs ?? 1500);
-          try {
-            await send([x.dir]);
-            await relay();
-            const a = await call("POST", "/api/agent/poll", { name: o.name, running_task: x.id });
-            if (a.cancel || stopped) {
-              st.cancelled = true;
-              log(`${what}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}: the worker is ended`);
-              group("SIGTERM");
-              // (Every container of this agent's tag is this round's own: proposal 85.)
-              stopRunContainers(what);
-              setTimeout(() => { try { process.kill(x.pid, 0); group("SIGKILL"); } catch { /* gone */ } }, 5000).unref();
-            }
-          } catch (e) {
-            log(`${what}: the lab was not reached (${(e as Error).message}); the round goes on`);
+    log(`${what}: an orphaned round, its worker still alive (pid ${x.pid}): taken up`);
+    workerPid = x.pid;
+    const group = (sig: NodeJS.Signals) => { try { process.kill(-x.pid, sig); } catch { /* gone */ } };
+    const quiet = quietLog(what, "the round goes on");
+    try {
+      for (;;) {
+        let alive = true;
+        try { process.kill(x.pid, 0); } catch { alive = false; }
+        if (!alive) break;
+        await sleep(o.syncMs ?? 1500);
+        try {
+          await send([x.dir]);
+          await relay();
+          const a = await call("POST", "/api/agent/poll", { name: o.name, running_task: x.id });
+          if (a.cancel || stopped) {
+            st.cancelled = true;
+            log(`${what}: ${stopped ? "the agent is stopping" : "cancelled by the lab"}: the worker is ended`);
+            group("SIGTERM");
+            // (Every container of this agent's tag is this round's own: proposal 85.)
+            stopRunContainers(what);
+            setTimeout(() => { try { process.kill(x.pid, 0); group("SIGKILL"); } catch { /* gone */ } }, 5000).unref();
           }
+          quiet.answered();
+        } catch (e) {
+          quiet.failed(e);
         }
-      } finally { workerPid = null; }
-      // (How the worker ended, where the round's folder says it.)
-      try { const code = Number(fs.readFileSync(path.join(x.dir, "status"), "utf8").trim()); if (Number.isInteger(code)) st.code = code; } catch { /* not said */ }
-    } else {
-      log(`${what}: an orphaned round whose worker has ended: its end is sent now`);
-    }
+      }
+    } finally { workerPid = null; }
+    // (How the worker ended, where the round's folder says it.)
+    try { const code = Number(fs.readFileSync(path.join(x.dir, "status"), "utf8").trim()); if (Number.isInteger(code)) st.code = code; } catch { /* not said */ }
     await finishRound(x.id, x.dir, st, send, what);
   }
 
@@ -837,7 +932,7 @@ export function startAgent(o: AgentOpts): Running {
   const workDir = path.join(root, "build/lab/agent/work");
   let clonesSaid = 0;
   // (Measured beside the agent's calls, not in them: a clone is half a gigabyte to walk.)
-  let clonesFound: { task: number; bytes: number; pushed: boolean }[] | null = null, measuring = false;
+  let clonesFound: { task: number; bytes: number; pushed: boolean; aside?: string }[] | null = null, measuring = false;
   const outOf = (cmd: string, args: string[]) => new Promise<string>((done) => {
     const c = spawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
@@ -849,18 +944,21 @@ export function startAgent(o: AgentOpts): Running {
     if (measuring) return;
     measuring = true;
     try {
-      const out: { task: number; bytes: number; pushed: boolean }[] = [];
+      const out: { task: number; bytes: number; pushed: boolean; aside?: string }[] = [];
       let names: string[] = [];
       try { names = fs.readdirSync(workDir); } catch { /* none */ }
       for (const n of names) {
-        const id = Number(/^task-(\d+)$/.exec(n)?.[1]);
+        // (A clone put aside when its task was started again (task 85) is listed too, under its
+        // task's number and its own name: the lab's way of dropping a clone removes it.)
+        const m = /^task-(\d+)(?:-(aside-[A-Za0-9._-]+))?$/.exec(n);
+        const id = Number(m?.[1]);
         if (!id) continue;
         const dir = path.join(workDir, n);
         const g = async (...a: string[]) => (await outOf("git", ["-C", dir, ...a])).trim();
         // ("pushed": nothing is in it alone: no commit that no remote branch has, no file changed or new.)
         const head = await g("rev-parse", "HEAD");
         const pushed = !!head && !(await g("log", "--oneline", "-1", "HEAD", "--not", "--remotes")) && !(await g("status", "--porcelain")).split("\n").some((l) => l.trim() && l.trim() !== "?? .lab-used");   // (.lab-used: work.sh's own mark)
-        out.push({ task: id, bytes: (Number((await outOf("du", ["-sk", dir])).split(/\s/)[0]) || 0) * 1024, pushed });
+        out.push({ task: id, bytes: (Number((await outOf("du", ["-sk", dir])).split(/\s/)[0]) || 0) * 1024, pushed, ...(m?.[2] ? { aside: n } : {}) });
       }
       clonesFound = out;
     } finally { measuring = false; }
@@ -897,34 +995,187 @@ export function startAgent(o: AgentOpts): Running {
     log(`the lab's package: version ${got.common}${got.own ? `, with this machine's own (version ${got.own})` : ""}, in ${path.relative(root, packageDir)}`);
   }
 
+  // ---- what a crash left on this machine, said at the agent's start (task 84, part 3) ----
+  // For each task this machine has traces of — a round folder under build/lab/agent/tasks, a
+  // clone under build/lab/agent/work — the agent says what is there: the worker alive (taken up,
+  // above), gone, or none started; the clone there or not, its branch and last commit, commits
+  // no remote branch has, the uncommitted changes (a count and the files' names, not their
+  // contents); and whether REPORT.md or NOTES.md were written. The lab sets a task it holds as
+  // working or quiet whose worker is not alive to "interrupted" with that said in its thread.
+  interface LeftEntry {
+    task: number;
+    worker: "alive" | "gone" | "none";
+    clone: { scanned: boolean; branch: string; detached: boolean; commit: string; statusOk: boolean; lockStale: boolean; lockHeld: boolean;
+      fsckOk: boolean; fetched: boolean; remoteTip: string | null; behind: number | null;
+      unpushed: number; dirty: number; files: string[] } | null;
+    report: boolean; notes: boolean;
+  }
+  /** A task's clone as git has it, with the facts the recovery rule looks at (task 85): null: the
+   * clone is not there. The scan is facts only — counts, names, commit ids, never file contents.
+   * A stale index lock (one no live process holds) is removed here and said; a best-effort fetch
+   * refreshes the remote's refs so "behind" is judged against the remote's tip as it is now. */
+  async function cloneState(id: number): Promise<LeftEntry["clone"]> {
+    const dir = path.join(workDir, `task-${id}`);
+    if (!fs.existsSync(path.join(dir, ".git"))) return null;
+    try { return await cloneScan(dir, id); } catch {
+      // (There, but not readable at all: said as present and unanswering, which the rule takes as not sound.)
+      return { scanned: true, branch: "", detached: false, commit: "", statusOk: false, lockStale: false, lockHeld: false,
+        fsckOk: false, fetched: false, remoteTip: null, behind: null, unpushed: 0, dirty: 0, files: [] };
+    }
+  }
+  /** The scan of one clone's folder (cloneState's try). */
+  async function cloneScan(dir: string, id: number): Promise<NonNullable<LeftEntry["clone"]>> {
+    const run = (args: string[], timeout = 60000): Promise<{ ok: boolean; out: string }> => new Promise((done) => {
+      const c = spawn("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"] });
+      let out = "";
+      c.stdout.on("data", (d) => { out += d; });
+      const timer = setTimeout(() => { try { c.kill("SIGKILL"); } catch { /* gone */ } }, timeout);
+      c.on("error", () => { clearTimeout(timer); done({ ok: false, out: "" }); });
+      c.on("close", (code) => { clearTimeout(timer); done({ ok: code === 0, out }); });
+    });
+    const clean = (v: string, most = 120) => v.replace(/[^\x20-\x7e]/g, "?").slice(0, most);
+    // (The index lock: held by a live process whose command line names this clone (git -C …, as
+    // work.sh runs it), or stale — a dead process's — and removed, and said.)
+    let lockStale = false, lockHeld = false;
+    const lock = path.join(dir, ".git/index.lock");
+    if (fs.existsSync(lock)) {
+      let held = false;
+      try {
+        const ps = execFileSync("ps", ["axo", "command="], { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+        held = ps.split("\n").some((l) => /\bgit\b/.test(l) && l.includes(dir));
+      } catch { /* not said: taken as stale */ }
+      if (held) lockHeld = true;
+      else { try { fs.rmSync(lock, { force: true }); lockStale = true; log(`task ${id}: a stale index lock in its clone was removed`); } catch { /* left, and said as held below */ lockHeld = true; } }
+    }
+    const status = await run(["status", "--porcelain"]);
+    const statusOk = status.ok;
+    // (.lab-used: work.sh's own mark, not a change. The porcelain lines keep their leading
+    // status columns — the whole output is not trimmed, or the first file loses a letter.)
+    const dirty = status.out.split("\n").filter((l) => l.trim() && l.trim() !== "?? .lab-used");
+    const files = dirty.map((l) => { const f = l.slice(3).trim(); return clean(f.includes(" -> ") ? f.split(" -> ")[1] : f); }).slice(0, 20);
+    const head = await run(["rev-parse", "--abbrev-ref", "HEAD"]);
+    const branch = head.ok ? clean(head.out.trim()) : "";
+    const detached = head.ok && head.out.trim() === "HEAD";
+    const commit = (await run(["rev-parse", "--short=12", "HEAD"])).out.trim();
+    const fsckOk = (await run(["fsck", "--connectivity-only"], 120000)).ok;
+    // (The remote's refs, refreshed where it can be reached: no origin (a half-made clone, a
+    // test's) means no fetch and nothing known of the remote.)
+    const hasOrigin = (await run(["remote"])).out.split("\n").some((l) => l.trim() === "origin");
+    const fetched = hasOrigin ? (await run(["fetch", "--quiet", "--prune", "origin"], 45000)).ok : false;
+    let remoteTip: string | null = null, behind: number | null = null;
+    if (!detached && branch) {
+      const tip = await run(["rev-parse", "-q", "--verify", `refs/remotes/origin/${branch}`]);
+      if (tip.ok && /^[0-9a-f]{7,40}$/.test(tip.out.trim())) {
+        remoteTip = tip.out.trim().slice(0, 12);
+        const b = await run(["rev-list", "--count", `HEAD..refs/remotes/origin/${branch}`]);
+        behind = b.ok ? Number(b.out.trim()) || 0 : null;
+      } else if (fetched) behind = 0;   // (fetched, and no such branch at the remote: nothing to be behind of)
+    }
+    const unpushed = Number((await run(["rev-list", "--count", "HEAD", "--not", "--remotes"])).out.trim()) || 0;
+    return { scanned: true, branch, detached, commit, statusOk, lockStale, lockHeld, fsckOk, fetched, remoteTip, behind,
+      unpushed, dirty: dirty.length, files };
+  }
+  /** What this machine left, for each task it has traces of. A live worker wins over a dead one
+   * of the same task (two round folders), and a clone says its state beside the round's. */
+  async function whatWasLeft(orphans: Orphan[]): Promise<LeftEntry[]> {
+    const by = new Map<number, LeftEntry>();
+    for (const x of orphans) {
+      const was = by.get(x.id);
+      if (was?.worker === "alive") continue;
+      by.set(x.id, { task: x.id, worker: x.running ? "alive" : "gone", clone: was?.clone ?? null,
+        report: fs.existsSync(path.join(x.dir, "REPORT.md")), notes: fs.existsSync(path.join(x.dir, "NOTES.md")) });
+    }
+    let names: string[] = [];
+    try { names = fs.readdirSync(workDir); } catch { /* no clones */ }
+    for (const n of names.slice(0, 100)) {
+      const id = Number(/^task-(\d+)$/.exec(n)?.[1]);
+      if (!id) continue;
+      const e = by.get(id) ?? { task: id, worker: "none" as const, clone: null, report: false, notes: false };
+      e.clone = await cloneState(id);
+      by.set(id, e);
+    }
+    return [...by.values()].slice(0, 100);
+  }
+  /** The emulators running now, as ps lists them (work.sh's own asking, in Node): an Azahar
+   * whose program hangs or faults does not end by itself, nor when asked. */
+  function emulators(): { pid: number; line: string }[] {
+    try {
+      const out = execFileSync("ps", ["axo", "pid=,command="], { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+      return out.split("\n").map((l) => { const m = /^\s*(\d+)\s+(.*\S)\s*$/.exec(l); return m ? { pid: Number(m[1]), line: m[2] } : null; })
+        .filter((x): x is { pid: number; line: string } => !!x && /azahar(\.app\/Contents\/MacOS\/|\.AppImage|\S*\.exe)/i.test(x.line));
+    } catch { return []; }
+  }
+  /** An emulator a dead round left running — its command line names the round's folder or its
+   * clone, so it is that round's without doubt — is ended, as work.sh ends one at a round's
+   * end: asked, and killed if it has not ended after a few seconds. Any other emulator is
+   * someone else's and is left alone. */
+  async function endRoundEmulators(x: Orphan): Promise<void> {
+    const clone = path.join(workDir, `task-${x.id}`);
+    for (const e of emulators()) {
+      if (!e.line.includes(x.dir) && !e.line.includes(clone)) continue;
+      try { process.kill(e.pid, "SIGTERM"); } catch { continue; }
+      let gone = false;
+      for (let i = 0; i < 5 && !gone; i++) { await sleep(1000); try { process.kill(e.pid, 0); } catch { gone = true; } }
+      if (!gone) { try { process.kill(e.pid, "SIGKILL"); } catch { /* gone */ } }
+      log(`task ${x.id}: an emulator the round left running was ended (pid ${e.pid})`);
+    }
+  }
+
   const loop = (async () => {
     let registered = false;
-    let orphans: Orphan[] | null = null;
+    // (What this process found at its start, said once with its first poll: began stays true
+    // until a poll carrying it has gone through, so a start whose first calls fail says it
+    // still. A live worker is taken up first, as before; what was left is said with the poll.)
+    let began = false, scanned = false, adopted = false;
+    let orphans: Orphan[] = [], left: LeftEntry[] | null = null;
     while (!stopped) {
       try {
         // (began: this agent has just started or registered again, and runs nothing: what the lab
         // still holds as its running work ended without a word.)
-        let began = false;
         if (!registered) { await register(); registered = true; began = true; }
-        // (An orphaned round taken up before anything else — proposal 84: the lab is told the
-        // round is running (running_task), and not that the agent began again with nothing, so
-        // the round is not lost to "began again" while its worker keeps working.)
-        if (began) {
-          orphans ??= findOrphans();
-          if (orphans.length) {
-            busy = true;
-            try { for (const x of orphans) await adoptRound(x); } finally { busy = false; clonesSaid = 0; }
-            began = false;
-            continue;
+        if (began && !scanned) {
+          scanned = true;
+          orphans = findOrphans();
+          left = await whatWasLeft(orphans);
+          // (What a crash left running on this machine: an emulator of a dead round's folder or
+          // clone is ended, as work.sh ends one at a round's end. And where no live round is
+          // taken up, every container of this agent's own images outlived a round that is no
+          // longer alive — this process runs nothing else — so they are stopped and said. Where
+          // a live round is taken up its containers may be among them, and are left alone.)
+          for (const x of orphans.filter((y) => !y.running)) await endRoundEmulators(x);
+          if (docker && orphans.some((x) => !x.running) && !orphans.some((x) => x.running)) {
+            const ids = [...docker.running()];
+            if (ids.length) {
+              docker.stop(ids);
+              log(`at its start: ${ids.length} Docker container${ids.length === 1 ? "" : "s"} of rounds that are no longer alive, stopped (${ids.map((id) => id.slice(0, 12)).join(", ")})`);
+            }
           }
         }
+        // (An orphaned round whose worker is still alive is taken up before anything else —
+        // proposal 84: the lab is told the round is running (running_task) at once, so the round
+        // is not lost while its worker keeps working. What was left is said with the first poll
+        // after, which says began and what the scan found — a live worker among them is left
+        // alone by the lab, the dead ones are set to interrupted.)
+        if (began && !adopted && orphans.some((x) => x.running)) {
+          adopted = true;
+          busy = true;
+          try { for (const x of orphans.filter((y) => y.running)) await adoptRound(x); } finally { busy = false; clonesSaid = 0; }
+        }
         // (The task clones this machine holds, said at its start and every few minutes: how large, and whether pushed.)
-        const say: Record<string, unknown> = began ? { name: o.name, began: true } : { name: o.name };
+        const say: Record<string, unknown> = began ? { name: o.name, began: true, ...(left ? { left } : {}) } : { name: o.name };
         if (Date.now() - clonesSaid > 300000 && !clonesFound) void measureClones();
         const saying = Date.now() - clonesSaid > 300000 ? clonesFound : null;
         if (saying) say.clones = saying;
         const a = await call("POST", "/api/agent/poll", say);
         if (saying) { clonesSaid = Date.now(); clonesFound = null; }
+        if (began) {
+          // (The report is at the lab: a dead round's pid file is taken away, as a round's end
+          // takes it — while it is there, a later start would say the round again. Nothing of
+          // the round is thrown away: its folder and its clone stay as they are.)
+          began = false;
+          for (const x of orphans.filter((y) => !y.running)) fs.rmSync(path.join(x.dir, "worker.pid"), { force: true });
+          left = null;
+        }
         if (a.job) {
           busy = true;
           try { await run(a.job as Job); } finally { busy = false; }
@@ -942,6 +1193,11 @@ export function startAgent(o: AgentOpts): Running {
           for (const id of a.drop as unknown[]) {
             if (!Number.isInteger(id) || (id as number) < 1) continue;
             fs.rmSync(path.join(workDir, `task-${id}`), { recursive: true, force: true });
+            // (And a clone put aside when the task was started again (task 85): the lab's way of
+            // dropping a clone removes it too.)
+            let names: string[] = [];
+            try { names = fs.readdirSync(workDir); } catch { /* none */ }
+            for (const n of names) if (n.startsWith(`task-${id}-aside-`)) fs.rmSync(path.join(workDir, n), { recursive: true, force: true });
             log(`task ${id}'s clone removed, as asked`);
           }
           clonesSaid = 0;
@@ -1047,7 +1303,7 @@ export function checkEntryStart(root: string, name: string): { ok: boolean; said
   try {
     fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
     const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", name.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63) || "entry-check", "--token-file", path.join(dir, "token")],
-      { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
+      { encoding: "utf8", timeout: 8000, env: { ...childEnv(root), LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
     const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
     const own = /ReferenceError|SyntaxError|TypeError|is not defined/;
     if (own.test(said)) {

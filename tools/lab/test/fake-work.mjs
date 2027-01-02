@@ -12,6 +12,11 @@ const task = fs.readFileSync(path.join(dir, "TASK.md"), "utf8");
 const pkg = fs.readFileSync(path.join(dir, "PACKAGE.md"), "utf8");
 const codex = /\bcodex\b/.test(task);
 const began = Date.now();
+// What this worker sees of the variables the agent's own environment carries: the two it sets
+// for everything it starts (proposals 149, 151), D2_IMAGE_TAG and D2_CCACHE_DIR, which must
+// reach it, and the waiter's mark (proposal 163), LAB_UNDER_WAITER, which must not. The test
+// reads this file back.
+fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify({ D2_IMAGE_TAG: process.env.D2_IMAGE_TAG ?? null, D2_CCACHE_DIR: process.env.D2_CCACHE_DIR ?? null, LAB_UNDER_WAITER: process.env.LAB_UNDER_WAITER ?? null }));
 console.log(`fake worker: task ${id} on ${branch} from ${base}, ${turns} turns; the package is ${pkg.length} characters${codex ? "; the Codex kind" : ""}`);
 if (/For issue #224/.test(task) && !/## The issue this task is for: #224, The issue's title\n[\s\S]*The whole of what is being built\./.test(task)) { console.log("fake worker: the task has not its issue's text"); process.exit(9); }
 if (/\bnotes\b/.test(task)) {

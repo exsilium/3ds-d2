@@ -179,6 +179,10 @@ void red_request_quit(void);
 void red_start_say(void);
 void red_end_say(void);
 
+/* The read-past-the-end case made on purpose (task 78, issue #206): behind red/readpast.txt on
+ * the card, said once the log is open (called from red_start_say in compat.c; src/red/red_rt.cpp). */
+void red_readpast_start(void);
+
 /* What the port has run from the pump (one function; NULL for none). */
 void red_set_pump(void (*pump)(void));
 

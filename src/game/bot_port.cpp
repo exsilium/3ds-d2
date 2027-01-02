@@ -19,7 +19,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include "game/native_sites.h"
+#include "game/bot_backend.h"
 #include "runtime/cpu.h"
 #include "runtime/rt_host.h"
 
@@ -288,26 +288,6 @@ void put64(std::vector<uint8_t> &o, uint64_t v)
     put32(o, (uint32_t)(v >> 32));
 }
 
-uint32_t call_game(d2rt::Cpu &c, uint32_t va, uint32_t mask, const uint32_t regs[6], const std::vector<uint32_t> &args,
-                   uint32_t &edx)
-{
-    // guest_call keeps the caller's registers; the ones a fastcall or a register-argument function
-    // of the game's wants are put in first, and the pump's own are back afterwards.
-    static const int kReg[6] = {d2rt::R_EAX, d2rt::R_ECX, d2rt::R_EDX, d2rt::R_EBX, d2rt::R_ESI, d2rt::R_EDI};
-    uint32_t before[6];
-    for (int i = 0; i < 6; i++) {
-        before[i] = c.reg(kReg[i]);
-        if (mask >> i & 1)
-            c.set_reg(kReg[i], regs[i]);
-    }
-    const uint32_t eax = rt::guest_call_regs(c, va, args.data(), (uint32_t)args.size(), &edx);
-    for (int i = 0; i < 6; i++)
-        c.set_reg(kReg[i], before[i]);
-    g_stats.calls++;
-    g_window.calls++;
-    return eax;
-}
-
 // One request (op and words in [p, end)) answered into `o` as status and words. False: the
 // connection's framing is lost. `hold` is cleared by a wait or a release.
 bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top)
@@ -321,15 +301,17 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
     };
     g_stats.requests++;
     g_window.requests++;
+    if (!bot::allowed(op))
+        return fail(2);
     switch (op) {
     case 1: {
         if (!g_scratch)
-            g_scratch = rt::va_alloc(kScratch, 0x00b07);
+            g_scratch = bot::scratch(kScratch);
         put32(o, kVersion);
         put64(o, rt::now_ms());
         put32(o, g_scratch);
         put32(o, g_scratch ? kScratch : 0);
-        put32(o, rt::exe_base());
+        put32(o, bot::base());
         return true;
     }
     case 2: {
@@ -338,7 +320,7 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
             return fail(2);
         const size_t at = o.size();
         o.resize(at + n);
-        if (n && !c.read(va, &o[at], n))
+        if (n && !bot::Ranges{}.get(c, va, n, &o[at]))
             return fail(1);
         return true;
     }
@@ -347,7 +329,7 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         if (!r.ok)
             return fail(2);
         const uint32_t n = (uint32_t)(r.end - r.p);
-        if (n && !c.write(va, r.p, n))
+        if (n && !bot::write(c, va, r.p, n))
             return fail(1);
         return true;
     }
@@ -358,7 +340,7 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
             if (mask >> i & 1)
                 regs[i] = r.u32();
         const uint32_t nargs = r.u32();
-        if (!r.ok || nargs > 32 || !c.mapped(va))
+        if (!r.ok || nargs > 32 || !bot::mapped(c, va))
             return fail(2);
         std::vector<uint32_t> args(nargs);
         for (auto &a : args)
@@ -366,7 +348,9 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         if (!r.ok)
             return fail(2);
         uint32_t edx = 0;
-        const uint32_t eax = call_game(c, va, mask, regs, args, edx);
+        g_stats.calls++;
+        g_window.calls++;
+        const uint32_t eax = bot::call_game(c, va, mask, regs, args, edx);
         put32(o, eax);
         put32(o, edx);
         return true;
@@ -486,6 +470,8 @@ bool serve(d2rt::Cpu &c, uint8_t op, Reader r, std::vector<uint8_t> &o, bool top
         return true;
     case 10: {
         const uint32_t mode = r.u32();
+        if (mode == 1 && !bot::allow_free())
+            return fail(2);
         if (!r.ok || mode > 1 || !top || (mode == 1 && !g_start))
             return fail(2);
         g_want_free = mode == 1;
@@ -596,6 +582,7 @@ bool read_parts(d2rt::Cpu &c, Reader r, const uint8_t *before = nullptr, uint32_
     };
     static std::vector<Piece> pieces;
     pieces.clear();
+    bot::Ranges ranges;
     uint32_t total = 1 + before_n;
     for (uint32_t i = 0; i < runs; i++) {
         uint32_t va = r.u32();
@@ -605,7 +592,7 @@ bool read_parts(d2rt::Cpu &c, Reader r, const uint8_t *before = nullptr, uint32_
         if ((va & 0xff) || pieces.size() + n > 1024)
             return refuse();
         for (uint32_t k = 0; k < n; k++, va += piece) {
-            Piece p{(const uint8_t *)c.hostptr(va, piece), 1, 0};
+            Piece p{ranges.get(c, va, piece), 1, 0};
             if (p.at) {
                 const uint32_t key = va | reader;
                 SeenParts &slot = *seen_slot(g_parts.data(), kPartSlots, key);
@@ -675,6 +662,7 @@ bool read_runs(d2rt::Cpu &c, Reader r)
     };
     static std::vector<Piece> pieces;
     pieces.clear();
+    bot::Ranges ranges;
     uint32_t total = 1;
     for (uint32_t i = 0; i < runs; i++) {
         uint32_t va = r.u32();
@@ -684,7 +672,7 @@ bool read_runs(d2rt::Cpu &c, Reader r)
         if ((va & 0xff) || pieces.size() + n > 1024)
             return refuse();
         for (uint32_t k = 0; k < n; k++, va += piece) {
-            Piece p{(const uint8_t *)c.hostptr(va, piece), 1};
+            Piece p{ranges.get(c, va, piece), 1};
             if (p.at) {
                 const uint32_t sum = sum_of(p.at, piece), key = va | reader;
                 SeenSlot &slot = *seen_slot(g_seen.data(), kSeenSlots, key);
@@ -725,13 +713,14 @@ bool read_many(d2rt::Cpu &c, Reader r, bool sums)
     };
     static std::vector<Piece> pieces;
     pieces.clear();
+    bot::Ranges ranges;
     uint32_t total = 1;
     for (uint32_t i = 0; i < count; i++) {
         Piece p{r.u32(), r.u32(), nullptr, 1};
         const uint32_t sum = sums ? r.u32() : 0;
         const bool have = sums && (p.n & 0x80000000u);   // the lab has bytes of this piece: its sum is theirs
         p.n &= 0x7fffffffu;
-        p.at = p.n && p.n <= kMostRead ? (const uint8_t *)c.hostptr(p.va, p.n) : nullptr;
+        p.at = p.n && p.n <= kMostRead ? ranges.get(c, p.va, p.n) : nullptr;
         p.status = !p.at ? 1 : have && sum_of(p.at, p.n) == sum ? 2 : 0;
         total += 1 + (p.status == 0 ? p.n : 0);
         pieces.push_back(p);
@@ -911,27 +900,16 @@ bool bot_port_listen(uint16_t port)
     return true;
 }
 
-bool install_bot_packets(d2rt::Cpu &c)
+void bot::packet(d2rt::Cpu &c, uint32_t at, uint32_t n)
 {
-    const uint32_t native = rt::native_entry("BotPacket", 0, [](d2rt::Cpu &c) -> uint32_t {
-        if (g_client >= 0) {   // (nothing kept, and next to nothing done, with no controller)
-            const uint32_t at = c.reg(d2rt::R_ECX), n = c.reg(d2rt::R_EDX);
-            if (n && n <= kMostPacket) {
-                std::vector<uint8_t> p(n);
-                if (c.read(at, p.data(), n)) {
-                    if (g_packets.size() >= kMostPackets)
-                        g_packets.pop_front();
-                    g_packets.push_back(std::move(p));
-                }
-            }
-        }
-        return c.reg(d2rt::R_EAX);   // (the game's eax, as it was)
-    });
-    if (!native || !apply_sites(c, "bot_packets", {{"BotPacket", native}})) {
-        rt::logf("bot port: the client's receive is not the game's bytes: no packets for the controller");
-        return false;
+    if (g_client < 0 || !n || n > kMostPacket)
+        return;
+    std::vector<uint8_t> p(n);
+    if (c.read(at, p.data(), n)) {
+        if (g_packets.size() >= kMostPackets)
+            g_packets.pop_front();
+        g_packets.push_back(std::move(p));
     }
-    return true;
 }
 
 void bot_port_log(const char *line)
@@ -1008,7 +986,7 @@ void bot_port_pump(d2rt::Cpu &c)
         return;
     g_cpu = &c;
     if (!g_scratch)
-        g_scratch = rt::va_alloc(kScratch, 0x00b07);   // (here: the port's own thread may not ask for it)
+        g_scratch = bot::scratch(kScratch);   // (here: the port's own thread may not ask for it)
     if (g_mode.load() == 1) {
         if (g_free_ended.load()) {
             g_mode.store(0);
@@ -1039,8 +1017,8 @@ void bot_port_pump(d2rt::Cpu &c)
                 break;
         }
         const uint64_t held = served ? host_us() - since : 0;
-        if (held && rt::real_clock())
-            rt::hold_guest_clock(held);
+        if (held)
+            bot::held(held);
         g_held_us += held;
         const uint64_t t = rt::now_ms();
         if (t - g_said_ms >= 10000) {
@@ -1160,8 +1138,7 @@ void bot_port_pump(d2rt::Cpu &c)
     // The time the game was held did not pass for it: out of its clock, and said in the log so that a
     // session's frame times can be read without it.
     const uint64_t held = host_us() - since;
-    if (rt::real_clock())
-        rt::hold_guest_clock(held);
+    bot::held(held);
     g_stats.held_ms += (uint32_t)(held / 1000);
     g_held_us += held;
     const uint64_t t = rt::now_ms();

@@ -1,3 +1,4 @@
+#include "red/red_bot.h"
 // The port's side of the red build while its game runs (issue #206; docs/red-parity.md rows B1
 // and C1): what is done from the game's message pump (RedPump: include/red_core.h), and the
 // bottom screen.
@@ -14,13 +15,16 @@
 // nothing yet: the item's description for
 // PANEL and ZOOM, the map's places, the profiler's rows.
 #include "red/red_reads.h"
+#include "red/red_pacing.h"
 #include "app/ctr_bottom.h"
+#include "app/ctr_bot.h"
 #include "app/ctr_input.h"
 #include "app/ctr_netplay.h"
 #include "app/ctr_top_screen.h"
 #include "app/ctr_session.h"
 #include "app/ctr_uds.h"
 #include "app/ctr_settings.h"
+#include "app/ctr_sondiag.h"
 #include "app/ctr_stats.h"
 #include "game/aim_settings.h"
 #include "game/automap.h"
@@ -46,6 +50,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -67,7 +73,7 @@ bool g_autoplay_on;
 uint32_t g_prof_on, g_heap_room = ~0u, g_heap_room_low = ~0u, g_heap_refused, g_heap_refused_first;
 uint64_t g_base_us;   // the port's clock: from the first pump with the game's window there
 
-uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us) / 1000 : 0; }
+uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us - game::bot::paused_us()) / 1000 : 0; }
 
 void load_autoplay()
 {
@@ -98,7 +104,11 @@ void setup()
     shell.autoplay_on = &g_autoplay_on;
     input::Hooks h;
     h.service = session::apt_service;   // HOME, the settings' save, the close
-    h.bot_port_pump = [] {};
+    h.bot_port_pump = [] {
+        bot::follow(g_ss, (g_ss.port_options() & game::kPortBotPort) != 0);
+        static d2rt::Cpu cpu;
+        game::bot_port_pump(cpu);
+    };
     h.now_ms = now_ms;
     h.log = [](const char *line) { std::printf("%s\n", line); };
     h.show_status = [](const char *line) { std::printf("%s\n", line); };
@@ -107,19 +117,14 @@ void setup()
     h.map_places = [](game::Pad &, bool, bool, uint64_t) {};
     h.apply_controls = settings::apply_controls;
     h.settings_changed = settings::note_change;   // written about a second after the last tap (the pump, below)
-    h.notices = [] {
-        g_ss.set_notice(plugy::take_load_notice());
-        // Local wireless: several games nearby, the one to join (ctr_uds.cpp, as ctr_game.cpp's
-        // notices hook does for the AOT build).
-        g_ss.set_choice(uds::choice_lines());
-        if (const int row = g_ss.take_choice(); row != -1)
-            uds::choose(row);
-    };
+    h.notices = netplay::notices;   // the app's own unit (ctr_netplay.cpp), as the AOT build's hook
     // Proposal 72: the autoplay's shot verb also asks the scripted run's frame capture (the
     // Win32Posix layer's Win32Posix_TakeShotRequest), so a step takes a picture at the verified
     // game state it reached, saved as a BMP the run's harness collects with the script's shots.
     h.request_shot = [] {
         session::request_shot();
+        if (!g_autoplay_on)   // (a person's screenshot is the session's alone: the Camera album)
+            return;
         static unsigned n = 0;
         char path[64];
         std::snprintf(path, sizeof path, "auto-%03u.bmp", n++);
@@ -199,6 +204,7 @@ void pump()
 {
     if (!red_input_ready()) return;
     if (!g_base_us) {
+        game::bot::install_clock();
         g_base_us = rt::now_us();
         setup();
     }
@@ -236,6 +242,7 @@ struct Start {
 
 namespace red {
 void sprite_beat(unsigned free_kib);
+void pool_beat();
 
 game::SecondScreen &second_screen() { return g_ss; }
 game::Osk &keyboard() { return g_osk; }
@@ -257,11 +264,31 @@ void load_settings()
     sh.draw_phases_set = [](bool) {};
     settings::setup(ss, sh);
     settings::load();
+// Sound diagnostics (issue #206 row F3): a settings.txt key for a scripted
+    // run, as the profiler's "sound clipping" row is on the AOT build (where
+    // the INFO tab's checklist starts it). The shared unit's counters are fed
+    // by the patch to DirectSound.cpp (tools/redivivus/patches/0020).
+    {
+        FILE *f = std::fopen("sdmc:/3ds/3ds-d2/settings.txt", "r");
+        if (f) {
+            char line[256];
+            while (std::fgets(line, sizeof line, f)) {
+                if (std::strncmp(line, "sondiag=", 8) == 0) {
+                    sondiag::set_diag(std::atoi(line + 8) != 0);
+                    break;
+                }
+            }
+            std::fclose(f);
+        }
+    }
+    if (settings::knobs().bot_port)
+        g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
     d2rt::Cpu reads;
     start_files(reads);
     game::install_sound_defer(reads, settings::knobs().sound_defer);
     const auto &k = settings::knobs();
     red::install_reads(reads, k.storm_direct, k.sound_first, k.storm_rate_kib << 10);
+    red::install_pacing(reads, k.monster_pace, k.player_modes);
 }
 
 void frame_size(int width, int height)
@@ -293,6 +320,7 @@ void before_stage(const rt::Frame &f)
         static uint64_t last_beat;
         if (now_ms - last_beat >= 10000) {
             sprite_beat(arena - reserved);
+            pool_beat();
             last_beat = now_ms;
         }
         previous = level;
@@ -301,6 +329,8 @@ void before_stage(const rt::Frame &f)
 
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
+    if (!f.yuv[0])
+        game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);
     game::automap_frame(f.pixels, f.width, f.height, f.stride);
     game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
 }
@@ -320,8 +350,19 @@ void show_stats(float fps, float draw_ms, float worst_ms)
     stats::show_stats(fps, draw_ms, worst_ms);
     static unsigned n;   // every tenth second in the log too: a scripted run's figures
     if (n++ % 10 == 0) {
+        // Sound diagnostics (issue #206 row F3): the sondiag line each 10 s
+        // window, in the AOT build's own format, as its heartbeat logs it.
+        char son[640];
+        // The plain counters beside it, logged whatever the setting: they
+        // answer whether the mixer runs at all, which the setting-gated
+        // counters cannot.
+        if (sondiag::raw_line(son, sizeof son) > 0)
+            std::printf("[rt] %s\n", son);
+        if (sondiag::diag_line(son, sizeof son) > 0)
+            std::printf("[rt] %s%s\n", son, sondiag::limiter_on() ? " (limiter on)" : " (limiter off)");
         file_lines();
         for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
+        red::pacing_lines();
         if (auto count = game::storm_sound_reads())
             std::printf("storm reads: %lu sounds given priority\n", (unsigned long)count);
         uint32_t worlds, calls, runs;

@@ -1,3 +1,4 @@
+diff --git a/Source/StormMac/Win32Posix/UserMessages.cpp b/Source/StormMac/Win32Posix/UserMessages.cpp
 --- a/Source/StormMac/Win32Posix/UserMessages.cpp
 +++ b/Source/StormMac/Win32Posix/UserMessages.cpp
 @@ -138,6 +138,9 @@
@@ -10,7 +11,7 @@
          HWND hMain = MainWindow();
          if (hMain) {
              Post(hMain, kWmClose, 0, 0);
-@@ -349,6 +352,9 @@
+@@ -355,6 +358,9 @@
              pMsg->lParam = 0;
              Stamp(pMsg);
              if (bRemove) {
@@ -20,7 +21,7 @@
                  g.bQuitPosted = false;
              }
              return true;
-@@ -357,6 +363,9 @@
+@@ -363,6 +369,9 @@
      return TakePaint(pMsg, hFilter, nMin, nMax) || TakeTimer(pMsg, hFilter, nMin, nMax, bRemove);
  taken:
      if (bRemove) {
@@ -30,7 +31,7 @@
          ApplyKeyMessage(*pMsg);
      }
      return true;
-@@ -428,6 +437,9 @@
+@@ -434,6 +443,9 @@
      if (!lpMsg->hwnd) {
          return 0;
      }
@@ -40,6 +41,7 @@
      return CallProc(lpMsg->hwnd, lpMsg->message, lpMsg->wParam, lpMsg->lParam);
  }
  
+diff --git a/Source/Game/Main.cpp b/Source/Game/Main.cpp
 --- a/Source/Game/Main.cpp
 +++ b/Source/Game/Main.cpp
 @@ -1,6 +1,10 @@
@@ -113,6 +115,7 @@
      return 0;
  }
  #endif
+diff --git a/Source/D2Sound/Sound.cpp b/Source/D2Sound/Sound.cpp
 --- a/Source/D2Sound/Sound.cpp
 +++ b/Source/D2Sound/Sound.cpp
 @@ -1,3 +1,6 @@
@@ -158,6 +161,7 @@
      if (!gbDirectSoundCritSecInitialized) {
        return;
      }
+diff --git a/Source/D2Sound/Src/D2SoundSmp.cpp b/Source/D2Sound/Src/D2SoundSmp.cpp
 --- a/Source/D2Sound/Src/D2SoundSmp.cpp
 +++ b/Source/D2Sound/Src/D2SoundSmp.cpp
 @@ -1,3 +1,6 @@

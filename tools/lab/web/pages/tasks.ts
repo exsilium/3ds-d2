@@ -20,6 +20,8 @@ interface Task {
   exit_status: number | null; error: string | null; thread: string; result: { branch?: string; commit?: string; pushed?: boolean; commits?: number } | null;
   messages: number; last: { author: string; text: string; created: number } | null;
   clone: { bytes: number; pushed: boolean } | null; drop_clone: number | null;
+  clone_aside?: { bytes: number; pushed: boolean; name: string } | null;
+  recovery?: { at: number; outcome: string; reason: string; by: string; scan: any } | null;
   minutes?: number;
   usage?: { round: number; input: number; cached: number; output: number; steps: number | null; wall_s: number; tools_s: number; model: string | null; kind?: string; worker?: string | null }[];
 }
@@ -33,6 +35,32 @@ function cost(t: Task): { input: number; cached: number; output: number; wall: n
   return { input: sum((x) => x.input), cached: sum((x) => x.cached), output: sum((x) => x.output), wall: sum((x) => x.wall_s), tools: sum((x) => x.tools_s), steps: sum((x) => x.steps ?? 0) };
 }
 const gb = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
+/** What a scan found at an agent's start, in a line (task 85): the worker, the clone and its soundness facts. */
+function scanWords(s: any): string {
+  if (!s) return "nothing was left on the machine";
+  const parts = [s.worker === "gone" ? "its worker is gone" : s.worker === "alive" ? "its worker is alive" : "no worker was started"];
+  const c = s.clone;
+  if (c) {
+    let line = `the clone on ${c.branch || "a branch not known"} at ${c.commit || "a commit not known"}`;
+    if (c.unpushed) line += `, ${c.unpushed} commit${c.unpushed === 1 ? "" : "s"} not at the remote`;
+    if (c.dirty) line += `, ${c.dirty} uncommitted change${c.dirty === 1 ? "" : "s"}${c.files?.length ? ` (${c.files.join(", ")})` : ""}`;
+    parts.push(line);
+    if (c.scanned) {
+      const extra: string[] = [];
+      if (c.detached) extra.push("HEAD detached");
+      if (!c.statusOk) extra.push("git does not answer in it");
+      if (c.lockStale) extra.push("a stale index lock was removed");
+      if (c.lockHeld) extra.push("a live process holds its index lock");
+      if (!c.fsckOk) extra.push("fsck does not pass");
+      if (c.behind != null && c.behind > 0) extra.push(`${c.behind} commit${c.behind === 1 ? "" : "s"} behind its remote`);
+      if (!c.fetched) extra.push("the remote was not reached at the scan");
+      if (extra.length) parts.push(extra.join("; "));
+    }
+  } else parts.push("the clone is not there");
+  if (s.report) parts.push("REPORT.md was written");
+  if (s.notes) parts.push("NOTES.md was written");
+  return parts.join("; ");
+}
 interface Detail { task: Task; issue_text: string | null; messages: Message[]; log: string[]; report: string | null; question: string | null }
 interface Meta { control: boolean; own?: boolean }
 
@@ -45,11 +73,11 @@ let said = "";
 const drafts = new Map<number, string>();
 let logOpen: boolean | null = null;   // the session's log: open while it is worked on, unless said
 
-const WORD: Record<string, string> = { offered: "offered", working: "working", waiting: "waiting for a decision", done: "done", failed: "failed", cancelled: "cancelled" };
-const ICON: Record<string, string> = { offered: "◌", working: "●", waiting: "?", done: "✓", failed: "✕", cancelled: "–" };
-const ORDER: Record<string, number> = { waiting: 0, working: 1, offered: 2, failed: 3, done: 4, cancelled: 5 };
+const WORD: Record<string, string> = { offered: "offered", working: "working", quiet: "not heard from", interrupted: "interrupted", waiting: "waiting for a decision", done: "done", failed: "failed", cancelled: "cancelled" };
+const ICON: Record<string, string> = { offered: "◌", working: "●", quiet: "…", interrupted: "!", waiting: "?", done: "✓", failed: "✕", cancelled: "–" };
+const ORDER: Record<string, number> = { waiting: 0, interrupted: 0, working: 1, quiet: 1, offered: 2, failed: 3, done: 4, cancelled: 5 };
 const nowS = () => Math.floor(Date.now() / 1000);
-const live = (t: Task) => t.status === "working" || t.status === "offered";
+const live = (t: Task) => t.status === "working" || t.status === "quiet" || t.status === "offered";
 
 function badge(t: Task): HTMLElement {
   return h("span", { class: `task-badge is-${t.status}`, title: t.error ?? "" }, h("i", null, ICON[t.status] ?? "·"), WORD[t.status] ?? t.status);
@@ -57,10 +85,11 @@ function badge(t: Task): HTMLElement {
 /** How long it has taken, counted on while it is worked on (the element is kept up by tick()). */
 function clock(t: Task): HTMLElement {
   const el = h("span", { class: "task-clock" });
-  // (Counted on only while it is worked on: an offered task is not, and shows no live clock — one
-  // resumed before a resume cleared its last round's started still has it in the data, and must
-  // not count up from then as if it were being worked on now.)
-  const counting = t.status === "working" && t.started != null;
+  // (Counted on while it is worked on or its agent is not heard from — the round may be going
+  // on: an offered task is not, and shows no live clock — one resumed before a resume cleared
+  // its last round's started still has it in the data, and must not count up from then as if it
+  // were being worked on now.)
+  const counting = (t.status === "working" || t.status === "quiet") && t.started != null;
   if (t.started != null && (counting || t.ended != null)) {
     el.dataset.from = String(t.started);
     if (t.ended != null) el.dataset.to = String(t.ended);
@@ -96,7 +125,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   // ---- the head: what there is, and a task given ----
   const count = (s: string) => tasks.filter((t) => t.status === s).length;
   const pills = h("div", { class: "task-pills" });
-  const drawPills = () => pills.replaceChildren(...(["waiting", "working", "offered", "done", "failed"] as const).filter((s) => count(s))
+  const drawPills = () => pills.replaceChildren(...(["waiting", "interrupted", "working", "quiet", "offered", "done", "failed"] as const).filter((s) => count(s))
     .map((s) => h("span", { class: `task-badge is-${s}` }, h("i", null, ICON[s]), `${count(s)} ${s === "waiting" ? (count(s) === 1 ? "waits for a decision" : "wait for a decision") : WORD[s]}`)));
   drawPills();
 
@@ -173,8 +202,8 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
   const thread = talk(own ? messageActs(() => open?.task.issue ?? null) : undefined), threadBox = thread.el, headBox = h("div"), logBox = h("pre", { class: "term" }), waitBox = h("div");
   let shownStatus = "";
   const steps = (t: Task): HTMLElement => {
-    const at = t.status === "offered" ? 0 : t.status === "working" ? 1 : t.status === "waiting" ? 2 : 3;
-    const names = ["Given", "Worked on", t.status === "waiting" ? "A decision" : "Its answer", t.status === "failed" ? "Failed" : t.status === "cancelled" ? "Cancelled" : "Done"];
+    const at = t.status === "offered" ? 0 : t.status === "working" || t.status === "quiet" ? 1 : t.status === "waiting" ? 2 : 3;
+    const names = ["Given", "Worked on", t.status === "waiting" ? "A decision" : "Its answer", t.status === "failed" ? "Failed" : t.status === "cancelled" ? "Cancelled" : t.status === "interrupted" ? "Interrupted" : "Done"];
     return h("div", { class: `task-steps is-${t.status}` }, names.map((n, i) => h("div", { class: `step${i < at ? " past" : i === at ? " now" : ""}` }, h("i", null, i < at ? "✓" : String(i + 1)), h("span", null, n))));
   };
   function drawOpen(): void {
@@ -183,10 +212,19 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
     if (t.status !== shownStatus) {
       shownStatus = t.status;
       const buttons: HTMLElement[] = [];
-      if (own && ["offered", "working", "waiting"].includes(t.status))
+      if (own && ["offered", "working", "quiet", "interrupted", "waiting"].includes(t.status))
         buttons.push(h("button", { type: "button", onclick: () => { if (window.confirm(`Cancel task ${t.id}?`)) void act(() => api(`/api/tasks/${t.id}/cancel`, {})); } }, "Cancel"));
       if (own && t.status === "failed")
         buttons.push(h("button", { type: "button", class: "primary", onclick: () => void act(() => api(`/api/tasks/${t.id}/resume`, {})) }, "Offer it again"));
+      // (An interrupted task: the recovery waits for a choice — continue, start again, let go —
+      // overriding the rule, with what the scan found said below.)
+      if (own && t.status === "interrupted") {
+        const pick = (choice: string, label: string, primary = false) => h("button", { type: "button", class: primary ? "primary" : "", onclick: () => {
+          if (choice === "let-go" && !window.confirm(`Let go of task ${t.id}? Nothing is started again.`)) return;
+          void act(() => api(`/api/tasks/${t.id}/recover`, { choice, as: "owner" }));
+        } }, label);
+        buttons.push(pick("continue", "Continue in the same clone", true), pick("start-again", "Start again from the remote"), pick("let-go", "Let go"));
+      }
       if (own && t.status === "done")
         buttons.push(h("button", { type: "button", title: "With a note on what was wrong or unverified, written below its thread", onclick: () => { waitBox.scrollIntoView({ block: "center" }); waitBox.querySelector("textarea")?.focus(); } }, "Send back"));
       const fact = (k: string, v: HTMLElement | string) => h("div", { class: "fact" }, h("small", null, k), h("div", null, v));
@@ -197,7 +235,12 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
           fact("Machine", h("span", { class: "mono" }, t.agent)), fact("Branch", h("span", { class: "mono" }, t.branch)), fact("Cut from", h("span", { class: "mono" }, t.base)),
           fact("Round", String(t.round || "–")), t.session ? fact("Session", h("span", { class: "mono" }, t.session)) : null, fact("Took", clock(t)), fact("Turns, at most", String(t.turns)), fact("Time, at most", `${t.minutes ?? 60} min a round`),
           t.result?.commit ? fact("Came back", h("span", null, h("span", { class: "mono" }, t.result.commit.slice(0, 12)), ` · ${t.result.commits ?? "?"} commits past ${t.base} · ${t.result.pushed ? "at the remote" : "not pushed"}`)) : null),
-        t.error ? h("p", { class: "error" }, t.error) : null,
+        t.error ? h("p", { class: t.status === "quiet" || t.status === "interrupted" ? "dim" : "error" }, t.error) : null,
+        t.recovery ? h("div", { class: "task-wait" },
+          h("h4", null, t.status === "interrupted" ? "The recovery waits for a choice" : "The last recovery"),
+          h("p", { class: "dim" }, `${t.recovery.outcome} — ${t.recovery.reason} (${t.recovery.by === "lab" ? "the lab, by itself" : `the ${t.recovery.by}`})`),
+          h("p", { class: "dim" }, `What the scan found: ${scanWords(t.recovery.scan)}`),
+          t.status === "interrupted" ? h("p", { class: "dim" }, "Choose above: continue in the same clone, start again from the remote, or let go.") : null) : null,
         (() => {
           const c = cost(t);
           if (!c) return null;
@@ -219,9 +262,10 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
         t.clone ? h("div", { class: "task-clone" }, h("span", null, "Its clone on ", h("span", { class: "mono" }, t.agent), `: ${gb(t.clone.bytes)}, `,
           t.clone.pushed ? "nothing in it that is not at the remote (nothing is lost with it)." : h("b", { class: "error" }, "it holds work that is nowhere else: commits not pushed, or changed files.")),
           t.drop_clone ? h("span", { class: "chip st-running" }, "to be removed at the agent's next call")
-            : own && !["working", "offered"].includes(t.status) ? h("button", { type: "button", class: "chip danger", onclick: () => {
+            : own && !["working", "offered", "quiet"].includes(t.status) ? h("button", { type: "button", class: "chip danger", onclick: () => {
               if (window.confirm(t.clone!.pushed ? `Remove task ${t.id}'s clone on ${t.agent}?` : `Remove task ${t.id}'s clone on ${t.agent}? It holds work that was NOT pushed: the commits and changes in it are lost for good.`)) void act(() => api(`/api/tasks/${t.id}/drop-clone`, {}));
             } }, "Drop the clone") : null) : null,
+        t.clone_aside ? h("div", { class: "task-clone dim" }, `An earlier clone put aside on ${t.agent}: ${t.clone_aside.name} (${gb(t.clone_aside.bytes)}${t.clone_aside.pushed ? "" : ", work not pushed"}). Dropping the task's clone removes it too.`) : null,
         t.issue ? h("details", { class: "task-words task-issue" },
           h("summary", null, "Part of ", issueChip(t, true), h("span", { class: "dim" }, open.issue_text ? " · the issue is its guidance: the worker is given it with the task, as it read then" : " · its text was not to be had when the task was given: the worker has the number alone")),
           open.issue_text ? md(open.issue_text) : null) : null,
@@ -272,7 +316,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
     drawOpen();
     const logDetails = h("details", { class: "task-log" },
       h("summary", null, "What its worker's session says", t.status === "working" ? h("span", { class: "task-badge is-working" }, h("i", null, "●"), "live") : null,
-        h("span", { class: "dim" }, t.status === "working" ? ` · watch it on ${t.agent}: tmux attach -r -t lab-task-${t.id}` : "")),
+        h("span", { class: "dim" }, t.status === "working" ? ` · watch it on ${t.agent}: tmux -L lab-task-${t.id} attach -r` : "")),
       logBox) as HTMLDetailsElement;
     logDetails.open = logOpen ?? t.status === "working";
     logDetails.addEventListener("toggle", () => { logOpen = logDetails.open; if (logDetails.open) logBox.scrollTop = logBox.scrollHeight; });

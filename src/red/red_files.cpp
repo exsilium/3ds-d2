@@ -1,5 +1,6 @@
 // Win32Posix owns the file handles and their positions. The port owns
 // archive ranges and the idle worker's queue (runtime/rt_read_core.cpp).
+#include "app/ctr_archives.h"
 #include "red/red_native.h"
 #include "red/red_reads.h"
 #include "runtime/rt_read_core.h"
@@ -29,28 +30,13 @@ std::atomic<uintptr_t> frame_tls{0};
 uint64_t frame_read_us;
 LightLock archives;
 
-// Use a separate file because the red build can read a different archive
-// set. If the card cannot be identified, keep headers only for this run.
+// The archives' signature is the app's own (ctr_archives.h), as the AOT build takes it. The
+// kept headers are still a file of this build's own, since the two builds may be given
+// different archive sets. A card that cannot be read gives 0: headers are then kept for this
+// run only.
 uint64_t archive_signature()
 {
-    const std::string root = "sdmc:/3ds/3ds-d2/game/";
-    DIR *dir = opendir(root.c_str());
-    if (!dir) return 0;
-    uint64_t signature = 0;
-    while (auto *entry = readdir(dir)) {
-        const char *suffix = std::strrchr(entry->d_name, '.');
-        if (!suffix || strcasecmp(suffix, ".mpq")) continue;
-        struct stat st;
-        if (stat((root + entry->d_name).c_str(), &st)) {
-            signature = 0;
-            break;
-        }
-        uint64_t tag = st.st_size;
-        for (const char *c = entry->d_name; *c; ++c) tag = tag * 131 + (unsigned char)*c;
-        signature += tag ^ (uint64_t(st.st_mtime) << 32);
-    }
-    closedir(dir);
-    return signature;
+    return archive_set::signature("sdmc:/3ds/3ds-d2/game");
 }
 
 void drain(void *)

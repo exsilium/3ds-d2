@@ -1,0 +1,7 @@
+function main() {
+  load("threads/early.js");
+  delay(150);
+  var s = getScript("threads/early.js");
+  print("second before stop: " + (s ? "running #" + s.threadid : "gone"));
+  if (s) s.stop();
+}

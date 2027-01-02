@@ -33,7 +33,10 @@
 # events in stream.jsonl).
 #
 # The coding agent runs in a tmux session named lab-task-<n> where the machine has tmux, to be
-# attached to and watched: tmux attach -r -t lab-task-<n>.
+# attached to and watched: tmux -L lab-task-<n> attach -r. Each round's session is on a tmux server
+# of its own (the socket named as the session), never on the one the machine's owner works in:
+# whatever a coding agent does to the tmux it finds itself in, even ending its server, ends its
+# own round alone: the owner's sessions and other agents' rounds are on other servers.
 #
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
 # worker.json (the kind, the command and its version, the run's start and end), what the coding
@@ -143,17 +146,20 @@ else
   rm -f "$dir/status"; : > "$dir/session.log"
   # The session: in tmux where this machine has it (LAB_WORKER_TMUX=0: not), under the task's
   # name, so that it can be attached to and watched while it runs:
-  #   tmux attach -r -t lab-task-<n>        (-r: to look, without a hand on it)
+  #   tmux -L lab-task-<n> attach -r       (-r: to look, without a hand on it)
   session="lab-task-$id"
+  # (A tmux server for this round alone: -L names its socket, and TMUX is taken out so that a
+  # worker started from inside somebody's tmux does not reach that one.)
+  ltmux() { env -u TMUX -u TMUX_PANE tmux -L "$session" "$@"; }
   if [ "${LAB_WORKER_TMUX:-1}" != 0 ] && command -v tmux >/dev/null; then
-    tmux kill-session -t "$session" 2>/dev/null || true
-    tmux new-session -d -s "$session" -x 200 -y 50 "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
-    echo "work.sh: the coding agent runs in the tmux session $session on $(hostname -s): tmux attach -r -t $session"
+    ltmux kill-session -t "$session" 2>/dev/null || true
+    ltmux new-session -d -s "$session" -x 200 -y 50 "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
+    echo "work.sh: the coding agent runs in the tmux session $session on $(hostname -s): tmux -L $session attach -r"
     tail -n +1 -f "$dir/session.log" & tailer=$!
     # (Stopped from outside, a cancel: the session with it, and the tailer too — nothing of the
     # round is left running.)
-    trap 'tmux kill-session -t "$session" 2>/dev/null; kill "$tailer" 2>/dev/null; wait "$tailer" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
-    while tmux has-session -t "$session" 2>/dev/null; do sleep 1; done
+    trap 'ltmux kill-session -t "$session" 2>/dev/null; kill "$tailer" 2>/dev/null; wait "$tailer" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
+    while ltmux has-session -t "$session" 2>/dev/null; do sleep 1; done
     sleep 1; kill $tailer 2>/dev/null; wait $tailer 2>/dev/null
     trap - TERM INT
   else

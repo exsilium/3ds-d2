@@ -316,7 +316,7 @@ export async function tasksPage(arg: string): Promise<HTMLElement> {
     drawOpen();
     const logDetails = h("details", { class: "task-log" },
       h("summary", null, "What its worker's session says", t.status === "working" ? h("span", { class: "task-badge is-working" }, h("i", null, "●"), "live") : null,
-        h("span", { class: "dim" }, t.status === "working" ? ` · watch it on ${t.agent}: tmux attach -r -t lab-task-${t.id}` : "")),
+        h("span", { class: "dim" }, t.status === "working" ? ` · watch it on ${t.agent}: tmux -L lab-task-${t.id} attach -r` : "")),
       logBox) as HTMLDetailsElement;
     logDetails.open = logOpen ?? t.status === "working";
     logDetails.addEventListener("toggle", () => { logOpen = logDetails.open; if (logDetails.open) logBox.scrollTop = logBox.scrollHeight; });

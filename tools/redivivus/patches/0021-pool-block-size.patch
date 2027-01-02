@@ -1,0 +1,67 @@
+diff --git a/Source/Fog/Memory.cpp b/Source/Fog/Memory.cpp
+index 80312b042..7a1ec0f6e 100644
+--- a/Source/Fog/Memory.cpp
++++ b/Source/Fog/Memory.cpp
+@@ -10,6 +10,14 @@
+ #include "Source/D2Headers/d2_platform.h"
+ #include "Source/Fog/Memory.data.h"
+ #include "Source/D2Headers/D2Arch.h"
++#ifdef __3DS__
++// Task 99 (row D5): the port's pool block size and the pool's own numbers.
++// RedPoolBlockSize is asked for the block size class units of 1 KiB and more
++// get (the game's own 0x80000, the unit size beside it: a block is at least
++// one unit); RedPoolSay, defined below, logs a manager's pools.
++extern "C" uint32_t RedPoolBlockSize(uint32_t original, uint32_t unit);
++extern "C" void RedPoolSay(void *manager);
++#endif
+ #if !defined(_WIN32) && D2_MAC_CARBON
+ // The Mac layer's critical section is a pthread mutex (0x2c bytes, not 0x18).
+ static_assert(sizeof(void*) != 4 || sizeof(D2MemoryManagerStrc) == 0xd858, "the pool system is cleared whole: 0xd858 bytes on 32-bit");
+@@ -731,7 +739,11 @@ int InitPoolSystem(D2PoolManagerStrc * * pPoolManager, char * szName, int32_t nM
+       }
+       pNewManager->pPools[nPoolIndex].nBlockSize = nBlockSize;
+       if (nBlockSize > 1000000 || (nBlockSize << 8) >= 0x40000) {
++#ifdef __3DS__
++        nValue = RedPoolBlockSize(0x80000, nBlockSize) / nBlockSize;
++#else
+         nValue = 0x80000 / nBlockSize;
++#endif
+       } else {
+         nValue = 0x100;
+         if ((nBlockSize << 8) < 0x10000) {
+@@ -743,6 +755,9 @@ int InitPoolSystem(D2PoolManagerStrc * * pPoolManager, char * szName, int32_t nM
+     }
+ 
+     memset(pNewManager->pOverflow, 0, sizeof(pNewManager->pOverflow));
++#ifdef __3DS__
++    RedPoolSay(pNewManager);
++#endif
+     LeaveCriticalSection(lpCriticalSection);
+     return 0;
+ }
+@@ -988,4 +1003,24 @@ int32_t MEMORY_HookReturnsZeroB() {
+ static void * keep_00409200 = (0 ? (GetPoolBlockSize(*(int32_t *)0), (void *)0) : (void *)0);
+ static void * keep_004099c0 = (0 ? (GetPoolManagerOrGlobal(*(D2PoolManagerStrc * *)0), (void *)0) : (void *)0);
+ 
++#ifdef __3DS__
++// Task 99 (row D5): the pool's own numbers, said once when a manager is set up.
++// Defined here for the D2PoolManagerStrc type; RedPoolBlockSize is the port's
++// glue (src/red/red_memory.cpp).
++extern "C" void RedPoolSay(void *manager) {
++    D2PoolManagerStrc *m = (D2PoolManagerStrc *)manager;
++    if (!m || !m->nPools) return;
++    printf("red: pool \"%s\": %u classes, %u KiB held in %u blocks\n",
++           m->szName[0] ? m->szName : "-", (unsigned)m->nPools,
++           (unsigned)(m->dwMemory >> 10), (unsigned)m->nBlocks);
++    for (uint32_t i = 0; i < m->nPools; i++) {
++        D2PoolStrc *p = &m->pPools[i];
++        if (!p->nSize) continue;
++        printf("red: pool class %u: unit %u bytes, %u units a block, %u KiB a block, %u blocks\n",
++               (unsigned)i, (unsigned)p->nBlockSize, (unsigned)p->nBlocks,
++               (unsigned)(p->nSize >> 10), (unsigned)p->nAllocBlock);
++    }
++}
++#endif
++
+ } // namespace Fog::Memory
+\ No newline at end of file

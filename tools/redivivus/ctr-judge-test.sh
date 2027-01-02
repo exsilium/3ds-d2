@@ -168,5 +168,54 @@ check_eq "stereo-field-ctr carries the layout mark" 0 "$(judge_layout_marked "$R
 check_eq "world carries no layout mark" 1 "$(judge_layout_marked "$ROOT/tools/redivivus/scripts/world.txt"; echo $?)"
 check_eq "cost-moor2 has no quit step" "" "$(judge_quit_ms "$ROOT/tools/redivivus/scripts/cost-moor2.txt")"
 
+# 19. The sound mark: a run that asked for sound, with the mixer running (callbacks and
+# non-zero samples in the sondiag-raw line): PASS, and the line carries the counters.
+SOUND_MARKED=$'# fixture-mark: sound\n'"$SCRIPT"
+LOG_SOUND_OK=$'session: start\nautoplay: script done: 9 checks, 0 failed: PASS\n[rt] sondiag-raw: callbacks=3623 mixes=3623 nonzero-samples=2936539\nsession: closed'
+d=$(case_dir sound-ok "$SOUND_MARKED" "$LOG_SOUND_OK" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check "sound mark, mixer running" 0 "$code" "$line" "sound: [rt] sondiag-raw: callbacks=3623"
+
+# 20. The sound mark, but the card has no DSP firmware: zero callbacks. FAIL, and the
+# verdict says the emulated console has no sound.
+LOG_SOUND_ZERO=$'session: start\nautoplay: script done: 9 checks, 0 failed: PASS\n[rt] sondiag-raw: callbacks=0 mixes=0 nonzero-samples=0\nsession: closed'
+d=$(case_dir sound-zero "$SOUND_MARKED" "$LOG_SOUND_ZERO" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check "sound mark, no callbacks" 1 "$code" "$line" "no callbacks: the emulated console has no sound"
+
+# 21. The sound mark, callbacks but all silent: zero non-zero samples. FAIL.
+LOG_SOUND_SILENT=$'session: start\nautoplay: script done: 9 checks, 0 failed: PASS\n[rt] sondiag-raw: callbacks=100 mixes=100 nonzero-samples=0\nsession: closed'
+d=$(case_dir sound-silent "$SOUND_MARKED" "$LOG_SOUND_SILENT" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check "sound mark, silent output" 1 "$code" "$line" "callbacks but no non-zero samples"
+
+# 22. The sound mark, but no sondiag-raw line at all (the mixer never ran). FAIL.
+d=$(case_dir sound-noline "$SOUND_MARKED" "$LOG_CLOSED" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check "sound mark, no sondiag-raw line" 1 "$code" "$line" "no sondiag-raw line"
+
+# 23. No sound mark, no sondiag-raw line: the check does not apply, PASS as before.
+d=$(case_dir no-sound-mark "$SCRIPT" "$LOG_CLOSED" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check "no sound mark, no sondiag-raw line" 0 "$code" "$line" "verdict case: PASS"
+
+# 23b. The counters are session totals: the first sondiag-raw line can read zero (the heartbeat
+# logged before the mixer produced sound) while the last carries the run's final counts. The
+# check reads the last line.
+LOG_SOUND_MULTI=$'session: start\nautoplay: script done: 9 checks, 0 failed: PASS\n[rt] sondiag-raw: callbacks=327 mixes=327 nonzero-samples=0\n[rt] sondiag-raw: callbacks=3669 mixes=3669 nonzero-samples=3127996\nsession: closed'
+d=$(case_dir sound-multi "$SOUND_MARKED" "$LOG_SOUND_MULTI" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check "sound mark, last line carries the counts" 0 "$code" "$line" "callbacks=3669"
+
+# 24. The sound-mark reader against the project's own scripts.
+check_eq "sondiag-world-ctr carries the sound mark" 0 "$(judge_sound_marked "$ROOT/tools/redivivus/scripts/sondiag-world-ctr.txt" 2>/dev/null; echo $?)"
+check_eq "world carries no sound mark" 1 "$(judge_sound_marked "$ROOT/tools/redivivus/scripts/world.txt"; echo $?)"
+
 echo "ctr-judge-test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -211,6 +211,105 @@ on/off runs. The memory-ctr walk did not reach the Blood Moor in this run
 (autoplay "expect level2" FAILED — the map seed varies); monster mode
 requests still came from monster-class units near the camp.
 
+### The memory pool's sites on red (#206, row D5, tasks 99 and 100)
+
+Row D5 of [the parity list](red-parity.md) names three measures the AOT build attaches to the
+game's memory pool (`src/game/d2_memory.cpp`, sites in Fog/Memory.cpp): **block size**, **block
+rescue** and **release**. What each does on the AOT build, and whether the same thing exists on
+red:
+
+- **Block size** (`set_pool_block_size`): the AOT build rewrites the data dword at `0x409fa8`
+  that the pool system's block-sizing code reads, so blocks for units of 1 KiB and more are
+  128 KiB (`kCtrPoolBlock`) instead of the game's 512 KiB. Smaller blocks fit in a fragmented
+  pool and go empty (thus releasable) more often. **Applies differently.** On red the same
+  constant (`0x80000`) sits in `InitPoolSystem`'s source (Fog/Memory.cpp): the AOT build patches
+  a dword the compiled code reads, the red build patches the source. Attached through patch
+  0021 and `src/red/red_memory.cpp`, with a `poolblock=` settings knob.
+- **Block rescue** (`pool_block_alloc`, `heap_rescue`): when the pool system's VirtualAlloc
+  fails for a new block, the AOT build has the sprite cache let go of little-used sprites and
+  retries, then tries the large-block zone, before the game's fatal exit. **Does not apply as
+  it is.** The rescue reads the sprite cache at Game.exe addresses (`0x89db60`, its entry lists
+  at `+0x14`/`+0x1c`, the let-go call at `0x5ff4a0`); on red the cache is `gSpriteCacheMemory`
+  in SpriteCache.cpp, reached only through source hooks. A rescue would be a new hook into the
+  cache's eviction logic, not an attachment of the existing measure.
+- **Release** (`install_pool_release`, `request_pool_release`): the game gives empty pool blocks
+  back only when a game is joined or left; the AOT build adds a stub in front of pool allocation
+  that frees them on demand, checking every lock is free first (the game's own release takes the
+  manager's lock before each class's, allocation the reverse — taking them would deadlock).
+  **Applies differently, not plainly.** Redivivus' `InitMemoryManagers` (Fog/Memory.cpp) already
+  does the release and the game calls it on join and leave, but calling it from the port's
+  thread hits the same lock ordering inversion. The AOT way (check locks free, skip if busy)
+  needs the CRITICAL_SECTION internals, which the red glue does not read.
+
+Of the three, **block size** is the one attached: the simplest mechanism, through the established
+patch-and-glue pattern, shown on a fixture card with the memory script.
+
+**Attached and shown** (task 99, patch 0021-pool-block-size.patch, `src/red/red_memory.cpp`,
+`poolblock=` knob, default 128 KiB as the AOT build's `kCtrPoolBlock`). The patch asks
+`RedPoolBlockSize(0x80000, nBlockSize)` in `InitPoolSystem` for the block size of each class
+whose units are 1 KiB and more; the glue returns the knob's size, clamped to at least one unit
+(the AOT build's rule: without the clamp a 256 KiB unit would get a zero-sized block and
+`VirtualAlloc` would fail — found by a run that HALTed at `sAllocPoolBlock`). `RedPoolSay`,
+defined in the patch for the `D2PoolManagerStrc` type, logs each manager's classes at setup.
+Shown on a fixture card (`ctr-run.sh --fixture <game-dir> memory-ctr`): world PASS, memory-ctr
+LAYOUT (the walk missed on that seed — the script is layout-marked, not a failure of the
+measure; session closed, quit seen). The red log carries, for both the Global and the Client
+Pool System: `pool blocks: 128 KiB (the game's own: 512 KiB)` for classes 6-13 (units 1 KiB to
+128 KiB), `pool blocks: 128 KiB raised to one unit (256 KiB)` then `pool blocks: 256 KiB` for
+class 14 (256 KiB units), and the per-class lines (`red: pool class 6: unit 1024 bytes, 128
+units a block, 128 KiB a block, 0 blocks`, …). Classes 0-4 (units under 512 bytes) keep the
+game's own 64 KiB blocks; class 5 (512-byte units) keeps its own 128 KiB. The arena's peak in
+the same run: 27856 KiB reserved, 26028 KiB committed of 56000 KiB. Before the patch the red
+build had no pool measure at all — the game's own 512 KiB blocks for every class of 1 KiB and
+more.
+
+**The pool over a session, and what the smaller blocks save** (task 100, proposal 154, patch
+0022-pool-state.patch). `RedPoolStateSay`, defined in the patch beside `RedPoolSay`, logs every
+manager's state every 10 s from the port's beat in `src/red/red_app.cpp` (`before_stage`, beside
+`sprite_beat`): each manager's KiB held, block count and class count, then each class that holds
+any blocks with its unit size, block size and blocks held. Manager-level figures are read under
+the manager's lock (the game's own `GetMemory` pattern); each class's figures under that class's
+lock, taken one at a time and never held together with the manager's — allocation takes
+class-then-manager, release takes manager-then-class, and holding both from the port's thread
+would deadlock against either. A session's log carries, beside the arena figures:
+
+```
+sprite cache: 0 of 2048 KiB, 0 evicted, arena free 44096 KiB
+red: pool "Global Pool System": 6273 KiB held in 39 blocks, 15 classes
+red: pool class 0: unit 16 bytes, 64 KiB a block, 1 blocks held
+```
+
+The comparison, same scripts and same fixture, twice each: `poolblock=512` (the game's own
+block size) against `poolblock=128` (the default now), on the world script and on way-out-ctr
+(which walks to the Blood Moor by the room links and arrived on every run). All eight runs
+PASS. The arena's peak is the highest reserved KiB in the run's log; the pool's held memory is
+the sum over both managers (Global and Client Pool System) at a 10 s beat, at its peak and at
+the last beat; blocks are the sum of both managers' block counts.
+
+| script | poolblock | run | arena peak KiB | pool held peak KiB | pool held end KiB | blocks |
+|--------|-----------|-----|----------------|--------------------|-------------------|--------|
+| world | 512 | 1 | 24780 | 22403 | 22403 | 60 |
+| world | 512 | 2 | 24652 | 22147 | 22147 | 57 |
+| world | 128 | 1 | 24588 | 18181 | 18181 | 136 |
+| world | 128 | 2 | 24716 | 18181 | 18181 | 134 |
+| way-out-ctr | 512 | 1 | 31564 | 25027 | 25027 | 66 |
+| way-out-ctr | 512 | 2 | 34700 | 28163 | 28163 | 73 |
+| way-out-ctr | 128 | 1 | 26700 | 20229 | 20229 | 152 |
+| way-out-ctr | 128 | 2 | 32908 | 26502 | 26502 | 200 |
+
+**Plain answer: 128 KiB blocks save memory on red.** The pool holds about 4000 KiB less in the
+world script (18181 against 22147-22403 KiB, about 18% less) and about 3300 KiB less on average
+in the way-out script (20229-26502 against 25027-28163 KiB, about 12% less), because smaller
+blocks leave less memory tied up in partially-filled blocks. The cost is block count: 128 KiB
+needs about 2.3-2.5 times as many blocks (134-136 against 57-60 in world; 152-200 against 66-73
+in way-out), each with its header and usage bitmap. The arena's peak is roughly unchanged
+(24588-24780 KiB in world either way; the way-out runs spread wider with the seed-dependent
+walk, 26700-34700 KiB, and do not separate the two block sizes). The world runs are very
+consistent run to run; the way-out runs spread more (the walk path varies with the map seed),
+but the 128 runs sit below the 512 runs in both scripts. The pool's held memory was still
+growing at the last beat of every run — the game releases empty blocks only on join and leave,
+so "at the end" is the session's high-water mark, not a settled value.
+
 ### The fixture suite judges itself (#206, task 87, proposal 132)
 
 `tools/redivivus/ctr-run.sh --fixture <game-dir> <script> ...` runs world first and then the

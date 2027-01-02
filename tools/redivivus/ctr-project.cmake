@@ -37,7 +37,7 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinem
 # crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports;
 # the network game's hello and rows (ctr_netplay.cpp, issue #178); the top screen's modes
 # (ctr_top_screen.cpp); the local wireless carrier (ctr_uds.cpp, issue #178, issue #206 row I2).
-foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen ctr_uds)
+foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen ctr_uds ctr_sondiag)
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
 # The stash, panels, extras, World Event, Uber Quest and commands installers are called

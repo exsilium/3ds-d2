@@ -210,6 +210,8 @@ void load()
             g_knobs.beyond_mb = (uint32_t)std::atoi(line + 9);
         else if (std::strncmp(line, "spritemb=", 9) == 0)
             g_knobs.sprite_mb = (uint32_t)std::atoi(line + 9);
+        else if (std::strncmp(line, "poolblock=", 10) == 0)   // task 99, row D5: the pool's block size, KiB
+            g_knobs.pool_block_kib = (uint32_t)std::atoi(line + 10);
         else if (std::strncmp(line, "drawmiss=", 9) == 0)
             g_knobs.draw_miss = std::atoi(line + 9) != 0;
         else if (std::strncmp(line, "soundfirst=", 11) == 0)

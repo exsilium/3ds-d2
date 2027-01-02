@@ -186,6 +186,21 @@ Telemetry next lost GetUnitName_I at 464a60 (status 2, request 1839).
 The main script reached Storage.Init and failed marking an item in the
 stash (Storage.js:738, then line 50). Its buffer row was undefined.
 
+#### Monster names and expansion stash
+
+Request 1814 called GetUnitName_I and 1815 read its result at e0004000.
+All three name calls passed. Red calls D2Client/Unit/CUnit.cpp's GetName
+only for a live monster in ECX with unit data, no other registers and no
+stack arguments. The reply holds at most 127 UTF-16 code units and a zero.
+
+The earlier successful page read at 7a0000 hid a wrong answer in game.
+ExpCharFlag at 7a04f4 was zero-filled. Storage.Init chose four rows for
+classic. With Game.cpp's CheckExpansion supplying the flag, the same
+fixture passed stash initialization and reached Precast.checkCTA.
+Telemetry stopped at GetStatList (6257d0, request 1834, status 2).
+GetItemName succeeded but reading its output failed at request 1897.
+The requested page began 32 bytes before scratch.
+
 ### J2 town calls
 
 Paths below start in Redivivus `Source/` at the pinned revision. Wire numbers select operations.

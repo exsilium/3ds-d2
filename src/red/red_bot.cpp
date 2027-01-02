@@ -18,7 +18,8 @@ struct D2WaypointStrc;
 struct D2SkillStrc;
 struct D2LevelsTxt;
 struct tagPOINT;
-namespace D2Client::GAME::Game { uint8_t GetDificulity(); }
+namespace D2Client::GAME::Game { uint8_t GetDificulity(); int32_t CheckExpansion(); }
+namespace D2Client::UNIT::CUnit { uint16_t *GetName(D2UnitStrc *); }
 namespace D2Client::GAME::Select { D2UnitStrc *GetSelectedUnit(); }
 namespace D2Client::Cursor { D2UnitStrc *GetCursorItem(); }
 namespace D2Client::Waypoint { extern D2WaypointStrc *pWaypoint; }
@@ -171,6 +172,8 @@ static bool skill_of(uint32_t unit, uint32_t skill)
     return false;
 }
 
+static uint16_t monsterName[128];
+static constexpr uint32_t monsterNameKey = 0xe0004000;
 static uint16_t locale[512];
 static constexpr uint32_t localeKey = 0xe0002000;
 
@@ -281,6 +284,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
     case 0x61aaf0:
     case 0x48c060:
     case 0x62fdc0:
+    case 0x464a60:
     case 0x524a30:
         return true;
     }
@@ -379,6 +383,17 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         return item ? D2Common::ITEMS::Items::CalcTransactionCostThunk(
             reinterpret_cast<D2UnitStrc *>(player), item, args[2], q, 148, args[5]) : 0;
     }
+    case 0x464a60: {
+        // The lab asks for monsters only, in ECX, with no stack arguments.
+        if (!player || n || mask != 2) return 0;
+        auto unit = known(x);
+        if (!unit || word(x) != 1 || !word(x + 0x14)) return 0;
+        auto name = UNIT::CUnit::GetName(unit);
+        if (!name) return 0;
+        std::fill_n(monsterName, 128, 0);
+        for (unsigned i = 0; i < 127 && name[i]; ++i) monsterName[i] = name[i];
+        return monsterNameKey;
+    }
     case 0x524a30: {
         if (!player || n || !(mask & 2) || x > 65535) return 0;
         auto p = D2Lang::StrTable::strtable::GetLocaleString(x);
@@ -447,6 +462,9 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     for (uint32_t key : {0x7a6a98, 0x7a0660, 0x7a5208, 0x7a520c})
         scalar(key, load(global(key, 4)));
     field(localeKey, sizeof locale, locale);
+    field(monsterNameKey, sizeof monsterName, monsterName);
+    // ExpCharFlag selects the stash height in the controller.
+    scalar(0x7a04f4, player && D2Client::GAME::Game::CheckExpansion());
 
     // D2LAUNCH_BnData. Project only the two realm fields of D2IniConfigStrc.
     // The launcher record also contains account and password storage.

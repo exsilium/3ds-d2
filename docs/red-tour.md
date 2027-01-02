@@ -88,7 +88,24 @@ The red log's lines carry no timestamps, so each number says how it was read:
 
 ## The table
 
-(Act by act, red beside AOT; filled in as the runs complete.)
+One row per act and build; the red column is measured, the AOT column is filled in as its
+runs complete. "Tap → first frame" is the entry load's long frame gap and, for each hop, the
+longest gap in the ~10 s frames window the area line fell in (the log lines carry no
+timestamps; the window is the bound). fps are the `red: frames:` windows segmented by the
+script's phases. Arena figures are KiB of the 55872 KiB arena.
+
+| Act | Build | Route (how into the outdoor level) | Tap → first frame | Longest gap, where | fps standing / moving | Arena peak reserved; free min | Sprite cache peak; evictions | Sound | Faults / refusals |
+|---|---|---|---|---|---|---|---|---|---|
+| I | red | Rogue Encampment → Blood Moor, **walked out** through the gate (`leave 2`) and back | entry load 2499 ms (one window, fps 1.1); the waypoint travel's area line inside one window (gap 109 ms) — no stall | 281 ms walking out; 141–167 ms fighting | 23.1 standing / 8.6–12.2 fighting; 21–24 back in town | 45200 reserved, 43356 committed at exit; free min 10932 | 11386 of 16384; **0** | load medians ≤ 382 ms; held ≤ 3994 of 5120 | none |
+| I | AOT | same, walked out | run pending | | | | | | |
+| II | red | Lut Gholein → Dry Hills, **waypoint** (panel row 2) and back | entry load 2431 ms; each of the three hops' area line inside one window (gaps 100–147 ms) — no stall | 183 ms idle in town after the tour (the refusal window) | 17.6–19.4 standing / 14.8–18.9 fighting; 20.3 back in town | 52172 reserved, 50212 committed at the return; free min 3764; then `no room in the arena for 320 KiB` | 16344 of 16384, governor shrank the limit to 4096; ~895 evicted | held ≤ 5119 of 5120; town load medians up to 1717 ms | arena refusal, fatal SFILE.CPP 4668 after the tour completed |
+| II | AOT | same, waypoint | run pending | | | | | | |
+| III | red | Kurast Docks → Spider Forest, waypoint (row 1) and back | run pending | | | | | | |
+| III | AOT | same | run pending | | | | | | |
+| IV | red | Pandemonium Fortress → City of the Damned, waypoint (row 1) and back | run pending | | | | | | |
+| IV | AOT | same | run pending | | | | | | |
+| V | red | Harrogath → Frigid Highlands, waypoint (row 1) and back | run pending | | | | | | |
+| V | AOT | same | run pending | | | | | | |
 
 ## Findings, ordered by how much a player would feel them
 

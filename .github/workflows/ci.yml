@@ -54,6 +54,8 @@ jobs:
         run: sh tests/paths/run.sh
       - name: test patch-offsets (every red patch hunk at offset 0, no fuzz, proposal 131)
         run: sh tests/patch-offsets/run.sh
+      - name: test ctr-judge (the judging's own test on made-up logs, proposal 141)
+        run: bash tools/redivivus/ctr-judge-test.sh
       - name: test host
         run: scripts/docker.sh test host
       - name: test x86

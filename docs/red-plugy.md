@@ -57,7 +57,10 @@ RED_SCREENS=68 tools/redivivus/ctr-run.sh --fixture "$GAME_DIR" g2-store g2-load
 The runner prints the suite directory under `build/redivivus/ctr`. It links
 the game directory into a fresh portable card, creates Tester with `world`,
 then reuses that card for the scripts in order. It discards the card on
-exit. Set `FIXTURE_SECONDS` to change the 180-second limit per run.
+exit. The cap per run comes from the script's own last step, twice over plus a
+minute (`judge_cap` in `tools/redivivus/ctr-judge.sh`: the script's clock is the
+emulated one, which runs slower than the wall's under load, and the session
+close after the quit takes its own time). Set `FIXTURE_SECONDS` to override it.
 The same mode accepts other scripts, for example `--fixture "$GAME_DIR" pick-ctr`.
 
 In the printed directory check the following.

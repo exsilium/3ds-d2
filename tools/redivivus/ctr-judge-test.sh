@@ -8,6 +8,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/tools/redivivus/ctr-judge.sh"
+mkdir -p "$ROOT/build"   # build/ is gitignored: a fresh checkout (CI, a lab clone) does not have it
 tmp="$(mktemp -d "$ROOT/build/ctr-judge-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 pass=0 fail=0

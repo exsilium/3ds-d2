@@ -1,0 +1,11 @@
+# The opening cinematics let play on red (issue #206 row F2, task 113): no click while the two
+# logos play (367 and 184 frames at 24 fps, ~16 s and ~8 s). Their sound is in the log lines —
+# the sink's open / first-write / first-sound-out / periodic / close lines and the player's
+# first-frame and drift lines; a scripted shot cannot capture a video frame (the shot slot
+# waits for a game frame), so none is asked mid-video. On a fresh card the intro follows the
+# logos and is skipped by the click at 40 s (on the menu after the logos, a right click does
+# nothing); the menu is then stood in — the game's own channel taking over — and quit.
+# fixture-mark: sound
+40000 click 400 300 right
+50000 shot cine-menu.bmp
+80000 quit

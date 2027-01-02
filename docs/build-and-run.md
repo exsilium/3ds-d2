@@ -27,7 +27,8 @@ scripts/docker.sh repro            # two clean builds from different paths must 
 scripts/docker.sh lock             # regenerate containers/toolchain.lock after an image change
 sh tests/version/run.sh            # scripts/version.sh against the tags a commit may carry; no Docker, no game files
 sh tests/paths/run.sh              # no machine path or person's name in a committed file (proposal 130, issue #206); no Docker, no game files
-sh tests/patch-offsets/run.sh      # every tools/redivivus/patches hunk at offset 0, no fuzz (proposal 131, issue #206); needs the redivivus submodule, no Docker, no game files
+sh tests/patch-offsets/run.sh      # every tools/redivivus/patches hunk at offset 0, no fuzz, and every hunk read by the check itself, so the verdict does not depend on the machine's patch(1) (proposal 131, task 114, issue #206); needs the redivivus submodule, no Docker, no game files
+sh tests/patch-offsets/test.sh     # the reading's own test: the 23 patches pass, the old 0022 (a fixture beside the test) and a bare empty line inside a hunk fail (proposal 170, issue #206); needs the redivivus submodule, no Docker, no game files
 ```
 
 The build ID is a hash of `src/`, both apps' build rules, the `Dockerfile`, the CPU backend's patch series and the CIA packaging. It appears on screen, in log file names, in the SD fixture and in `manifest.json`. A commit hash is recorded too once the repository has commits.
@@ -96,7 +97,7 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 
 | Job | What it runs | Game files |
 |---|---|---|
-| Tests without game files | `sh tests/version/run.sh`, `sh tests/paths/run.sh` (no machine path or person's name in a committed file, proposal 130), `sh tests/patch-offsets/run.sh` (every red patch hunk at offset 0, proposal 131); `test host`, `x86`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `menu`, `controls`; `build release` (`cpu` and `m3`, the Box86 port's own lanes, are run by name, not on every push) | none |
+| Tests without game files | `sh tests/version/run.sh`, `sh tests/paths/run.sh` (no machine path or person's name in a committed file, proposal 130), `sh tests/patch-offsets/run.sh` (every red patch hunk at offset 0, no fuzz, and every hunk read by the check itself, so the verdict does not depend on the machine's patch(1), proposal 131, task 114) and `sh tests/patch-offsets/test.sh` (the reading's own test, proposal 170); `test host`, `x86`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `menu`, `controls`; `build release` (`cpu` and `m3`, the Box86 port's own lanes, are run by name, not on every push) | none |
 | The game in the lane, the check against Box86, the CIA | the program built once (the whole game compiled, `CpuAot`), then `test m4 dist/game 60000`, the bottom-screen touch, Act IV and floor-queue scripts, and `test net` (two games, one hosts and one joins), all on the compiled code; then `test aot` (town walk, fight, Act II) from an empty build folder, whatever the lanes said; then, at a push to `development` and if all passed, `package-cia` for the AOT build | yes, fetched once |
 | The AOT CIA as a pre-release | publishes the CIA the job above built (it has none of the game's files inside) | no |
 

@@ -1,0 +1,3 @@
+function main() {
+  throw new Error("thrower fails on purpose");
+}

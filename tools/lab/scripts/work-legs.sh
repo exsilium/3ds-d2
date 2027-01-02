@@ -39,6 +39,18 @@
 #   any tracking the checkout gave it, the base's above all, is taken out — and push.default
 #   with the branch's own config say where a bare push goes instead. Returns nonzero where the
 #   tracking was not set.
+#
+# bot_submodules_at <clone> <root> [<seconds>]: the bot's own submodules — third_party/kolbot and
+#   third_party/d2bs, which .gitmodules marks update = none so that submodules_at (at-common.sh)
+#   leaves them out and an ordinary clone never has them — each brought into <clone> at the
+#   commit the clone's branch names (proposal 179). The source is first <root>'s own copy where
+#   it has one (.git/modules/<name>: a local fetch, no network, seconds — the url is aimed at
+#   that copy for the one command and put back after, and the submodule's own origin with it, so
+#   that nothing left behind names a machine's path), then the submodule's remote, under the
+#   fetch's time limit (run_limited, <seconds> — 90 unless given, as fetch_remote's). Where
+#   neither gives one, one line says so and the leg returns 0: the round goes on, and a task
+#   that needs the submodule says so itself. A submodule already at its pin is left alone, and
+#   one the branch names no pin for is not its business.
 
 ltmux() {
   local socket="$1"; shift
@@ -115,4 +127,47 @@ branch_tracks_itself() {
     git -C "$clone" config push.default current &&
     git -C "$clone" config "branch.$branch.pushRemote" origin
   fi
+}
+
+bot_submodules_at() {
+  local clone="$1" root="$2" limit="${3:-90}" sub name url st missing=""
+  for sub in third_party/kolbot third_party/d2bs; do
+    name="$sub"   # (the submodule's name is its path, as .gitmodules has it)
+    # (The branch names the pin; where it names none, there is nothing to bring in. Already at
+    # the pin — a round after the first — there is nothing to do either. The status is read
+    # again after every attempt, never trusted from an update's own exit: update = none makes
+    # `submodule update` skip the submodule and still exit 0.)
+    git -C "$clone" rev-parse -q --verify "HEAD:$sub" >/dev/null 2>&1 || continue
+    st="$(git -C "$clone" submodule status -- "$sub" 2>/dev/null | cut -c1)"
+    [ "$st" = " " ] && continue
+    url="$(git -C "$clone" config -f .gitmodules "submodule.$name.url" 2>/dev/null)"
+    if [ -n "$url" ] && [ -d "$root/.git/modules/$name" ]; then
+      # (From the agent's own checkout where it has the submodule: a local fetch, no network,
+      # seconds. The url is aimed at that copy for this one command and put back after, and the
+      # submodule's own origin with it (sync), so that nothing left in the clone names a
+      # machine's path. protocol.file.allow is for this leg's own local path, not for a url out
+      # of .gitmodules. --checkout: the update = none that keeps an ordinary clone from having
+      # these would skip the update otherwise.)
+      git -C "$clone" submodule init -- "$sub" >/dev/null 2>&1
+      git -C "$clone" config "submodule.$name.url" "$root/.git/modules/$name"
+      if [ -d "$clone/.git/modules/$name" ]; then
+        git -C "$clone/.git/modules/$name" remote set-url origin "$root/.git/modules/$name" 2>/dev/null || true
+      fi
+      git -C "$clone" -c protocol.file.allow=always submodule update --init --checkout -- "$sub" >/dev/null 2>&1
+      git -C "$clone" config "submodule.$name.url" "$url"
+      git -C "$clone" submodule sync -- "$sub" >/dev/null 2>&1 || true
+      st="$(git -C "$clone" submodule status -- "$sub" 2>/dev/null | cut -c1)"
+      [ "$st" = " " ] && continue
+    fi
+    # (From the submodule's remote otherwise, under the fetch's time limit: a hung fetch is not
+    # waited out for ever.)
+    run_limited "$limit" git -C "$clone" submodule update --init --checkout -- "$sub" >/dev/null 2>&1
+    st="$(git -C "$clone" submodule status -- "$sub" 2>/dev/null | cut -c1)"
+    [ "$st" = " " ] || missing="$missing $sub"
+  done
+  # (One line for what no source gave, and the round goes on: a task that needs them says so.)
+  if [ -n "$missing" ]; then
+    echo "work.sh:${missing} not brought in (no source gave them): the round goes on; a task that needs them says so"
+  fi
+  return 0
 }

@@ -2167,6 +2167,68 @@ fs.writeFileSync(path.join(process.env.LAB_ROOT ?? ".", "env-seen.json"), JSON.s
   eq("no ...process.env is spread into a spawn's env outside childEnv in src/agent", bad, []);
 }
 
+// ---- the sound firmware reaches everything the agent starts (proposal 165) ----
+// The agent sets DSPFIRM to its own checkout's dist/dspfirm.cdc where that file is there, so a
+// worker in a task clone (which has no dist of its own) finds the firmware; where the file is
+// not, nothing is set and a run says "no firmware file" as before. A started worker sees it
+// where the file exists in the agent's root, and does not where it does not; a value set by
+// whoever started the agent is left as it is. The lab here is the section's own, so nothing of
+// it touches the test above.
+{
+  const firmTmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-dspfirm-"));
+  const firmLab = path.join(firmTmp, "lab");
+  fs.mkdirSync(firmLab, { recursive: true });
+  const seed = path.join(firmTmp, "package.md");
+  fs.writeFileSync(seed, "# The package\n\nWork from the chief alone.\n");
+  const firmDash = await startServer({ port: 0, db: path.join(firmTmp, "lab.db"), root: firmLab, packageSeed: seed });
+  const firmBase = `http://127.0.0.1:${firmDash.port}`;
+  const fj = async (method: string, p: string, body?: unknown) => {
+    const r = await fetch(firmBase + p, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const text = await r.text();
+    let json: any = null;
+    try { json = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: r.status, json };
+  };
+  const envWork = path.resolve(import.meta.dirname, "fake-env-work.mjs");
+  // One case: an agent on a root takes a task, and what its worker wrote of DSPFIRM is read back.
+  const caseRun = async (name: string, root: string, branch: string): Promise<string | null> => {
+    const made = mintToken(firmLab, name);
+    const a = startAgent({ server: firmBase, name, token: made.token, root, described: machine(name, 90), fetchSaves: false, pollMs: 150, syncMs: 250, startedOn: "aaaaaaaaaaaa",
+      workCmd: envWork, viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"), pull: () => ({ ok: false, from: "aaaaaaaaaaaa", to: "aaaaaaaaaaaa", said: "not pulled" }), log: () => {} });
+    try {
+      await until(`${name} registers`, async () => ((await fj("GET", "/api/agents")).json as any[]).some((x) => x.name === name && x.online));
+      const t = await fj("POST", "/api/tasks", { agent: name, title: "A round to see the firmware", goal: "See DSPFIRM.", done_when: "It is seen.", branch });
+      if (t.status !== 200) { check(`${name}: the task is taken`, false, [t.status, t.json]); return null; }
+      const id = t.json.id as number;
+      return await until(`${name}'s worker wrote env.txt`, async () => {
+        const dir = path.join(root, "build/lab/agent/tasks");
+        let names: string[] = [];
+        try { names = fs.readdirSync(dir); } catch { return null; }
+        const n = names.find((x) => x.startsWith(`${id}-`));
+        if (!n) return null;
+        try { return fs.readFileSync(path.join(dir, n, "env.txt"), "utf8").trim() || null; } catch { return null; }
+      }, 30000);
+    } finally { await a.stop(); }
+  };
+  const keptFirm = process.env.DSPFIRM;
+  delete process.env.DSPFIRM;
+  try {
+    const withRoot = path.join(firmTmp, "with-firmware"), withoutRoot = path.join(firmTmp, "without-firmware");
+    fs.mkdirSync(path.join(withRoot, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(withRoot, "dist", "dspfirm.cdc"), "the machine's firmware");
+    fs.mkdirSync(withoutRoot, { recursive: true });
+    eq("a started worker sees DSPFIRM where the file exists in the agent's root", await caseRun("firmware-here", withRoot, "task/dspfirm-here"), `DSPFIRM=${path.join(withRoot, "dist", "dspfirm.cdc")}`);
+    delete process.env.DSPFIRM;   // (what the agent above set on this process: the next case starts clean)
+    eq("and does not where it does not", await caseRun("firmware-not-here", withoutRoot, "task/dspfirm-not-here"), "DSPFIRM=<unset>");
+    process.env.DSPFIRM = "/kept/by/whatever-started-the-agent";
+    eq("and a value set by whoever started the agent is left as it is", await caseRun("firmware-kept", withRoot, "task/dspfirm-kept"), "DSPFIRM=/kept/by/whatever-started-the-agent");
+  } finally {
+    if (keptFirm === undefined) delete process.env.DSPFIRM; else process.env.DSPFIRM = keptFirm;
+    await firmDash.close();
+    fs.rmSync(firmTmp, { recursive: true, force: true });
+  }
+}
+
 // An agent's Docker tag is its own name's, so that two agents on a machine do not share images.
 check("an agent's image tag is its name in lower case", imageTag("Derelict-Reactor") === "derelict-reactor", imageTag("Derelict-Reactor"));
 check("two units of a machine have tags of their own", imageTag("Derelict-Reactor-Unit-2") !== imageTag("Derelict-Reactor"));

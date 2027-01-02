@@ -238,6 +238,12 @@ void Session::present()
     f.video_ms = (uint32_t)(next_show_ * period_us_ / 1000);
     f.video_length_ms = (uint32_t)(frames_ * period_us_ / 1000);
     rt::options().present(f);
+    // The first frame against the first sound (issue #206 row F2, task 113):
+    // how much sound the video's channel had already played when the first
+    // frame went up — the sink's own lines give the sound's side.
+    if (shown_ == 0 && audio_out_)
+        rt::logf("cinematic: first frame shown, %llu frames of sound played",
+                 (unsigned long long)audio_out_->played());
     shown_++;
 }
 
@@ -276,6 +282,16 @@ int Session::finish(const char *how)
         worst = (unsigned)((decode_worst_us_ + 5) / 10);
     rt::logf("cinematic: %s at frame %u/%u: %u shown, %u dropped, decode %u.%02u ms/frame (worst %u.%02u)", how,
              next_show_, frames_, shown_, dropped_, avg / 100, avg % 100, worst / 100, worst % 100);
+    if (audio_out_) {
+        // The drift at the end (issue #206 row F2, task 113): the sound's played
+        // position against the video's, both in ms — the sink's close line gives
+        // the channel's totals beside this.
+        const uint64_t played_us = audio_out_->played() * 1000000 / audio_.rate();
+        const uint64_t video_us = (uint64_t)next_show_ * period_us_;
+        rt::logf("cinematic: %s with sound: %llu ms played against %llu ms of video (drift %lld ms)", how,
+                 (unsigned long long)(played_us / 1000), (unsigned long long)(video_us / 1000),
+                 (long long)(played_us / 1000) - (long long)(video_us / 1000));
+    }
     return -1;
 }
 

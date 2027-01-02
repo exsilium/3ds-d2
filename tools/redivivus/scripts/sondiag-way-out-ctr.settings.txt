@@ -1,0 +1,5 @@
+sdmodel=0
+bottom=map
+maphelp=0
+spritemb=2
+sondiag=1

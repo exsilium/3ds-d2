@@ -133,7 +133,7 @@ First checked at `737103a`, and each row brought up to date by the task that cha
 | Row | Feature | Where it lives | Attached today | The red build today | To attach |
 | --- | --- | --- | --- | --- | --- |
 | J1 | Autoplay scripts, with named bottom-screen targets and state waits | `src/game/autoplay.cpp`, `autoplay.h`, `tests/m4/scripts/`, `src/app/ctr_input.cpp` (apply_pad), `src/app/ctr_game.cpp` (g_autoplay_on) | drives the port's own controls; the state waits read Game.exe addresses (through d2_state.cpp) | **working** — pad-ctr passed seven checks with the shared Autoplay, including named tab targets, bottom waits and UI state checks. | small — revisit the failed Meshif tapunit lookup in red-speed.md against K3. Profile requests still have an empty hook (J3). |
-| J2 | Bot port (TCP 4777, session only) | `src/game/bot_port.cpp`, `src/app/ctr_bot.h`, `src/game/bot_backend_aot.cpp` | Direct guest reads, writes and calls | Partial. Held reads on red cover client readiness, unit buckets, inventory ownership, NPC menus and 27 base-stat tables. In Azahar the controller checked five stats against held reads, toggled inventory, refreshed the quest log, opened Warriv’s Talk, walked to Akara, opened Trade, checked stock ownership, name and price, then closed the panels with an empty cursor. Free mode passed a player read. | Only scratch and five mouse/selection fields are writable. ClickMap, clearing selection and SendPacket remain available. See [town calls](#j2-town-calls) for reads, NPC callbacks, panel controls and inventory traversal. Other calls and stubs, live missiles and tiles, and longer free-mode runs remain open. |
+| J2 | Bot port (TCP 4777, session only) | `src/game/bot_port.cpp`, `src/app/ctr_bot.h`, `src/game/bot_backend_aot.cpp` | Direct guest reads, writes and calls | Partial. Held reads on red cover client readiness, unit buckets, inventory ownership, NPC menus and 27 base-stat tables. In Azahar the controller checked five stats against held reads, toggled inventory, refreshed the quest log, opened Warriv’s Talk, walked to Akara, opened Trade, checked stock ownership, name and price, then closed the panels with an empty cursor. Free mode passed a player read. | Only scratch, five mouse/selection fields and the automap toggle are writable. ClickMap, clearing selection and SendPacket remain available. See [town calls](#j2-town-calls) for reads, NPC callbacks, panel controls and inventory traversal. Other calls and stubs, live missiles and tiles, and longer free-mode runs remain open. |
 | J3 | Traces and profiler runs: sprite, file and frame traces, the guest code profile, the SD benchmark, the controls trace, the heartbeat and hitch counters, the stall watcher | `src/game/sprite_trace.cpp`, `draw_census.cpp`, `frame_trace.cpp`, `storm_reads.cpp`, `src/app/ctr_game.cpp` (profiler_switch, profiler_heartbeat, hitch_heartbeat, stall_main) | sites, plus reads at addresses, plus host counters | **working** — The profiled red-speed Azahar run produced function timings (RED_PROF and RED_UNITS in compat.c and ctr-build.sh). INFO logs frame gaps. | medium — share trace collectors, SD benchmark, heartbeat and stall watcher. Wire profiler controls and game hooks (A6, D group). Instrumentation inflates small calls. |
 | J4 | Checking the game's code against a reference — the lanes' oracle (Box86 and the image today) | `tests/`, `scripts/docker.sh test aot`, `docs/aot.md` | nothing of the game in the app (host lanes) | **attached but not shown** — the uncapped cost is measured on the host (docs/red-speed.md, the 2026-12-31 sections: host CPU per presented frame under qemu, both builds, in the menu, standing and walking in the Rogue Encampment; the red build is in the same range in game, ~9x dearer at the menu; repeated in round 3 with the red build at `-O2` — clang, since the gcc `-O2` fault on entering a game is the Linux arm32 build's under qemu, not the console build's: the console build is gcc Release/`-O2` and plays, corrected in task 69 — with the same figures, so the optimisation level does not move them). No correctness oracle yet; no instruction counts (qemu's user mode has none); no console figures. | large — add reference checks, instruction counts and console behaviour before choosing speed work. |
 
@@ -215,6 +215,31 @@ Telemetry stopped at request 1902 reading the pet and hireling list head
 7bb5bc for GetMonsterOwner. The main script reached default.dbj:234,
 where setting me.automap wrote D2CLIENT_AutomapOn at 7a27e8 (request
 2365). Both were refused with status 1. Release was request 2776.
+
+#### Pet owners and client writes
+
+The engine implements GetMonsterOwner in `10-game.ts` by reading the list
+at 7bb5bc. Red follows up to 4096 entries from RosterPets.cpp:34. For
+each requested record it checks the GUID at +8 with GetRosterOwnerGUID
+(D2Client/Game/RosterPets.cpp:513) against the held owner at +c. Only
+those two fields, HP percent at +1c and the next link at +30 are exposed.
+The direct call at 479150 takes only ECX, a roster GUID or a live monster GUID.
+
+Outside scratch these are the complete four-byte writes. Paths start at
+Redivivus `Source/`. The five ClickMap fields retain their existing ranges.
+
+| Wire name and address | Redivivus variable and definition | Accepted values and purpose |
+|---|---|---|
+| D2CLIENT_AutomapOn 7a27e8 | UI::Draw::GFX_bShowUIFlag.Automap, globals/D2Client.cpp:112, D2Client/D2Client.globals.h:88 | 0 or 1, hide or show the client overlay |
+| SEL_ID 7a6a78 | _Selection::nSelectedUnitGUID, D2Client/Game/Select.cpp:190 | Any 32-bit ID, temporary hover target |
+| SEL_TYPE 7a6a8c | _Selection::eSelectedUnitType, D2Client/Game/Select.cpp:197 | Any 32-bit word, hover type |
+| SEL_SET 7a6a94 | _Selection::bHasSelectedUnit, D2Client/Game/Select.cpp:203 | Any 32-bit word, hover flag |
+| D2CLIENT_MouseY 7a6aac | Cursor::MouseY, D2Client/Engine/Cursor.cpp:118 | Any 32-bit coordinate, pointer position |
+| D2CLIENT_MouseX 7a6ab0 | Cursor::MouseX, D2Client/Engine/Cursor.cpp:119 | Any 32-bit coordinate, pointer position |
+
+The port logs the address and size of refused writes. Script filenames
+and lines exist only on the controller. Match the refusal to the script
+stack there, since op 3 carries just the address and bytes.
 
 ### J2 town calls
 

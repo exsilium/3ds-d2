@@ -22,6 +22,7 @@ struct D2LevelsTxt;
 struct tagPOINT;
 namespace D2Client::GAME::Game { uint8_t GetDificulity(); int32_t CheckExpansion(); }
 namespace D2Client::UNIT::CUnit { uint16_t *GetName(D2UnitStrc *); }
+namespace D2Client::GAME::RosterPets { uint32_t GetRosterOwnerGUID(uint32_t); }
 namespace D2Client::GAME::Select { D2UnitStrc *GetSelectedUnit(); }
 namespace D2Client::Cursor { D2UnitStrc *GetCursorItem(); }
 namespace D2Client::Waypoint { extern D2WaypointStrc *pWaypoint; }
@@ -116,6 +117,7 @@ static uint32_t word(uint32_t address)
     return value;
 }
 
+static constexpr uint32_t automapOn = 0x7a27e8; // GFX_bShowUIFlag.Automap
 static constexpr uint32_t clickFields[] = {0x7a6a78, 0x7a6a8c, 0x7a6a94, 0x7a6aac, 0x7a6ab0};
 bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
 {
@@ -123,13 +125,17 @@ bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
         std::memcpy(reinterpret_cast<void *>(at), data, n);
         return true;
     }
-    for (auto key : clickFields) {
-        if (at != key || n != 4) continue;
-        auto p = global(key, 4);
-        if (!p) return false;
-        std::memcpy(const_cast<uint8_t *>(p), data, 4);
-        return true;
+    if (n == 4) {
+        bool allowed = at == automapOn && load(static_cast<const uint8_t *>(data)) <= 1;
+        for (auto key : clickFields) allowed |= at == key;
+        if (allowed) {
+            if (auto p = global(at, 4)) {
+                std::memcpy(const_cast<uint8_t *>(p), data, 4);
+                return true;
+            }
+        }
     }
+    rt::logf("bot port: refused write %08lx (%lu bytes)", (unsigned long)at, (unsigned long)n);
     return false;
 }
 
@@ -155,6 +161,19 @@ static uint32_t find_unit(Visit visit)
         }
     }
     return 0;
+}
+
+// Removed mercenaries can still have an owner in the client roster.
+template<class Visit>
+static bool find_pet(uint32_t pet, Visit visit)
+{
+    for (unsigned i = 0; pet && i < 4096; ++i) {
+        uint8_t record[0x34];
+        if (!red_arena_read(pet, record, sizeof record)) break;
+        if (visit(pet, record)) return true;
+        pet = load(record + 0x30);
+    }
+    return false;
 }
 
 static D2UnitStrc *known(uint32_t at, bool item = false)
@@ -214,7 +233,6 @@ static const char *refused_name(uint32_t va)
     case 0x00458D40: return "InitAutomapLayer_I";
     case 0x00458F40: return "RevealAutomapRoom";
     case 0x00479080: return "GetUnitHPPercent";
-    case 0x00479150: return "GetMonsterOwner";
     case 0x00479FC0: return "LeaveParty";
     case 0x0048A0D0: return "Transmute";
     case 0x0048DD90: return "LoadItemDesc";
@@ -275,6 +293,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
     case 0x4538d0:
     case 0x45adf0:
     case 0x45ae20:
+    case 0x479150:
     case 0x6257d0:
     case 0x625480:
     case 0x620bb0:
@@ -347,6 +366,14 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         D2Common::Units::GetCoords(unit, reinterpret_cast<tagPOINT *>(point));
         return point[va == 0x45ae20];
     }
+    case 0x479150:
+        if (mask != 2 || n || !player) return 0;
+        if (!find_pet(load(global(0x7bb5bc, 4)), [&](auto, auto record) {
+            return load(record + 8) == x;
+        }) && !find_unit([&](auto u, auto type) {
+            return type == 1 && word(u + 8) == x;
+        })) return 0;
+        return GAME::RosterPets::GetRosterOwnerGUID(x);
     case 0x6257d0: {
         if (mask || n != 3 || args[1] || args[2] != 0x40) return 0;
         auto unit = known(args[0]);
@@ -493,6 +520,8 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     field(0x6ce270, 1, &minimum);
     // Server packet 0x97 toggles this tab when a weapon swap completes.
     scalar(0x7bcc4c, D2Client::UI::Inv::gbInvExpansionTabVisible);
+    const auto pets = player ? load(global(0x7bb5bc, 4)) : 0;
+    scalar(0x7bb5bc, pets);
     scalar(playerKey, player);
     scalar(actKey, act);
     scalar(0x7d55bc, load(global(0x7d55bc, 4)));
@@ -584,6 +613,23 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
         if (auto buckets = global(key, 3072)) field(key, 3072, buckets);
 
     if (player && va >= 0x1000000 && va < 0xf0000000) {
+        // The lab looks up owners and HP locally from this held list.
+        // Expose only the fields it traverses, checking ownership by GUID.
+        const bool mismatch = find_pet(pets, [&](auto pet, auto record) {
+            if (!overlaps(pet, 0x34)) return false;
+            const auto id = load(record + 8);
+            const auto owner = D2Client::GAME::RosterPets::GetRosterOwnerGUID(id);
+            if (owner != load(record + 0xc)) return true;
+            scalar(pet + 8, id);
+            scalar(pet + 0xc, owner);
+            scalar(pet + 0x1c, load(record + 0x1c));
+            scalar(pet + 0x30, load(record + 0x30));
+            return false;
+        });
+        if (mismatch) {
+            rt::logf("bot port: pet owner mismatch");
+            return nullptr;
+        }
         // Keep the 136-byte controller view separate from the 116-byte
         // allocation. A held walk visits buckets in a fixed order.
         uint32_t slot = 0xe1000000;

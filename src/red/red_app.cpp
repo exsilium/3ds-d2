@@ -1,3 +1,4 @@
+#include "red/red_bot.h"
 // The port's side of the red build while its game runs (issue #206; docs/red-parity.md rows B1
 // and C1): what is done from the game's message pump (RedPump: include/red_core.h), and the
 // bottom screen.
@@ -16,6 +17,7 @@
 #include "red/red_reads.h"
 #include "red/red_pacing.h"
 #include "app/ctr_bottom.h"
+#include "app/ctr_bot.h"
 #include "app/ctr_input.h"
 #include "app/ctr_netplay.h"
 #include "app/ctr_top_screen.h"
@@ -71,7 +73,7 @@ bool g_autoplay_on;
 uint32_t g_prof_on, g_heap_room = ~0u, g_heap_room_low = ~0u, g_heap_refused, g_heap_refused_first;
 uint64_t g_base_us;   // the port's clock: from the first pump with the game's window there
 
-uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us) / 1000 : 0; }
+uint64_t now_ms() { return g_base_us ? (rt::now_us() - g_base_us - game::bot::paused_us()) / 1000 : 0; }
 
 void load_autoplay()
 {
@@ -102,7 +104,11 @@ void setup()
     shell.autoplay_on = &g_autoplay_on;
     input::Hooks h;
     h.service = session::apt_service;   // HOME, the settings' save, the close
-    h.bot_port_pump = [] {};
+    h.bot_port_pump = [] {
+        bot::follow(g_ss, (g_ss.port_options() & game::kPortBotPort) != 0);
+        static d2rt::Cpu cpu;
+        game::bot_port_pump(cpu);
+    };
     h.now_ms = now_ms;
     h.log = [](const char *line) { std::printf("%s\n", line); };
     h.show_status = [](const char *line) { std::printf("%s\n", line); };
@@ -198,6 +204,7 @@ void pump()
 {
     if (!red_input_ready()) return;
     if (!g_base_us) {
+        game::bot::install_clock();
         g_base_us = rt::now_us();
         setup();
     }
@@ -257,7 +264,7 @@ void load_settings()
     sh.draw_phases_set = [](bool) {};
     settings::setup(ss, sh);
     settings::load();
-    // Sound diagnostics (issue #206 row F3): a settings.txt key for a scripted
+// Sound diagnostics (issue #206 row F3): a settings.txt key for a scripted
     // run, as the profiler's "sound clipping" row is on the AOT build (where
     // the INFO tab's checklist starts it). The shared unit's counters are fed
     // by the patch to DirectSound.cpp (tools/redivivus/patches/0020).
@@ -274,6 +281,8 @@ void load_settings()
             std::fclose(f);
         }
     }
+    if (settings::knobs().bot_port)
+        g_ss.set_port_options(g_ss.port_options() | game::kPortBotPort);
     d2rt::Cpu reads;
     start_files(reads);
     game::install_sound_defer(reads, settings::knobs().sound_defer);
@@ -320,6 +329,8 @@ void before_stage(const rt::Frame &f)
 
     // The bottom screen's map (src/game/automap.cpp): the frame it takes the units' marks from,
     // and whether and how often it is wanted, as ctr_game.cpp's own hook says them.
+    if (!f.yuv[0])
+        game::bot_port_frame(f.pixels, f.width, f.height, f.stride, f.palette);
     game::automap_frame(f.pixels, f.width, f.height, f.stride);
     game::set_automap_capture(g_ss.wants_automap(), g_ss.map_ms(), g_ss.map_scale());
 }

@@ -347,3 +347,25 @@
 # Game.exe addresses, so no row here can name them. The fix belongs in the port's code:
 # natives receiving host pointers should dereference them directly (Cpu::hostptr) instead of
 # routing them through guest_read. See the task 77 report.
+
+# Held bot reads. The NPC table's native stride is 44 (patch 0014).
+007A0634 4 4 D2Client::GAME::Game::sgpDrlgAct
+007A5270 3072 3072 D2Client::UNIT::CUnit::ClientSideUnitHashTables
+00726C48 2112 2112 D2Client::NPC::D2NpcMenuOptions
+0096D470 4 4 D2Common::DATATBLS::ObjectTbls::sgpTxtObjects
+0096D474 4 4 D2Common::DATATBLS::ObjectTbls::nTxtObjectsSize
+0096CA08 4 4 D2Common::DATATBLS::LvlTbls::sgpTxtLvlMaze
+0096CA0C 4 4 D2Common::DATATBLS::LvlTbls::nTxtLvlMazeSize
+0096CA10 4 4 D2Common::DATATBLS::LvlTbls::sgpTxtLvlSub
+0096CA14 4 4 D2Common::DATATBLS::LvlTbls::nTxtLvlSubSize
+0096C9F0 4 4 D2Common::DATATBLS::LvlTbls::pTxtLvlTypes
+0096C9FC 4 4 D2Common::DATATBLS::LvlTbls::nTxtLvlTypesSize
+0096CA98 8 8 D2Common::DATATBLS::ItemTbls::nTxtRunesSize
+0096CA90 8 8 D2Common::DATATBLS::ItemTbls::nTxtGemsSize
+0096D628 4 4 D2Common::Txt::Cube::pTxtCubeMain
+0096D62C 4 4 D2Common::Txt::Cube::nTxtCubeMainSize
+00725A74 4 4 D2Client::NPC::D2NpcMenuOptionsCount
+
+# The controller saves the held selection and chooses the walk/run flag.
+007A6A98 4 4 D2Client::_Selection::bCanSelectUnit
+007A0660 4 4 D2Client::GAME::Game::gnAlwaysRun

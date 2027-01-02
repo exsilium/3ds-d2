@@ -616,11 +616,17 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
         field(launchKey + 0xd5, 8, config + 0xd5);
         field(launchKey + 0x22d, 24, config + 0x22d);
     }
-    scalar(0x7c0d43, player ? uintptr_t(D2Client::UI::npcmenu::GetQuestInfo()) : 0);
+    // 10-game.ts tests quest bits locally, just as GetQuestState does.
+    const auto quest = player ? uintptr_t(D2Client::UI::npcmenu::GetQuestInfo()) : 0;
+    scalar(0x7c0d43, quest);
+    if (quest) {
+        field(quest, 4);
+        const auto bits = word(quest);
+        if (bits) field(bits, 0x60);
+    }
     scalar(0x7bf081, player ? uintptr_t(D2Client::Waypoint::pWaypoint) : 0);
-    // The local stat reader tests the same FMIN bit as StatsGetCurrentStat.
-    const uint8_t minimum = Fog::BitBuffer::gadwBitMasks[2];
-    field(0x6ce270, 1, &minimum);
+    // Shared by local quest, stat and state tests.
+    field(0x6ce268, sizeof Fog::BitBuffer::gadwBitMasks, Fog::BitBuffer::gadwBitMasks);
     // Server packet 0x97 toggles this tab when a weapon swap completes.
     scalar(0x7bcc4c, D2Client::UI::Inv::gbInvExpansionTabVisible);
     const auto pets = player ? load(global(0x7bb5bc, 4)) : 0;

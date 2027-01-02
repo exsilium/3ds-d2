@@ -1,14 +1,15 @@
+diff --git a/Source/Fog/Memory.cpp b/Source/Fog/Memory.cpp
 --- a/Source/Fog/Memory.cpp
 +++ b/Source/Fog/Memory.cpp
-@@ -17,5 +17,6 @@
+@@ -17,6 +17,7 @@
  // one unit); RedPoolSay, defined below, logs a manager's pools.
  extern "C" uint32_t RedPoolBlockSize(uint32_t original, uint32_t unit);
  extern "C" void RedPoolSay(void *manager);
 +extern "C" void RedPoolStateSay();
  #endif
  #if !defined(_WIN32) && D2_MAC_CARBON
-@@ -1022,5 +1023,48 @@
-     }
+ // The Mac layer's critical section is a pthread mutex (0x2c bytes, not 0x18).
+@@ -1023,4 +1024,47 @@ extern "C" void RedPoolSay(void *manager) {
  }
  #endif
  

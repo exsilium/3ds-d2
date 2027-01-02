@@ -615,6 +615,15 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
             auto room = word(act + 0x10);
             for (unsigned i = 0; room && i < 256; ++i, room = word(room + 0x7c)) {
                 field(room + 0x10, 4);
+                field(room + 0x20, 4);
+                const auto grid = word(room + 0x20);
+                if (grid) {
+                    // The collision map is an inline array of 16-bit cells.
+                    field(grid + 0x20, 4);
+                    const auto w = word(grid + 8), h = word(grid + 12);
+                    if (w && h && w <= 65536 / h && word(grid + 0x20) == grid + 0x24)
+                        field(grid + 0x24, w * h * 2);
+                }
                 field(room + 0x4c, 16);
                 field(room + 0x74, 4);
                 field(room + 0x7c, 4);

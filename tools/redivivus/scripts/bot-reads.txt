@@ -6,4 +6,4 @@
 31000 click 690 555
 37000 click 400 285
 75000 shot camp.bmp
-120000 quit
+150000 quit

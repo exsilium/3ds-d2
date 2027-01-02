@@ -1,0 +1,56 @@
+--- a/Source/D2Common/Drlg/Preset.cpp
++++ b/Source/D2Common/Drlg/Preset.cpp
+@@ -2058,6 +2058,11 @@
+     DrlgGrid::ResetGrid(&tmpGrid);
+     return pLastRoomEx;
+ }
++
++#ifdef __3DS__
++extern "C" int RedSelectPresetLayer(eD2LevelId level);
++extern "C" void RedRestorePresetLayer(int previous);
++#endif
+ 
+ // Preset level initialization: allocate DRLG map from LvlPrest, build area, set random map selector, run automap hooks for town/non-town levels, ensure adjacent levels initialized, and init all RoomEx for automap.
+ // 1.14d mac: 0016100b
+@@ -2100,11 +2105,19 @@
+ 
+       pRoomEx = pLevel->pRoomExFirst;
+       if (pRoomEx) {
++#ifdef __3DS__
++        // All these rooms belong to one level. Keep its map selected so the
++        // client callback need not save and reload two layers for every room.
++        const int previous = RedSelectPresetLayer(eLevelId);
++#endif
+         do {
+           DUNGEON::Dungeon::InitRoomEx(pRoomEx);
+           pLevel->pDrlg->pfAutoMap(pRoomEx->pRoom);
+           pRoomEx = pRoomEx->pRoomExNext;
+         } while (pRoomEx);
++#ifdef __3DS__
++        RedRestorePresetLayer(previous);
++#endif
+ 
+         return;
+       }
+--- a/Source/D2Client/UI/Automap.cpp
++++ b/Source/D2Client/UI/Automap.cpp
+@@ -1502,6 +1502,19 @@
+     nAutoMapRevealDelay = 2;
+ }
+ 
++#ifdef __3DS__
++extern "C" int RedSelectPresetLayer(eD2LevelId level) {
++    const int previous = sgpAutomapLayerEx ? sgpAutomapLayerEx->nLayer : -1;
++    sAddLayer(D2Common::DATATBLS::LvlTbls::LevelDefsGetLine(level)->Layer);
++    return previous;
++}
++
++extern "C" void RedRestorePresetLayer(int previous) {
++    // With no earlier layer the first reveal leaves this one selected.
++    if (previous != -1) sAddLayer(previous);
++}
++#endif
++
+ // 1.14d mac: 00098aa2
+ void __stdcall RevealRoomCallback(D2RoomStrc * pRoom) {
+     int nLayer = sgpAutomapLayerEx ? sgpAutomapLayerEx->nLayer : -1;

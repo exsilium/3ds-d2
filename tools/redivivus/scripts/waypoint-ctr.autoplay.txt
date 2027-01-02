@@ -1,0 +1,10 @@
+# Harrogath to Kurast Docks through the waypoint panel, without the bot.
+37000 wait ingame
+39000 expect level109
+39500 circle -98 -100
+44000 circle 0 0
+44800 tapobject 429 ui20
+46500 expect ui20
+47000 tap 160 15
+48500 tap 110 77
+58500 expect level75

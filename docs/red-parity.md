@@ -133,9 +133,265 @@ First checked at `737103a`, and each row brought up to date by the task that cha
 | Row | Feature | Where it lives | Attached today | The red build today | To attach |
 | --- | --- | --- | --- | --- | --- |
 | J1 | Autoplay scripts, with named bottom-screen targets and state waits | `src/game/autoplay.cpp`, `autoplay.h`, `tests/m4/scripts/`, `src/app/ctr_input.cpp` (apply_pad), `src/app/ctr_game.cpp` (g_autoplay_on) | drives the port's own controls; the state waits read Game.exe addresses (through d2_state.cpp) | **working** — pad-ctr passed seven checks with the shared Autoplay, including named tab targets, bottom waits and UI state checks. | small — revisit the failed Meshif tapunit lookup in red-speed.md against K3. Profile requests still have an empty hook (J3). |
-| J2 | Bot port (TCP 4777, session only) | `src/game/bot_port.cpp`, `src/app/ctr_bot.h`, `src/game/bot_backend_aot.cpp` | Direct guest reads, writes and calls | Partial. Held reads on red cover client readiness, unit buckets, inventory ownership, NPC menus and 27 base-stat tables. In Azahar the host controller toggled inventory, walked to Warriv, opened Talk and received the quest log after sending a refresh. Free mode passed a player read. | Only scratch and five mouse/selection fields are writable. Calls cover ClickMap, clearing selection, Warriv’s Talk and SendPacket. Other calls and stubs, live missiles and tiles, and longer free-mode runs remain open. |
+| J2 | Bot port (TCP 4777, session only) | `src/game/bot_port.cpp`, `src/app/ctr_bot.h`, `src/game/bot_backend_aot.cpp` | Direct guest reads, writes and calls | Partial. Held reads on red cover client readiness, unit buckets, inventory ownership, NPC menus and 27 base-stat tables. In Azahar the controller checked five stats against held reads, toggled inventory, refreshed the quest log, opened Warriv’s Talk, walked to Akara, opened Trade, checked stock ownership, name and price, then closed the panels with an empty cursor. Free mode passed a player read. | Only scratch, five mouse/selection fields and the automap toggle are writable. ClickMap, clearing selection and SendPacket remain available. See [town calls](#j2-town-calls) for reads, NPC callbacks, panel controls and inventory traversal. Other calls and stubs, live missiles and tiles, and longer free-mode runs remain open. |
 | J3 | Traces and profiler runs: sprite, file and frame traces, the guest code profile, the SD benchmark, the controls trace, the heartbeat and hitch counters, the stall watcher | `src/game/sprite_trace.cpp`, `draw_census.cpp`, `frame_trace.cpp`, `storm_reads.cpp`, `src/app/ctr_game.cpp` (profiler_switch, profiler_heartbeat, hitch_heartbeat, stall_main) | sites, plus reads at addresses, plus host counters | **working** — The profiled red-speed Azahar run produced function timings (RED_PROF and RED_UNITS in compat.c and ctr-build.sh). INFO logs frame gaps. | medium — share trace collectors, SD benchmark, heartbeat and stall watcher. Wire profiler controls and game hooks (A6, D group). Instrumentation inflates small calls. |
 | J4 | Checking the game's code against a reference — the lanes' oracle (Box86 and the image today) | `tests/`, `scripts/docker.sh test aot`, `docs/aot.md` | nothing of the game in the app (host lanes) | **attached but not shown** — the uncapped cost is measured on the host (docs/red-speed.md, the 2026-12-31 sections: host CPU per presented frame under qemu, both builds, in the menu, standing and walking in the Rogue Encampment; the red build is in the same range in game, ~9x dearer at the menu; repeated in round 3 with the red build at `-O2` — clang, since the gcc `-O2` fault on entering a game is the Linux arm32 build's under qemu, not the console build's: the console build is gcc Release/`-O2` and plays, corrected in task 69 — with the same figures, so the optimisation level does not move them). No correctness oracle yet; no instruction counts (qemu's user mode has none); no console figures. | large — add reference checks, instruction counts and console behaviour before choosing speed work. |
+
+### J2 lab engine
+
+On red at `b27b0ba`, Azahar with the DuringCh5Mid fixture, `play=stash`,
+`botport=4777` and `tests/m4/scripts/bot.txt`, I ran the first documented
+experiment unchanged from `tools/lab` with
+`node src/run.ts --experiment hammerdin-baal --profile azahar --ms 480000`.
+The runner needed the red title folder `0d2d3e00`. These are all the wire
+requests in order on the near link. Addresses and locale IDs are hex.
+Answered means the port accepted the request. No subsequent step proved
+an accepted result wrong. The script ended before its first wait.
+
+| Request | Operation | Red |
+|---|---|---|
+| 1–10 | Info, including nine timing probes | Answered |
+| 11 | Read 64 KiB at 401000 | Refused. The optional bandwidth probe exceeds the 4096-byte read limit. The engine continued. |
+| 12 | Info | Answered |
+| 13–14 | Read 4096 bytes each at 7a6000, 7d5000 | Answered both |
+| 15–27 | GetLocaleString (524a30), IDs b4c, b4b, b4e, b4d, b4f, bd1, bcf, bd6, bd7, bd2, bd4, c2a, bd0 | Answered each |
+| 28–40 | GetLocaleString, IDs 3f3, 3f2, 3f1, 3f0, 3f8, 3f9, 3f5, 57ce, 57cd, 57cc, 57d0, 57d3, b4a | Answered each |
+| 41 | Read 4096 bytes at 7a0000 | Answered |
+| 42 | Read 4096 bytes at 779000 | Refused (status 1). NTItemParser asked for `me.realm`. The D2BS getter failed reading `D2LAUNCH_BnData` at 7795d4. |
+| 43 | Release | Answered |
+
+#### Realm reads
+
+Red now uses `D2Launch::MainMenus::D2IniData_launcher` (D2Launch/Src/MainMenus.cpp)
+for 7795d4. The initial wire record at e0003000 exposed only the first eight bytes of
+`szREALM` and the 24 bytes of `szCharacterRealm` at D2BS offsets d5 and 22d.
+Other bytes in that page are zero. No account or password bytes are mapped.
+
+On the same run repeated, requests 42 and 43 read 779000 and e0003000
+successfully. The first wait was request 49. Autoplay reached the game.
+LabTelemetry stopped reading HP at 6ce270 (request 1833, the minimum-stat
+mask), then default.dbj stopped checking the shield at 7bcc4c (request
+1868, D2CLIENT_bWeapSwitch). Both page reads returned status 1.
+
+#### HP and weapon set
+
+The next run read 6ce000 at request 1836 and 7bc000 at 1874. Both passed.
+The minimum mask comes from `Fog::BitBuffer::gadwBitMasks[2]` as in
+D2Common/Stats/StatsEx.cpp, with the stat list owner at offset 44.
+The held HP read and GetUnitStat (stat 6, layer 0) agreed. Packet 97 in
+D2Client/Game/SCmd.cpp calls ToggleExpansionTab in UI/Inv.cpp, which
+changes `gbInvExpansionTabVisible`. Red reads that flag without swapping.
+
+Telemetry next lost GetUnitName_I at 464a60 (status 2, request 1839).
+The main script reached Storage.Init and failed marking an item in the
+stash (Storage.js:738, then line 50). Its buffer row was undefined.
+
+#### Monster names and expansion stash
+
+Request 1814 called GetUnitName_I and 1815 read its result at e0004000.
+All three name calls passed. Red calls D2Client/Unit/CUnit.cpp's GetName
+only for a live monster in ECX with unit data, no other registers and no
+stack arguments. The reply holds at most 127 UTF-16 code units and a zero.
+
+The earlier successful page read at 7a0000 hid a wrong answer in game.
+ExpCharFlag at 7a04f4 was zero-filled. Storage.Init chose four rows for
+classic. With Game.cpp's CheckExpansion supplying the flag, the same
+fixture passed stash initialization and reached Precast.checkCTA.
+Telemetry stopped at GetStatList (6257d0, request 1834, status 2).
+GetItemName succeeded but reading its output failed at request 1897.
+The requested page began 32 bytes before scratch.
+
+#### Stat lists and scratch pages
+
+Red now accepts GetStatList (6257d0) for a known unit, state zero and flags
+40 hex only. D2Common/Stats/StatsEx.cpp supplies the result. The held reader
+follows up to 512 active children and exposes matching stat vectors. All
+23 calls passed without a difference reported by the engine's held check.
+The first GetItemName at request 1964 wrote 32 bytes into its first page.
+Read 1966 succeeded. Only the overlap with scratch supplies bytes, with
+zero padding outside it. There were 66 accepted GetItemName calls.
+
+Telemetry stopped at request 1902 reading the pet and hireling list head
+7bb5bc for GetMonsterOwner. The main script reached default.dbj:234,
+where setting me.automap wrote D2CLIENT_AutomapOn at 7a27e8 (request
+2365). Both were refused with status 1. Release was request 2776.
+
+#### Pet owners and client writes
+
+The engine implements GetMonsterOwner in `10-game.ts` by reading the list
+at 7bb5bc. Red follows up to 4096 entries from RosterPets.cpp:34. For
+each requested record it checks the GUID at +8 with GetRosterOwnerGUID
+(D2Client/Game/RosterPets.cpp:513) against the held owner at +c. Only
+those two fields, HP percent at +1c and the next link at +30 are exposed.
+The direct call at 479150 takes only ECX, a roster GUID or a live monster GUID.
+
+Outside scratch these are the complete set of direct four-byte writes. Paths start at
+Redivivus `Source/`. The five ClickMap fields retain their existing ranges.
+
+| Wire name and address | Redivivus variable and definition | Accepted values and purpose |
+|---|---|---|
+| D2CLIENT_AutomapOn 7a27e8 | UI::Draw::GFX_bShowUIFlag.Automap, globals/D2Client.cpp:112, D2Client/D2Client.globals.h:88 | 0 or 1, hide or show the client overlay |
+| SEL_ID 7a6a78 | _Selection::nSelectedUnitGUID, D2Client/Game/Select.cpp:190 | Any 32-bit ID, temporary hover target |
+| SEL_TYPE 7a6a8c | _Selection::eSelectedUnitType, D2Client/Game/Select.cpp:197 | Any 32-bit word, hover type |
+| SEL_SET 7a6a94 | _Selection::bHasSelectedUnit, D2Client/Game/Select.cpp:203 | Any 32-bit word, hover flag |
+| D2CLIENT_MouseY 7a6aac | Cursor::MouseY, D2Client/Engine/Cursor.cpp:118 | Any 32-bit coordinate, pointer position |
+| D2CLIENT_MouseX 7a6ab0 | Cursor::MouseX, D2Client/Engine/Cursor.cpp:119 | Any 32-bit coordinate, pointer position |
+
+The port logs the address and size of refused writes. Script filenames
+and lines exist only on the controller. Match the refusal to the script
+stack there, since op 3 carries just the address and bytes.
+
+#### Hammerdin follow-up
+
+The same command and fixture, with the runner selecting the title from
+the CIA ticket. Request numbers restart with each connection.
+
+| Run | Port log and wire requests (hex addresses) | Script log |
+|---|---|---|
+| Roster and automap | 1740 read 7bb000 and 2282 wrote 7a27e8 successfully. 2287 refused GetScreenSize at 4f5160, status 2. Release 2727. | Loader.js:323 tried to report the error. Misc.js:1060 threw on an undefined filename. The controller exited 0. |
+| Resolution | 1874 read 7bb000, 2411 wrote 7a27e8, 2416–17 called GetScreenSize successfully. 3096 refused 8ba5000. | LabTelemetry.js:152 stopped in getCollision at 40-map.ts:265, reading ActMisc.pLevelFirst. The main script started UserAddon after the character config lookup failed. I stopped this run. |
+| Character config and loaded map | 1874 read 7bb000 and 2998 wrote 7a27e8. 3273 refused AddRoomData (61a070, status 2). After SendPacket and a read of 7c0000, 3287 refused 8da1000 (status 1). Release 3562. | Town chores cleared inventory and reached fillTome / initNPC. Loader.js:323 called Misc.errorReport, which threw at Misc.js:1060. The controller exited 0 before a Baal fight. |
+| Checked room queries | 1514 and 1518 added rooms, 1522–23 removed both. Red logged 25076 KiB free before and after, zero outstanding. 1573 refused the four-byte AlwaysRun write (7a0660). 1611 refused 8da1000. Release 1923. | fillTome / initNPC reached Pather.js:827 → Me.js:26 → 20-unit.ts:669. Town.js:584 then called getQuest through questdata.js:52 and 10-game.ts:129. Misc.js:1060 threw again. Exit 0. |
+| Held quest bits | 1517 and 1522 added rooms, 1526–27 removed both. 1615–17 read 7c0000, 8da1000 and 8737000. AlwaysRun refused at 1577 and 1681. GetCurrentInteractingNPC (4b1620) refused at 1682, status 2. Release 2003. | Both fillTome and buyPotions reached initNPC. Both writes came from Pather.js:827 via Me.js:26. Town.js:1014 (shopItems) asked for the NPC. Misc.js:1060 threw while reporting the error. Exit 0, still in town. |
+| Current NPC | Run requests 1572 and 1675 refused. GetCurrentInteractingNPC answered 1676, 1677 and 1681. GetRepairCost (62fe60) refused at 1683, status 2. Release 1981. | After fillTome and buyPotions / initNPC, Town.js:193 → Town.js:1394 → Me.js:636 → 20-unit.ts:1260 asked for the repair estimate. Misc.js:1060 threw. Exit 0 before Baal. |
+| Run input and repair quote | 1579 accepted run input and 1698 answered GetRepairCost. 1592, 1691, 2240 and 2250 refused SendGamePacket_I (478350, status 2). Two rooms balanced, 25076 KiB free before and after. Release 2565. | Skill.js:523 and Precast.js:238 reached Unit.setSkill at 20-unit.ts:1147. Town chores logged errors. Baal started and tried useWaypoint from Harrogath to Worldstone Keep Level 2. Misc.js:1060 threw from Loader.js:323. Exit 0. No confirmed waypoint travel. |
+| Skill menu command | 1581 answered 478350. Two rooms balanced, 25076 KiB free before and after. SendPacket 5110 and readMany 5113 returned status 0. Red logged area 109 then 0. | fillTome / initNPC logged “Couldn't interact with npc”, then useWaypoint targeted Kurast Docktown from Harrogath. No further reply for two minutes. Stopped the controller and runner. No confirmed arrival or Baal fight. |
+
+A separate held probe matched one pet's owner to the direct call and got
+zero with an extra argument. Automap writes of 0 and 1 read back correctly.
+Value 2, a one-byte write and a four-byte write at 7a27ec all returned
+status 1 (probe lines 10–12).
+
+GetScreenSize takes no registers or arguments and reads GetResolutionMode
+in D2gfx/Src/D2GFX.cpp:224. The controller uses me.charname to pick the
+experiment's configuration. The launcher view now includes szNAME at bd
+(D2Client/D2IniConfigStrc.h:353, 24 bytes). The two preceding account
+and password fields stay unmapped. The map reader follows the current
+act's existing levels and rooms with back-pointer checks, up to 256 levels
+and 4096 rooms in all. It reads collision bounds without loading rooms.
+
+The held quest reader follows GetQuestInfo at 7c0d43 to the buffer
+pointer and its 96 bytes (D2Common/QuestRecord/QuestRecord.cpp:98).
+It reads Fog::BitBuffer::gadwBitMasks at 6ce268. In a separate hold
+all 768 bit tests matched GetQuestState at 65c310.
+
+#### Room queries and movement
+
+AddRoomData (61a070) and RemoveRoomData (61a0c0) call
+D2Common/Dungeon/Dungeon.cpp:692,708. Both require the current client
+act, a level linked to its generator, exact room origin and a null
+or active room hint from that act. The native lookup uses a null hint.
+D2Common/Drlg/Activate.cpp:368 skips an existing reference in
+awRoomsInList[1]. Red tracks only references it acquired and removes
+each at most once. Ending a hold (including wait, release or disconnect)
+returns any outstanding references before the game can change acts.
+Preset writes and FreePresetUnit remain refused.
+
+On DuringCh5Mid I changed each of the five add arguments in turn to
+ffffffff and tried a removal without a load. Red refused all six.
+I then checked the active room pointer after each add and removal.
+The four holds below ended with 20 pairs, a disconnected socket, an
+explicit release and one more pair on the same room. Outstanding counts
+are before cleanup, the second free reading after it.
+
+```text
+bot port: room release: 20 added, 0 outstanding, arena free 28148 -> 28148 KiB
+bot port: room release: 1 added, 1 outstanding, arena free 28148 -> 28148 KiB
+bot port: room release: 1 added, 1 outstanding, arena free 28148 -> 28148 KiB
+bot port: room release: 1 added, 0 outstanding, arena free 27636 -> 27636 KiB
+```
+
+GetCurrentInteractingNPC (4b1620) takes no registers or arguments. With a
+player present it returns GetInteractedUnit (D2Client/UI/npcmenu.cpp:3636)
+only for a monster in the client's unit tables with the GUID reported by
+GetInteractedUnitGuid. In town without an interaction the plain call, an
+extra stack argument and an ECX argument each returned zero. The three
+successful wire replies above do not establish a nonzero result.
+
+D2CLIENT_AlwaysRun maps to gnAlwaysRun (D2Client/Game/Game.cpp:212).
+GetMouseClickFlags at line 324 uses it to set the 0x08 flag on movement input.
+The client also saves the setting (D2Client/UI/ui.cpp:4223 and
+UI/MiniPanel.cpp:55). A four-byte 0 or 1 at 7a0660 with a live player
+requests ToggleAlwaysRun (UI/CmdTbl.cpp:692) only on a change. The port
+never writes gnAlwaysRun directly. It remembers the preference before
+the first change and checks the connection after each pump until it
+can restore that preference on disconnect. The stats query clears its
+interval counters. No other reader uses them in this build.
+
+In Azahar a second request for run left it on across a wait. Reconnecting
+after release, a held socket drop and a free-mode drop showed the original
+0 each time. A byte and the word 2 were refused. The repair quote was 832
+gold. Changing any one of its six arguments returned zero.
+
+The four refused calls above were skill selections (0x3c). The controller
+supplies a skill ID, hand and item ID. ActivateSkillSlot in
+D2Client/UI/SpellSel.cpp:832 takes a bound slot instead. The generic
+sender remains unavailable to scripts. The script error reporter lost
+the underlying exception, so the last refusal alone cannot establish
+why waypoint travel failed.
+
+At 478350 the port now recognizes only Unit.setSkill. EDI must be 9
+and the sole stack argument must point to nine scratch bytes. The opcode
+is 3c, followed by a little-endian skill ID, a zero byte, hand 00 or 80,
+and owner ffffffff. In single player GetSkillByIdAndOwner must find
+an uncharged skill with positive level including bonuses. The menu
+filters out passive and disabled skills and requires leftskill for the
+left hand (SpellSel.cpp:988–995). The port builds the menu command
+with D2GSSendIntInt as at line 692. It never forwards the buffer.
+The controller checks the player's held D2SkillListStrc pointers at
++8 and +c. Each hand's first selection is saved until disconnect, then
+reselected if still valid on the same player. A hand already using
+an item skill is left alone.
+
+In Azahar both hands changed from 112 and 113 to Attack and returned to
+112 and 113 on reconnect after both release and socket loss. Bad hand,
+item owner, wrong length, wrong opcode, unknown ID and a right-only skill
+on the left all returned zero. The later waypoint run logged five refused
+page ranges but no refused skill command. The last red line showed area
+0 with 41740 KiB reserved and 39880 KiB committed. Disconnecting the
+controller produced no new frame log in 15 seconds. The trace records
+completed requests only, so it does not identify the cause of the stall.
+
+### J2 town calls
+
+Paths below start in Redivivus `Source/` at the pinned revision. Wire numbers select operations.
+The red backend walks the same bounded unit buckets for reads and calls. It checks inventory
+ownership, skill membership, scratch bounds and live quest and waypoint pointers before use.
+Unsupported calls fail dispatch. Invalid arguments to an allowed call return zero.
+
+| Controller call | Redivivus function and location | Limits |
+|---|---|---|
+| GetUnitStat | StatsGetCurrentStat, D2Common/Stats/StatsEx.cpp:526 | Current value, live stat index and 16-bit layer |
+| GetUnitState | StatsGetState, D2Common/DataTbls/ItemStats.cpp:29 | Live state index |
+| GetSkillLevel | GetSkillLevel, D2Common/Skills/Skills.cpp:933 | Skill on this unit's list, bonus flag 0 or 1 |
+| GetDifficulty | GetDificulity, D2Client/Game/Game.cpp:2046 | In game |
+| GetQuestFlag | GetQuestState, D2Common/QuestRecord/QuestRecord.cpp:30 | GetQuestInfo, D2Client/UI/npcmenu.cpp:4805, 48 records of 16 bits |
+| CheckWaypoint | CheckWaypoint, D2Common/Waypoint/Waypoint.cpp:192 | Client waypoint table, bit below 112 |
+| GetUiVar_I | GetUIFlag, D2Client/UI/ui.cpp:3934 | Flag below 38 |
+| GetUnitX, GetUnitY | GetCoords, D2Common/Units/Units.cpp:734 | Unit with a path |
+| GetPlayerUnit | GetPlayerUnitUI, D2Client/Unit/CUnit.cpp:2832 | In game |
+| GetSelectedUnit | GetSelectedUnit, D2Client/Game/Select.cpp:822 | In game |
+| GetCursorItem | GetCursorItem, D2Client/Engine/Cursor.cpp:272 | In game |
+| GetItemName | GetItemName, D2Client/UI/Inv.cpp:6125 | Live item, aligned scratch for 256–512 UTF-16 units |
+| GetItemText | ItemsGetLine, D2Common/DataTbls/ItemTbls.cpp:411 | Live class index |
+| GetCurrentInteractingNPC | GetInteractedUnit, D2Client/UI/npcmenu.cpp:3636 | Live client monster and matching interaction GUID, no arguments |
+| GetRepairCost | CalcRepairAllCost, D2Common/Items/Items.cpp:5398 | Current player, difficulty, quest buffer and interacting NPC class (154 without an interaction). Null game and callback as in D2Client/UI/Inv.cpp:3829. Quote only |
+| GetItemPrice | CalcTransactionCostThunk, D2Common/Items/Items.cpp:5368 | Akara buy or sell quote for current player and difficulty. The fourth argument is the quest record, also used by D2Client/UI/npcmenu.cpp:4625 |
+| GetLevelText | LevelsGetLine, D2Common/DataTbls/LvlTbls.cpp:320 | Positive level within the table |
+| IsTownByLevelNo | IsTownLevelId, D2Common/Dungeon/Dungeon.cpp:1279 | Same level bounds |
+| GetRoomFromUnit | UnitGetRoom, D2Common/Units/Units.cpp:900 | Unit with a path |
+| GetLocaleText | GetLocaleString, D2Lang/StrTable/strtable.cpp:39 | 16-bit ID, read-only view of the last result up to 511 UTF-16 units |
+| Warriv Talk, Akara Trade | TalkOptionCallback and TradeOptionCallback, D2Client/UI/npcmenu.cpp:6941,5403 | Open NPC menu, matching interaction GUID, class, row, slot and label |
+| CloseNPCInteract | CloseNPCInteract, D2Client/UI/npcmenu.cpp:5234 | Open NPC menu or shop |
+| CloseNPCTalk | HandleEscapeKey, D2Client/UI/Text.cpp:6428 | Dismiss scrolling text with a null argument only |
+| CloseInteract | CloseNpcInteraction, D2Client/UI/Text.cpp:6416 | Text interaction |
+| ShopAction | Refused, D2Client/UI/npcmenu.cpp:4949 | Transactions can change gold and inventory. Trade opens the shop |
+| SetUIVar | SetUIFlag, D2Client/UI/ui.cpp:5515 | Inventory only |
+| ClearScreen | CloseActivePanels, D2Client/UI/ui.cpp:5705 | Leave automap and mouse alone |
+| LeftClickItem_I | Refused, sClickItemLeft, D2Client/UI/Inv.cpp:7823 | Its layout pointer has no validated held record. The click can move items |
+| GetItemFromInventory, GetNextItemFromInventory | GetFirstItem and GetNextItem, D2Common/Inventory/Inventory.cpp:655,4316 | Live inventory or item |
+
+Of the 74 previously refused names, 26 are now allowed. The two refusals above and the 46 names outside this step remain disabled. See [the full wire list](red-rest.md), section 1.7.
 
 ## Anything else
 

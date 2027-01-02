@@ -1,0 +1,4 @@
+sdmodel=0
+padcontrols=1
+maphelp=0
+aimtrace=1

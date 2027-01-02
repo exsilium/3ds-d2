@@ -2,11 +2,12 @@
 # The hunk reading of tests/patch-offsets/run.sh, tested on the hunks that started tasks 114 and
 # 116 (issue #206). Three runs:
 #   1. the 23 patches as they are must PASS;
-#   2. patch 0022 as it was at 44361a5, the commit before the tip rewrote it, behind the 21
-#      patches before it: its first hunk had three lines of context before its change and two
-#      after, in the middle of the file, which GNU patch in CI refused with -F0 while the patch
-#      of the Macs applied it — the reading must fail it on any machine, whatever patch(1) the
-#      machine has;
+#   2. the old 0022, kept as the fixture fixtures/old-0022-pool-state.patch.txt beside this
+#      test (0022 as it was at 44361a5, the commit before the tip rewrote it; a file, not a
+#      commit, because CI's checkout is shallow and stays so), behind the 21 patches before
+#      it: its first hunk had three lines of context before its change and two after, in the
+#      middle of the file, which GNU patch in CI refused with -F0 while the patch of the Macs
+#      applied it — the reading must fail it on any machine, whatever patch(1) the machine has;
 #   3. a copy of 0015 with its first empty context line stripped of its single space, behind
 #      0001-0014: a bare empty line inside a hunk, as 0015 itself had fourteen before proposal
 #      171 regenerated it — the reading must fail it, naming the patch and the hunk.
@@ -29,7 +30,8 @@ fi
 
 # The old 0022, behind the 21 patches before it, must fail at its first hunk for reason (a):
 # more context before the change than after, away from the end of the file. 0023 is left out
-# with 0022; the run stops being meaningful past a patch that did not apply.
+# with 0022; the run stops being meaningful past a patch that did not apply. The old 0022 comes
+# from the fixture beside this test, not from a commit: CI's checkout is shallow and stays so.
 tmp="$(mktemp -d "$here/build/patch-offsets-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 for p in tools/redivivus/patches/*.patch; do
@@ -39,7 +41,7 @@ for p in tools/redivivus/patches/*.patch; do
         *) cp "$p" "$tmp/" ;;
     esac
 done
-git show 44361a5:tools/redivivus/patches/0022-pool-state.patch > "$tmp/0022-pool-state.patch"
+cp tests/patch-offsets/fixtures/old-0022-pool-state.patch.txt "$tmp/0022-pool-state.patch"
 
 if out="$(PATCHES="$tmp" sh tests/patch-offsets/run.sh 2>&1)"; then code=0; else code=$?; fi
 echo "$out"

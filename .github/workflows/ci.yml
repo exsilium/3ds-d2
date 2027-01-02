@@ -42,8 +42,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The submodules a build reads. third_party/redivivus is fetched for tests/patch-offsets/run.sh
-      # (the red build's patch series checked at offset 0, proposal 131, issue #206); the recompiler
-      # writes the same C without it. kolbot and d2bs are the lab's (update = none).
+      # and its test.sh (the red build's patch series checked at offset 0, proposal 131, issue #206);
+      # the recompiler writes the same C without it. kolbot and d2bs are the lab's (update = none).
       - name: Submodules
         run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY third_party/redivivus
       - name: Images
@@ -54,6 +54,8 @@ jobs:
         run: sh tests/paths/run.sh
       - name: test patch-offsets (every red patch hunk at offset 0, no fuzz, proposal 131)
         run: sh tests/patch-offsets/run.sh
+      - name: test patch-offsets test.sh (the hunk reading's own test, proposal 170)
+        run: sh tests/patch-offsets/test.sh
       - name: test ctr-judge (the judging's own test on made-up logs, proposal 141)
         run: bash tools/redivivus/ctr-judge-test.sh
       - name: test host

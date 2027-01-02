@@ -228,11 +228,20 @@ fi
 [ -n "$cia" ] || cia="$(ls -t "$ROOT"/dist/cia/3ds-d2-aot-*.cia 2>/dev/null | head -1)"
 [ -f "$cia" ] || die "no CIA (scripts/docker.sh package-cia dist/game)"
 case "$cia" in /*) ;; *) cia="$PWD/$cia" ;; esac   # Azahar takes a relative path from its own folder ("File not found")
-title=0d2d3d00   # the AOT CIA's title
+# Our CIAs have an RSA-2048 ticket. Header and certificate chain sizes
+# are little endian, each section padded to 64 bytes. The ticket's title
+# ID is big endian at 0x1dc. Select only our two application folders.
+read -r header cert <<< "$(od -An -tu4 -N12 "$cia" | awk '{print $1, $3}')"
+ticket=$(( ((header + 63) & ~63) + ((cert + 63) & ~63) ))
+id=$(od -An -tx1 -j "$((ticket + 0x1dc))" -N8 "$cia" | tr -d '[:space:]') || die "cannot read CIA ticket"
+case "$id" in
+    000400000d2d3d00|000400000d2d3e00) title=${id:8} ;;
+    *) die "unknown CIA title $id" ;;
+esac
 content="$SDMC/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/$title/content"
 before="$(ls "$content" 2>/dev/null || true)"
 ilog="$(mktemp)"
-echo "installing $(basename "$cia")"
+echo "installing $(basename "$cia") ($id)"
 c="$cia"; [ "$windows" = 1 ] && c="$(cygpath -w "$cia")"
 "$AZ" -i "$c" >"$ilog" 2>&1 &
 pid=$!

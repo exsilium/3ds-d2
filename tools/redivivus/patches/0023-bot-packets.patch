@@ -1,0 +1,23 @@
+--- a/Source/D2Client/Game/SCmd.cpp
++++ b/Source/D2Client/Game/SCmd.cpp
+@@ -1151,6 +1151,9 @@
+ static int nD2PacketsClientBufferSize = 0; D2_STATIC_GUARD(nD2PacketsClientBufferSize, "nD2PacketsClientBufferSize");
+ 
+ namespace D2Client::GAME::SCmd {
++#ifdef __3DS__
++extern "C" void red_bot_packet(const char *, uint32_t);
++#endif
+ 
+ void __fastcall ReceiveIgnoreShared(char * pBytes) {
+ 
+@@ -3647,6 +3650,10 @@
+       }
+ 
+       if (pEntry->nExpectedSize == -1 || (uint16_t)nPacketSize == pEntry->nExpectedSize) {
++#ifdef __3DS__
++        if (nPacketSize > 0 && nPacketSize <= nRemaining)
++          red_bot_packet(pPacket, nPacketSize);
++#endif
+         if (pEntry->fpIncomingHandlerUnit) {
+           int32_t nUnitId;
+           eD2UnitType eUnitType;

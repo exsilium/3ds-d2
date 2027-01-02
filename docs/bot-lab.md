@@ -114,7 +114,10 @@ when it ends. A dashboard that listens beyond the machine only watches, unless i
 `--allow-remote-control`.
 
 Tests of the lab itself, without the game: `node test/engine.ts`, `test/headers.ts`,
-`test/api-syntax.ts`, `test/events.ts`, `test/dash.ts`.
+`test/api-syntax.ts`, `test/events.ts`, `test/dash.ts`, `test/agent.ts`, `test/work.ts`,
+`test/kolbot-load.ts`. Of these, engine.ts, headers.ts and kolbot-load.ts read the
+submodules (`third_party/d2bs`, `third_party/kolbot`) and cannot run where they are left
+out, as in a task clone; the rest need none.
 
 ## Two ways of holding the game
 

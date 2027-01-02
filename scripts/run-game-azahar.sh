@@ -41,6 +41,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$(dirname "${BASH_SOURCE[0]}")/azahar-renderer.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/azahar-dspfirm.sh"
 die() { echo "run-game-azahar.sh: $*" >&2; exit 1; }
 
 install="" save="" autoplay="" no_autoplay=0 build=1 system=0 cia="" keep_reports=0 timeout=""
@@ -176,12 +177,9 @@ if [ -n "$install" ]; then
     done
 fi
 [ -f "$SD/game/Game.exe" ] || die "no game files in $SD/game (use --install <dir>)"
-# The DSP firmware for sound (dumped from a console): dist/dspfirm.cdc, when it is there.
-if [ ! -f "$SDMC/3ds/dspfirm.cdc" ] && [ -f "$ROOT/dist/dspfirm.cdc" ]; then
-    cp "$ROOT/dist/dspfirm.cdc" "$SDMC/3ds/dspfirm.cdc"
-    echo "dspfirm: dist/dspfirm.cdc -> $SDMC/3ds/dspfirm.cdc"
-fi
-[ -f "$SDMC/3ds/dspfirm.cdc" ] || echo "note: no $SDMC/3ds/dspfirm.cdc: the game runs without sound"
+# The DSP firmware for sound (dumped from a console): dist/dspfirm.cdc, when it is there
+# (scripts/azahar-dspfirm.sh, the one helper both run scripts use).
+azahar_dspfirm "$SDMC"
 if [ -n "$save" ]; then
     [ -f "$save/registry.txt" ] || [ -d "$save/Diablo II" ] || die "$save does not look like a save folder (no registry.txt, no Diablo II/)"
     if [ -d "$SD/save" ]; then

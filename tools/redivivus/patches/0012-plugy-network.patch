@@ -116,7 +116,7 @@ diff --git a/Source/D2Game/Player/PlayerSave.cpp b/Source/D2Game/Player/PlayerSa
 diff --git a/Source/StormMac/Win32Posix/UserScript.cpp b/Source/StormMac/Win32Posix/UserScript.cpp
 --- a/Source/StormMac/Win32Posix/UserScript.cpp
 +++ b/Source/StormMac/Win32Posix/UserScript.cpp
-@@ -359,6 +359,17 @@
+@@ -381,6 +381,18 @@
      return true;
  }
  
@@ -124,10 +124,11 @@ diff --git a/Source/StormMac/Win32Posix/UserScript.cpp b/Source/StormMac/Win32Po
 +// The port's autoplay shot verb (proposal 72): ask the scripted run's frame capture for the
 +// next presented frame, as a "shot" step of the script would. The path is relative to the
 +// run's directory (compat.c chdir's there), so the run's harness collects the BMP with the
-+// script's own shots.
++// script's own shots. The requests queue (proposal 140): the ask goes behind any pending,
++// not over them.
 +extern "C" void RedScriptShot(const char* path) {
 +    Script& s = S();
-+    snprintf(s.szShotPath, sizeof(s.szShotPath), "%s", path);
++    AskShot(s, path);
 +}
 +#endif
 +

@@ -14,6 +14,16 @@ import { openDb } from "../src/dash/db.ts";
 import { checkEntryStart, ccacheDir, imageTag, startAgent } from "../src/agent/main.ts";
 import { renderer } from "../src/agent/spec.ts";
 
+// The test's agents are started with an environment of their own: nothing of LAB_* or D2_* is
+// taken from outside. The machine running the test may itself be a lab round — its coding agent
+// runs in a tmux server that took the lab's agent's whole environment (scripts/work-legs.sh) —
+// and a variable such as LAB_UNDER_WAITER, which marks a process as a lab agent's working process
+// under its waiter (src/restart.ts), leads one that merely inherited it: on an update it ends,
+// expecting the waiter above to start the next in its place, and there is none. What the test
+// means to set (D2_IMAGE_TAG, D2_CCACHE_DIR and LAB_UNDER_WAITER in the env probe below, the
+// LAB_FETCH_* of the entry checks at the end) it sets itself.
+for (const k of Object.keys(process.env)) if (/^(LAB_|D2_)/.test(k)) delete process.env[k];
+
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
   if (ok) passed++;
@@ -1787,8 +1797,8 @@ try {
     branchAt = "d".repeat(40);
     await dash.follow!.check();
     const red = (await autos()).find((t) => t.commit_asked === "d".repeat(40));
-    eq("a commit of the red build's files alone is given patch-offsets, the red lane and cia, with the why kept beside it",
-      red ? [red.lanes, red.lane_note, red.status] : null, [["patch-offsets", "cia", "red"], "patch-offsets, red and cia: only the red build's files changed", "queued"]);
+    eq("a commit of the red build's files alone is given patch-offsets, ctr-judge-test, the red lane and cia, with the why kept beside it",
+      red ? [red.lanes, red.lane_note, red.status] : null, [["patch-offsets", "ctr-judge-test", "cia", "red"], "patch-offsets, ctr-judge-test, red and cia: only the red build's files changed", "queued"]);
     branchChanged = ["src/red/x.cpp", "src/game/y.cpp"];
     branchAt = "e".repeat(40);
     await dash.follow!.check();
@@ -1992,6 +2002,64 @@ try {
       eq("and it all went with the name", [counts("busy").experiments, counts("busier").experiments, counts("busier").test_jobs, counts("busier").tasks], [0, 1, 1, 1]);
     }
   }
+
+  // ---- what the agent's own environment carries reaches what it starts, and the waiter's mark does not ----
+  // (Proposals 149, 151, 163.) An agent that is not described sets D2_IMAGE_TAG and D2_CCACHE_DIR on
+  // its own process.env at its start, and everything it starts inherits them through childEnv(). The
+  // fake worker writes what it sees to env.json in the round's folder; the test reads it back from
+  // the lab's copy. LAB_UNDER_WAITER marks a process as under a waiter (src/restart.ts): the env
+  // agent below is started while this process's env carries the mark, as a lab agent's own
+  // environment does under its waiter, and childEnv() takes it out of what the worker is started
+  // with — one that merely inherited it ends on an update expecting a waiter above that is not there.
+  {
+    const savedTag = process.env.D2_IMAGE_TAG, savedCcache = process.env.D2_CCACHE_DIR, savedMark = process.env.LAB_UNDER_WAITER;
+    delete process.env.D2_IMAGE_TAG; delete process.env.D2_CCACHE_DIR;
+    try {
+      // (The probe points at a dead server: the two are set synchronously at its start, before any
+      // call; its failed register is caught by its own loop and said to its own log.)
+      const probeRoot = path.join(tmp, "envprobe");
+      fs.mkdirSync(probeRoot, { recursive: true });
+      const probe = startAgent({ server: "http://127.0.0.1:9", name: "EnvProbe", token: "not-a-real-token", root: probeRoot,
+        fetchSubmodules: false, installGnuSed: false, fetchSaves: false, fetchGame: false, docker: null, log: () => {}, pollMs: 100 });
+      eq("an agent not described sets D2_IMAGE_TAG on its own process", process.env.D2_IMAGE_TAG, imageTag("EnvProbe"));
+      eq("and D2_CCACHE_DIR under its own checkout's build", process.env.D2_CCACHE_DIR, ccacheDir(probeRoot));
+      await probe.stop();
+      // (The two are still on this process's env; a described agent leaves them as they are, and
+      // its worker inherits them through childEnv() as a real agent's would. The mark is put on
+      // this process's env too, so the agent's own environment carries it — and childEnv() must
+      // take it out of what the worker is started with.)
+      process.env.LAB_UNDER_WAITER = "1";
+      const envRoot = path.join(tmp, "envworker");
+      fs.mkdirSync(envRoot, { recursive: true });
+      const madeEnv = mintToken(labRoot, "envworker");
+      const envAgent = startAgent({ server: base, name: "envworker", token: madeEnv.token, root: envRoot,
+        described: machine("envworker", 90), fetchSaves: false, pollMs: 150, syncMs: 250,
+        workCmd: path.resolve(import.meta.dirname, "fake-work.mjs"), viewCmd: path.resolve(import.meta.dirname, "fake-view.mjs"),
+        log: () => {} });
+      try {
+        await until("the env agent registers", async () => ((await j("GET", "/api/agents")).json as any[]).some((a) => a.name === "envworker" && a.online), 30000);
+        const t = await j("POST", "/api/tasks", { agent: "envworker", title: "Env check", goal: "Do the one thing.", done_when: "It is done.", branch: "task/env-check" });
+        eq("a task for the env agent is taken", t.status, 200);
+        const done = await until(`task ${t.json.id} is done`, async () => {
+          const task = (await j("GET", `/api/tasks/${t.json.id}`)).json?.task;
+          return task && ["done", "failed"].includes(task.status) ? task : null;
+        }, 40000);
+        check("the env task ends done", !!done && done.status === "done", done?.status);
+        const envFile = path.join(labRoot, "build/lab/tasks", String(t.json.id), "round-1/env.json");
+        check("the worker's env.json reached the lab", fs.existsSync(envFile), envFile);
+        if (fs.existsSync(envFile)) {
+          const seen = JSON.parse(fs.readFileSync(envFile, "utf8"));
+          eq("the worker saw D2_IMAGE_TAG in its environment", seen.D2_IMAGE_TAG, imageTag("EnvProbe"));
+          eq("the worker saw D2_CCACHE_DIR in its environment", seen.D2_CCACHE_DIR, ccacheDir(probeRoot));
+          eq("the worker did not see the waiter's mark in its environment", seen.LAB_UNDER_WAITER, null);
+        }
+      } finally { await envAgent.stop(); }
+    } finally {
+      if (savedTag === undefined) delete process.env.D2_IMAGE_TAG; else process.env.D2_IMAGE_TAG = savedTag;
+      if (savedCcache === undefined) delete process.env.D2_CCACHE_DIR; else process.env.D2_CCACHE_DIR = savedCcache;
+      if (savedMark === undefined) delete process.env.LAB_UNDER_WAITER; else process.env.LAB_UNDER_WAITER = savedMark;
+    }
+  }
 } finally {
   if (agent) await agent.stop();
   await dash.close();
@@ -2041,6 +2109,62 @@ if (process.platform === "darwin") {
   check("and with LAB_INSTALL_GNU_SED=0 it says the sed is left uninstalled", /GNU sed is not installed: left uninstalled \(LAB_INSTALL_GNU_SED=0\)/.test(said), said.slice(0, 400));
   check("and it asks Homebrew for nothing", !fs.existsSync(marker) && !/asking Homebrew/.test(said), said.slice(0, 400));
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---- the entry check's spawned process sees neither the lab's token nor the waiter's mark ----
+// (Proposal 167.) With LAB_AGENT_TOKEN and LAB_UNDER_WAITER set on this process's own environment,
+// as a lab agent's does under its waiter, checkEntryStart() must not pass either on to the entry
+// it spawns: childEnv() takes them out, and the LAB_FETCH_* the check sets go on top. A stand-in
+// entry writes what it sees to a file under the root it was given (LAB_ROOT, which childEnv sets),
+// as the fake workers write env.json.
+{
+  const envRoot = path.join(tmp, "entry-env-root");
+  fs.mkdirSync(path.join(envRoot, "tools/lab/src/agent"), { recursive: true });
+  fs.writeFileSync(path.join(envRoot, "tools/lab/src/agent/main.ts"), `import fs from "node:fs";
+import path from "node:path";
+fs.writeFileSync(path.join(process.env.LAB_ROOT ?? ".", "env-seen.json"), JSON.stringify({
+  LAB_AGENT_TOKEN: process.env.LAB_AGENT_TOKEN ?? null,
+  LAB_UNDER_WAITER: process.env.LAB_UNDER_WAITER ?? null,
+  LAB_ROOT: process.env.LAB_ROOT ?? null,
+  LAB_FETCH_GAME: process.env.LAB_FETCH_GAME ?? null,
+  LAB_FETCH_SUBMODULES: process.env.LAB_FETCH_SUBMODULES ?? null,
+  LAB_INSTALL_GNU_SED: process.env.LAB_INSTALL_GNU_SED ?? null,
+}));
+`);
+  const savedToken = process.env.LAB_AGENT_TOKEN, savedMark = process.env.LAB_UNDER_WAITER;
+  process.env.LAB_AGENT_TOKEN = "the-lab's-token";
+  process.env.LAB_UNDER_WAITER = "1";
+  try {
+    const r = checkEntryStart(envRoot, "entry-env");
+    check("the entry check passes on a stand-in that starts cleanly", r.ok, r);
+    const seen = JSON.parse(fs.readFileSync(path.join(envRoot, "env-seen.json"), "utf8"));
+    eq("the entry check's spawned process did not see the lab's token", seen.LAB_AGENT_TOKEN, null);
+    eq("and did not see the waiter's mark", seen.LAB_UNDER_WAITER, null);
+    eq("and saw LAB_ROOT set to the root it was given", seen.LAB_ROOT, envRoot);
+    eq("and saw the LAB_FETCH_* the check puts on top", [seen.LAB_FETCH_GAME, seen.LAB_FETCH_SUBMODULES, seen.LAB_INSTALL_GNU_SED], ["0", "0", "0"]);
+  } finally {
+    if (savedToken === undefined) delete process.env.LAB_AGENT_TOKEN; else process.env.LAB_AGENT_TOKEN = savedToken;
+    if (savedMark === undefined) delete process.env.LAB_UNDER_WAITER; else process.env.LAB_UNDER_WAITER = savedMark;
+  }
+}
+
+// ---- no ...process.env is spread into a spawn's env anywhere in src/agent but in childEnv ----
+// (Proposal 167.) The one place a child's environment is made is childEnv(); a spread of
+// ...process.env into a spawn's env anywhere else would let the lab's token or the waiter's mark
+// through, so the sources are read and any such spread outside the helper is a failure.
+{
+  const agentSrc = path.resolve(import.meta.dirname, "../src/agent");
+  const bad: string[] = [];
+  for (const f of fs.readdirSync(agentSrc).filter((f) => f.endsWith(".ts"))) {
+    const lines = fs.readFileSync(path.join(agentSrc, f), "utf8").split("\n");
+    let inHelper = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (/export function childEnv\(/.test(lines[i])) inHelper = true;
+      else if (inHelper && /^\}/.test(lines[i])) inHelper = false;
+      if (/\.\.\.process\.env/.test(lines[i]) && !inHelper) bad.push(`${f}:${i + 1}`);
+    }
+  }
+  eq("no ...process.env is spread into a spawn's env outside childEnv in src/agent", bad, []);
 }
 
 // An agent's Docker tag is its own name's, so that two agents on a machine do not share images.

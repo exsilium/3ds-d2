@@ -18,7 +18,7 @@ ROOT="$PWD"
 commit="${1:-}" out="${2:-}"
 [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]] && [ -n "$out" ] && [ $# -ge 3 ] || { echo "tests-at.sh <commit's hash> <out-dir> <lane> [<lane> ...]" >&2; exit 2; }
 shift 2
-KNOWN=" fresh paths patch-offsets host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu controls tls m4-touch m4-act4 m4-act4-queue net aot cia red "
+KNOWN=" fresh paths patch-offsets ctr-judge-test host x86 cpu m3 release report governor gameexe frames pad pool link settings aim menu controls tls m4-touch m4-act4 m4-act4-queue net aot cia red "
 for lane in "$@"; do
   case "$KNOWN" in *" $lane "*) ;; *) echo "tests-at.sh: no lane $lane (one of:$KNOWN)" >&2; exit 2 ;; esac
 done
@@ -92,6 +92,9 @@ for lane in $KNOWN; do
     # Needs the redivivus submodule in the clone; at-common.sh fetches what the commit's .gitmodules lists.
     ( cd "$wt" && git submodule update --init third_party/redivivus 2>&1 && sh tests/patch-offsets/run.sh ) > "$log" 2>&1; code=$?
     line="$(result_of 'RESULT' "$log")" ;;
+  ctr-judge-test)
+    ( cd "$wt" && bash tools/redivivus/ctr-judge-test.sh ) > "$log" 2>&1; code=$?
+    line="$(result_of 'ctr-judge-test:' "$log")" ;;
   host|x86|cpu|m3|report|governor|gameexe|frames|pad|pool|link|settings|aim|menu|controls|tls)
     ( cd "$wt" && scripts/docker.sh test "$lane" ) > "$log" 2>&1; code=$?
     line="$(result_of 'RESULT' "$log")"

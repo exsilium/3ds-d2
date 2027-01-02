@@ -36,13 +36,24 @@
 # attached to and watched: tmux -L lab-task-<n> attach -r. Each round's session is on a tmux server
 # of its own (the socket named as the session), never on the one the machine's owner works in:
 # whatever a coding agent does to the tmux it finds itself in, even ending its server, ends its
-# own round alone: the owner's sessions and other agents' rounds are on other servers.
+# own round alone: the owner's sessions and other agents' rounds are on other servers. The legs'
+# lines — the tmux leg, the fetch with its time limit, and the branch's tracking at origin — are
+# functions in tools/lab/scripts/work-legs.sh, sourced here and by tools/lab/test/work.ts, which
+# runs the very lines so that the two cannot drift.
 #
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
 # worker.json (the kind, the command and its version, the run's start and end), what the coding
 # agent wrote there (REPORT.md, or QUESTION.md where it needs a decision), and result.json: the
 # branch, its last commit, how many commits it is past the base, and whether the remote has it.
 set -uo pipefail
+# LAB_UNDER_WAITER (src/restart.ts) marks a process as the lab's agent's or server's working
+# process under its waiter: on an update it ends, expecting the waiter above to start the next in
+# its place. The coding agent is under no waiter, and a process that merely inherited the variable
+# ends on an update with nothing above it to start it again — so work.sh does not pass it on.
+# Taken out here, before the round's tmux server is started (a fresh server takes this script's
+# environment whole, which is how D2_IMAGE_TAG and D2_CCACHE_DIR reach the coding agent: they go
+# on reaching it) and before the coding agent is started directly.
+unset LAB_UNDER_WAITER
 cd "$(dirname "$0")/../../.."
 ROOT="$PWD"
 dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}" minutes="${6:-60}"
@@ -60,6 +71,7 @@ dir="$(cd "$dir" && pwd)"
 echo $$ > "$dir/worker.pid"
 
 . "$ROOT/tools/lab/scripts/at-common.sh"
+. "$ROOT/tools/lab/scripts/work-legs.sh"
 clone="$ROOT/build/lab/agent/work/task-$id"
 url="$(git remote get-url origin)" || { echo "work.sh: this checkout has no remote named origin"; exit 3; }
 if [ ! -d "$clone/.git" ]; then
@@ -68,14 +80,9 @@ if [ ! -d "$clone/.git" ]; then
   git clone --quiet --local --no-checkout "$ROOT" "$clone" || exit 3
   git -C "$clone" remote set-url origin "$url"
 fi
-# (The remote is asked up to three times: a moment's loss of the network is not the task's end.)
-fetched=1
-for try in 1 2 3; do
-  git -C "$clone" fetch --quiet --prune origin && { fetched=0; break; }
-  echo "work.sh: the remote was not reached (try $try of 3)"
-  sleep $((try * 10))
-done
-[ $fetched = 0 ] || { echo "work.sh: the remote was not reached"; exit 3; }
+# (The remote is asked up to three times, each fetch under a time limit: a moment's loss of the
+# network is not the task's end, and a hung fetch is not waited out for ever.)
+fetch_remote "$clone" || { echo "work.sh: the remote was not reached"; exit 3; }
 git -C "$clone" rev-parse -q --verify "origin/$base^{commit}" >/dev/null || { echo "work.sh: the remote has no branch $base"; exit 3; }
 if git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
   # (A round after the first: the work so far is here. What the remote has of it is merged in.)
@@ -88,6 +95,10 @@ elif git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null;
 else
   git -C "$clone" checkout --quiet -b "$branch" "origin/$base" || exit 3
 fi
+# (The branch tracks its own name at origin, so that a bare `git push` in the clone goes to the
+# task's branch and nowhere else — not to the base it was cut from, which a branch cut from
+# origin/$base tracks by default: proposal 164.)
+branch_tracks_itself "$clone" "$branch" || { echo "work.sh: the branch's tracking was not set"; exit 3; }
 # (A round after the first has them already: asked for again only where one is not checked out
 # at what the branch names.)
 if git -C "$clone" submodule status 2>/dev/null | grep -v '/kolbot\|/d2bs' | grep -q '^[-+]'; then
@@ -148,18 +159,14 @@ else
   # name, so that it can be attached to and watched while it runs:
   #   tmux -L lab-task-<n> attach -r       (-r: to look, without a hand on it)
   session="lab-task-$id"
-  # (A tmux server for this round alone: -L names its socket, and TMUX is taken out so that a
-  # worker started from inside somebody's tmux does not reach that one.)
-  ltmux() { env -u TMUX -u TMUX_PANE tmux -L "$session" "$@"; }
   if [ "${LAB_WORKER_TMUX:-1}" != 0 ] && command -v tmux >/dev/null; then
-    ltmux kill-session -t "$session" 2>/dev/null || true
-    ltmux new-session -d -s "$session" -x 200 -y 50 "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
+    round_tmux_start "$session" "$dir/run.sh" || { echo "work.sh: tmux did not start the session"; exit 4; }
     echo "work.sh: the coding agent runs in the tmux session $session on $(hostname -s): tmux -L $session attach -r"
     tail -n +1 -f "$dir/session.log" & tailer=$!
     # (Stopped from outside, a cancel: the session with it, and the tailer too — nothing of the
     # round is left running.)
-    trap 'ltmux kill-session -t "$session" 2>/dev/null; kill "$tailer" 2>/dev/null; wait "$tailer" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
-    while ltmux has-session -t "$session" 2>/dev/null; do sleep 1; done
+    trap 'round_tmux_end "$session"; kill "$tailer" 2>/dev/null; wait "$tailer" 2>/dev/null; echo "work.sh: stopped: the session is ended"; exit 143' TERM INT
+    round_tmux_wait "$session"
     sleep 1; kill $tailer 2>/dev/null; wait $tailer 2>/dev/null
     trap - TERM INT
   else

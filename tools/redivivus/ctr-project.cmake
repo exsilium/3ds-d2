@@ -23,7 +23,7 @@ target_include_directories(redivivus_ctr_compat PRIVATE "${CMAKE_CURRENT_LIST_DI
 # (src/red/red_rt.cpp says which calls). The renderer adapter reads the game table beside red_input.cpp.
 set(_port_root "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(_port_units)
-foreach(_u controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick gold_pickup automap
+foreach(_u bot_port controls osk menu_nav second_screen auto_target autoplay d2_state d2_units d2_menus d2_walk item_pick gold_pickup automap
            cinematics mpq depth_tags sound_defer storm_reads frame_reads tiles_ahead sprites_ahead sprite_headers draw_miss sprite_governor
            monster_pace player_modes)
     list(APPEND _port_units "${_port_root}/src/game/${_u}.cpp")
@@ -37,7 +37,7 @@ list(APPEND _port_units "${_port_root}/src/app/ctr_video_audio.cpp")   # a cinem
 # crash handler, HOME, screenshots) with the log's writer, the pictures and the problem reports;
 # the network game's hello and rows (ctr_netplay.cpp, issue #178); the top screen's modes
 # (ctr_top_screen.cpp); the local wireless carrier (ctr_uds.cpp, issue #178, issue #206 row I2).
-foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen ctr_uds)
+foreach(_u ctr_settings ctr_bottom ctr_stats ctr_session ctr_writer ctr_screenshot ctr_report ctr_tls ctr_netplay ctr_top_screen ctr_uds ctr_sondiag)
     list(APPEND _port_units "${_port_root}/src/app/${_u}.cpp")
 endforeach()
 # The stash, panels, extras, World Event, Uber Quest and commands installers are called

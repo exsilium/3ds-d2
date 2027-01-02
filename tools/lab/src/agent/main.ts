@@ -127,6 +127,19 @@ export function ccacheDir(root: string): string {
   return path.join(root, "build", "ccache");
 }
 
+/** What a program this agent starts is given of its own surroundings: all but the lab's token and
+ * the waiter's mark. LAB_UNDER_WAITER (src/restart.ts) marks a process as a lab agent's or
+ * server's working process under its waiter: one that merely inherited the mark ends on an
+ * update, expecting the waiter above to start the next in its place, and there is none above
+ * what this agent starts. Taken out here, the one place every child's environment is made;
+ * work.sh takes it out too, as a second net (proposal 163). */
+export function childEnv(root: string): NodeJS.ProcessEnv {
+  const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root };
+  delete e.LAB_AGENT_TOKEN;
+  delete e.LAB_UNDER_WAITER;
+  return e;
+}
+
 /** The words of a recovery in the round's TASK.md (task 85): what happened, what the lab's rule
  * chose and why, what the scan found, and where to begin — in the same clone (continue), or in a
  * new one from the remote tip with the earlier clone put aside (start again). */
@@ -365,7 +378,7 @@ export function startAgent(o: AgentOpts): Running {
         else {
           log("GNU sed is not installed: asking Homebrew for it (brew install gnu-sed)");
           try {
-            execFileSync("brew", ["install", "gnu-sed"], { stdio: ["ignore", "ignore", "pipe"], timeout: 10 * 60 * 1000, env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1" } });
+            execFileSync("brew", ["install", "gnu-sed"], { stdio: ["ignore", "ignore", "pipe"], timeout: 10 * 60 * 1000, env: { ...childEnv(root), HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1" } });
             log(has("gsed") ? "GNU sed is here" : "GNU sed is still not here: the emulator's script will not run on this machine");
           } catch (e) {
             log(`GNU sed was not installed (the emulator's script will not run here): ${last(e)}`);
@@ -435,8 +448,6 @@ export function startAgent(o: AgentOpts): Running {
 
   // A command of the lab's own run to its end, its files sent as they are made and the lab asked
   // meanwhile whether to stop. `st` is the run's state, which the caller reads after.
-  // What a program this agent starts is given of its own surroundings: all but the lab's token.
-  const childEnv = (): NodeJS.ProcessEnv => { const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root }; delete e.LAB_AGENT_TOKEN; return e; };
   /** The Docker containers a run started, stopped with it where the run is stopped (proposal 85).
    * `before` is the snapshot taken when the run began: what was already running is not the run's
    * and is left alone. Where no `before` is given — a round taken up after this agent's own death
@@ -457,7 +468,7 @@ export function startAgent(o: AgentOpts): Running {
     const node = /\.(mjs|js|ts)$/.test(x.program);
     // (The containers already running when the run begins are not its own: proposal 85.)
     const containersBefore = docker?.running() ?? new Set<string>();
-    const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: childEnv() });
+    const c = spawn(node ? process.execPath : x.program, node ? [x.program, ...x.args] : x.args, { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], env: childEnv(root) });
     fs.closeSync(fd);
     // (The round's worker pid, for an agent that starts again to take the round up — proposal 84.
     // scripts/work.sh writes the same; the file is taken away once the round's end is at the lab.)
@@ -1292,7 +1303,7 @@ export function checkEntryStart(root: string, name: string): { ok: boolean; said
   try {
     fs.writeFileSync(path.join(dir, "token"), "not-a-real-token\n");
     const r = spawnSync(process.execPath, [entry, "--server", "http://127.0.0.1:9", "--name", name.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63) || "entry-check", "--token-file", path.join(dir, "token")],
-      { encoding: "utf8", timeout: 8000, env: { ...process.env, LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
+      { encoding: "utf8", timeout: 8000, env: { ...childEnv(root), LAB_FETCH_GAME: "0", LAB_FETCH_SUBMODULES: "0", LAB_INSTALL_GNU_SED: "0" } });
     const said = `${r.stdout ?? ""}${r.stderr ?? ""}`;
     const own = /ReferenceError|SyntaxError|TypeError|is not defined/;
     if (own.test(said)) {

@@ -1,0 +1,8 @@
+# Sound diagnostics on red (issue #206 row F3): the sondiag lines in game.log,
+# turned on by sondiag=1 in the settings beside this script. The walk enters a
+# game so the mixer runs; the lines come every 10 s from show_stats.
+# fixture-mark: sound
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+110000 quit

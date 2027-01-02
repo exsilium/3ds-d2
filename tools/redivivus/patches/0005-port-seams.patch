@@ -1,7 +1,7 @@
 diff --git a/Source/D2Uni/Src/sdlCore.cpp b/Source/D2Uni/Src/sdlCore.cpp
 --- a/Source/D2Uni/Src/sdlCore.cpp
 +++ b/Source/D2Uni/Src/sdlCore.cpp
-@@ -261,11 +261,34 @@
+@@ -261,11 +261,35 @@
      SDL_DestroySurface(pShot);
  }
  
@@ -16,10 +16,11 @@ diff --git a/Source/D2Uni/Src/sdlCore.cpp b/Source/D2Uni/Src/sdlCore.cpp
 +#if defined(__3DS__)
 +    // The 3DS port puts the frame on the console's screens itself, from the picture as the game
 +    // drew it (8 bits and the palette): RedPresent, the port's own, beside the game. A frame a
-+    // script asked to keep is still written from here.
++    // script asked to keep is still written from here — every one asked for so far, each of this
++    // frame (the requests queue in UserScript.cpp), not one a frame.
 +    {
 +        char szShot3ds[1024];
-+        if (Win32Posix_TakeShotRequest(szShot3ds, sizeof(szShot3ds))) {
++        while (Win32Posix_TakeShotRequest(szShot3ds, sizeof(szShot3ds))) {
 +            sSdlConvertFrame();
 +            SDL_Surface * pShot = SDL_CreateSurfaceFrom(gnUniScreenWidth, gnUniScreenHeight, SDL_PIXELFORMAT_ARGB8888,
 +                                                        gpSdlFrame, gnUniScreenWidth * (int)sizeof(uint32_t));
@@ -126,3 +127,75 @@ diff --git a/Source/D2Uni/Src/uniEngine.cpp b/Source/D2Uni/Src/uniEngine.cpp
  
  #if D2_BACKEND_POSIX
      // Win32Posix's DirectSound, as Windows D2DDraw's BinkPlayVideoFile opens it.
+diff --git a/Source/StormMac/Win32Posix/UserScript.cpp b/Source/StormMac/Win32Posix/UserScript.cpp
+--- a/Source/StormMac/Win32Posix/UserScript.cpp
++++ b/Source/StormMac/Win32Posix/UserScript.cpp
+@@ -55,6 +55,10 @@
+ // fd_set are not the Win32 surface's (UserInternal.h).
+ constexpr size_t kMaxSteps = 2048;
+ constexpr uint64_t kRereadMs = 200;
++// Pictures asked for and not yet taken: a queue, not one path, so a script that asks for several
++// close together keeps them all (proposal 140, issue #206) — one pending path lost every ask but
++// the last. Each is taken at the next presented frame, of that frame.
++constexpr size_t kMaxPendingShots = 64;
+ 
+ struct Step {
+     uint64_t nAtMs;
+@@ -70,7 +74,10 @@
+     size_t nSteps;
+     size_t nNext;
+     uint64_t nStartMs;
+-    char szShotPath[512];  // asked for, not yet taken
++    // Asked for, not yet taken: a queue, the oldest first.
++    char aShotPaths[kMaxPendingShots][512];
++    size_t nShotHead;   // the oldest pending path
++    size_t nShotCount;  // how many are pending
+     char szWindowShotPath[512];
+     char szPath[1024];     // the script, read again for appended steps
+     long nReadOffset;      // the file offset read up to (whole lines only)
+@@ -82,6 +89,20 @@
+     return tScript;
+ }
+ 
++// Asks that the next presented frame be kept as a BMP at this path, behind any asked before it:
++// every picture a script names is kept, each of the frame it was asked at or the next drawn one
++// (proposal 140, issue #206).
++void AskShot(Script& s, const char* szPath) {
++    if (s.nShotCount == kMaxPendingShots) {
++        fprintf(stderr, "Win32Posix: script: %zu shots already pending, \"%s\" not asked\n",
++                s.nShotCount, szPath);
++        return;
++    }
++    snprintf(s.aShotPaths[(s.nShotHead + s.nShotCount) % kMaxPendingShots], sizeof(s.aShotPaths[0]),
++             "%s", szPath);
++    ++s.nShotCount;
++}
++
+ // Reads the whole lines from the read offset on; `+<ms>` times are taken from nNowMs.
+ void ReadSteps(Script& s, uint64_t nNowMs) {
+     FILE* pFile = fopen(s.szPath, "r");
+@@ -271,7 +292,7 @@
+         Wnd* pWnd = WndFromHandle(MainWindow());
+         fprintf(stderr, "Win32Posix: script %llu ms: %s %s\n", (unsigned long long)nNow, t.szVerb, t.szArg);
+         if (!strcmp(t.szVerb, "shot")) {
+-            snprintf(s.szShotPath, sizeof(s.szShotPath), "%s", t.szArg);
++            AskShot(s, t.szArg);
+         } else if (!strcmp(t.szVerb, "wshot")) {
+             snprintf(s.szWindowShotPath, sizeof(s.szWindowShotPath), "%s", t.szArg);
+         } else if (!strcmp(t.szVerb, "quit")) {
+@@ -351,11 +372,12 @@
+ 
+ bool Win32Posix_TakeShotRequest(char* szPath, size_t nSize) {
+     Script& s = S();
+-    if (!s.szShotPath[0] || nSize == 0) {
++    if (!s.nShotCount || nSize == 0) {
+         return false;
+     }
+-    snprintf(szPath, nSize, "%s", s.szShotPath);
+-    s.szShotPath[0] = '\0';
++    snprintf(szPath, nSize, "%s", s.aShotPaths[s.nShotHead]);
++    s.nShotHead = (s.nShotHead + 1) % kMaxPendingShots;
++    --s.nShotCount;
+     return true;
+ }
+ 

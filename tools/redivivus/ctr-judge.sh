@@ -24,6 +24,10 @@
 #                              scripts that share memory-ctr's walk; tasks 68 and 79). A failed
 #                              "expect levelN" check on such a script is a walk miss, said as
 #                              "walk did not arrive on this layout".
+#   # fixture-mark: sound    — the script asks for sound: the run's sondiag-raw line must show
+#                              callbacks going on through the run and samples that are not zero
+#                              (task 96, proposal 148). A run on a card without the DSP firmware
+#                              reads zero counters; the check fails says so.
 # A script whose last step is not a quit waits for commands appended while it runs
 # (cost-moor2.txt): it has no quit of its own, and the runner says so instead of failing it.
 
@@ -57,7 +61,38 @@ judge_layout_marked() {
     grep -qE '^#[[:space:]]*fixture-mark:[[:space:]]*layout[[:space:]]*$' "$1" 2>/dev/null
 }
 
+# 0 where the script carries the sound mark.
+judge_sound_marked() {
+    grep -qE '^#[[:space:]]*fixture-mark:[[:space:]]*sound[[:space:]]*$' "$1" 2>/dev/null
+}
+
+# Keep the game verdict visible even when the host check also failed.
 judge_run() {
+    local script="$2" out="$3" line code=0 status="" reason
+    if [ ! -f "${script%.txt}.controller.sh" ]; then
+        judge_game "$@"
+        return $?
+    fi
+    line="$(judge_game "$@")" || code=$?
+    if [ -f "$out/run-status.txt" ]; then
+        status="$(sed -n 's/^controller=//p' "$out/run-status.txt")"
+    fi
+    case "$status" in
+        0) reason="controller exited 0" ;;
+        cap) reason="controller did not finish by the cap" ;;
+        gone) reason="emulator exited before the controller finished" ;;
+        ""|*[!0-9]*) reason="controller exit status missing or invalid" ;;
+        *) reason="controller exited $status" ;;
+    esac
+    if [ "$status" != 0 ]; then
+        code=1
+        line="verdict $1: FAIL (${line#* (}"
+    fi
+    echo "${line%)}; $reason)"
+    return "$code"
+}
+
+judge_game() {
     local name="$1" script="$2" out="$3"
     local log="$out/game.log" err="$out/stderr.txt"
     local cap="" capped=0 gone=0 wall=""
@@ -152,6 +187,27 @@ judge_run() {
     if [ -n "$missing" ]; then
         problems="$problems${problems:+; }shot(s) not kept:$missing"
     fi
+    # The sound mark: the run asked for sound, so the sondiag-raw line must show the mixer
+    # running — callbacks going on through the run and samples that are not zero. A card
+    # without the DSP firmware reads zero counters (the emulated console has no sound).
+    # The counters are session totals, never reset: the last line carries the run's final
+    # counts, the first line the counts when the heartbeat first logged (possibly still zero).
+    if judge_sound_marked "$script"; then
+        local raw_line
+        raw_line="$(grep 'sondiag-raw: callbacks=' "$log" 2>/dev/null | tail -1 || true)"
+        if [ -z "$raw_line" ]; then
+            problems="$problems${problems:+; }sound mark: no sondiag-raw line in game.log (the mixer did not run)"
+        else
+            local cb nz
+            cb="$(printf '%s' "$raw_line" | sed -n 's/.*callbacks=\([0-9]*\).*/\1/p')"
+            nz="$(printf '%s' "$raw_line" | sed -n 's/.*nonzero-samples=\([0-9]*\).*/\1/p')"
+            if [ -z "$cb" ] || [ "$cb" = 0 ]; then
+                problems="$problems${problems:+; }sound mark: $raw_line (no callbacks: the emulated console has no sound — no dspfirm.cdc on the card)"
+            elif [ -z "$nz" ] || [ "$nz" = 0 ]; then
+                problems="$problems${problems:+; }sound mark: $raw_line (callbacks but no non-zero samples: silent output)"
+            fi
+        fi
+    fi
     if [ -n "$problems" ]; then
         echo "verdict $name: FAIL ($problems)"
         return 1
@@ -166,6 +222,11 @@ judge_run() {
     if [ -n "$autoplay_result" ]; then line="$line; $autoplay_result"; fi
     local nframes; nframes="$(judge_frames "$script" | wc -l | tr -d ' ')"
     if [ "$nframes" != 0 ]; then line="$line; $nframes/$nframes shots kept"; fi
+    if judge_sound_marked "$script"; then
+        local raw_line
+        raw_line="$(grep 'sondiag-raw: callbacks=' "$log" 2>/dev/null | tail -1 || true)"
+        line="$line; sound: $raw_line"
+    fi
     line="$line; no red: fault; no unmapped access in stderr)"
     echo "$line"
     return 0

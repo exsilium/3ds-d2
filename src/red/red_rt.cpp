@@ -1,3 +1,4 @@
+#include "red/red_bot.h"
 // The red build's side of what the port's controls, bottom screen and game readers ask of the
 // runtime (issue #206; docs/red-parity.md, rows B1, C1 to C7). In the AOT build those units
 // (src/game/controls.cpp, osk.cpp, menu_nav.cpp, second_screen.cpp, auto_target.cpp,
@@ -59,7 +60,7 @@ void input_char(uint32_t ch) { red_input_char(ch); }
 
 uint64_t now_us();
 uint64_t now_us() { return svcGetSystemTick() * 1000000ull / SYSCLOCK_ARM11; }
-uint64_t now_ms() { return now_us() / 1000; }
+uint64_t now_ms() { return (now_us() - game::bot::paused_us()) / 1000; }
 
 void logf(const char *fmt, ...)
 {

@@ -26,6 +26,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/scripts/azahar-renderer.sh"
+. "$ROOT/scripts/azahar-dspfirm.sh"
 if [ "${AZAHAR_RENDERER_DRY:-}" = 1 ]; then
     # Says what this run would write into the qt-config.ini beside the emulated SD card, and starts
     # nothing (no fetch, no Azahar).
@@ -95,13 +96,28 @@ if [ "${1:-}" = --fixture ]; then
     no_update_check "$card/user/config/qt-config.ini"
     azahar_renderer_write "$card/user/config/qt-config.ini"
     export AZAHAR_SDMC="$card/user/sdmc"
+    # The DSP firmware on the fresh card, as run-game-azahar.sh puts it on the AOT card
+    # (scripts/azahar-dspfirm.sh): without it the emulated console has no sound and a
+    # sound-marked script reads zero counters.
+    azahar_dspfirm "$AZAHAR_SDMC"
     root="$AZAHAR_SDMC/3ds/3ds-d2"
     mkdir -p "$root"
     ln -s "$game" "$root/game"
     save="$root/save/Diablo II/Save"
     . "$ROOT/tools/redivivus/ctr-judge.sh"
     i=0 npass=0 nfail=0 ncut=0 nlayout=0 suite_status=0
+    # A name already seen is skipped, with one line saying so (proposal 152): world is run first
+    # always, and a list that names it again would run it twice. Tracked in a string, not an
+    # associative array — bash 3.2 (a Mac's) has none.
+    seen=" "
     for name in world "$@"; do
+        case "$seen" in
+        *" $name "*)
+            echo "fixture: $name named again, skipped"
+            continue
+            ;;
+        esac
+        seen="$seen$name "
         [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
         script_file="$ROOT/tools/redivivus/scripts/$name.txt"
         [ -f "$script_file" ] || { echo "fixture: no script $script_file" >&2; exit 1; }
@@ -132,7 +148,7 @@ if [ "${1:-}" = --fixture ]; then
         if [ "$run_code" != 0 ]; then echo "fixture $i-$name: the run itself exited $run_code"; fi
         case "$vcode" in
         0) npass=$((npass + 1)) ;;
-        1) nfail=$((nfail + 1)); if [ "$suite_status" = 0 ]; then suite_status=1; fi ;;
+        1) nfail=$((nfail + 1)); suite_status=1 ;;
         2) case "$verdict" in
            *LAYOUT*) nlayout=$((nlayout + 1)) ;;
            *) ncut=$((ncut + 1)) ;;
@@ -175,6 +191,9 @@ no_update_check "$(dirname "$SD")/config/qt-config.ini"
 # The renderer for this run too, in the same file: AZAHAR_RENDERER says it outright, otherwise the
 # default by machine (scripts/azahar-renderer.sh).
 azahar_renderer_write "$(dirname "$SD")/config/qt-config.ini"
+# The DSP firmware on the card, as run-game-azahar.sh puts it on the AOT card
+# (scripts/azahar-dspfirm.sh): without it the emulated console has no sound.
+azahar_dspfirm "$SD"
 red="$SD/3ds/3ds-d2/red" out="${CTR_RUN_OUT:-$ROOT/build/redivivus/ctr/run}"
 rm -rf "$out"; mkdir -p "$out" "$red"
 logs="$SD/3ds/3ds-d2/logs"   # (the port's one log, the AOT build's too: an earlier run's is put aside, not removed)
@@ -233,7 +252,23 @@ end_mine() {
     [ -z "$(mine)" ] || echo "ctr-run.sh: an Azahar of this run is still there: $(mine | tr '\n' ' ')" >&2
     [ -n "${keep_run:-}" ] || rm -f "$run"
 }
-trap end_mine EXIT
+# A fixture's optional <script>.controller.sh runs from the repository root
+# with the leg's output directory as $1. Use exec so its PID is the controller's.
+controller="$ROOT/tools/redivivus/scripts/$script.controller.sh"
+controller_pid="" result=""
+if [ -n "${RED_FIXTURE:-}" ] && [ -f "$controller" ]; then result=pending; fi
+end_controller() {
+    [ -n "$controller_pid" ] || return 0
+    kill "$controller_pid" 2>/dev/null || true
+    for _ in 1 2 3; do
+        kill -0 "$controller_pid" 2>/dev/null || break
+        sleep 1
+    done
+    kill -9 "$controller_pid" 2>/dev/null || true
+    wait "$controller_pid" 2>/dev/null || true
+    controller_pid=""
+}
+trap 'end_controller; end_mine' EXIT
 trap 'exit 130' INT TERM HUP
 if [ -n "$cia" ]; then
     # The CIA installed (azahar -i stays open after: ended once the title's content is there), and
@@ -259,26 +294,46 @@ case "$AZ" in
 *) "$AZ" "$run" & ;;
 esac
 sleep 1
-echo "Azahar pid: $(mine)"
+pids="$(mine)"
+echo "Azahar pid: $pids"
 echo "the red build in Azahar for $secs s (script $script)"
 # The loop ends when the session closed, when this run's emulator is gone (after it was seen:
 # a run whose program faulted does not sleep out the cap), or when the cap expires. What
 # happened is recorded in run-status.txt for the judging (ctr-judge.sh).
 closed=0 capped=0 gone=0 seen=0 wall=0
+[ -z "$pids" ] || seen=1
 for tick in $(seq 1 "$secs"); do
     sleep 1
     wall=$tick
     if [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null; then
-        closed=1; break
+        closed=1
     fi
     pids="$(mine)"
     if [ -n "$pids" ]; then
         seen=1
+        if [ "$result" = pending ] && [ "$closed" = 0 ] && [ -s "$logs/game.log" ]; then
+            (cd "$ROOT" && exec bash "$controller" "$out") > "$out/controller.log" 2>&1 &
+            controller_pid=$!; result=running
+            echo "Controller pid: $controller_pid"
+        fi
     elif [ "$seen" = 1 ]; then
-        gone=1; break
+        gone=1
     fi
+    if [ -n "$controller_pid" ] && ! kill -0 "$controller_pid" 2>/dev/null; then
+        result=0
+        wait "$controller_pid" || result=$?
+        controller_pid=""
+    fi
+    [ "$gone" = 0 ] || break
+    if [ "$closed" = 1 ] && [ -z "$controller_pid" ]; then break; fi
 done
-if [ "$closed" = 0 ] && [ "$gone" = 0 ]; then capped=1; fi
+if [ "$result" = pending ] || [ "$result" = running ]; then
+    if [ "$gone" = 1 ]; then result=gone
+    elif [ -n "$controller_pid" ] || [ "$closed" = 0 ]; then result=cap
+    else result=unstarted; fi
+fi
+if [ "$gone" = 0 ] && { [ "$closed" = 0 ] || [ "$result" = cap ]; }; then capped=1; fi
+end_controller
 end_mine
 # A session run to its close on the project's own copy (not a fixture's card, not an AZAHAR named
 # from outside): an earlier Azahar version this one's card was copied from has done its part.
@@ -288,6 +343,7 @@ if [ "$closed" = 1 ] && [ -z "${AZAHAR:-}" ]; then "$ROOT/scripts/fetch-azahar.s
     echo "capped=$capped"
     echo "gone=$gone"
     echo "wall=$wall"
+    if [ -n "$result" ]; then echo "controller=$result"; fi
 } > "$out/run-status.txt"
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"

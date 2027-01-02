@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cstring>
 
+namespace Fog::BitBuffer { extern uint32_t gadwBitMasks[32]; }
+namespace D2Client::UI::Inv { extern uint32_t gbInvExpansionTabVisible; }
 struct D2IniConfigStrc;
 namespace D2Launch::MainMenus { extern D2IniConfigStrc *D2IniData_launcher; }
 struct D2UnitStrc;
@@ -457,6 +459,11 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     }
     scalar(0x7c0d43, player ? uintptr_t(D2Client::UI::npcmenu::GetQuestInfo()) : 0);
     scalar(0x7bf081, player ? uintptr_t(D2Client::Waypoint::pWaypoint) : 0);
+    // The local stat reader tests the same FMIN bit as StatsGetCurrentStat.
+    const uint8_t minimum = Fog::BitBuffer::gadwBitMasks[2];
+    field(0x6ce270, 1, &minimum);
+    // Server packet 0x97 toggles this tab when a weapon swap completes.
+    scalar(0x7bcc4c, D2Client::UI::Inv::gbInvExpansionTabVisible);
     scalar(playerKey, player);
     scalar(actKey, act);
     scalar(0x7d55bc, load(global(0x7d55bc, 4)));
@@ -616,6 +623,7 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
                     field(at, 8);
                     field(word(at), (word(at + 4) & 0xffff) * 8);
                 };
+                field(stats + 0x44, 4); // owner for the minimum-stat check
                 vector(stats + 0x24);
                 if (word(stats + 0x10) & 0x80000000u) vector(stats + 0x48);
             }

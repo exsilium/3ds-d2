@@ -173,6 +173,19 @@ LabTelemetry stopped reading HP at 6ce270 (request 1833, the minimum-stat
 mask), then default.dbj stopped checking the shield at 7bcc4c (request
 1868, D2CLIENT_bWeapSwitch). Both page reads returned status 1.
 
+#### HP and weapon set
+
+The next run read 6ce000 at request 1836 and 7bc000 at 1874. Both passed.
+The minimum mask comes from `Fog::BitBuffer::gadwBitMasks[2]` as in
+D2Common/Stats/StatsEx.cpp, with the stat list owner at offset 44.
+The held HP read and GetUnitStat (stat 6, layer 0) agreed. Packet 97 in
+D2Client/Game/SCmd.cpp calls ToggleExpansionTab in UI/Inv.cpp, which
+changes `gbInvExpansionTabVisible`. Red reads that flag without swapping.
+
+Telemetry next lost GetUnitName_I at 464a60 (status 2, request 1839).
+The main script reached Storage.Init and failed marking an item in the
+stash (Storage.js:738, then line 50). Its buffer row was undefined.
+
 ### J2 town calls
 
 Paths below start in Redivivus `Source/` at the pinned revision. Wire numbers select operations.

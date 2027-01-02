@@ -14,6 +14,16 @@ import { openDb } from "../src/dash/db.ts";
 import { checkEntryStart, ccacheDir, imageTag, startAgent } from "../src/agent/main.ts";
 import { renderer } from "../src/agent/spec.ts";
 
+// The test's agents are started with an environment of their own: nothing of LAB_* or D2_* is
+// taken from outside. The machine running the test may itself be a lab round — its coding agent
+// runs in a tmux server that took the lab's agent's whole environment (scripts/work-legs.sh) —
+// and a variable such as LAB_UNDER_WAITER, which marks a process as a lab agent's working process
+// under its waiter (src/restart.ts), leads one that merely inherited it: on an update it ends,
+// expecting the waiter above to start the next in its place, and there is none. What the test
+// means to set (D2_IMAGE_TAG and D2_CCACHE_DIR in the env probe below, the LAB_FETCH_* of the
+// entry checks at the end) it sets itself.
+for (const k of Object.keys(process.env)) if (/^(LAB_|D2_)/.test(k)) delete process.env[k];
+
 let failed = 0, passed = 0;
 function check(what: string, ok: boolean, got?: unknown): void {
   if (ok) passed++;

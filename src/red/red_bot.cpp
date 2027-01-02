@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cstring>
 
+struct D2IniConfigStrc;
+namespace D2Launch::MainMenus { extern D2IniConfigStrc *D2IniData_launcher; }
 struct D2UnitStrc;
 struct D2BitBufferStrc;
 struct D2WaypointStrc;
@@ -443,6 +445,16 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     for (uint32_t key : {0x7a6a98, 0x7a0660, 0x7a5208, 0x7a520c})
         scalar(key, load(global(key, 4)));
     field(localeKey, sizeof locale, locale);
+
+    // D2LAUNCH_BnData. Project only the two realm fields of D2IniConfigStrc.
+    // The launcher record also contains account and password storage.
+    constexpr uint32_t launchKey = 0xe0003000;
+    const auto config = reinterpret_cast<const uint8_t *>(D2Launch::MainMenus::D2IniData_launcher);
+    scalar(0x7795d4, config ? launchKey : 0);
+    if (config) {
+        field(launchKey + 0xd5, 8, config + 0xd5);
+        field(launchKey + 0x22d, 24, config + 0x22d);
+    }
     scalar(0x7c0d43, player ? uintptr_t(D2Client::UI::npcmenu::GetQuestInfo()) : 0);
     scalar(0x7bf081, player ? uintptr_t(D2Client::Waypoint::pWaypoint) : 0);
     scalar(playerKey, player);

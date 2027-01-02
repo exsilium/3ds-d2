@@ -160,6 +160,19 @@ an accepted result wrong. The script ended before its first wait.
 | 42 | Read 4096 bytes at 779000 | Refused (status 1). NTItemParser asked for `me.realm`. The D2BS getter failed reading `D2LAUNCH_BnData` at 7795d4. |
 | 43 | Release | Answered |
 
+#### Realm reads
+
+Red now uses `D2Launch::MainMenus::D2IniData_launcher` (D2Launch/Src/MainMenus.cpp)
+for 7795d4. The wire record at e0003000 exposes only the first eight bytes of
+`szREALM` and the 24 bytes of `szCharacterRealm` at D2BS offsets d5 and 22d.
+Other bytes in that page are zero. No account or password bytes are mapped.
+
+On the same run repeated, requests 42 and 43 read 779000 and e0003000
+successfully. The first wait was request 49. Autoplay reached the game.
+LabTelemetry stopped reading HP at 6ce270 (request 1833, the minimum-stat
+mask), then default.dbj stopped checking the shield at 7bcc4c (request
+1868, D2CLIENT_bWeapSwitch). Both page reads returned status 1.
+
 ### J2 town calls
 
 Paths below start in Redivivus `Source/` at the pinned revision. Wire numbers select operations.

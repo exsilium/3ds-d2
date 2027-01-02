@@ -8,6 +8,14 @@
 #include <atomic>
 #include <cstring>
 
+struct D2DrlgActStrc;
+struct D2RoomStrc;
+namespace D2Common::DUNGEON::Dungeon {
+void AddRoomData(D2DrlgActStrc *, uint32_t, int32_t, int32_t, D2RoomStrc *);
+void RemoveRoomData(D2DrlgActStrc *, uint32_t, int32_t, int32_t, D2RoomStrc *);
+}
+extern "C" void red_memory(unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *);
+
 namespace D2gfx::D2GFX { uint32_t GetResolutionMode(); }
 namespace Fog::BitBuffer { extern uint32_t gadwBitMasks[32]; }
 namespace D2Client::UI::Inv { extern uint32_t gbInvExpansionTabVisible; }
@@ -66,7 +74,7 @@ static uint64_t adjusted(uint32_t clock, uint64_t value, const void *)
     return value;
 }
 void install_clock() { gpfnWin32PosixClockHook = adjusted; }
-void held(uint64_t us) { paused.fetch_add(us); }
+
 
 static std::vector<uint8_t> buffer;
 uint32_t scratch(uint32_t size)
@@ -276,10 +284,98 @@ static const char *refused_name(uint32_t va)
     default: return va && va <= 240 ? "NPC menu callback" : "unknown";
     }
 }
+// A room reference belongs to one hold. Never carry a native pointer
+// across a wait, when the client can unload its act.
+struct RoomLoad {
+    uint32_t act, level, x, y, ex;
+    void remove() const {
+        D2Common::DUNGEON::Dungeon::RemoveRoomData(
+            reinterpret_cast<D2DrlgActStrc *>(act), level, x, y, nullptr);
+    }
+};
+static std::vector<RoomLoad> loads;
+static unsigned added, before;
+
+static unsigned free_kib()
+{
+    unsigned reserved, committed, peak, arena, used, heap;
+    red_memory(&reserved, &committed, &peak, &arena, &used, &heap);
+    return arena - reserved;
+}
+
+void held(uint64_t us)
+{
+    // The pump ends the hold on release and on socket failure alike.
+    if (added) {
+        const unsigned pending = loads.size();
+        while (!loads.empty()) {
+            loads.back().remove();
+            loads.pop_back();
+        }
+        rt::logf("bot port: room release: %u added, %u outstanding, arena free %u -> %u KiB",
+                 added, pending, before, free_kib());
+        added = 0;
+    }
+    paused.fetch_add(us);
+}
+
+static uint32_t find_room(const RoomLoad &r)
+{
+    if (!r.act || r.act != load(global(0x7a0634, 4))) return 0;
+    const auto misc = word(r.act + 0x48);
+    if (!misc || word(misc + 0x46c) != r.act) return 0;
+    auto level = word(misc + 0x47c);
+    for (unsigned i = 0; level && i < 256; ++i, level = word(level + 0x1ac)) {
+        if (word(level + 0x1b4) != misc) return 0;
+        if (word(level + 0x1d0) != r.level) continue;
+        auto ex = word(level + 0x10);
+        for (unsigned j = 0; ex && j < 4096; ++j, ex = word(ex + 0x24)) {
+            if (word(ex + 0x58) != level) return 0;
+            if (word(ex + 0x34) == r.x && word(ex + 0x38) == r.y) return ex;
+        }
+        break;
+    }
+    return 0;
+}
+
+static bool room_data(bool add, const std::vector<uint32_t> &a)
+{
+    if (a.size() != 5) return false;
+    RoomLoad r{a[0], a[1], a[2], a[3], 0};
+    r.ex = find_room(r);
+    if (!r.ex) return false;
+    if (a[4]) {
+        auto room = word(r.act + 0x10);
+        for (unsigned i = 0; room && room != a[4] && i < 256; ++i)
+            room = word(room + 0x7c);
+        if (room != a[4]) return false;
+    }
+    // Ignore the optional search hint after checking it. A neighbouring
+    // level's cache must never redirect either half of the pair.
+    if (add) {
+        // Activate.cpp AddRoomDataPrepare skips an existing awRoomsInList[1].
+        if (word(r.ex + 0xc) >> 16) return false;
+        if (!added) before = free_kib();
+        D2Common::DUNGEON::Dungeon::AddRoomData(
+            reinterpret_cast<D2DrlgActStrc *>(r.act), r.level, r.x, r.y, nullptr);
+        if (!(word(r.ex + 0xc) >> 16)) return false;
+        loads.push_back(r);
+        ++added;
+    } else {
+        const auto it = std::find_if(loads.begin(), loads.end(),
+            [&](const RoomLoad &item) { return item.ex == r.ex && item.act == r.act; });
+        if (it == loads.end()) return false;
+        it->remove();
+        loads.erase(it);
+    }
+    return true;
+}
+
 bool mapped(d2rt::Cpu &, uint32_t va)
 {
     if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || option(va, false)) return true;
     switch (va) {
+    case 0x61a070: case 0x61a0c0:
     case 0x4b3f10:
     case 0x4a17d0:
     case 0x44c6b0:
@@ -331,6 +427,10 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
     };
     using namespace D2Client;
     switch (va) {
+    case 0x61a070: case 0x61a0c0:
+        if (mask || !room_data(va == 0x61a070, args))
+            rt::logf("bot port: refused %s arguments", refused_name(va));
+        return 0;
     case 0x4b3f10:
         if (!n && player && (UI::ui::GetUIFlag(8) || UI::ui::GetUIFlag(12)))
             UI::npcmenu::CloseNPCInteract();

@@ -1,0 +1,50 @@
+# Sourced by work.sh and by tools/lab/test/work.ts (#224, proposal 158): the legs of a round, as
+# functions both run, so that the script and its test cannot drift. Bash 3.2, as macOS has it.
+#
+# ltmux <socket> <args...>: tmux on the server whose socket is named <socket>, with TMUX and
+#   TMUX_PANE taken out. A tmux server for this round alone — the socket named as the session —
+#   and a worker started from inside somebody's tmux does not reach that one.
+#
+# round_tmux_start <session> <command> [<arg>...]: the round's tmux leg, started. Any server on
+#   the socket named as the session is ended first (round_tmux_end), so that the session comes up
+#   on a fresh server: a fresh server takes the environment of the process that starts it, which
+#   is how the coding agent inside sees what the lab's agent set for everything it starts
+#   (D2_IMAGE_TAG, D2_CCACHE_DIR). The command then runs detached in a new session of that name
+#   (-x 200 -y 50). Returns nonzero where tmux did not start the session.
+#
+# round_tmux_wait <session>: wait while the session is there, then end the round's server
+#   (round_tmux_end): the server and its socket are gone after, nothing else touched.
+#
+# round_tmux_end <session>: end the round's tmux server by its socket's name — where a round is
+#   stopped from outside, at a round's start (a server left from an earlier round), and at the
+#   end of round_tmux_wait. tmux leaves its socket file behind on some builds; where no server
+#   answers on the socket any more, the file of this socket is removed, by its name.
+
+ltmux() {
+  local socket="$1"; shift
+  env -u TMUX -u TMUX_PANE tmux -L "$socket" "$@"
+}
+
+round_tmux_end() {
+  local session="$1" sock try
+  ltmux "$session" kill-server 2>/dev/null || true
+  sock="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$session"
+  # (Where no server answers on the socket any more, the file tmux left behind is this round's
+  # own to remove. Where one still answers, the file stays: it is a live server's.)
+  for try in 1 2 3 4 5; do
+    ltmux "$session" ls >/dev/null 2>&1 || { rm -f "$sock"; return 0; }
+    sleep 1
+  done
+}
+
+round_tmux_start() {
+  local session="$1"; shift
+  round_tmux_end "$session"
+  ltmux "$session" new-session -d -s "$session" -x 200 -y 50 "$@"
+}
+
+round_tmux_wait() {
+  local session="$1"
+  while ltmux "$session" has-session -t "$session" 2>/dev/null; do sleep 1; done
+  round_tmux_end "$session"
+}

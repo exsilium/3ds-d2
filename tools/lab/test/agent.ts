@@ -2111,6 +2111,62 @@ if (process.platform === "darwin") {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ---- the entry check's spawned process sees neither the lab's token nor the waiter's mark ----
+// (Proposal 167.) With LAB_AGENT_TOKEN and LAB_UNDER_WAITER set on this process's own environment,
+// as a lab agent's does under its waiter, checkEntryStart() must not pass either on to the entry
+// it spawns: childEnv() takes them out, and the LAB_FETCH_* the check sets go on top. A stand-in
+// entry writes what it sees to a file under the root it was given (LAB_ROOT, which childEnv sets),
+// as the fake workers write env.json.
+{
+  const envRoot = path.join(tmp, "entry-env-root");
+  fs.mkdirSync(path.join(envRoot, "tools/lab/src/agent"), { recursive: true });
+  fs.writeFileSync(path.join(envRoot, "tools/lab/src/agent/main.ts"), `import fs from "node:fs";
+import path from "node:path";
+fs.writeFileSync(path.join(process.env.LAB_ROOT ?? ".", "env-seen.json"), JSON.stringify({
+  LAB_AGENT_TOKEN: process.env.LAB_AGENT_TOKEN ?? null,
+  LAB_UNDER_WAITER: process.env.LAB_UNDER_WAITER ?? null,
+  LAB_ROOT: process.env.LAB_ROOT ?? null,
+  LAB_FETCH_GAME: process.env.LAB_FETCH_GAME ?? null,
+  LAB_FETCH_SUBMODULES: process.env.LAB_FETCH_SUBMODULES ?? null,
+  LAB_INSTALL_GNU_SED: process.env.LAB_INSTALL_GNU_SED ?? null,
+}));
+`);
+  const savedToken = process.env.LAB_AGENT_TOKEN, savedMark = process.env.LAB_UNDER_WAITER;
+  process.env.LAB_AGENT_TOKEN = "the-lab's-token";
+  process.env.LAB_UNDER_WAITER = "1";
+  try {
+    const r = checkEntryStart(envRoot, "entry-env");
+    check("the entry check passes on a stand-in that starts cleanly", r.ok, r);
+    const seen = JSON.parse(fs.readFileSync(path.join(envRoot, "env-seen.json"), "utf8"));
+    eq("the entry check's spawned process did not see the lab's token", seen.LAB_AGENT_TOKEN, null);
+    eq("and did not see the waiter's mark", seen.LAB_UNDER_WAITER, null);
+    eq("and saw LAB_ROOT set to the root it was given", seen.LAB_ROOT, envRoot);
+    eq("and saw the LAB_FETCH_* the check puts on top", [seen.LAB_FETCH_GAME, seen.LAB_FETCH_SUBMODULES, seen.LAB_INSTALL_GNU_SED], ["0", "0", "0"]);
+  } finally {
+    if (savedToken === undefined) delete process.env.LAB_AGENT_TOKEN; else process.env.LAB_AGENT_TOKEN = savedToken;
+    if (savedMark === undefined) delete process.env.LAB_UNDER_WAITER; else process.env.LAB_UNDER_WAITER = savedMark;
+  }
+}
+
+// ---- no ...process.env is spread into a spawn's env anywhere in src/agent but in childEnv ----
+// (Proposal 167.) The one place a child's environment is made is childEnv(); a spread of
+// ...process.env into a spawn's env anywhere else would let the lab's token or the waiter's mark
+// through, so the sources are read and any such spread outside the helper is a failure.
+{
+  const agentSrc = path.resolve(import.meta.dirname, "../src/agent");
+  const bad: string[] = [];
+  for (const f of fs.readdirSync(agentSrc).filter((f) => f.endsWith(".ts"))) {
+    const lines = fs.readFileSync(path.join(agentSrc, f), "utf8").split("\n");
+    let inHelper = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (/export function childEnv\(/.test(lines[i])) inHelper = true;
+      else if (inHelper && /^\}/.test(lines[i])) inHelper = false;
+      if (/\.\.\.process\.env/.test(lines[i]) && !inHelper) bad.push(`${f}:${i + 1}`);
+    }
+  }
+  eq("no ...process.env is spread into a spawn's env outside childEnv in src/agent", bad, []);
+}
+
 // An agent's Docker tag is its own name's, so that two agents on a machine do not share images.
 check("an agent's image tag is its name in lower case", imageTag("Derelict-Reactor") === "derelict-reactor", imageTag("Derelict-Reactor"));
 check("two units of a machine have tags of their own", imageTag("Derelict-Reactor-Unit-2") !== imageTag("Derelict-Reactor"));

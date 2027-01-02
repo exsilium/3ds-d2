@@ -46,6 +46,14 @@
 # agent wrote there (REPORT.md, or QUESTION.md where it needs a decision), and result.json: the
 # branch, its last commit, how many commits it is past the base, and whether the remote has it.
 set -uo pipefail
+# LAB_UNDER_WAITER (src/restart.ts) marks a process as the lab's agent's or server's working
+# process under its waiter: on an update it ends, expecting the waiter above to start the next in
+# its place. The coding agent is under no waiter, and a process that merely inherited the variable
+# ends on an update with nothing above it to start it again — so work.sh does not pass it on.
+# Taken out here, before the round's tmux server is started (a fresh server takes this script's
+# environment whole, which is how D2_IMAGE_TAG and D2_CCACHE_DIR reach the coding agent: they go
+# on reaching it) and before the coding agent is started directly.
+unset LAB_UNDER_WAITER
 cd "$(dirname "$0")/../../.."
 ROOT="$PWD"
 dir="${1:-}" id="${2:-}" branch="${3:-}" base="${4:-}" turns="${5:-}" minutes="${6:-60}"

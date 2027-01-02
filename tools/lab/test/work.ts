@@ -27,10 +27,13 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-work-"));
 
 // A bash running a script of the test's, with the legs sourced and work.sh's own options set.
 // TMUX and TMUX_PANE are taken out unless the test sets them: the machine running the test may
-// itself be inside a tmux, and nothing of the test may reach that one.
+// itself be inside a tmux, and nothing of the test may reach that one. LAB_UNDER_WAITER likewise:
+// the machine may be inside a lab round, and that marker (src/restart.ts) has no business in the
+// sessions the test starts.
 const cleanEnv = { ...process.env };
 delete cleanEnv.TMUX;
 delete cleanEnv.TMUX_PANE;
+delete cleanEnv.LAB_UNDER_WAITER;
 const runBash = (name: string, script: string, env: NodeJS.ProcessEnv = {}, ms = 60000) => {
   const file = path.join(tmp, name);
   fs.writeFileSync(file, `set -uo pipefail\n. "${legs}"\n${script}`);
@@ -44,6 +47,11 @@ for (const fn of ["round_tmux_start", "round_tmux_wait", "round_tmux_end"]) {
     new RegExp(`\\b${fn}\\b`).test(workSh) && new RegExp(`^${fn}\\(\\) \\{`, "m").test(legsSh));
 }
 check("work.sh defines no ltmux of its own", !/ltmux\(\) \{/.test(workSh));
+// LAB_UNDER_WAITER marks a process as under a waiter (src/restart.ts); the coding agent is under
+// none, and one that merely inherited it ends on an update expecting a waiter above that is not
+// there — so work.sh takes it out before the coding agent is started, however that is started.
+check("work.sh takes LAB_UNDER_WAITER out before the coding agent is started",
+  /^unset LAB_UNDER_WAITER$/m.test(workSh) && workSh.indexOf("unset LAB_UNDER_WAITER") < workSh.indexOf("round_tmux_start \"$session\""));
 
 // ---- the round's tmux leg ----
 const tmuxVersion = spawnSync("tmux", ["-V"], { encoding: "utf8" });

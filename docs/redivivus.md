@@ -39,7 +39,7 @@ The second goes from the title screen through the class screen into a new game a
 Redivivus knows x86, x86-64, ARM64 and PowerPC, on Windows, macOS and Linux. What it needs to know of a 32-bit ARM and of a 3DS is ours to add, as patches:
 
 - **`tools/redivivus/source.sh`** copies the submodule at its pin into `build/redivivus/src` and applies `tools/redivivus/patches/*.patch` there, in their names' order. Every step builds from that copy. It is made again only when the pin or a patch changes.
-- **A patch is written** by editing the copy and taking `tools/redivivus/source.sh diff`, saved as `patches/NNNN-what.patch`. `source.sh fresh` makes the copy anew (edits in it are lost).
+- **A patch is written** by editing the copy and taking `tools/redivivus/source.sh diff`, saved as `patches/NNNN-what.patch`. `source.sh fresh` makes the copy anew (edits in it are lost). For an incremental change on top of the patches already applied, `tools/redivivus/source.sh diff --since NNNN` diffs the copy against the state after patch NNNN (the pin with the patches up to and including it applied, in a tree under `build/` removed after), so the patch written from it applies at offset 0.
 - **Why patches and not a branch of our own of it:** upstream moves fast, and a fork would be forever catching up; and we keep what we change, not the whole of it. Nothing outside these steps depends on the submodule: without it the recompiled build is the game.
 - **`0001-32-bit-arm.patch`**: a 32-bit ARM by name (it takes the 32-bit x86's branch wherever a branch is about layout, and `D2_ARCH_ARM32` says where the processor matters), the 32-bit time where the C library's is 64 bits, and the end of a 32-bit address space in the layer's memory.
 

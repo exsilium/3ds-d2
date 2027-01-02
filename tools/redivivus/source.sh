@@ -9,6 +9,12 @@
 #   tools/redivivus/source.sh diff      what build/redivivus/src differs by from the pin now, as
 #                                       a patch on stdout: how a patch is written (edit the copy,
 #                                       take the diff, save it as patches/NNNN-what.patch)
+#   tools/redivivus/source.sh diff --since NNNN
+#                                       what the copy differs by from the state after patch NNNN
+#                                       (the pin with the patches up to and including NNNN
+#                                       applied): the beginning of the next patch, so an
+#                                       incremental change is diffed against the tree it will
+#                                       sit on and applies at offset 0
 #   tools/redivivus/source.sh fresh     the copy made again whatever its state (edits in it lost)
 #
 # Run on the host (it needs the submodule's git), by scripts/docker.sh before the steps that
@@ -20,6 +26,34 @@ sub=third_party/redivivus src=build/redivivus/src patches=tools/redivivus/patche
 pin="$(git -C "$sub" rev-parse HEAD)"
 if [ "${1:-}" = diff ]; then
     [ -d "$src" ] || { echo "source.sh: no $src yet" >&2; exit 1; }
+    if [ "${2:-}" = "--since" ]; then
+        [ -n "${3:-}" ] || { echo "source.sh: diff --since needs a patch's name (NNNN or NNNN-what)" >&2; exit 1; }
+        since="${3%.patch}"
+        # The comparison tree: the pin with the patches up to and including the named one
+        # applied, under build/ and removed after. A temporary git repo whose HEAD is that
+        # tree, so the diff is taken the same way as the plain diff below, against the state
+        # the next patch will sit on rather than against the bare pin.
+        cmp="$src.since.$$"
+        rm -rf "$cmp"
+        mkdir -p "$cmp"
+        git -C "$sub" archive "$pin" | tar -x -C "$cmp"
+        found=
+        for p in "$patches"/*.patch; do
+            [ -f "$p" ] || continue
+            patch -p1 -s -d "$cmp" < "$p" || { echo "source.sh: $p does not apply to $sub at ${pin%${pin#????????????}}" >&2; rm -rf "$cmp"; exit 1; }
+            case "$(basename "$p" .patch)" in
+                "$since"|"$since"-*) found=1; break ;;
+            esac
+        done
+        [ -n "$found" ] || { echo "source.sh: no patch named $since in $patches" >&2; rm -rf "$cmp"; exit 1; }
+        find "$cmp" -name '*.orig' -delete
+        git -C "$cmp" init -q
+        git -C "$cmp" add -A
+        git -C "$cmp" -c user.email=source.sh@localhost -c user.name=source.sh commit -qm "state after $since"
+        git -C "$cmp" --work-tree="$PWD/$src" diff --no-color HEAD -- . ':(exclude).source-stamp'
+        rm -rf "$cmp"
+        exit 0
+    fi
     # (The copy has no .git of its own: the submodule's, with the copy as its work tree.)
     git -C "$sub" --work-tree="$PWD/$src" diff --no-color HEAD -- . ':(exclude).source-stamp'
     exit 0

@@ -16,6 +16,7 @@ export const LANES: Lane[] = [
   { name: "fresh", about: "first, the clone made anew: nothing built for an earlier commit is used", game: false, usual: false },
   { name: "paths", about: "no machine path or person's name in a committed file (proposal 130, issue #206)", game: false, usual: true },
   { name: "patch-offsets", about: "every red patch hunk at offset 0, no fuzz (proposal 131, issue #206)", game: false, usual: true },
+  { name: "ctr-judge-test", about: "the judging's own test on made-up logs (proposal 141, issue #206)", game: false, usual: true },
   { name: "host", about: "the host's unit tests", game: false, usual: true },
   { name: "x86", about: "the x86 fixtures against their golden file", game: false, usual: true },
   { name: "cpu", about: "the fixtures through the ARMv6 Box86 backend (by name only: Box86 is kept for the aot check)", game: false, usual: false },
@@ -69,7 +70,7 @@ export interface LaneRule {
  * red build's documents alone is given the red lane and cia, not none.
  */
 export const LANE_RULES: LaneRule[] = [
-  { files: RED_FILES, lanes: ["patch-offsets", "cia", "red"], note: "patch-offsets, red and cia: only the red build's files changed" },
+  { files: RED_FILES, lanes: ["patch-offsets", "ctr-judge-test", "cia", "red"], note: "patch-offsets, ctr-judge-test, red and cia: only the red build's files changed" },
   { files: UNTESTED_FILES, lanes: ["paths"], note: "paths only: the lab's own files or the documents changed; no build lane tests them, but a machine path must not be committed in one" },
   { files: PORT_FILES, lanes: "usual", note: null },
   { files: /./, lanes: "usual", note: null },

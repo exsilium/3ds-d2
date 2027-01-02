@@ -106,7 +106,18 @@ if [ "${1:-}" = --fixture ]; then
     save="$root/save/Diablo II/Save"
     . "$ROOT/tools/redivivus/ctr-judge.sh"
     i=0 npass=0 nfail=0 ncut=0 nlayout=0 suite_status=0
+    # A name already seen is skipped, with one line saying so (proposal 152): world is run first
+    # always, and a list that names it again would run it twice. Tracked in a string, not an
+    # associative array — bash 3.2 (a Mac's) has none.
+    seen=" "
     for name in world "$@"; do
+        case "$seen" in
+        *" $name "*)
+            echo "fixture: $name named again, skipped"
+            continue
+            ;;
+        esac
+        seen="$seen$name "
         [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
         script_file="$ROOT/tools/redivivus/scripts/$name.txt"
         [ -f "$script_file" ] || { echo "fixture: no script $script_file" >&2; exit 1; }

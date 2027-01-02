@@ -36,9 +36,10 @@
 # attached to and watched: tmux -L lab-task-<n> attach -r. Each round's session is on a tmux server
 # of its own (the socket named as the session), never on the one the machine's owner works in:
 # whatever a coding agent does to the tmux it finds itself in, even ending its server, ends its
-# own round alone: the owner's sessions and other agents' rounds are on other servers. The leg's
-# lines are functions in tools/lab/scripts/work-legs.sh, sourced here and by tools/lab/test/work.ts,
-# which runs the very lines so that the two cannot drift.
+# own round alone: the owner's sessions and other agents' rounds are on other servers. The legs'
+# lines — the tmux leg and the fetch with its time limit — are functions in
+# tools/lab/scripts/work-legs.sh, sourced here and by tools/lab/test/work.ts, which runs the very
+# lines so that the two cannot drift.
 #
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
 # worker.json (the kind, the command and its version, the run's start and end), what the coding
@@ -71,14 +72,9 @@ if [ ! -d "$clone/.git" ]; then
   git clone --quiet --local --no-checkout "$ROOT" "$clone" || exit 3
   git -C "$clone" remote set-url origin "$url"
 fi
-# (The remote is asked up to three times: a moment's loss of the network is not the task's end.)
-fetched=1
-for try in 1 2 3; do
-  git -C "$clone" fetch --quiet --prune origin && { fetched=0; break; }
-  echo "work.sh: the remote was not reached (try $try of 3)"
-  sleep $((try * 10))
-done
-[ $fetched = 0 ] || { echo "work.sh: the remote was not reached"; exit 3; }
+# (The remote is asked up to three times, each fetch under a time limit: a moment's loss of the
+# network is not the task's end, and a hung fetch is not waited out for ever.)
+fetch_remote "$clone" || { echo "work.sh: the remote was not reached"; exit 3; }
 git -C "$clone" rev-parse -q --verify "origin/$base^{commit}" >/dev/null || { echo "work.sh: the remote has no branch $base"; exit 3; }
 if git -C "$clone" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
   # (A round after the first: the work so far is here. What the remote has of it is merged in.)

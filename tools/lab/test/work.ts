@@ -99,6 +99,70 @@ if (tmuxVersion.error || tmuxVersion.status !== 0) {
   }
 }
 
+// ---- the fetch's time limit ----
+check("work.sh calls fetch_remote and the file defines it (the loop is not inlined again)",
+  /\bfetch_remote\b/.test(workSh) && /^fetch_remote\(\) \{/m.test(legsSh));
+check("work.sh keeps no fetch loop of its own", !/for try in 1 2 3/.test(workSh));
+check("work.sh defines no run_limited of its own", !/run_limited\(\) \{/.test(workSh));
+check("the fetch's limit defaults to a minute and a half", /\$\{2:-90\}/.test(legsSh));
+check("work.sh gives the fetch no limit of its own, so the default applies", /fetch_remote "\$clone"/.test(workSh));
+
+// run_limited by itself: the command's status passes through, and a hanging command is ended at
+// the limit with nothing of it left running.
+{
+  const through = runBash("limited-through.sh", `run_limited 30 sh -c 'exit 3'\necho "code=$?"\n`);
+  check("run_limited returns the command's own status", /code=3/.test(`${through.stdout ?? ""}${through.stderr ?? ""}`), `${through.stdout}${through.stderr}`.slice(0, 200));
+  const t0 = Date.now();
+  const hung = runBash("limited-hang.sh", `run_limited 2 sleep 31337\necho "code=$?"\n`, {}, 30000);
+  const ms = Date.now() - t0;
+  const said = `${hung.stdout ?? ""}${hung.stderr ?? ""}`;
+  check("a hanging command is ended at the limit (143 here, 137 where TERM is ignored)",
+    /code=1(37|43)/.test(said) && ms >= 1500 && ms < 15000, `${ms} ms: ${said.slice(0, 200)}`);
+  const ps = (spawnSync("ps", ["axo", "command="], { encoding: "utf8" }).stdout ?? "").split("\n");
+  check("nothing of the hanging command is left running", !ps.some((l) => l.includes("sleep 31337")), ps.filter((l) => l.includes("31337")).slice(0, 3));
+}
+
+// A stand-in for git that hangs on the first fetch: the try is ended at the limit, the next
+// succeeds, and nothing of it is left running.
+{
+  const bin = path.join(tmp, "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  const countFile = path.join(tmp, "count"), pidsFile = path.join(tmp, "pids");
+  const standIn = (hangs: boolean) => {
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/bash\nn=0; [ -f "${countFile}" ] && n=$(cat "${countFile}")\nn=$((n + 1)); echo "$n" > "${countFile}"\necho $$ >> "${pidsFile}"\n${hangs ? `if [ "$n" = 1 ]; then\n  sleep 300 &\n  echo $! >> "${pidsFile}"\n  wait\n  echo survived > "${path.join(tmp, "survived")}"\n  exit 1\nfi\n` : ""}exit 0\n`);
+    fs.chmodSync(path.join(bin, "git"), 0o755);
+  };
+  const env = { PATH: `${bin}:${cleanEnv.PATH}` };
+  const clone = path.join(tmp, "clone");
+
+  standIn(true);
+  const t0 = Date.now();
+  const hang = runBash("fetch-hang.sh", `fetch_remote "${clone}" 3\necho "fetch_remote exit=$?"\n`, env, 90000);
+  const ms = Date.now() - t0;
+  const said = `${hang.stdout ?? ""}${hang.stderr ?? ""}`;
+  check("a hung fetch is ended at the limit and the next try succeeds", /fetch_remote exit=0/.test(said), said.slice(0, 300));
+  eq("two tries were made, the hung one counting as a failed try", fs.readFileSync(countFile, "utf8").trim(), "2");
+  check("the failed try is said", said.includes("the remote was not reached (try 1 of 3)"), said.slice(0, 300));
+  check("the hung try ran to its limit and no further (3 s limit plus the 10 s between tries)", ms >= 11000 && ms < 60000, ms);
+  check("the stand-in did not survive its limit", !fs.existsSync(path.join(tmp, "survived")));
+  const pids = fs.existsSync(pidsFile) ? fs.readFileSync(pidsFile, "utf8").trim().split("\n").map(Number) : [];
+  const alive = pids.filter((p) => { try { process.kill(p, 0); return true; } catch { return false; } });
+  eq("nothing of the hung try is left running", alive, []);
+  const ps = (spawnSync("ps", ["axo", "command="], { encoding: "utf8" }).stdout ?? "").split("\n");
+  check("no process still runs the stand-in", !ps.some((l) => l.includes(path.join(bin, "git"))), ps.filter((l) => l.includes(bin)).slice(0, 3));
+
+  // A fetch that succeeds at once: the limit costs a healthy fetch nothing.
+  standIn(false);
+  fs.writeFileSync(countFile, "0");
+  fs.rmSync(pidsFile, { force: true });
+  const t1 = Date.now();
+  const quick = runBash("fetch-quick.sh", `fetch_remote "${clone}" 3\necho "fetch_remote exit=$?"\n`, env, 60000);
+  const quickMs = Date.now() - t1;
+  const quickSaid = `${quick.stdout ?? ""}${quick.stderr ?? ""}`;
+  check("a fetch that succeeds at once is not delayed by the limit", /fetch_remote exit=0/.test(quickSaid) && quickMs < 10000, `${quickMs} ms: ${quickSaid.slice(0, 200)}`);
+  eq("one try was made", fs.readFileSync(countFile, "utf8").trim(), "1");
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`${failed ? "FAILED" : "ok"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

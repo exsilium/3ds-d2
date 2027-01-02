@@ -201,6 +201,21 @@ Telemetry stopped at GetStatList (6257d0, request 1834, status 2).
 GetItemName succeeded but reading its output failed at request 1897.
 The requested page began 32 bytes before scratch.
 
+#### Stat lists and scratch pages
+
+Red now accepts GetStatList (6257d0) for a known unit, state zero and flags
+40 hex only. D2Common/Stats/StatsEx.cpp supplies the result. The held reader
+follows up to 512 active children and exposes matching stat vectors. All
+23 calls passed without a difference reported by the engine's held check.
+The first GetItemName at request 1964 wrote 32 bytes into its first page.
+Read 1966 succeeded. Only the overlap with scratch supplies bytes, with
+zero padding outside it. There were 66 accepted GetItemName calls.
+
+Telemetry stopped at request 1902 reading the pet and hireling list head
+7bb5bc for GetMonsterOwner. The main script reached default.dbj:234,
+where setting me.automap wrote D2CLIENT_AutomapOn at 7a27e8 (request
+2365). Both were refused with status 1. Release was request 2776.
+
 ### J2 town calls
 
 Paths below start in Redivivus `Source/` at the pinned revision. Wire numbers select operations.

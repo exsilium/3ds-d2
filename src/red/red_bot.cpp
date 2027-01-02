@@ -13,6 +13,8 @@ namespace D2Client::UI::Inv { extern uint32_t gbInvExpansionTabVisible; }
 struct D2IniConfigStrc;
 namespace D2Launch::MainMenus { extern D2IniConfigStrc *D2IniData_launcher; }
 struct D2UnitStrc;
+struct D2StatListExStrc;
+namespace D2Common::Stats::StatsEx { D2StatListExStrc *GetStatList(D2UnitStrc *, uint32_t, uint32_t); }
 struct D2BitBufferStrc;
 struct D2WaypointStrc;
 struct D2SkillStrc;
@@ -273,6 +275,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
     case 0x4538d0:
     case 0x45adf0:
     case 0x45ae20:
+    case 0x6257d0:
     case 0x625480:
     case 0x620bb0:
     case 0x639df0:
@@ -343,6 +346,11 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         int32_t point[2] = {};
         D2Common::Units::GetCoords(unit, reinterpret_cast<tagPOINT *>(point));
         return point[va == 0x45ae20];
+    }
+    case 0x6257d0: {
+        if (mask || n != 3 || args[1] || args[2] != 0x40) return 0;
+        auto unit = known(args[0]);
+        return unit ? uintptr_t(D2Common::Stats::StatsEx::GetStatList(unit, 0, 0x40)) : 0;
     }
     case 0x625480:
         if (n != 3 || args[1] >= count(0xbd4) || args[2] > 65535 || !known(args[0])) return 0;
@@ -451,8 +459,11 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
         else if (!red_arena_read(lo, out + (lo - va), len))
             out = nullptr;
     };
-    if (in_buffer(va, n)) {
-        field(va, n, reinterpret_cast<const void *>(va));
+    // The controller rounds reads down to a page. Project just the overlap
+    // with scratch and leave any bytes outside the allocation zero.
+    const auto start = reinterpret_cast<uint32_t>(buffer.data());
+    if (overlaps(start, buffer.size())) {
+        field(start, buffer.size(), buffer.data());
         return out;
     }
     auto scalar = [&](uint32_t at, uint32_t value) { field(at, 4, &value); };
@@ -641,9 +652,19 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
                     field(at, 8);
                     field(word(at), (word(at + 4) & 0xffff) * 8);
                 };
-                field(stats + 0x44, 4); // owner for the minimum-stat check
                 vector(stats + 0x24);
-                if (word(stats + 0x10) & 0x80000000u) vector(stats + 0x48);
+                if (word(stats + 0x10) & 0x80000000u) {
+                    field(stats + 0x44, 4); // owner for the minimum-stat check
+                    vector(stats + 0x48);
+                    field(stats + 0x3c, 4);
+                    auto child = word(stats + 0x3c);
+                    for (unsigned i = 0; child && i < 512; ++i, child = word(child + 0x2c)) {
+                        field(child + 0x10, 8); // flags and state
+                        field(child + 0x2c, 4);
+                        if (!word(child + 0x14) && (word(child + 0x10) & 0x40))
+                            vector(child + 0x24);
+                    }
+                }
             }
         };
         unit(player, 0);

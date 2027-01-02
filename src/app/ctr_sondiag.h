@@ -63,6 +63,20 @@ void feed_limiter(unsigned gain_q16);
 // session's peak.
 void feed_peak(unsigned peak);
 
+// ---- the voices census (red only, issue #206 row F1, task 113) -------------
+// One mix call's census of the buffers playing: how many, how many of them
+// added a non-zero sample, and how many of those are fed streams — buffers the
+// game locks while they play (the music/ambience stream pump; one-shot
+// effects are written before they play). Window maxima, taken by voices_line.
+// Fed only while diagnostics are on, like the counters above.
+void feed_voices(unsigned playing, unsigned sounding, unsigned fed, unsigned fed_sounding);
+
+// The voices line, beside the sondiag line:
+// "sondiag-voices: playing=N sounding=M fed=K fed-sounding=J". Returns bytes
+// written, 0 when diagnostics are off. Takes the window (maxima since the
+// last call, reset).
+int voices_line(char *out, unsigned n);
+
 // ---- the plain counters, independent of the setting ------------------------
 // Fed always, whether diagnostics are on or off: they answer whether the
 // mixer runs at all, which the setting-gated feeds above cannot — a feed

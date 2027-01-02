@@ -349,6 +349,11 @@ void show_stats(float fps, float draw_ms, float worst_ms)
             std::printf("[rt] %s\n", son);
         if (sondiag::diag_line(son, sizeof son) > 0)
             std::printf("[rt] %s%s\n", son, sondiag::limiter_on() ? " (limiter on)" : " (limiter off)");
+        // The voices census (issue #206 row F1, task 113): the buffers playing
+        // in the window, and how many of them are fed streams (music/ambience)
+        // against one-shot effects — how the lines tell the two apart.
+        if (sondiag::voices_line(son, sizeof son) > 0)
+            std::printf("[rt] %s\n", son);
         file_lines();
         for (const auto &line : game::sound_defer_lines()) std::puts(line.c_str());
         red::pacing_lines();

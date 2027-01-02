@@ -93,11 +93,12 @@ const point = key => [key & 65535, key >>> 16];
 const distance = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
 const seen = new Set();
 const failed = new Set();
-const terrain = new Map();
+const mapped = new Set();
+const open = new Set();
+const visited = [];
 
 // Remember unloaded ground too, so backtracking won't make it look unexplored.
 async function camp() {
-  const open = new Set();
   const act = await word(0x7a0634);
   for (let room = await word(act + 0x10); room; room = await word(room + 0x7c)) {
     const header = await port.read(room, 0x80);
@@ -106,11 +107,7 @@ async function camp() {
     const grid = header.readUInt32LE(0x20);
     const bounds = header.subarray(0x4c, 0x5c);
     const id = bounds.toString("hex");
-    if (terrain.has(id)) {
-      for (const key of terrain.get(id)) if (!failed.has(key)) open.add(key);
-      continue;
-    }
-    const cells = [];
+    if (mapped.has(id)) continue;
     const level = await word(ex + 0x58);
     const town = level && await word(level + 0x1d0) === 1;
 
@@ -128,19 +125,19 @@ async function camp() {
       seen.add(key);
       // Cache static obstacles only. NPCs move between held reads.
       if (flags && !(flags.readUInt16LE(i*2) & 0x0c21)) {
-        cells.push(key);
         open.add(key);
       }
     }
-    if (flags) terrain.set(id, cells);
+    if (flags) mapped.add(id);
   }
-  return open;
+  for (const key of failed) open.delete(key);
 }
 
 // Breadth first to a reachable neighbour of the NPC, or the nearest
 // walkable edge facing unseen ground. Only send the on-screen prefix.
 async function waypoint(here, target) {
-  const open = await camp();
+  await camp();
+  visited.push(here);
   const start = cell(here), queue = [start], parent = new Map([[start, null]]);
   let best = start, score = Infinity;
   for (const key of queue) {
@@ -150,9 +147,15 @@ async function waypoint(here, target) {
       const d = distance(pos, target);
       if (d < score) { best = key; score = d; }
       if (d <= 2) break;
-    } else if (key !== start && neighbours.some(k => !seen.has(k))) {
-      best = key;
-      break;
+    } else {
+      if (key !== start && neighbours.some(k => !seen.has(k))) {
+        best = key;
+        break;
+      }
+      // Client terrain can be present before the server unit appears.
+      // Cover the least visited ground if the entire boundary is known.
+      const coverage = Math.min(...visited.map(p => distance(p, pos)));
+      if (-coverage < score) { best = key; score = -coverage; }
     }
     for (const next of neighbours) {
       if (!open.has(next) || parent.has(next)) continue;

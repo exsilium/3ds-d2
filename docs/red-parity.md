@@ -133,9 +133,48 @@ First checked at `737103a`, and each row brought up to date by the task that cha
 | Row | Feature | Where it lives | Attached today | The red build today | To attach |
 | --- | --- | --- | --- | --- | --- |
 | J1 | Autoplay scripts, with named bottom-screen targets and state waits | `src/game/autoplay.cpp`, `autoplay.h`, `tests/m4/scripts/`, `src/app/ctr_input.cpp` (apply_pad), `src/app/ctr_game.cpp` (g_autoplay_on) | drives the port's own controls; the state waits read Game.exe addresses (through d2_state.cpp) | **working** — pad-ctr passed seven checks with the shared Autoplay, including named tab targets, bottom waits and UI state checks. | small — revisit the failed Meshif tapunit lookup in red-speed.md against K3. Profile requests still have an empty hook (J3). |
-| J2 | Bot port (TCP 4777, session only) | `src/game/bot_port.cpp`, `src/app/ctr_bot.h`, `src/game/bot_backend_aot.cpp` | Direct guest reads, writes and calls | Partial. Held reads on red cover client readiness, unit buckets, inventory ownership, NPC menus and 27 base-stat tables. In Azahar the host controller toggled inventory, walked to Warriv, opened Talk and received the quest log after sending a refresh. Free mode passed a player read. | Only scratch and five mouse/selection fields are writable. Calls cover ClickMap, clearing selection, Warriv’s Talk and SendPacket. Other calls and stubs, live missiles and tiles, and longer free-mode runs remain open. |
+| J2 | Bot port (TCP 4777, session only) | `src/game/bot_port.cpp`, `src/app/ctr_bot.h`, `src/game/bot_backend_aot.cpp` | Direct guest reads, writes and calls | Partial. Held reads on red cover client readiness, unit buckets, inventory ownership, NPC menus and 27 base-stat tables. In Azahar the controller checked five stats against held reads, toggled inventory, refreshed the quest log, opened Warriv’s Talk, walked to Akara, opened Trade, checked stock ownership, name and price, then closed the panels with an empty cursor. Free mode passed a player read. | Only scratch and five mouse/selection fields are writable. ClickMap, clearing selection and SendPacket remain available. See [town calls](#j2-town-calls) for reads, NPC callbacks, panel controls and inventory traversal. Other calls and stubs, live missiles and tiles, and longer free-mode runs remain open. |
 | J3 | Traces and profiler runs: sprite, file and frame traces, the guest code profile, the SD benchmark, the controls trace, the heartbeat and hitch counters, the stall watcher | `src/game/sprite_trace.cpp`, `draw_census.cpp`, `frame_trace.cpp`, `storm_reads.cpp`, `src/app/ctr_game.cpp` (profiler_switch, profiler_heartbeat, hitch_heartbeat, stall_main) | sites, plus reads at addresses, plus host counters | **working** — The profiled red-speed Azahar run produced function timings (RED_PROF and RED_UNITS in compat.c and ctr-build.sh). INFO logs frame gaps. | medium — share trace collectors, SD benchmark, heartbeat and stall watcher. Wire profiler controls and game hooks (A6, D group). Instrumentation inflates small calls. |
 | J4 | Checking the game's code against a reference — the lanes' oracle (Box86 and the image today) | `tests/`, `scripts/docker.sh test aot`, `docs/aot.md` | nothing of the game in the app (host lanes) | **attached but not shown** — the uncapped cost is measured on the host (docs/red-speed.md, the 2026-12-31 sections: host CPU per presented frame under qemu, both builds, in the menu, standing and walking in the Rogue Encampment; the red build is in the same range in game, ~9x dearer at the menu; repeated in round 3 with the red build at `-O2` — clang, since the gcc `-O2` fault on entering a game is the Linux arm32 build's under qemu, not the console build's: the console build is gcc Release/`-O2` and plays, corrected in task 69 — with the same figures, so the optimisation level does not move them). No correctness oracle yet; no instruction counts (qemu's user mode has none); no console figures. | large — add reference checks, instruction counts and console behaviour before choosing speed work. |
+
+### J2 town calls
+
+Paths below start in Redivivus `Source/` at the pinned revision. Wire numbers select operations.
+The red backend walks the same bounded unit buckets for reads and calls. It checks inventory
+ownership, skill membership, scratch bounds and live quest and waypoint pointers before use.
+Unsupported calls fail dispatch. Invalid arguments to an allowed call return zero.
+
+| Controller call | Redivivus function and location | Limits |
+|---|---|---|
+| GetUnitStat | StatsGetCurrentStat, D2Common/Stats/StatsEx.cpp:526 | Current value, live stat index and 16-bit layer |
+| GetUnitState | StatsGetState, D2Common/DataTbls/ItemStats.cpp:29 | Live state index |
+| GetSkillLevel | GetSkillLevel, D2Common/Skills/Skills.cpp:933 | Skill on this unit's list, bonus flag 0 or 1 |
+| GetDifficulty | GetDificulity, D2Client/Game/Game.cpp:2046 | In game |
+| GetQuestFlag | GetQuestState, D2Common/QuestRecord/QuestRecord.cpp:30 | GetQuestInfo, D2Client/UI/npcmenu.cpp:4805, 48 records of 16 bits |
+| CheckWaypoint | CheckWaypoint, D2Common/Waypoint/Waypoint.cpp:192 | Client waypoint table, bit below 112 |
+| GetUiVar_I | GetUIFlag, D2Client/UI/ui.cpp:3934 | Flag below 38 |
+| GetUnitX, GetUnitY | GetCoords, D2Common/Units/Units.cpp:734 | Unit with a path |
+| GetPlayerUnit | GetPlayerUnitUI, D2Client/Unit/CUnit.cpp:2832 | In game |
+| GetSelectedUnit | GetSelectedUnit, D2Client/Game/Select.cpp:822 | In game |
+| GetCursorItem | GetCursorItem, D2Client/Engine/Cursor.cpp:272 | In game |
+| GetItemName | GetItemName, D2Client/UI/Inv.cpp:6125 | Live item, aligned scratch for 256–512 UTF-16 units |
+| GetItemText | ItemsGetLine, D2Common/DataTbls/ItemTbls.cpp:411 | Live class index |
+| GetItemPrice | CalcTransactionCostThunk, D2Common/Items/Items.cpp:5368 | Akara buy or sell quote for current player and difficulty. The fourth argument is the quest record, also used by D2Client/UI/npcmenu.cpp:4625 |
+| GetLevelText | LevelsGetLine, D2Common/DataTbls/LvlTbls.cpp:320 | Positive level within the table |
+| IsTownByLevelNo | IsTownLevelId, D2Common/Dungeon/Dungeon.cpp:1279 | Same level bounds |
+| GetRoomFromUnit | UnitGetRoom, D2Common/Units/Units.cpp:900 | Unit with a path |
+| GetLocaleText | GetLocaleString, D2Lang/StrTable/strtable.cpp:39 | 16-bit ID, read-only view of the last result up to 511 UTF-16 units |
+| Warriv Talk, Akara Trade | TalkOptionCallback and TradeOptionCallback, D2Client/UI/npcmenu.cpp:6941,5403 | Open NPC menu, matching interaction GUID, class, row, slot and label |
+| CloseNPCInteract | CloseNPCInteract, D2Client/UI/npcmenu.cpp:5234 | Open NPC menu or shop |
+| CloseNPCTalk | HandleEscapeKey, D2Client/UI/Text.cpp:6428 | Dismiss scrolling text with a null argument only |
+| CloseInteract | CloseNpcInteraction, D2Client/UI/Text.cpp:6416 | Text interaction |
+| ShopAction | Refused, D2Client/UI/npcmenu.cpp:4949 | Transactions can change gold and inventory. Trade opens the shop |
+| SetUIVar | SetUIFlag, D2Client/UI/ui.cpp:5515 | Inventory only |
+| ClearScreen | CloseActivePanels, D2Client/UI/ui.cpp:5705 | Leave automap and mouse alone |
+| LeftClickItem_I | Refused, sClickItemLeft, D2Client/UI/Inv.cpp:7823 | Its layout pointer has no validated held record. The click can move items |
+| GetItemFromInventory, GetNextItemFromInventory | GetFirstItem and GetNextItem, D2Common/Inventory/Inventory.cpp:655,4316 | Live inventory or item |
+
+Of the 74 previously refused names, 26 are now allowed. The two refusals above and the 46 names outside this step remain disabled. See [the full wire list](red-rest.md), section 1.7.
 
 ## Anything else
 

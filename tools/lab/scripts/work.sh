@@ -37,9 +37,9 @@
 # of its own (the socket named as the session), never on the one the machine's owner works in:
 # whatever a coding agent does to the tmux it finds itself in, even ending its server, ends its
 # own round alone: the owner's sessions and other agents' rounds are on other servers. The legs'
-# lines — the tmux leg and the fetch with its time limit — are functions in
-# tools/lab/scripts/work-legs.sh, sourced here and by tools/lab/test/work.ts, which runs the very
-# lines so that the two cannot drift.
+# lines — the tmux leg, the fetch with its time limit, and the branch's tracking at origin — are
+# functions in tools/lab/scripts/work-legs.sh, sourced here and by tools/lab/test/work.ts, which
+# runs the very lines so that the two cannot drift.
 #
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
 # worker.json (the kind, the command and its version, the run's start and end), what the coding
@@ -95,6 +95,10 @@ elif git -C "$clone" rev-parse -q --verify "origin/$branch^{commit}" >/dev/null;
 else
   git -C "$clone" checkout --quiet -b "$branch" "origin/$base" || exit 3
 fi
+# (The branch tracks its own name at origin, so that a bare `git push` in the clone goes to the
+# task's branch and nowhere else — not to the base it was cut from, which a branch cut from
+# origin/$base tracks by default: proposal 164.)
+branch_tracks_itself "$clone" "$branch" || { echo "work.sh: the branch's tracking was not set"; exit 3; }
 # (A round after the first has them already: asked for again only where one is not checked out
 # at what the branch names.)
 if git -C "$clone" submodule status 2>/dev/null | grep -v '/kolbot\|/d2bs' | grep -q '^[-+]'; then

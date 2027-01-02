@@ -20,8 +20,8 @@ import { renderer } from "../src/agent/spec.ts";
 // and a variable such as LAB_UNDER_WAITER, which marks a process as a lab agent's working process
 // under its waiter (src/restart.ts), leads one that merely inherited it: on an update it ends,
 // expecting the waiter above to start the next in its place, and there is none. What the test
-// means to set (D2_IMAGE_TAG and D2_CCACHE_DIR in the env probe below, the LAB_FETCH_* of the
-// entry checks at the end) it sets itself.
+// means to set (D2_IMAGE_TAG, D2_CCACHE_DIR and LAB_UNDER_WAITER in the env probe below, the
+// LAB_FETCH_* of the entry checks at the end) it sets itself.
 for (const k of Object.keys(process.env)) if (/^(LAB_|D2_)/.test(k)) delete process.env[k];
 
 let failed = 0, passed = 0;
@@ -2003,12 +2003,16 @@ try {
     }
   }
 
-  // ---- the worker's own image tag and cache folder reach what the agent starts (proposals 149, 151) ----
-  // An agent that is not described sets D2_IMAGE_TAG and D2_CCACHE_DIR on its own process.env at its
-  // start, and everything it starts inherits them through childEnv(). The fake worker writes what it
-  // sees to env.json in the round's folder; the test reads it back from the lab's copy.
+  // ---- what the agent's own environment carries reaches what it starts, and the waiter's mark does not ----
+  // (Proposals 149, 151, 163.) An agent that is not described sets D2_IMAGE_TAG and D2_CCACHE_DIR on
+  // its own process.env at its start, and everything it starts inherits them through childEnv(). The
+  // fake worker writes what it sees to env.json in the round's folder; the test reads it back from
+  // the lab's copy. LAB_UNDER_WAITER marks a process as under a waiter (src/restart.ts): the env
+  // agent below is started while this process's env carries the mark, as a lab agent's own
+  // environment does under its waiter, and childEnv() takes it out of what the worker is started
+  // with — one that merely inherited it ends on an update expecting a waiter above that is not there.
   {
-    const savedTag = process.env.D2_IMAGE_TAG, savedCcache = process.env.D2_CCACHE_DIR;
+    const savedTag = process.env.D2_IMAGE_TAG, savedCcache = process.env.D2_CCACHE_DIR, savedMark = process.env.LAB_UNDER_WAITER;
     delete process.env.D2_IMAGE_TAG; delete process.env.D2_CCACHE_DIR;
     try {
       // (The probe points at a dead server: the two are set synchronously at its start, before any
@@ -2021,7 +2025,10 @@ try {
       eq("and D2_CCACHE_DIR under its own checkout's build", process.env.D2_CCACHE_DIR, ccacheDir(probeRoot));
       await probe.stop();
       // (The two are still on this process's env; a described agent leaves them as they are, and
-      // its worker inherits them through childEnv() as a real agent's would.)
+      // its worker inherits them through childEnv() as a real agent's would. The mark is put on
+      // this process's env too, so the agent's own environment carries it — and childEnv() must
+      // take it out of what the worker is started with.)
+      process.env.LAB_UNDER_WAITER = "1";
       const envRoot = path.join(tmp, "envworker");
       fs.mkdirSync(envRoot, { recursive: true });
       const madeEnv = mintToken(labRoot, "envworker");
@@ -2044,11 +2051,13 @@ try {
           const seen = JSON.parse(fs.readFileSync(envFile, "utf8"));
           eq("the worker saw D2_IMAGE_TAG in its environment", seen.D2_IMAGE_TAG, imageTag("EnvProbe"));
           eq("the worker saw D2_CCACHE_DIR in its environment", seen.D2_CCACHE_DIR, ccacheDir(probeRoot));
+          eq("the worker did not see the waiter's mark in its environment", seen.LAB_UNDER_WAITER, null);
         }
       } finally { await envAgent.stop(); }
     } finally {
       if (savedTag === undefined) delete process.env.D2_IMAGE_TAG; else process.env.D2_IMAGE_TAG = savedTag;
       if (savedCcache === undefined) delete process.env.D2_CCACHE_DIR; else process.env.D2_CCACHE_DIR = savedCcache;
+      if (savedMark === undefined) delete process.env.LAB_UNDER_WAITER; else process.env.LAB_UNDER_WAITER = savedMark;
     }
   }
 } finally {

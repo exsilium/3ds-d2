@@ -435,8 +435,13 @@ export function startAgent(o: AgentOpts): Running {
 
   // A command of the lab's own run to its end, its files sent as they are made and the lab asked
   // meanwhile whether to stop. `st` is the run's state, which the caller reads after.
-  // What a program this agent starts is given of its own surroundings: all but the lab's token.
-  const childEnv = (): NodeJS.ProcessEnv => { const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root }; delete e.LAB_AGENT_TOKEN; return e; };
+  // What a program this agent starts is given of its own surroundings: all but the lab's token and
+  // the waiter's mark. LAB_UNDER_WAITER (src/restart.ts) marks a process as a lab agent's or
+  // server's working process under its waiter: one that merely inherited the mark ends on an
+  // update, expecting the waiter above to start the next in its place, and there is none above
+  // what this agent starts. Taken out here, the one place every child's environment is made;
+  // work.sh takes it out too, as a second net (proposal 163).
+  const childEnv = (): NodeJS.ProcessEnv => { const e: NodeJS.ProcessEnv = { ...process.env, LAB_ROOT: root }; delete e.LAB_AGENT_TOKEN; delete e.LAB_UNDER_WAITER; return e; };
   /** The Docker containers a run started, stopped with it where the run is stopped (proposal 85).
    * `before` is the snapshot taken when the run began: what was already running is not the run's
    * and is left alone. Where no `before` is given — a round taken up after this agent's own death

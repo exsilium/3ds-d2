@@ -8,6 +8,30 @@
 #include <atomic>
 #include <cstring>
 
+struct D2UnitStrc;
+struct D2BitBufferStrc;
+struct D2WaypointStrc;
+struct D2SkillStrc;
+struct D2LevelsTxt;
+struct tagPOINT;
+namespace D2Client::GAME::Game { uint8_t GetDificulity(); }
+namespace D2Client::GAME::Select { D2UnitStrc *GetSelectedUnit(); }
+namespace D2Client::Cursor { D2UnitStrc *GetCursorItem(); }
+namespace D2Client::Waypoint { extern D2WaypointStrc *pWaypoint; }
+namespace D2Client::UI::ui { int GetUIFlag(uint32_t); }
+namespace D2Client::UI::npcmenu { D2BitBufferStrc *GetQuestInfo(); }
+namespace D2Common::Units { void GetCoords(D2UnitStrc *, tagPOINT *); }
+namespace D2Common::QuestRecord { int GetQuestState(D2BitBufferStrc *, uint32_t, uint32_t); }
+namespace D2Common::Waypoints { uint32_t CheckWaypoint(D2WaypointStrc *, uint16_t); }
+namespace D2Common::DATATBLS::ItemStats { int StatsGetState(D2UnitStrc *, uint32_t); }
+namespace D2Common::DATATBLS::LvlTbls { D2LevelsTxt *LevelsGetLine(uint32_t); }
+namespace D2Common::DUNGEON::Dungeon { int IsTownLevelId(int32_t); }
+namespace D2Common::ITEMS::Items {
+int CalcTransactionCostThunk(D2UnitStrc *, D2UnitStrc *, int, D2BitBufferStrc *, int, int);
+}
+
+namespace D2Lang::StrTable::strtable { uint16_t *GetLocaleString(uint16_t); }
+
 extern "C" int red_arena_read(uint32_t address, void *out, uint32_t size);
 
 namespace rt { bool readable_for_red(uint32_t, uint32_t); }
@@ -93,6 +117,50 @@ bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
     return false;
 }
 
+// Look up arguments afresh in the same graph as a held read.
+static constexpr uint32_t client = 0x7a5270, server = 0x7a5e70;
+template<class Visit>
+static uint32_t find_unit(Visit visit)
+{
+    const auto player = load(global(0x7a6a70, 4));
+    if (!player) return 0;
+    if (visit(player, 0)) return player;
+    unsigned remaining = 4096;
+    for (unsigned type = 0; type < 6 && remaining; ++type) {
+        const auto buckets = global((type == 3 ? client : server) + type * 512, 512);
+        if (!buckets) continue;
+        for (unsigned i = 0; i < 128 && remaining; ++i) {
+            auto u = load(buckets + 4 * i);
+            while (u && remaining && word(u) == type) {
+                --remaining;
+                if (u != player && visit(u, type)) return u;
+                u = word(u + 0xe4);
+            }
+        }
+    }
+    return 0;
+}
+
+static D2UnitStrc *known(uint32_t at, bool item = false)
+{
+    if (!at) return nullptr;
+    return reinterpret_cast<D2UnitStrc *>(find_unit([&](auto u, auto type) {
+        return u == at && (!item || (type == 4 && word(u + 0x14)));
+    }));
+}
+
+static bool skill_of(uint32_t unit, uint32_t skill)
+{
+    auto list = word(unit + 0xa8);
+    auto p = list ? word(list + 4) : 0;
+    for (unsigned i = 0; p && i < 512; ++i, p = word(p + 4))
+        if (p == skill) return true;
+    return false;
+}
+
+static uint16_t locale[512];
+static constexpr uint32_t localeKey = 0xe0002000;
+
 // Only the first option of Warriv's Act I row is Talk. A wire token
 // indexes that table, never an address supplied by the controller.
 using Option = int (*)();
@@ -109,25 +177,17 @@ static const char *refused_name(uint32_t va)
 {
     switch (va) {
     case 0x0044C6B0: return "CloseInteract";
-    case 0x0044DCD0: return "GetDifficulty";
     case 0x0044DD60: return "ExitGame";
-    case 0x004538D0: return "GetUiVar_I";
     case 0x00454080: return "PerformGoldDialogAction";
     case 0x00455F20: return "SetUIVar";
     case 0x00457B00: return "AddAutomapCell";
     case 0x00457C30: return "NewAutomapCell";
     case 0x00458D40: return "InitAutomapLayer_I";
     case 0x00458F40: return "RevealAutomapRoom";
-    case 0x0045ADF0: return "GetUnitX";
-    case 0x0045AE20: return "GetUnitY";
-    case 0x00463DD0: return "GetPlayerUnit";
-    case 0x00467A10: return "GetSelectedUnit";
-    case 0x004680A0: return "GetCursorItem";
     case 0x00479080: return "GetUnitHPPercent";
     case 0x00479150: return "GetMonsterOwner";
     case 0x00479FC0: return "LeaveParty";
     case 0x0048A0D0: return "Transmute";
-    case 0x0048C060: return "GetItemName";
     case 0x0048DD90: return "LoadItemDesc";
     case 0x0048FFE0: return "LeftClickItem_I";
     case 0x004A17D0: return "CloseNPCTalk";
@@ -143,32 +203,21 @@ static const char *refused_name(uint32_t va)
     case 0x004DC440: return "TestPvpFlag";
     case 0x004F5160: return "GetScreenSize";
     case 0x004F59A0: return "GetHwnd";
-    case 0x00524A30: return "GetLocaleText";
     case 0x0052AEB0: return "ReceivePacket";
     case 0x0052B920: return "GetPacketSize";
     case 0x0061A070: return "AddRoomData";
     case 0x0061A0C0: return "RemoveRoomData";
-    case 0x0061AAF0: return "IsTownByLevelNo";
-    case 0x0061DB70: return "GetLevelText";
     case 0x0061E470: return "GetLayer";
-    case 0x00620BB0: return "GetRoomFromUnit";
     case 0x00622AA0: return "CheckUnitCollision";
-    case 0x00625480: return "GetUnitStat";
     case 0x006257D0: return "GetStatList";
     case 0x0062BA60: return "GetItemLevelRequirement";
-    case 0x0062FDC0: return "GetItemPrice";
     case 0x0062FE60: return "GetRepairCost";
-    case 0x006335F0: return "GetItemText";
     case 0x00633EE0: return "GetItemMagicalMods";
-    case 0x00639DF0: return "GetUnitState";
     case 0x0063B2C0: return "GetItemFromInventory";
     case 0x0063DFA0: return "GetNextItemFromInventory";
     case 0x00640E90: return "GetObjectText";
     case 0x006424A0: return "InitLevel";
     case 0x00643510: return "AbsScreenToMap";
-    case 0x006442A0: return "GetSkillLevel";
-    case 0x0065C310: return "GetQuestFlag";
-    case 0x00660E50: return "CheckWaypoint";
     case 0x00661110: return "GenerateOverheadMsg";
     case 0x006675D0: return "FreePresetUnit";
     case 0x00464A60: return "GetUnitName_I";
@@ -188,24 +237,124 @@ static const char *refused_name(uint32_t va)
 bool mapped(d2rt::Cpu &, uint32_t va)
 {
     if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || talk(va)) return true;
+    switch (va) {
+    case 0x44dcd0:
+    case 0x463dd0:
+    case 0x467a10:
+    case 0x4680a0:
+    case 0x4538d0:
+    case 0x45adf0:
+    case 0x45ae20:
+    case 0x625480:
+    case 0x620bb0:
+    case 0x639df0:
+    case 0x6442a0:
+    case 0x65c310:
+    case 0x660e50:
+    case 0x6335f0:
+    case 0x61db70:
+    case 0x61aaf0:
+    case 0x48c060:
+    case 0x62fdc0:
+    case 0x524a30:
+        return true;
+    }
     rt::logf("bot port: refused call %s (%08lx)", refused_name(va), (unsigned long)va);
     return false;
 }
-uint32_t call_game(d2rt::Cpu &, uint32_t va, uint32_t mask, const uint32_t *regs,
+uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *regs,
                    const std::vector<uint32_t> &args, uint32_t &)
 {
-    if (auto callback = talk(va))
-        return args.empty() && load(global(0x7a27e0, 4)) ? callback() : 0;
-    if (va == 0x52ae50) {
-        // SendPacketAfterChecks halts on oversized local packets.
-        if (args.size() != 3 || !args[0] || args[0] > 0x204 || !in_buffer(args[2], args[0]))
+    const auto player = load(global(0x7a6a70, 4));
+    const auto x = regs[1], y = regs[2];
+    const auto n = args.size();
+    uint32_t result = 0;
+    auto stash = [&]() {
+        red::stash_call(cpu, va, args.data(), result);
+        return result;
+    };
+    const auto data = load(global(0x744304, 4));
+    auto count = [&](unsigned offset) {
+        return data ? load(reinterpret_cast<const uint8_t *>(data) + offset) : 0u;
+    };
+    using namespace D2Client;
+    switch (va) {
+    case 0x44dcd0: return !n && player ? GAME::Game::GetDificulity() : 0;
+    case 0x463dd0: return !n && player ? stash() : 0;
+    case 0x467a10: return !n && player ? uintptr_t(GAME::Select::GetSelectedUnit()) : 0;
+    case 0x4680a0: return !n && player ? uintptr_t(Cursor::GetCursorItem()) : 0;
+    case 0x4538d0:
+        return !n && (mask & 3) && ((mask & 2) ? x : regs[0]) < 38 ?
+            UI::ui::GetUIFlag((mask & 2) ? x : regs[0]) : 0;
+    case 0x45adf0: case 0x45ae20: {
+        if (n || !(mask & 2)) return 0;
+        auto unit = known(x);
+        if (!unit || !word(x + 0x2c)) return 0;
+        int32_t point[2] = {};
+        D2Common::Units::GetCoords(unit, reinterpret_cast<tagPOINT *>(point));
+        return point[va == 0x45ae20];
+    }
+    case 0x625480:
+        if (n != 3 || args[1] >= count(0xbd4) || args[2] > 65535 || !known(args[0])) return 0;
+        break;
+    case 0x620bb0:
+        if (n != 1 || !known(args[0]) || !word(args[0] + 0x2c)) return 0;
+        break;
+    case 0x639df0: {
+        auto unit = n == 2 ? known(args[0]) : nullptr;
+        return unit && args[1] < count(0xc4) ?
+            D2Common::DATATBLS::ItemStats::StatsGetState(unit, args[1]) : 0;
+    }
+    case 0x6442a0:
+        return n == 3 && args[2] <= 1 && known(args[0]) && skill_of(args[0], args[1]) ? stash() : 0;
+    case 0x65c310: {
+        auto q = UI::npcmenu::GetQuestInfo();
+        return player && q && n == 3 && args[0] == uintptr_t(q) && args[1] < 48 && args[2] < 16 ?
+            D2Common::QuestRecord::GetQuestState(q, args[1], args[2]) : 0;
+    }
+    case 0x660e50:
+        return player && Waypoint::pWaypoint && n == 2 && args[0] == uintptr_t(Waypoint::pWaypoint)
+            && args[1] < 112 ? D2Common::Waypoints::CheckWaypoint(Waypoint::pWaypoint, args[1]) : 0;
+    case 0x6335f0:
+        return player && n == 1 && args[0] < load(global(0x96ca58, 4)) ? stash() : 0;
+    case 0x61db70: case 0x61aaf0:
+        if (!player || n != 1 || !args[0] || args[0] >= count(0xc5c)) return 0;
+        return va == 0x61db70 ? uintptr_t(D2Common::DATATBLS::LvlTbls::LevelsGetLine(args[0]))
+                              : D2Common::DUNGEON::Dungeon::IsTownLevelId(args[0]);
+    case 0x48c060:
+        if (n != 1 || (mask & 6) != 6 || (y & 1) || args[0] < 256 || args[0] > 512 ||
+            !in_buffer(y, args[0] * 2) || !known(x, true)) return 0;
+        break;
+    case 0x62fdc0: {
+        auto q = UI::npcmenu::GetQuestInfo();
+        if (!player || !q || n != 6 || args[0] != player || args[2] != GAME::Game::GetDificulity()
+            || args[3] != uintptr_t(q) || args[4] != 148 || args[5] > 1) return 0;
+        auto item = known(args[1], true);
+        return item ? D2Common::ITEMS::Items::CalcTransactionCostThunk(
+            reinterpret_cast<D2UnitStrc *>(player), item, args[2], q, 148, args[5]) : 0;
+    }
+    case 0x524a30: {
+        if (!player || n || !(mask & 2) || x > 65535) return 0;
+        auto p = D2Lang::StrTable::strtable::GetLocaleString(x);
+        if (!p) return 0;
+        std::fill_n(locale, 512, 0);
+        for (unsigned i = 0; i < 511 && p[i]; ++i) locale[i] = p[i];
+        return localeKey;
+    }
+    default:
+        if (auto callback = talk(va))
+            return args.empty() && load(global(0x7a27e0, 4)) ? callback() : 0;
+        if (va == 0x52ae50) {
+            // SendPacketAfterChecks halts on oversized local packets.
+            if (args.size() != 3 || !args[0] || args[0] > 0x204 || !in_buffer(args[2], args[0]))
+                return 0;
+        } else if (va == 0x466de0) {
+            // The controller only uses SetSelectedUnit(NULL).
+            if (regs[0] || regs[1] || !args.empty()) return 0;
+            va = 0x466fe0;
+        } else if (va != 0x462d00 || (mask & 6) != 6 || args.size() != 2 || regs[1] > 5) {
             return 0;
-    } else if (va == 0x466de0) {
-        // The controller only uses SetSelectedUnit(NULL).
-        if (regs[0] || regs[1] || !args.empty()) return 0;
-        va = 0x466fe0;
-    } else if (va != 0x462d00 || (mask & 6) != 6 || args.size() != 2 || regs[1] > 5) {
-        return 0;
+        }
     }
     for (size_t i = 0; i < red::calls_count; ++i)
         if (red::calls[i].exe == va)
@@ -249,6 +398,9 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     for (auto key : clickFields) scalar(key, load(global(key, 4)));
     for (uint32_t key : {0x7a6a98, 0x7a0660, 0x7a5208, 0x7a520c})
         scalar(key, load(global(key, 4)));
+    field(localeKey, sizeof locale, locale);
+    scalar(0x7c0d43, player ? uintptr_t(D2Client::UI::npcmenu::GetQuestInfo()) : 0);
+    scalar(0x7bf081, player ? uintptr_t(D2Client::Waypoint::pWaypoint) : 0);
     scalar(playerKey, player);
     scalar(actKey, act);
     scalar(0x7d55bc, load(global(0x7d55bc, 4)));
@@ -335,7 +487,7 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
             field(first, length, reinterpret_cast<const void *>(uintptr_t(first)));
     }
 
-    constexpr uint32_t client = 0x7a5270, server = 0x7a5e70;
+
     for (auto key : {client, server})
         if (auto buckets = global(key, 3072)) field(key, 3072, buckets);
 
@@ -393,6 +545,14 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
             // clientState also checks FirstControl, loaded act, inventory
             // and level. Never return the client's sound flag as pUpdateUnit.
             scalar(u + 0x70, u == player && (!act || act != word(u + 0x1c) || !path || !inv));
+            const auto skills = word(u + 0xa8);
+            field(u + 0xa8, 4);
+            if (skills) {
+                field(skills + 4, 4);
+                auto skill = word(skills + 4);
+                for (unsigned i = 0; skill && i < 512; ++i, skill = word(skill + 4))
+                    field(skill, 8);
+            }
             const auto stats = word(u + 0x5c);
             if (stats) {
                 field(stats + 0x10, 4);
@@ -421,19 +581,10 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
                 if (level) field(level + 0x1d0, 4);
             }
         }
-        unsigned remaining = 4096;
-        for (unsigned type = 0; type < 6 && remaining; ++type) {
-            const auto buckets = global((type == 3 ? client : server) + type * 512, 512);
-            if (!buckets) continue;
-            for (unsigned i = 0; i < 128 && remaining; ++i) {
-                auto u = load(buckets + 4 * i);
-                while (u && remaining && word(u) == type) {
-                    --remaining;
-                    if (u != player) unit(u, type);
-                    u = word(u + 0xe4);
-                }
-            }
-        }
+        find_unit([&](auto u, auto type) {
+            if (u != player) unit(u, type);
+            return false;
+        });
     }
     if (!out)
         rt::logf("bot port: refused range %08lx +%lu", (unsigned long)va, (unsigned long)n);

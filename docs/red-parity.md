@@ -163,7 +163,7 @@ an accepted result wrong. The script ended before its first wait.
 #### Realm reads
 
 Red now uses `D2Launch::MainMenus::D2IniData_launcher` (D2Launch/Src/MainMenus.cpp)
-for 7795d4. The wire record at e0003000 exposes only the first eight bytes of
+for 7795d4. The initial wire record at e0003000 exposed only the first eight bytes of
 `szREALM` and the 24 bytes of `szCharacterRealm` at D2BS offsets d5 and 22d.
 Other bytes in that page are zero. No account or password bytes are mapped.
 
@@ -240,6 +240,29 @@ Redivivus `Source/`. The five ClickMap fields retain their existing ranges.
 The port logs the address and size of refused writes. Script filenames
 and lines exist only on the controller. Match the refusal to the script
 stack there, since op 3 carries just the address and bytes.
+
+#### Hammerdin follow-up
+
+The same command and fixture, with the runner selecting the title from
+the CIA ticket. Request numbers restart with each connection.
+
+| Run | Port log and wire requests (hex addresses) | Script log |
+|---|---|---|
+| Roster and automap | 1740 read 7bb000 and 2282 wrote 7a27e8 successfully. 2287 refused GetScreenSize at 4f5160, status 2. Release 2727. | Loader.js:323 tried to report the error. Misc.js:1060 threw on an undefined filename. The controller exited 0. |
+| Resolution | 1874 read 7bb000, 2411 wrote 7a27e8, 2416–17 called GetScreenSize successfully. 3096 refused 8ba5000. | LabTelemetry.js:152 stopped in getCollision at 40-map.ts:265, reading ActMisc.pLevelFirst. The main script started UserAddon after the character config lookup failed. I stopped this run. |
+
+A separate held probe matched one pet's owner to the direct call and got
+zero with an extra argument. Automap writes of 0 and 1 read back correctly.
+Value 2, a one-byte write and a four-byte write at 7a27ec all returned
+status 1 (probe lines 10–12).
+
+GetScreenSize takes no registers or arguments and reads GetResolutionMode
+in D2gfx/Src/D2GFX.cpp:224. The controller uses me.charname to pick the
+experiment's configuration. The launcher view now includes szNAME at bd
+(D2Client/D2IniConfigStrc.h:353, 24 bytes). The two preceding account
+and password fields stay unmapped. The map reader follows the current
+act's existing levels and rooms with back-pointer checks, up to 256 levels
+and 4096 rooms in all. It reads collision bounds without loading rooms.
 
 ### J2 town calls
 

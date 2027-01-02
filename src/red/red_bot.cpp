@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstring>
 
+namespace D2gfx::D2GFX { uint32_t GetResolutionMode(); }
 namespace Fog::BitBuffer { extern uint32_t gadwBitMasks[32]; }
 namespace D2Client::UI::Inv { extern uint32_t gbInvExpansionTabVisible; }
 struct D2IniConfigStrc;
@@ -245,7 +246,6 @@ static const char *refused_name(uint32_t va)
     case 0x004B9070: return "AcceptTrade";
     case 0x004B90B0: return "CancelTrade";
     case 0x004DC440: return "TestPvpFlag";
-    case 0x004F5160: return "GetScreenSize";
     case 0x004F59A0: return "GetHwnd";
     case 0x0052AEB0: return "ReceivePacket";
     case 0x0052B920: return "GetPacketSize";
@@ -293,6 +293,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
     case 0x4538d0:
     case 0x45adf0:
     case 0x45ae20:
+    case 0x4f5160:
     case 0x479150:
     case 0x6257d0:
     case 0x625480:
@@ -366,6 +367,7 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         D2Common::Units::GetCoords(unit, reinterpret_cast<tagPOINT *>(point));
         return point[va == 0x45ae20];
     }
+    case 0x4f5160: return !mask && !n ? D2gfx::D2GFX::GetResolutionMode() : 0;
     case 0x479150:
         if (mask != 2 || n || !player) return 0;
         if (!find_pet(load(global(0x7bb5bc, 4)), [&](auto, auto record) {
@@ -504,12 +506,13 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     // ExpCharFlag selects the stash height in the controller.
     scalar(0x7a04f4, player && D2Client::GAME::Game::CheckExpansion());
 
-    // D2LAUNCH_BnData. Project only the two realm fields of D2IniConfigStrc.
+    // D2LAUNCH_BnData. Project only the character name and realm fields of D2IniConfigStrc.
     // The launcher record also contains account and password storage.
     constexpr uint32_t launchKey = 0xe0003000;
     const auto config = reinterpret_cast<const uint8_t *>(D2Launch::MainMenus::D2IniData_launcher);
     scalar(0x7795d4, config ? launchKey : 0);
     if (config) {
+        field(launchKey + 0xbd, 24, config + 0xbd); // szNAME selects the character config
         field(launchKey + 0xd5, 8, config + 0xd5);
         field(launchKey + 0x22d, 24, config + 0x22d);
     }
@@ -717,6 +720,30 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
         if (act) {
             field(act + 0xc, 9);
             field(act + 0x48, 4);
+            // 40-map.ts walks the loaded level list, including rooms
+            // without an active collision grid. Never load a room here.
+            const auto misc = word(act + 0x48);
+            if (misc && word(misc + 0x46c) == act) {
+                field(misc + 0x46c, 4);
+                field(misc + 0x47c, 4);
+                auto level = word(misc + 0x47c);
+                unsigned rooms = 4096;
+                for (unsigned i = 0; level && i < 256; ++i, level = word(level + 0x1ac)) {
+                    if (word(level + 0x1b4) != misc) break;
+                    field(level + 0x10, 4);
+                    field(level + 0x1c, 16);
+                    field(level + 0x1ac, 4);
+                    field(level + 0x1b4, 4);
+                    field(level + 0x1d0, 4);
+                    for (auto ex = word(level + 0x10); ex && rooms; ex = word(ex + 0x24)) {
+                        --rooms;
+                        if (word(ex + 0x58) != level) break;
+                        field(ex + 0x24, 4);
+                        field(ex + 0x30, 20); // active room and bounds
+                        field(ex + 0x58, 4);
+                    }
+                }
+            }
             auto room = word(act + 0x10);
             for (unsigned i = 0; room && i < 256; ++i, room = word(room + 0x7c)) {
                 field(room + 0x10, 4);
@@ -724,7 +751,7 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
                 const auto grid = word(room + 0x20);
                 if (grid) {
                     // The collision map is an inline array of 16-bit cells.
-                    field(grid + 0x20, 4);
+                    field(grid, 0x24);
                     const auto w = word(grid + 8), h = word(grid + 12);
                     if (w && h && w <= 65536 / h && word(grid + 0x20) == grid + 0x24)
                         field(grid + 0x24, w * h * 2);

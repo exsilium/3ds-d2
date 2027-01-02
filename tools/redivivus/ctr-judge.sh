@@ -4,7 +4,9 @@
 # beside it). No game files are read here: only the run's own output folder and the script file.
 #
 # A run's output folder holds what ctr-run.sh copied back: game.log, stderr.txt, the .bmp frames
-# the script named, and run-status.txt (cap, capped, gone, wall — written by ctr-run.sh after the
+# the script named, and run-status.txt (cap, capped, gone, wall, and — proposal 166 — the
+# machine's load average and how many other Azahar processes were running, at the run's start and
+# at its end: load_start, others_start, load_end, others_end — written by ctr-run.sh after the
 # run; where it is absent the run is judged as not capped and not gone).
 #
 # judge_run <name> <script-file> <out-dir> prints one verdict line and returns:
@@ -26,8 +28,10 @@
 #                              "walk did not arrive on this layout".
 #   # fixture-mark: sound    — the script asks for sound: the run's sondiag-raw line must show
 #                              callbacks going on through the run and samples that are not zero
-#                              (task 96, proposal 148). A run on a card without the DSP firmware
-#                              reads zero counters; the check fails says so.
+#                              (task 96, proposal 148), and — where the run played a cinematic —
+#                              the video sink's close lines must show its own channel carried
+#                              sound (task 113, row F2). A run on a card without the DSP
+#                              firmware reads zero counters; the check fails says so.
 # A script whose last step is not a quit waits for commands appended while it runs
 # (cost-moor2.txt): it has no quit of its own, and the runner says so instead of failing it.
 
@@ -67,6 +71,36 @@ judge_sound_marked() {
 }
 
 # Keep the game verdict visible even when the host check also failed.
+
+# The machine-busy note (proposal 166), printed for a FAIL or CUT verdict where the machine was
+# busy around the run: " (machine busy: load <n>, <k> other emulators)", and nothing where it was
+# not. Busy means either figure high, each taken as the higher of the run's start and end samples
+# in run-status.txt (written by ctr-run.sh; a status without them says nothing):
+#   load   — the 1-minute load average at or above the machine's cores: every core has a thread
+#            waiting on average, and the emulated clock runs on wall time while the work per
+#            frame is CPU-bound, so a fully subscribed machine stretches a run until the cap cuts
+#            it or a timing check fails (judge_cap's why says the same of the cap).
+#   others — two or more other Azahar processes: a machine may run two of the lab's agents by
+#            design, one emulator each, so one other is normal and two or more is contention.
+# A PASS says nothing more, and no verdict changes: the note is context, not judging.
+judge_busy_note() {
+    local out="$1" ls="" le="" os="" oe="" cores=""
+    [ -f "$out/run-status.txt" ] || return 0
+    ls="$(sed -n 's/^load_start=//p' "$out/run-status.txt")"
+    le="$(sed -n 's/^load_end=//p' "$out/run-status.txt")"
+    os="$(sed -n 's/^others_start=//p' "$out/run-status.txt")"
+    oe="$(sed -n 's/^others_end=//p' "$out/run-status.txt")"
+    cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+    awk -v ls="$ls" -v le="$le" -v os="$os" -v oe="$oe" -v cores="$cores" 'BEGIN {
+        load = (ls + 0 >= le + 0) ? ls : le
+        others = (os + 0 >= oe + 0) ? os : oe
+        busy = 0
+        if (load != "" && cores + 0 > 0 && load + 0 >= cores + 0) busy = 1
+        if (others + 0 >= 2) busy = 1
+        if (busy) printf " (machine busy: load %s, %d other emulators)", load, others
+    }'
+}
+
 judge_run() {
     local script="$2" out="$3" line code=0 status="" reason
     if [ ! -f "${script%.txt}.controller.sh" ]; then
@@ -102,6 +136,10 @@ judge_game() {
         gone="$(sed -n 's/^gone=//p' "$out/run-status.txt")"
         wall="$(sed -n 's/^wall=//p' "$out/run-status.txt")"
     fi
+    # The machine-busy note, appended to a FAIL or CUT verdict below (proposal 166); a PASS says
+    # nothing more.
+    local busy=""
+    busy="$(judge_busy_note "$out")"
     local closed=0
     if [ -f "$log" ] && grep -q '^session: closed' "$log" 2>/dev/null; then closed=1; fi
     local quit_ms; quit_ms="$(judge_quit_ms "$script")"
@@ -109,7 +147,7 @@ judge_game() {
     if [ -f "$err" ] && grep -qE 'Win32Posix: script [0-9]+ ms: quit' "$err" 2>/dev/null; then quit_seen=1; fi
 
     if [ ! -f "$log" ]; then
-        echo "verdict $name: FAIL (no game.log: the program did not reach its start)"
+        echo "verdict $name: FAIL (no game.log: the program did not reach its start)$busy"
         return 1
     fi
     local fault unmapped
@@ -119,11 +157,11 @@ judge_game() {
         local why=""
         if [ -n "$fault" ]; then why="red: fault in game.log: $fault"; fi
         if [ -n "$unmapped" ]; then why="$why${why:+; }unmapped access in stderr.txt: $unmapped"; fi
-        echo "verdict $name: FAIL ($why)"
+        echo "verdict $name: FAIL ($why)$busy"
         return 1
     fi
     if [ "$gone" = 1 ] && [ "$closed" = 0 ]; then
-        echo "verdict $name: FAIL (the emulator exited${wall:+ at about ${wall} s} before the session closed)"
+        echo "verdict $name: FAIL (the emulator exited${wall:+ at about ${wall} s} before the session closed)$busy"
         return 1
     fi
     if [ "$closed" = 0 ]; then
@@ -133,22 +171,22 @@ judge_game() {
         if [ -n "$quit_ms" ]; then
             if [ "$quit_seen" = 1 ]; then
                 if [ "$capped" = 1 ]; then
-                    echo "verdict $name: CUT (cut by the cap${cap:+ at ${cap} s} after its quit at $((quit_ms / 1000)) s, before the session closed)"
+                    echo "verdict $name: CUT (cut by the cap${cap:+ at ${cap} s} after its quit at $((quit_ms / 1000)) s, before the session closed)$busy"
                 else
-                    echo "verdict $name: CUT (the session did not close after its quit at $((quit_ms / 1000)) s)"
+                    echo "verdict $name: CUT (the session did not close after its quit at $((quit_ms / 1000)) s)$busy"
                 fi
             else
                 if [ "$capped" = 1 ]; then
-                    echo "verdict $name: CUT (cut by the cap${cap:+ at ${cap} s} before its quit at $((quit_ms / 1000)) s)"
+                    echo "verdict $name: CUT (cut by the cap${cap:+ at ${cap} s} before its quit at $((quit_ms / 1000)) s)$busy"
                 else
-                    echo "verdict $name: CUT (the session did not close; the script's quit at $((quit_ms / 1000)) s was not seen)"
+                    echo "verdict $name: CUT (the session did not close; the script's quit at $((quit_ms / 1000)) s was not seen)$busy"
                 fi
             fi
         else
             if [ "$capped" = 1 ]; then
-                echo "verdict $name: CUT (no quit of its own: the script waits for commands appended while it runs; cut by the cap${cap:+ at ${cap} s})"
+                echo "verdict $name: CUT (no quit of its own: the script waits for commands appended while it runs; cut by the cap${cap:+ at ${cap} s})$busy"
             else
-                echo "verdict $name: CUT (the session did not close; no quit of its own: the script waits for commands appended while it runs)"
+                echo "verdict $name: CUT (the session did not close; no quit of its own: the script waits for commands appended while it runs)$busy"
             fi
         fi
         return 2
@@ -207,9 +245,21 @@ judge_game() {
                 problems="$problems${problems:+; }sound mark: $raw_line (callbacks but no non-zero samples: silent output)"
             fi
         fi
+        # The video's own channel (row F2, task 113): where the run played a
+        # cinematic, the sink's close lines must show the channel carried
+        # sound — a run whose videos played silent fails here even when the
+        # game's mixer sounds. A run that played no video has no close lines
+        # and is not failed on this.
+        if grep -q 'video audio: close' "$log" 2>/dev/null; then
+            local vmax
+            vmax="$(grep 'video audio: close' "$log" | sed -n 's/.*nonzero \([0-9][0-9]*\).*/\1/p' | sort -n | tail -1)"
+            if [ -z "$vmax" ] || [ "$vmax" = 0 ]; then
+                problems="$problems${problems:+; }sound mark: the video's channel carried no sound: $(grep 'video audio: close' "$log" | head -1)"
+            fi
+        fi
     fi
     if [ -n "$problems" ]; then
-        echo "verdict $name: FAIL ($problems)"
+        echo "verdict $name: FAIL ($problems)$busy"
         return 1
     fi
     if [ "$layout_miss" = 1 ]; then
@@ -226,6 +276,9 @@ judge_game() {
         local raw_line
         raw_line="$(grep 'sondiag-raw: callbacks=' "$log" 2>/dev/null | tail -1 || true)"
         line="$line; sound: $raw_line"
+        local vline
+        vline="$(grep 'video audio: close' "$log" 2>/dev/null | tail -1 || true)"
+        [ -n "$vline" ] && line="$line; $vline"
     fi
     line="$line; no red: fault; no unmapped access in stderr)"
     echo "$line"

@@ -1,0 +1,21 @@
+# Outdoors with the sound diagnostics on, the AOT CIA in Azahar (issue #206 row
+# F1, task 113): the same measure as the red build's sondiag-way-out-ctr — out
+# of the camp and into another area with its own music. This is act2-east.txt
+# (issue #66) with "profile sound" added: the first character of the save's
+# list into the game, to Warriv, Go East to Lut Gholein. For a save such as
+# dist/save/BeforeCh1End's. Run:
+#   scripts/run-game-azahar.sh --cia <cia> --save <save> --autoplay tests/m4/scripts/sound-moor.txt --timeout 240
+0 skipvideos
+1000 profile sound
+# Single Player, then OK on the character list (tapped again until in game).
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+# Warriv: walk to him and open his menu, then its second line, Go East.
+40500 tapunit warriv
+41000 tapmenu 2
+41500 wait act2
+# In Lut Gholein: who is near, and a screenshot.
+45000 units
+45000 shot
+60000 units all
+85000 units all

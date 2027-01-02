@@ -1,0 +1,136 @@
+diff --git a/Source/D2Headers/d2_platform.h b/Source/D2Headers/d2_platform.h
+index 7b121c4..dab089e 100644
+--- a/Source/D2Headers/d2_platform.h
++++ b/Source/D2Headers/d2_platform.h
+@@ -559,6 +559,7 @@ BOOL HeapFree(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem);
+ #if !D2_MAC_CARBON
+ void InitializeCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ void EnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
++BOOL TryEnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ void LeaveCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ void DeleteCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ #endif
+diff --git a/Source/Fog/Memory.cpp b/Source/Fog/Memory.cpp
+index 857bd7f..d3faeed 100644
+--- a/Source/Fog/Memory.cpp
++++ b/Source/Fog/Memory.cpp
+@@ -18,6 +18,7 @@
+ extern "C" uint32_t RedPoolBlockSize(uint32_t original, uint32_t unit);
+ extern "C" void RedPoolSay(void *manager);
+ extern "C" void RedPoolStateSay();
++extern "C" uint32_t RedPoolRelease();
+ #endif
+ #if !defined(_WIN32) && D2_MAC_CARBON
+ // The Mac layer's critical section is a pthread mutex (0x2c bytes, not 0x18).
+@@ -1067,4 +1068,72 @@ extern "C" void RedPoolStateSay() {
+ }
+ #endif
+ 
++#ifdef __3DS__
++// Task 104 (proposal 155, row D5): the pool's empty blocks given back during a
++// session, not only on join and leave. One pass over every manager, called from
++// the port's 10 s beat (src/red/red_memory.cpp's pool_beat, the poolrelease=
++// knob, 0 off); what a busy lock holds is left for the next pass.
++//
++// The locks' order, against both the allocation and the game's own release.
++// Allocation takes class-then-manager: Alloc holds the class's pSync through
++// sFindOrCreateBlockWithFreeSlots, and sInsertBlockIntoSortedArray takes the
++// manager's inside it. The game's own release (InitMemoryManagers, on join and
++// leave) takes manager-then-class, with blocking enters, and re-enters the
++// manager's lock inside sRemoveBlockFromSortedArray. Called from the beat, that
++// same blocking manager-then-class would deadlock against an allocating thread
++// holding a class lock and waiting for the manager's. This pass keeps the
++// game's own order but takes every lock with TryEnterCriticalSection: a lock
++// not free at that moment is skipped and nothing is ever waited for while
++// another lock is held, so the pass cannot be part of a wait cycle against
++// either order. The only enters inside it that can wait are
++// sRemoveBlockFromSortedArray's re-entry of the manager's lock — the layer's
++// critical sections are recursive pthread mutexes, so that is this thread
++// re-entering a lock it already holds, exactly as the game's own release does —
++// and the malloc and mmap locks inside free and VirtualFree, which no thread
++// ever holds while taking a pool lock. A block is unlinked and freed only with
++// both its class's and its manager's locks held, as in InitMemoryManagers: no
++// other thread can be inside the block's bitmap or the manager's sorted array
++// then, and a thread that found the block earlier, before this pass took the
++// manager's lock, holds a pointer into it — which means a set slot bit and a
++// non-zero nBlocks, so the block is not empty and is not taken.
++extern "C" uint32_t RedPoolRelease() {
++    if (!pGlobalPoolSystem.bInit) return 0;
++    uint32_t freed = 0, bytes = 0, busy = 0;
++    const int nManagers = pGlobalPoolSystem.nManagers;
++    for (int i = 0; i < nManagers; i++) {
++        D2PoolManagerStrc *m = &pGlobalPoolSystem.pManagers[i];
++        if (!m->nPools) continue;
++        if (!TryEnterCriticalSection(&m->pSync)) { busy++; continue; }
++        for (uint32_t j = 0; j < m->nPools; j++) {
++            D2PoolStrc *p = &m->pPools[j];
++            if (!TryEnterCriticalSection(&p->pSync)) { busy++; continue; }
++            D2PoolBlockStrc *b = p->pBlocks;
++            while (b) {
++                D2PoolBlockStrc *next = b->pNext;
++                if (!b->nBlocks) {
++                    if (b->pPrev) b->pPrev->pNext = next;
++                    if (b->pNext) b->pNext->pPrev = b->pPrev;
++                    if (p->pBlocks == b) p->pBlocks = next;
++                    if (p->pTail == b) p->pTail = b->pPrev;
++                    p->nAllocBlock--;
++                    sRemoveBlockFromSortedArray(b, m);
++                    VirtualFree(b->pCommit, 0, 0x8000);
++                    free(b);
++                    freed++;
++                    bytes += p->nSize;
++                }
++                b = next;
++            }
++            LeaveCriticalSection(&p->pSync);
++        }
++        LeaveCriticalSection(&m->pSync);
++    }
++    if (freed || busy) {
++        printf("red: pool release: %u blocks, %u KiB freed, %u busy left for the next pass\n",
++               (unsigned)freed, (unsigned)(bytes >> 10), (unsigned)busy);
++    }
++    return freed;
++}
++#endif
++
+ } // namespace Fog::Memory
+\ No newline at end of file
+diff --git a/Source/StormMac/Win32Posix/KernelThreads.cpp b/Source/StormMac/Win32Posix/KernelThreads.cpp
+index 817b2a8..fa02ac1 100644
+--- a/Source/StormMac/Win32Posix/KernelThreads.cpp
++++ b/Source/StormMac/Win32Posix/KernelThreads.cpp
+@@ -289,6 +289,21 @@ extern "C" void EnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection) {
+     lpCriticalSection->LockCount++;
+ }
+ 
++// Task 104 (row D5): the try-enter the port's pool release pass takes its locks
++// with (patch 0023, RedPoolRelease in Fog/Memory.cpp). Windows' own
++// TryEnterCriticalSection: takes the section only where it is free at that
++// moment, returns at once either way, so a caller holding another lock never
++// waits. The bookkeeping mirrors EnterCriticalSection's on success.
++extern "C" BOOL TryEnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection) {
++    if (pthread_mutex_trylock(SectionMutex(lpCriticalSection)) != 0) {
++        return FALSE;
++    }
++    lpCriticalSection->OwningThread = (HANDLE)(uintptr_t)GetCurrentThreadId();
++    lpCriticalSection->RecursionCount++;
++    lpCriticalSection->LockCount++;
++    return TRUE;
++}
++
+ extern "C" void LeaveCriticalSection(LPCRITICAL_SECTION lpCriticalSection) {
+     lpCriticalSection->LockCount--;
+     if (--lpCriticalSection->RecursionCount == 0) {
+diff --git a/Source/StormMac/Win32Posix/Win32PosixKernel.h b/Source/StormMac/Win32Posix/Win32PosixKernel.h
+index 3399967..bf837d9 100644
+--- a/Source/StormMac/Win32Posix/Win32PosixKernel.h
++++ b/Source/StormMac/Win32Posix/Win32PosixKernel.h
+@@ -54,6 +54,7 @@ LPVOID HeapAlloc(HANDLE hHeap, DWORD dwFlags, SIZE_T dwBytes);
+ BOOL HeapFree(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem);
+ void InitializeCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ void EnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
++BOOL TryEnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ void LeaveCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ void DeleteCriticalSection(LPCRITICAL_SECTION lpCriticalSection);
+ HANDLE CreateThread(LPSECURITY_ATTRIBUTES lpThreadAttributes, SIZE_T dwStackSize, LPTHREAD_START_ROUTINE lpStartAddress,

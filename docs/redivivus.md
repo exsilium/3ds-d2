@@ -211,7 +211,7 @@ on/off runs. The memory-ctr walk did not reach the Blood Moor in this run
 (autoplay "expect level2" FAILED — the map seed varies); monster mode
 requests still came from monster-class units near the camp.
 
-### The memory pool's sites on red (#206, row D5, tasks 99 and 100)
+### The memory pool's sites on red (#206, row D5, tasks 99, 100 and 104)
 
 Row D5 of [the parity list](red-parity.md) names three measures the AOT build attaches to the
 game's memory pool (`src/game/d2_memory.cpp`, sites in Fog/Memory.cpp): **block size**, **block
@@ -236,13 +236,19 @@ red:
   back only when a game is joined or left; the AOT build adds a stub in front of pool allocation
   that frees them on demand, checking every lock is free first (the game's own release takes the
   manager's lock before each class's, allocation the reverse — taking them would deadlock).
-  **Applies differently, not plainly.** Redivivus' `InitMemoryManagers` (Fog/Memory.cpp) already
-  does the release and the game calls it on join and leave, but calling it from the port's
-  thread hits the same lock ordering inversion. The AOT way (check locks free, skip if busy)
-  needs the CRITICAL_SECTION internals, which the red glue does not read.
+  **Attached as the try-lock variant** (task 104, proposal 155, patch 0023): Redivivus'
+  `InitMemoryManagers` (Fog/Memory.cpp) already does the release and the game calls it on join
+  and leave, but calling it from the port's thread with blocking enters hits the same lock
+  ordering inversion. The patch adds `TryEnterCriticalSection` to the layer (KernelThreads.cpp,
+  a `pthread_mutex_trylock` on the section's recursive mutex) and `RedPoolRelease`, a pass over
+  every manager that takes the manager's lock and then each class's lock only where it is free
+  at that moment, unlinks and frees the empty blocks exactly as `InitMemoryManagers` does, and
+  leaves what it cannot take for the next pass. Called from the red glue's 10 s beat behind a
+  `poolrelease=` knob (0 off, the default — see the verdict below).
 
-Of the three, **block size** is the one attached: the simplest mechanism, through the established
-patch-and-glue pattern, shown on a fixture card with the memory script.
+Of the three, **block size** and **release** are attached: block size outright (task 99),
+release as the try-lock pass behind its knob (task 104, below); block rescue does not apply as
+it is.
 
 **Attached and shown** (task 99, patch 0021-pool-block-size.patch, `src/red/red_memory.cpp`,
 `poolblock=` knob, default 128 KiB as the AOT build's `kCtrPoolBlock`). The patch asks
@@ -309,6 +315,88 @@ consistent run to run; the way-out runs spread more (the walk path varies with t
 but the 128 runs sit below the 512 runs in both scripts. The pool's held memory was still
 growing at the last beat of every run — the game releases empty blocks only on join and leave,
 so "at the end" is the session's high-water mark, not a settled value.
+
+**The pool's empty blocks released during a session** (task 104, proposal 155, patch
+0023-pool-release.patch). The patch adds `TryEnterCriticalSection` to the Win32Posix layer
+(KernelThreads.cpp: a `pthread_mutex_trylock` on the section's recursive mutex, with
+EnterCriticalSection's bookkeeping on success; declared in Win32PosixKernel.h and
+d2_platform.h) and `RedPoolRelease` to Fog/Memory.cpp: one pass over every manager, called
+from the port's 10 s beat in `src/red/red_memory.cpp`'s `pool_beat` behind a `poolrelease=`
+knob (read from settings.txt directly, as `red_app.cpp` reads `sondiag=` — a red-only
+measurement knob, not in the settings struct both builds share; 0 or absent off). The pass
+takes the manager's lock and then each class's lock **only where it is free at that moment**,
+unlinks and frees the empty blocks exactly as `InitMemoryManagers` does (including the
+recursive re-entry of the manager's lock inside `sRemoveBlockFromSortedArray` — the layer's
+critical sections are recursive pthread mutexes, verified in the devkitARM image:
+PTHREAD_MUTEX_RECURSIVE is 1 and honored), and leaves what it cannot take for the next pass.
+The locks' order, reasoned in the patch's comment against both sides: allocation takes
+class-then-manager (`Alloc` holds the class lock, `sInsertBlockIntoSortedArray` takes the
+manager's inside it), the game's own release takes manager-then-class with blocking enters —
+called from the beat, that blocking order would deadlock against an allocating thread. The
+pass keeps the game's own order but never waits for a lock while holding another, so it cannot
+join a wait cycle against either order; a block is freed only with both its class's and its
+manager's locks held, and a thread that found the block earlier holds a pointer into it, which
+means a set slot bit and a non-zero `nBlocks`, so the block is not empty and is not taken. The
+beat runs on the game's main thread (RedPresent ← SdlBlit ← the frame's draw), so join/leave
+teardown — which holds no locks while destroying — cannot race the pass; only the game's other
+threads allocating can, which is what the try-locks answer. The pass is called every beat when
+on, not under an arena-free floor: the arena never fell below 23412 KiB free of 56000 in any
+run (the AOT build's 10 MiB floor would never fire here), and a floor high enough to fire in
+these runs would fire nearly always; an empty pass costs about 35 us. The glue times each pass
+(`present::host_us()`) and logs the cost with the longest seen.
+
+The comparison, same scripts and same fixture as task 100, release on and off, two runs each,
+all PASS, with the DSP firmware on the card (sound on, as task 100's runs had; an earlier four
+suites without it are kept with the raw logs and corroborate — see below). Arena peak is the
+highest reserved KiB in the run's log; pool held is the sum over both managers at a 10 s beat;
+blocks released and KiB released are the pass's own log lines summed over the run; longest
+pass is the longest `red: pool release pass` cost in the run.
+
+| script | release | run | arena peak KiB | pool held end KiB | blocks at end | blocks released | KiB released | longest pass us |
+|--------|---------|-----|----------------|-------------------|---------------|-----------------|--------------|-----------------|
+| world | off | 1 | 17100 | 21638 | 159 | 0 | 0 | — |
+| world | off | 2 | 17676 | 21830 | 162 | 0 | 0 | — |
+| world | on | 1 | 17676 | 21637 | 160 | 1 | 64 | 210 |
+| world | on | 2 | 16972 | 21381 | 157 | 1 | 64 | 211 |
+| way-out-ctr | off | 1 | 32012 | 25478 | 192 | 0 | 0 | — |
+| way-out-ctr | off | 2 | 31628 | 24902 | 187 | 0 | 0 | — |
+| way-out-ctr | on | 1 | 29900 | 23494 | 176 | 11 | 1664 | 287 |
+| way-out-ctr | on | 2 | 29196 | 22533 | 172 | 15 | 2176 | 319 |
+
+Over the session the held series has the same shape either way — growth through the walk, then
+a plateau from the beat the game stands still — and the ON plateaus sit about 2 MiB below the
+OFF ones (23494/22533 against 25478/24902 KiB), by about what the pass freed; at the growth
+beats the ON series tracks below the OFF series by the same amount. Further PASS runs (kept
+with the raw logs) show the same picture: world OFF 17100/21638/159, ON 17804/21766/161 (2
+blocks, 192 KiB, 229 us) and 17420/21701/161 (1 block, 64 KiB, 211 us). Three further way-out
+runs lost their autoplay to the machine's load (another lab agent's emulators were running;
+the FAIL is the autoplay's timeline, and it hit ON and OFF runs alike — the runs themselves
+were healthy: session closed, no fault) and their walks did not arrive (arena peak about
+17000 KiB against about 30000), so their held figures are not comparable; their release lines
+still show 13-15 blocks and 1920-2176 KiB freed. The four earlier suites without the DSP
+firmware corroborate: way-out ON held end 23622/21381 against OFF 25990/22725 KiB, 13-14
+blocks and 2048-2432 KiB freed, longest pass 318-329 us.
+
+The long run: net-host-stand-ctr (the longest fixture script, quit at 660 s) twice in one
+suite, release on, sound on — both **PASS**: session closed at 664 s and 656 s wall, the
+script's quit seen, 9/9 shots kept, no `red: fault`, no unmapped access. The heartbeat was
+regular through both: 65 beats per ~660 s wall (one per 10 s), 65 release passes each, longest
+pass 270-271 us and typical about 35 us, **0 busy skips in every pass of every run** (the
+locks were always free at beat time). Each long run freed 11 blocks / 1344 KiB during the
+early join churn and then nothing while the game stood still (held flat at 20485 KiB from
+beat 8 to beat 65) — the pass gives back what churn leaves empty, and standing still leaves
+none.
+
+**Plain answer: the pass works, is safe and cheap, but frees little in these fixtures.** In a
+walking session it gives back a measured 1.7-2.2 MiB (11-15 blocks) and the clean ON runs end
+about 2.2 MiB below the clean OFF runs, in held memory and in arena peak alike; in the world
+script it frees 64-192 KiB, and while the game stands still it frees nothing. **The setting
+stays off by default** (`poolrelease=0`): for these sessions that is a measured "not worth
+it", and the knob is left for the measurement that would justify flipping it — a long session
+with continuous churn, which these short fixtures are not. The counter-argument, for the owner
+to weigh: the AOT build releases on demand by default, and the clean way-out pairs do separate
+(ON max 23494 against OFF min 24902 KiB held; arena peak ON max 29900 against OFF min 31628),
+the gap matching the freed bytes; one word flips the default.
 
 ### The fixture suite judges itself (#206, task 87, proposal 132)
 

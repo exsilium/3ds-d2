@@ -1,0 +1,9 @@
+# The opening cinematics skipped, the AOT CIA in Azahar (issue #206 row F2,
+# task 113): skipvideos from the start (A as each video plays), "profile sound"
+# on from the start so the game's own channel is measured taking over after the
+# skips; the run leaves by the main menu's Exit Diablo II. Run:
+#   scripts/run-game-azahar.sh --cia <cia> --save <save> --autoplay tests/m4/scripts/cine-skip.txt --timeout 240
+0 skipvideos
+1000 profile sound
+45000 tap 400 550
+55000 tap 400 550

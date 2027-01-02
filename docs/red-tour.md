@@ -109,7 +109,49 @@ script's phases. Arena figures are KiB of the 55872 KiB arena.
 
 ## Findings, ordered by how much a player would feel them
 
-(Filled in as the runs complete; each rests on the lines named.)
+(Acts I-II measured so far; the list grows as the later acts' runs complete. Each finding
+rests on the lines named; a cause is named only where the lines show it.)
+
+1. **The arena never gives memory back across area changes, and a session that changes area
+   enough times fatal-exits.** In act II's run the reserved KiB climb at every area change and
+   never come down: 14208 at boot, 20044 in Harrogath, 35020 on the waypoint travel, 37580 in
+   Lut Gholein, 40524 in the Dry Hills, 52172 back in Lut Gholein — of the 55872 KiB arena
+   (`red: area <n> reserved ...` lines, the run's game.log). After the tour completed, idle in
+   town, a 320 KiB request failed — `red: no room in the arena for 320 KiB: 52044 KiB of its
+   55872 KiB are reserved (50208 KiB committed)` — and the game fatal-exited (stderr.txt:
+   `SFILE.CPP(4668) : error 8: Not enough memory resources`, "Press OK to terminate"); the run
+   sat on the dialog until the cap ended it. The town-hopping probe died the same way at the
+   third town (Kurast Docks): `no room in the arena for 128 KiB: 52112 KiB ... reserved`,
+   `SCOMP.CPP(1147)`. Each act reached from a fresh start works (the one-town-per-run probes,
+   all PASS), so the wall is the cumulative area changes in one session, not any one act. A
+   player who waypoints between acts would crash in Act II-III; this is the decisive number
+   for #206's "memory in play within the console's budget" row.
+2. **The sprite cache fills mid-fight and the governor shrinks it, evicting ~900 sprites.**
+   In the Dry Hills fight the cache reached 16344 of 16384 KiB and the governor stepped its
+   limit down 16384 → 14336 → 12288 → 10240 → 8192 → 6144 → 4096 KiB (`sprite cache limit
+   ... (arena free ... working set 15543 KiB)` lines), ~895 evictions in total, arena free
+   bottoming at 3764 KiB; the sound pool filled to 5119 of 5120 KiB. Evicted sprites are
+   re-loaded when next drawn, so a fight stutters and the stutter grows through the session.
+3. **Entering the game from the save stalls frames for ~2.5 s.** The first frames window
+   after the entry shows fps 1.1-1.2 with the longest gap 2499 ms (act I) and 2431 ms
+   (act II) — the load into Harrogath. The AOT column gives the reference once its runs
+   complete.
+4. **Waypoint travels do not stall frames on the red build.** Every hop's `red: area` line
+   fell inside one ~10 s frames window, whose longest gaps were 100-147 ms (acts I-II, all
+   hops); the load's cost shows in the read path and the `[rt] sound loads` lines instead.
+   This is the contrast with task 125's three-minute act-change pause, fixed on this branch
+   by patch 0021-preset-automap.
+5. **Outdoor frame rates on red in Azahar are low.** Blood Moor: 6.6 fps walking out, 8.6-12.2
+   fighting; Dry Hills: 17.6-19.4 standing, 14.8-18.9 during the pushes; towns 20-24 standing.
+   Azahar is slower than the console per guest instruction, so these figures compare the
+   builds with each other, not the console's own; the AOT column is the reference.
+6. **Sound loads run late in town.** The `[rt] sound loads` lines in Lut Gholein show a median
+   of 1717 ms for a play while the waypoint panel opens, with loads over 1 s; in the Dry Hills
+   the medians stay under ~400 ms. A player hears town sounds late.
+7. **The red build has no sondiag lines and no stall watcher** (parity rows F3 and D8), so the
+   sound gaps and clipping this tour asks for cannot be read on red the way the AOT build
+   gives them; only the `[rt] sound loads` lines exist. The absence is itself a finding for
+   #206's parity list.
 
 ## What could not be reached, and why
 

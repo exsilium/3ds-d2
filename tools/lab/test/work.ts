@@ -163,6 +163,29 @@ check("work.sh gives the fetch no limit of its own, so the default applies", /fe
   eq("one try was made", fs.readFileSync(countFile, "utf8").trim(), "1");
 }
 
+// A stand-in for git that always fails at once: three failed tries take the two waits between
+// them (10 s and 20 s), not a third wait after the last — there is no next try to back off for.
+{
+  const bin = path.join(tmp, "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  const countFile = path.join(tmp, "count");
+  fs.writeFileSync(countFile, "0");
+  fs.writeFileSync(path.join(bin, "git"), `#!/bin/bash\nn=0; [ -f "${countFile}" ] && n=$(cat "${countFile}")\nn=$((n + 1)); echo "$n" > "${countFile}"\nexit 1\n`);
+  fs.chmodSync(path.join(bin, "git"), 0o755);
+  const env = { PATH: `${bin}:${cleanEnv.PATH}` };
+  const clone = path.join(tmp, "clone");
+
+  const t0 = Date.now();
+  const all = runBash("fetch-all-fail.sh", `fetch_remote "${clone}" 3\necho "fetch_remote exit=$?"\n`, env, 120000);
+  const ms = Date.now() - t0;
+  const said = `${all.stdout ?? ""}${all.stderr ?? ""}`;
+  check("three failed tries end with status 3", /fetch_remote exit=3/.test(said), said.slice(0, 300));
+  eq("three tries were made", fs.readFileSync(countFile, "utf8").trim(), "3");
+  check("each failed try is said", [1, 2, 3].every((n) => said.includes(`the remote was not reached (try ${n} of 3)`)), said.slice(0, 300));
+  check("three failed tries take the two waits (10 s and 20 s), not a third after the last",
+    ms >= 28000 && ms < 45000, ms);
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`${failed ? "FAILED" : "ok"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

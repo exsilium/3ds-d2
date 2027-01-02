@@ -27,7 +27,8 @@
 #
 # fetch_remote <clone> [<seconds>]: the remote asked up to three times, each fetch under the
 #   limit (90 seconds unless given) — a fetch that hangs counts as a failed try and the next is
-#   made. Returns 0 where a fetch succeeded, 3 where none did.
+#   made, after a wait of 10 then 20 seconds (none after the last: there is no next try).
+#   Returns 0 where a fetch succeeded, 3 where none did.
 
 ltmux() {
   local socket="$1"; shift
@@ -83,11 +84,11 @@ fetch_remote() {
   local clone="$1" limit="${2:-90}" try
   # (The remote is asked up to three times: a moment's loss of the network is not the task's end,
   # and a fetch that hangs is not waited out for ever — the try is ended at the limit and counts
-  # as a failed one.)
+  # as a failed one. No sleep after the last try: there is no next try to back off for.)
   for try in 1 2 3; do
     run_limited "$limit" git -C "$clone" fetch --quiet --prune origin && return 0
     echo "work.sh: the remote was not reached (try $try of 3)"
-    sleep $((try * 10))
+    if [ "$try" -lt 3 ]; then sleep $((try * 10)); fi
   done
   return 3
 }

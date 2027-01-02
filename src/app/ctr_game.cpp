@@ -860,9 +860,28 @@ void stats_hitch_hook(stats::HitchPhase phase, stats::GuestHitch &g)
         // The profiler run's sound clipping row (issue #117): ds_emul's mix
         // and limiter counters for the window.
         char son[640];
-        if (d2rt::dsound::diag_line(son, sizeof son) > 0)
-            g.lines.push_back(std::string("[rt] ") + son +
-                              (d2rt::dsound::limiter_on() ? " (limiter on)" : " (limiter off)"));
+        if (d2rt::dsound::diag_line(son, sizeof son) > 0) {
+            std::string line = std::string("[rt] ") + son;
+            // Proposal 181 (issue #206, row F3): the window's peak (crete=),
+            // as red's line carries it, so the two builds' lines answer the
+            // same question. ds_emul's diag_line has no peak field and
+            // third_party/winx86 is not changed; stat_line reads the same
+            // c_peak the mixer feeds and resets it per window. Nothing else
+            // calls stat_line on this build, so this call gives the window
+            // diag_line just took. The crete= field is parsed out of its line.
+            char stat[512];
+            if (d2rt::dsound::stat_line(stat, sizeof stat) > 0) {
+                if (const char *p = std::strstr(stat, " crete=")) {
+                    char peak[24];
+                    if (std::sscanf(p + 7, "%23s", peak) == 1) {
+                        line += " crete=";
+                        line += peak;
+                    }
+                }
+            }
+            line += d2rt::dsound::limiter_on() ? " (limiter on)" : " (limiter off)";
+            g.lines.push_back(line);
+        }
         break;
     }
     case stats::HitchPhase::kDepthTags:

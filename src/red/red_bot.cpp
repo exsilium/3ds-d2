@@ -19,7 +19,16 @@ namespace D2Client::GAME::Select { D2UnitStrc *GetSelectedUnit(); }
 namespace D2Client::Cursor { D2UnitStrc *GetCursorItem(); }
 namespace D2Client::Waypoint { extern D2WaypointStrc *pWaypoint; }
 namespace D2Client::UI::ui { int GetUIFlag(uint32_t); }
-namespace D2Client::UI::npcmenu { D2BitBufferStrc *GetQuestInfo(); }
+namespace D2Client::UI::npcmenu {
+D2BitBufferStrc *GetQuestInfo();
+int GetInteractedUnitGuid(int *);
+void CloseNPCInteract();
+}
+namespace D2Client::UI::Text { void CloseNpcInteraction(); int HandleEscapeKey(); }
+namespace D2Client::UI::ui {
+uint32_t SetUIFlag(uint32_t, uint32_t, uint32_t);
+int CloseActivePanels(int, int);
+}
 namespace D2Common::Units { void GetCoords(D2UnitStrc *, tagPOINT *); }
 namespace D2Common::QuestRecord { int GetQuestState(D2BitBufferStrc *, uint32_t, uint32_t); }
 namespace D2Common::Waypoints { uint32_t CheckWaypoint(D2WaypointStrc *, uint16_t); }
@@ -161,25 +170,36 @@ static bool skill_of(uint32_t unit, uint32_t skill)
 static uint16_t locale[512];
 static constexpr uint32_t localeKey = 0xe0002000;
 
-// Only the first option of Warriv's Act I row is Talk. A wire token
-// indexes that table, never an address supplied by the controller.
+// Wire tokens select only the two named slots. Recheck the live NPC
+// separately at execution, even if the controller cached a menu row.
 using Option = int (*)();
-static Option talk(uint32_t token)
+static Option option(uint32_t token, bool active)
 {
-    if (!token || token > 48 * 5 || (token - 1) % 5) return nullptr;
+    if (!token || token > 48 * 5) return nullptr;
     auto row = global(0x726c48 + (token - 1) / 5 * 44, 44);
-    if (!row || load(row) != 155 || (load(row + 8) & 0xffff) != 0xd35) return nullptr;
-    return reinterpret_cast<Option>(load(row + 20));
+    const auto slot = (token - 1) % 5;
+    const auto id = load(row);
+    if (!row || !row[40] || slot >= load(row + 4)) return nullptr;
+    const auto label = load(row + 8 + 2 * slot) & 0xffff;
+    if (!(id == 155 && slot == 0 && label == 0xd35) &&
+        !(id == 148 && slot == 1 && label == 0xd44)) return nullptr;
+    if (active) {
+        int guid;
+        if (!D2Client::UI::ui::GetUIFlag(8) || D2Client::UI::ui::GetUIFlag(12) ||
+            !D2Client::UI::npcmenu::GetInteractedUnitGuid(&guid) ||
+            !find_unit([&](auto u, auto type) {
+                return type == 1 && word(u + 4) == id && word(u + 12) == uint32_t(guid);
+            })) return nullptr;
+    }
+    return reinterpret_cast<Option>(load(row + 20 + slot * 4));
 }
 // Legacy calls and stubs in docs/red-rest.md section 1.7. These names
 // are diagnostic only. A port wrapper elsewhere does not authorize a call.
 static const char *refused_name(uint32_t va)
 {
     switch (va) {
-    case 0x0044C6B0: return "CloseInteract";
     case 0x0044DD60: return "ExitGame";
     case 0x00454080: return "PerformGoldDialogAction";
-    case 0x00455F20: return "SetUIVar";
     case 0x00457B00: return "AddAutomapCell";
     case 0x00457C30: return "NewAutomapCell";
     case 0x00458D40: return "InitAutomapLayer_I";
@@ -190,13 +210,10 @@ static const char *refused_name(uint32_t va)
     case 0x0048A0D0: return "Transmute";
     case 0x0048DD90: return "LoadItemDesc";
     case 0x0048FFE0: return "LeftClickItem_I";
-    case 0x004A17D0: return "CloseNPCTalk";
     case 0x004B1620: return "GetCurrentInteractingNPC";
     case 0x004B2370: return "SubmitItem";
     case 0x004B32D0: return "GetQuestInfo";
     case 0x004B3870: return "ShopAction";
-    case 0x004B3F10: return "CloseNPCInteract";
-    case 0x004B4620: return "ClearScreen";
     case 0x004B8A30: return "TradeOK";
     case 0x004B9070: return "AcceptTrade";
     case 0x004B90B0: return "CancelTrade";
@@ -236,8 +253,13 @@ static const char *refused_name(uint32_t va)
 }
 bool mapped(d2rt::Cpu &, uint32_t va)
 {
-    if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || talk(va)) return true;
+    if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || option(va, false)) return true;
     switch (va) {
+    case 0x4b3f10:
+    case 0x4a17d0:
+    case 0x44c6b0:
+    case 0x4b4620:
+    case 0x455f20:
     case 0x44dcd0:
     case 0x463dd0:
     case 0x467a10:
@@ -279,6 +301,20 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
     };
     using namespace D2Client;
     switch (va) {
+    case 0x4b3f10:
+        if (!n && player && (UI::ui::GetUIFlag(8) || UI::ui::GetUIFlag(12)))
+            UI::npcmenu::CloseNPCInteract();
+        return 0;
+    case 0x4a17d0:
+        return player && n == 1 && !args[0] ? UI::Text::HandleEscapeKey() : 0;
+    case 0x44c6b0:
+        if (player && !n) UI::Text::CloseNpcInteraction();
+        return 0;
+    case 0x4b4620:
+        return player && !n ? UI::ui::CloseActivePanels(0, 0) : 0;
+    case 0x455f20:
+        return player && n == 1 && (mask & 6) == 6 && x == 1 && y <= 2 && args[0] <= 1 ?
+            UI::ui::SetUIFlag(x, y, args[0]) : 0;
     case 0x44dcd0: return !n && player ? GAME::Game::GetDificulity() : 0;
     case 0x463dd0: return !n && player ? stash() : 0;
     case 0x467a10: return !n && player ? uintptr_t(GAME::Select::GetSelectedUnit()) : 0;
@@ -342,8 +378,10 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         return localeKey;
     }
     default:
-        if (auto callback = talk(va))
-            return args.empty() && load(global(0x7a27e0, 4)) ? callback() : 0;
+        if (va && va <= 240 && !n && player) {
+            auto callback = option(va, true);
+            return callback ? callback() : 0;
+        }
         if (va == 0x52ae50) {
             // SendPacketAfterChecks halts on oversized local packets.
             if (args.size() != 3 || !args[0] || args[0] > 0x204 || !in_buffer(args[2], args[0]))
@@ -413,7 +451,7 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
             for (unsigned i = 0; i < rows; ++i, table += 44) {
                 const auto row = menu + i * 39;
                 field(row, 18, table);
-                // Opaque nonzero identifiers for present callbacks. Only Talk is callable.
+                // Opaque nonzero identifiers for present callbacks. Only the checked slots are callable.
                 for (unsigned j = 0; j < 5; ++j)
                     scalar(row + 18 + j * 4, load(table + 20 + j * 4) ? 1 + i * 5 + j : 0);
                 field(row + 38, 1, table + 40);

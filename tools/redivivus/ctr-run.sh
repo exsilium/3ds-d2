@@ -59,6 +59,18 @@ no_update_check() {
     mv "$tmp" "$cfg"
 }
 
+# The machine's 1-minute load average, the first figure, portably: /proc/loadavg on Linux,
+# sysctl on macOS — which prints the struct with braces ({ 1.23 1.45 1.67 }), stripped before
+# the first figure is taken. Empty where neither says it. (proposal 166: recorded with a run, so
+# a verdict can be read against how busy the machine was.)
+load_avg() {
+    if [ -r /proc/loadavg ]; then
+        cut -d' ' -f1 /proc/loadavg
+    elif command -v sysctl >/dev/null 2>&1; then
+        sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1}'
+    fi
+}
+
 # --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card (world first, then
 # the scripts in order), judges each run and gives the suite an exit status (the judging is
 # tools/redivivus/ctr-judge.sh): 0 where every script PASSes, 1 where one plainly FAILs, 2 where
@@ -243,6 +255,20 @@ end_mine() {
 }
 trap end_mine EXIT
 trap 'exit 130' INT TERM HUP
+# How many Azahar processes are running that are not this run's own (mine): counted, not named —
+# another session's command line is not this run's to record (proposal 166). The pattern is the
+# one the lab's agent uses to see the emulators on a machine (src/agent/main.ts, emulators()).
+others_now() {
+    local all own
+    all="$( { pgrep -f -i 'azahar(\.app/Contents/MacOS/|\.AppImage|[^[:space:]]*\.exe)' 2>/dev/null || true; } | wc -l | tr -d ' ')"
+    own="$(mine | wc -l | tr -d ' ')"
+    echo $(( all > own ? all - own : 0 ))
+}
+# The machine's load and the other emulators on it, at the run's start — before this run has an
+# emulator of its own up, so mine() is empty here — and again at its end, written into
+# run-status.txt below (proposal 166).
+load_start="$(load_avg)"
+others_start="$(others_now)"
 if [ -n "$cia" ]; then
     # The CIA installed (azahar -i stays open after: ended once the title's content is there), and
     # its content is what is started. The red build's title is 0xD2D3E (tools/redivivus/ctr-cia.sh).
@@ -271,7 +297,8 @@ echo "Azahar pid: $(mine)"
 echo "the red build in Azahar for $secs s (script $script)"
 # The loop ends when the session closed, when this run's emulator is gone (after it was seen:
 # a run whose program faulted does not sleep out the cap), or when the cap expires. What
-# happened is recorded in run-status.txt for the judging (ctr-judge.sh).
+# happened is recorded in run-status.txt for the judging (ctr-judge.sh), with the machine's load
+# and the other emulators on it at the run's start and end (proposal 166).
 closed=0 capped=0 gone=0 seen=0 wall=0
 for tick in $(seq 1 "$secs"); do
     sleep 1
@@ -291,11 +318,17 @@ end_mine
 # A session run to its close on the project's own copy (not a fixture's card, not an AZAHAR named
 # from outside): an earlier Azahar version this one's card was copied from has done its part.
 if [ "$closed" = 1 ] && [ -z "${AZAHAR:-}" ]; then "$ROOT/scripts/fetch-azahar.sh" --ran-clean || true; fi
+load_end="$(load_avg)"
+others_end="$(others_now)"
 {
     echo "cap=$secs"
     echo "capped=$capped"
     echo "gone=$gone"
     echo "wall=$wall"
+    echo "load_start=$load_start"
+    echo "others_start=$others_start"
+    echo "load_end=$load_end"
+    echo "others_end=$others_end"
 } > "$out/run-status.txt"
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"

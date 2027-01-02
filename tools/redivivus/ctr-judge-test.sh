@@ -217,5 +217,85 @@ check "sound mark, last line carries the counts" 0 "$code" "$line" "callbacks=36
 check_eq "sondiag-world-ctr carries the sound mark" 0 "$(judge_sound_marked "$ROOT/tools/redivivus/scripts/sondiag-world-ctr.txt" 2>/dev/null; echo $?)"
 check_eq "world carries no sound mark" 1 "$(judge_sound_marked "$ROOT/tools/redivivus/scripts/world.txt"; echo $?)"
 
+# 25. The machine-busy note (proposal 166): a FAIL or CUT carries "(machine busy: load <n>, <k>
+# other emulators)" where the machine was busy around the run — the load at or above the machine's
+# cores, or two or more other emulators, each the higher of the start and end samples — and says
+# nothing more on a PASS. No verdict changes.
+cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+check_absent() { # <name> <expected-code> <actual-code> <verdict-line> <substring the line must NOT carry>
+    local name="$1" want="$2" got="$3" line="$4" not="$5"
+    if [ "$got" = "$want" ] && ! printf '%s' "$line" | grep -qF "$not"; then
+        pass=$((pass + 1)); echo "ok $pass - $name"
+    else
+        fail=$((fail + 1)); echo "not ok - $name (want code $want and no '$not'; got code $got: $line)"
+    fi
+}
+LOG_FAULT=$'session: start\nred: fault: pc 00401000 lr 00402000 sp 00103000 far 50000000\nsession: closed'
+
+# 25a. A FAIL with the load at the machine's cores (the threshold is at or above): the note, with
+# the higher of the two load samples.
+STATUS_BUSY_LOAD="cap=430
+capped=0
+gone=0
+wall=197
+load_start=${cores}.0
+others_start=0
+load_end=0.5
+others_end=0"
+d=$(case_dir busy-load "$SCRIPT" "$LOG_FAULT" "$ERR_QUIT" "$STATUS_BUSY_LOAD" a.bmp b.bmp)
+line=$(run_case "$d"); code=$?
+check "fail, load at the cores" 1 "$code" "$line" "(machine busy: load ${cores}.0, 0 other emulators)"
+
+# 25b. A FAIL with two other emulators at the run's end only: the higher sample of each figure is
+# the one named.
+STATUS_BUSY_OTHERS="cap=430
+capped=0
+gone=0
+wall=197
+load_start=0.1
+others_start=0
+load_end=0.2
+others_end=2"
+d=$(case_dir busy-others "$SCRIPT" "$LOG_FAULT" "$ERR_QUIT" "$STATUS_BUSY_OTHERS" a.bmp b.bmp)
+line=$(run_case "$d"); code=$?
+check "fail, two other emulators at the end" 1 "$code" "$line" "(machine busy: load 0.2, 2 other emulators)"
+
+# 25c. A CUT with other emulators at the run's start: the note, and the verdict stays a CUT.
+STATUS_BUSY_CUT="cap=180
+capped=1
+gone=0
+wall=180
+load_start=0.1
+others_start=3
+load_end=0.1
+others_end=0"
+d=$(case_dir busy-cut "$SCRIPT" $'session: start' $'Win32Posix: script 3000 ms: click' "$STATUS_BUSY_CUT")
+line=$(run_case "$d"); code=$?
+check "cut, three other emulators at the start" 2 "$code" "$line" "(machine busy: load 0.1, 3 other emulators)"
+
+# 25d. A PASS on a busy machine says nothing more.
+d=$(case_dir busy-pass "$SCRIPT" "$LOG_CLOSED" "$ERR_QUIT" "$STATUS_BUSY_LOAD" a.bmp b.bmp)
+with_autoplay "$d"
+line=$(run_case "$d"); code=$?
+check_absent "pass on a busy machine says nothing more" 0 "$code" "$line" "machine busy"
+
+# 25e. One other emulator and a low load are not busy: no note.
+STATUS_ONE_OTHER="cap=430
+capped=0
+gone=0
+wall=197
+load_start=0.5
+others_start=0
+load_end=0.5
+others_end=1"
+d=$(case_dir one-other "$SCRIPT" "$LOG_FAULT" "$ERR_QUIT" "$STATUS_ONE_OTHER" a.bmp b.bmp)
+line=$(run_case "$d"); code=$?
+check_absent "fail, one other emulator is not busy" 1 "$code" "$line" "machine busy"
+
+# 25f. A run-status without the load and others lines (an older run's): no note.
+d=$(case_dir old-status "$SCRIPT" "$LOG_FAULT" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+line=$(run_case "$d"); code=$?
+check_absent "fail, a status without the figures says nothing" 1 "$code" "$line" "machine busy"
+
 echo "ctr-judge-test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

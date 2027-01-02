@@ -255,6 +255,7 @@ the CIA ticket. Request numbers restart with each connection.
 | Held quest bits | 1517 and 1522 added rooms, 1526–27 removed both. 1615–17 read 7c0000, 8da1000 and 8737000. AlwaysRun refused at 1577 and 1681. GetCurrentInteractingNPC (4b1620) refused at 1682, status 2. Release 2003. | Both fillTome and buyPotions reached initNPC. Both writes came from Pather.js:827 via Me.js:26. Town.js:1014 (shopItems) asked for the NPC. Misc.js:1060 threw while reporting the error. Exit 0, still in town. |
 | Current NPC | Run requests 1572 and 1675 refused. GetCurrentInteractingNPC answered 1676, 1677 and 1681. GetRepairCost (62fe60) refused at 1683, status 2. Release 1981. | After fillTome and buyPotions / initNPC, Town.js:193 → Town.js:1394 → Me.js:636 → 20-unit.ts:1260 asked for the repair estimate. Misc.js:1060 threw. Exit 0 before Baal. |
 | Run input and repair quote | 1579 accepted run input and 1698 answered GetRepairCost. 1592, 1691, 2240 and 2250 refused SendGamePacket_I (478350, status 2). Two rooms balanced, 25076 KiB free before and after. Release 2565. | Skill.js:523 and Precast.js:238 reached Unit.setSkill at 20-unit.ts:1147. Town chores logged errors. Baal started and tried useWaypoint from Harrogath to Worldstone Keep Level 2. Misc.js:1060 threw from Loader.js:323. Exit 0. No confirmed waypoint travel. |
+| Skill menu command | 1581 answered 478350. Two rooms balanced, 25076 KiB free before and after. SendPacket 5110 and readMany 5113 returned status 0. Red logged area 109 then 0. | fillTome / initNPC logged “Couldn't interact with npc”, then useWaypoint targeted Kurast Docktown from Harrogath. No further reply for two minutes. Stopped the controller and runner. No confirmed arrival or Baal fight. |
 
 A separate held probe matched one pet's owner to the direct call and got
 zero with an extra argument. Automap writes of 0 and 1 read back correctly.
@@ -328,6 +329,28 @@ D2Client/UI/SpellSel.cpp:832 takes a bound slot instead. The generic
 sender remains unavailable to scripts. The script error reporter lost
 the underlying exception, so the last refusal alone cannot establish
 why waypoint travel failed.
+
+At 478350 the port now recognizes only Unit.setSkill. EDI must be 9
+and the sole stack argument must point to nine scratch bytes. The opcode
+is 3c, followed by a little-endian skill ID, a zero byte, hand 00 or 80,
+and owner ffffffff. In single player GetSkillByIdAndOwner must find
+an uncharged skill with positive level including bonuses. The menu
+filters out passive and disabled skills and requires leftskill for the
+left hand (SpellSel.cpp:988–995). The port builds the menu command
+with D2GSSendIntInt as at line 692. It never forwards the buffer.
+The controller checks the player's held D2SkillListStrc pointers at
++8 and +c. Each hand's first selection is saved until disconnect, then
+reselected if still valid on the same player. A hand already using
+an item skill is left alone.
+
+In Azahar both hands changed from 112 and 113 to Attack and returned to
+112 and 113 on reconnect after both release and socket loss. Bad hand,
+item owner, wrong length, wrong opcode, unknown ID and a right-only skill
+on the left all returned zero. The later waypoint run logged five refused
+page ranges but no refused skill command. The last red line showed area
+0 with 41740 KiB reserved and 39880 KiB committed. Disconnecting the
+controller produced no new frame log in 15 seconds. The trace records
+completed requests only, so it does not identify the cause of the stall.
 
 ### J2 town calls
 

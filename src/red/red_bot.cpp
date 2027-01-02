@@ -28,6 +28,17 @@ namespace D2Common::Stats::StatsEx { D2StatListExStrc *GetStatList(D2UnitStrc *,
 struct D2BitBufferStrc;
 struct D2WaypointStrc;
 struct D2SkillStrc;
+namespace D2Client::GAME::Game { uint32_t GetD2GSGameType(); }
+namespace D2Client::GAME::Msg { void D2GSSendIntInt(uint8_t, int32_t, int32_t); }
+struct D2SkillsTxt;
+namespace D2Common::Skills {
+D2SkillsTxt *GetSkillsTxt(D2SkillStrc *);
+D2SkillStrc *GetSkillByIdAndOwner(D2UnitStrc *, uint32_t, int32_t);
+int32_t GetOwnerGUID(D2SkillStrc *);
+int32_t GetFlags(D2SkillStrc *);
+int GetSkillLevel(D2UnitStrc *, D2SkillStrc *, int32_t);
+uint32_t GetSkillId(D2SkillStrc *, char *, int32_t);
+}
 struct D2LevelsTxt;
 struct tagPOINT;
 namespace D2Client::GAME::Game { uint8_t GetDificulity(); int32_t CheckExpansion(); }
@@ -135,10 +146,46 @@ static uint32_t word(uint32_t address)
 static constexpr uint32_t alwaysRun = 0x7a0660;
 static int savedRun = -1;
 
+static uint32_t skillPlayer;
+static int savedHand[2] = {-1, -1};
+
+static bool select_skill(uint32_t player, uint32_t id, bool left, bool restore)
+{
+    using namespace D2Common::Skills;
+    if (!player || D2Client::GAME::Game::GetD2GSGameType() > 1 ||
+        (skillPlayer && player != skillPlayer)) return false;
+    auto unit = reinterpret_cast<D2UnitStrc *>(player);
+    auto skill = GetSkillByIdAndOwner(unit, id, -1);
+    if (!skill || GetOwnerGUID(skill) != -1 || (GetFlags(skill) & 8) ||
+        GetSkillLevel(unit, skill, 1) <= 0) return false;
+    // SpellSel.cpp grid filters, D2SkillsTxt passive and leftskill bits.
+    // CompileTxt records can live outside the VirtualAlloc arena.
+    const auto record = reinterpret_cast<const uint8_t *>(GetSkillsTxt(skill));
+    if (!record) return false;
+    const auto flags = load(record + 4);
+    if ((flags & 0x10) || (left && !(flags & 0x40000000))) return false;
+    if (!restore && savedHand[left] < 0) {
+        auto list = word(player + 0xa8);
+        auto old = reinterpret_cast<D2SkillStrc *>(word(list + (left ? 8 : 12)));
+        if (!old || GetOwnerGUID(old) != -1) return false;
+        savedHand[left] = GetSkillId(old, nullptr, 0);
+        skillPlayer = player;
+    }
+    D2Client::GAME::Msg::D2GSSendIntInt(0x3c, id | (left ? 0x80000000u : 0), -1);
+    return true;
+}
+
 // A wait resumes gameplay with the controller still attached.
 void after_pump()
 {
-    if (savedRun < 0 || bot_port_take_stats().connected) return;
+    if ((savedRun < 0 && !skillPlayer) || bot_port_take_stats().connected) return;
+    for (int left = 0; left < 2; ++left) {
+        if (savedHand[left] < 0) continue;
+        select_skill(load(global(0x7a6a70, 4)), savedHand[left], left, true);
+        savedHand[left] = -1;
+    }
+    skillPlayer = 0;
+    if (savedRun < 0) return;
     if (load(global(alwaysRun, 4)) != uint32_t(savedRun))
         D2Client::UI::CmdTbl::ToggleAlwaysRun();
     savedRun = -1;
@@ -401,6 +448,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
 {
     if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || option(va, false)) return true;
     switch (va) {
+    case 0x478350:
     case 0x61a070: case 0x61a0c0:
     case 0x4b1620:
     case 0x4b3f10:
@@ -464,6 +512,15 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         });
     };
     switch (va) {
+    case 0x478350:
+        if (mask == 32 && regs[5] == 9 && n == 1 && in_buffer(args[0], 9)) {
+            const auto p = reinterpret_cast<const uint8_t *>(args[0]);
+            if (p[0] == 0x3c && !p[3] && (p[4] == 0 || p[4] == 0x80) &&
+                load(p + 5) == UINT32_MAX && select_skill(player, p[1] | (p[2] << 8), p[4], false))
+                return 1;
+        }
+        rt::logf("bot port: refused SendGamePacket_I arguments");
+        return 0;
     case 0x61a070: case 0x61a0c0:
         if (mask || !room_data(va == 0x61a070, args))
             rt::logf("bot port: refused %s arguments", refused_name(va));
@@ -844,7 +901,7 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
             const auto skills = word(u + 0xa8);
             field(u + 0xa8, 4);
             if (skills) {
-                field(skills + 4, 4);
+                field(skills + 4, u == player ? 12 : 4);
                 auto skill = word(skills + 4);
                 for (unsigned i = 0; skill && i < 512; ++i, skill = word(skill + 4))
                     field(skill, 8);

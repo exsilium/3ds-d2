@@ -100,16 +100,16 @@ script's phases. Arena figures are KiB of the 55872 KiB arena.
 | I | AOT | same, walked out | run pending | | | | | | |
 | II | red | Lut Gholein → Dry Hills, **waypoint** (panel row 2) and back | entry load 2431 ms; each of the three hops' area line inside one window (gaps 100–147 ms) — no stall | 183 ms idle in town after the tour (the refusal window) | 17.6–19.4 standing / 14.8–18.9 fighting; 20.3 back in town | 52172 reserved, 50212 committed at the return; free min 3764; then `no room in the arena for 320 KiB` | 16344 of 16384, governor shrank the limit to 4096; ~895 evicted | held ≤ 5119 of 5120; town load medians up to 1717 ms | arena refusal, fatal SFILE.CPP 4668 after the tour completed |
 | II | AOT | same, waypoint | run pending | | | | | | |
-| III | red | Kurast Docks → Spider Forest, **waypoint** (panel row 1) and back; full loop PASS (11 checks) | entry load 2509 ms (one window, fps 1.1); each of the three hops' area line inside one window (gaps 91–108 ms) — no stall | 2509 ms at entry; 94–157 ms during the pushes; 966 ms in the final window (the crash below) | 18.1–18.8 standing in town / 15.1–19.9 fighting; 17.9–22.0 back in town | 52620 reserved, 50344 committed at exit (printed by the crash handler); area lines climb to 52108 at the return; free min 3636 | governor shrank the limit to 4096; 807 evicted at the last beat; working set 15252 | held ≤ 4989 of 5120; town load medians up to 1795 ms | no refusal line; **[HALT] line 1316, call site 0x117ee8** during the idle after the tour, before the scripted quit could fire — inside `SpriteCache::sLoadAndCacheDC6` by the ELF's own symbols; crash report written, the exit handlers closed the session (wall 325 s, not capped) |
+| III | red | Kurast Docks → Spider Forest, **waypoint** (panel row 1) and back; full loop PASS (11 checks) | entry load 2509 ms (one window, fps 1.1); each of the three hops' area line inside one window (gaps 91–108 ms) — no stall | 2509 ms at entry; 94–157 ms during the pushes; 966 ms in the final window (the crash below) | 18.1–18.8 standing in town / 15.1–19.9 fighting; 17.9–22.0 back in town | 52620 reserved, 50344 committed at exit (printed by the crash handler); area lines climb to 52108 at the return; free min 3636 | governor shrank the limit to 4096; 1746 evicted in total (up to 807 in one beat); working set 15252 | held ≤ 4989 of 5120; town load medians up to 1795 ms | no refusal line; **[HALT] line 1316, call site 0x117ee8** during the idle after the tour, before the scripted quit could fire — inside `SpriteCache::sLoadAndCacheDC6` by the ELF's own symbols; crash report written, the exit handlers closed the session (wall 325 s, not capped) |
 | III | AOT | same | run pending | | | | | | |
-| IV | red | Pandemonium Fortress → City of the Damned, waypoint (row 1) and back | run pending | | | | | | |
+| IV | red | Pandemonium Fortress → City of the Damned, **waypoint** (panel row 1) and back; full loop PASS (11 checks), ended by its scripted quit (360011 ms), clean exit | entry load 2501 ms (one window, fps 1.2); hops' area lines inside one window each: 113 ms (fortress), 225 ms (the City), **1067 ms on the return hop** — the first hop over 1 s | 2501 ms at entry; 335–684 ms during the City pushes; 1067 ms on the return hop | 19.9 at arrival / 9.8–11.8 standing / **2.0–3.7 during the City pushes**; 19.7–25.7 back in the fortress | 50828 reserved, 48784 committed at exit; area lines to 50636 at the return; free min 5172 | filled to 16357 of 16384; governor trimmed the limit once to 15831; 384 evicted in total (max 83 in a beat) | held ≤ 5119 of 5120; load medians up to 1106 ms | none — clean quit, orderly exit |
 | IV | AOT | same | run pending | | | | | | |
 | V | red | Harrogath → Frigid Highlands, waypoint (row 1) and back | run pending | | | | | | |
 | V | AOT | same | run pending | | | | | | |
 
 ## Findings, ordered by how much a player would feel them
 
-(Acts I-II measured so far; the list grows as the later acts' runs complete. Each finding
+(Acts I-IV measured so far; the list grows as the later acts' runs complete. Each finding
 rests on the lines named; a cause is named only where the lines show it.)
 
 1. **The arena never gives memory back across area changes, and a session that changes area
@@ -126,37 +126,54 @@ rests on the lines named; a cause is named only where the lines show it.)
    but `[HALT] line 1316, call site 0x117ee8` during the idle after the tour — inside
    `SpriteCache::sLoadAndCacheDC6` by the ELF's own symbols — at 52620 KiB peak reserved; the
    crash report was written and the port's exit handlers closed the session before the
-   scripted quit could fire. Each act reached from a fresh start works (the one-town-per-run
-   probes, all PASS), so the wall is the cumulative area changes in one session, not any one
-   act. A player who waypoints between acts would crash in Act II-III; this is the decisive
-   number for #206's "memory in play within the console's budget" row.
-2. **The sprite cache fills mid-fight and the governor shrinks it, evicting hundreds of
+   scripted quit could fire. Act IV's run stayed under the wall (50828 KiB peak reserved at
+   its clean exit — its levels are smaller) but its area lines climb the same way
+   (14208 → 20044 → 34316 → 36364 → 39116 → 50636). Each act reached from a fresh start
+   works (the one-town-per-run probes, all PASS), so the wall is the cumulative area changes
+   in one session, not any one act. A player who waypoints between acts would crash in Act
+   II-III; this is the decisive number for #206's "memory in play within the console's
+   budget" row.
+2. **Act IV's City of the Damned runs at 2-4 fps with half-second frame gaps.** During the
+   two minutes of pushes there the `red: frames:` windows read fps 2.0-3.7 with the longest
+   gap 335-684 ms (act IV's run, win09-win18); even standing after the arrival was 9.8-11.8
+   fps, against 19.9 in the arrival window and 19.7-25.7 back in the fortress. The other
+   acts' outdoor levels ran 8-20 fps. A player would feel this one immediately: the fight in
+   the City of the Damned is a slideshow on the red build in Azahar. (Azahar is slower than
+   the console per guest instruction; the AOT column is the reference once its runs
+   complete.)
+3. **The sprite cache fills mid-fight and the governor shrinks it, evicting hundreds of
    sprites.** In the Dry Hills fight the cache reached 16344 of 16384 KiB and the governor
    stepped its limit down 16384 → 14336 → 12288 → 10240 → 8192 → 6144 → 4096 KiB (`sprite
-   cache limit ... (arena free ... working set 15543 KiB)` lines), ~895 evictions in total,
+   cache limit ... (arena free ... working set 15543 KiB)` lines), 895 evictions in total,
    arena free bottoming at 3764 KiB; the sound pool filled to 5119 of 5120 KiB. The Spider
-   Forest fight did the same (limit to 4096 KiB, 807 evictions at the last beat, working set
-   15252 KiB, free min 3636 KiB), and act III's ending halt sits inside the sprite loader
-   itself (`SpriteCache::sLoadAndCacheDC6`). Evicted sprites are re-loaded when next drawn,
-   so a fight stutters and the stutter grows through the session.
-3. **Entering the game from the save stalls frames for ~2.5 s.** The first frames window
-   after the entry shows fps 1.1-1.2 with the longest gap 2499 ms (act I) and 2431 ms
-   (act II) — the load into Harrogath. The AOT column gives the reference once its runs
-   complete.
-4. **Waypoint travels do not stall frames on the red build.** Every hop's `red: area` line
-   fell inside one ~10 s frames window, whose longest gaps were 100-147 ms (acts I-II, all
-   hops); the load's cost shows in the read path and the `[rt] sound loads` lines instead.
-   This is the contrast with task 125's three-minute act-change pause, fixed on this branch
-   by patch 0021-preset-automap.
-5. **Outdoor frame rates on red in Azahar are low.** Blood Moor: 6.6 fps walking out, 8.6-12.2
+   Forest fight did the same, worse (limit to 4096 KiB, 1746 evictions in total, up to 807
+   in one beat, working set 15252 KiB, free min 3636 KiB), and act III's ending halt sits
+   inside the sprite loader itself (`SpriteCache::sLoadAndCacheDC6`). Act IV's City fight
+   was milder (384 evictions, the limit trimmed once to 15831 KiB, free min 5172 KiB).
+   Evicted sprites are re-loaded when next drawn, so a fight stutters and the stutter grows
+   through the session.
+4. **Entering the game from the save stalls frames for ~2.5 s.** The first frames window
+   after the entry shows fps 1.1-1.2 with the longest gap 2499 ms (act I), 2431 ms (act II),
+   2509 ms (act III) and 2501 ms (act IV) — the load into Harrogath. The AOT column gives
+   the reference once its runs complete.
+5. **Waypoint travels do not stall frames on the red build.** Every hop's `red: area` line
+   fell inside one ~10 s frames window, whose longest gaps were 91-225 ms (acts I-IV, all
+   hops but one); the load's cost shows in the read path and the `[rt] sound loads` lines
+   instead. The one exception is act IV's return hop out of the City of the Damned, whose
+   window showed a 1067 ms gap — the biggest level of the tour streaming its load with a
+   one-second hitch. This is the contrast with task 125's three-minute act-change pause,
+   fixed on this branch by patch 0021-preset-automap.
+6. **Outdoor frame rates on red in Azahar are low.** Blood Moor: 6.6 fps walking out, 8.6-12.2
    fighting; Dry Hills: 17.6-19.4 standing, 14.8-18.9 during the pushes; Spider Forest:
-   15.1-19.9 during the pushes, 18.1-18.8 standing in Kurast Docks; towns 20-24 standing.
-   Azahar is slower than the console per guest instruction, so these figures compare the
-   builds with each other, not the console's own; the AOT column is the reference.
-6. **Sound loads run late in town.** The `[rt] sound loads` lines in Lut Gholein show a median
-   of 1717 ms for a play while the waypoint panel opens, and in Kurast Docks 1795 ms, with
-   loads over 1 s; outdoors the medians stay under ~400 ms. A player hears town sounds late.
-7. **The red build has no sondiag lines and no stall watcher** (parity rows F3 and D8), so the
+   15.1-19.9 during the pushes, 18.1-18.8 standing in Kurast Docks; the City of the Damned
+   is finding 2 above; towns 20-26 standing. Azahar is slower than the console per guest
+   instruction, so these figures compare the builds with each other, not the console's own;
+   the AOT column is the reference.
+7. **Sound loads run late in town.** The `[rt] sound loads` lines in Lut Gholein show a median
+   of 1717 ms for a play while the waypoint panel opens, in Kurast Docks 1795 ms, and in
+   act IV's run up to 1106 ms, with loads over 1 s; outdoors the medians stay under ~400 ms.
+   A player hears town sounds late.
+8. **The red build has no sondiag lines and no stall watcher** (parity rows F3 and D8), so the
    sound gaps and clipping this tour asks for cannot be read on red the way the AOT build
    gives them; only the `[rt] sound loads` lines exist. The absence is itself a finding for
    #206's parity list.
@@ -182,6 +199,10 @@ the character's name shows in the game's own UI). One pair per `shot` step: the 
   "KURAST DOCKS WAYPOINT" — and the Spider Forest — jungle canopy, trees, "SPIDER FOREST
   WAYPOINT"; both draw correctly. The bottom screen's MAP tab shows the jungle revealed round
   the waypoint after the pushes.
+- Act IV (`tour4-red`, HNI_0027–0031): the Pandemonium Fortress — dark stone plaza, columns,
+  burning braziers, "THE PANDEMONIUM FORTRESS WAYPOINT" — and the City of the Damned — dark
+  cavern floor, red-lit burning walls, rubble, "CITY OF THE DAMNED WAYPOINT"; both draw
+  correctly (the City is dark by its own look, not a palette fault).
 
 ## What could not be reached, and why
 

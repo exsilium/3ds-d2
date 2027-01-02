@@ -66,7 +66,33 @@ judge_sound_marked() {
     grep -qE '^#[[:space:]]*fixture-mark:[[:space:]]*sound[[:space:]]*$' "$1" 2>/dev/null
 }
 
+# Keep the game verdict visible even when the host check also failed.
 judge_run() {
+    local script="$2" out="$3" line code=0 status="" reason
+    if [ ! -f "${script%.txt}.controller.sh" ]; then
+        judge_game "$@"
+        return $?
+    fi
+    line="$(judge_game "$@")" || code=$?
+    if [ -f "$out/run-status.txt" ]; then
+        status="$(sed -n 's/^controller=//p' "$out/run-status.txt")"
+    fi
+    case "$status" in
+        0) reason="controller exited 0" ;;
+        cap) reason="controller did not finish by the cap" ;;
+        gone) reason="emulator exited before the controller finished" ;;
+        ""|*[!0-9]*) reason="controller exit status missing or invalid" ;;
+        *) reason="controller exited $status" ;;
+    esac
+    if [ "$status" != 0 ]; then
+        code=1
+        line="verdict $1: FAIL (${line#* (}"
+    fi
+    echo "${line%)}; $reason)"
+    return "$code"
+}
+
+judge_game() {
     local name="$1" script="$2" out="$3"
     local log="$out/game.log" err="$out/stderr.txt"
     local cap="" capped=0 gone=0 wall=""

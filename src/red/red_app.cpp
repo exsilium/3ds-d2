@@ -105,6 +105,7 @@ void setup()
         bot::follow(g_ss, (g_ss.port_options() & game::kPortBotPort) != 0);
         static d2rt::Cpu cpu;
         game::bot_port_pump(cpu);
+        game::bot::after_pump();
     };
     h.now_ms = now_ms;
     h.log = [](const char *line) { std::printf("%s\n", line); };

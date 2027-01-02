@@ -1,5 +1,6 @@
 #include "red/red_bot.h"
 #include "game/bot_backend.h"
+#include "game/bot_port.h"
 #include "red/red_globals.h"
 #include "runtime/rt_host.h"
 #include "runtime/cpu.h"
@@ -53,7 +54,11 @@ namespace D2Common::Waypoints { uint32_t CheckWaypoint(D2WaypointStrc *, uint16_
 namespace D2Common::DATATBLS::ItemStats { int32_t StatsGetState(D2UnitStrc *, uint32_t); }
 namespace D2Common::DATATBLS::LvlTbls { D2LevelsTxt *LevelsGetLine(uint32_t); }
 namespace D2Common::DUNGEON::Dungeon { int32_t IsTownLevelId(int32_t); }
+namespace D2Client::UI::CmdTbl { void ToggleAlwaysRun(); }
+struct SGAMEDATA;
 namespace D2Common::ITEMS::Items {
+int32_t CalcRepairAllCost(SGAMEDATA *, D2UnitStrc *, int32_t, int32_t, D2BitBufferStrc *,
+                          void (*)(SGAMEDATA *, D2UnitStrc *, D2UnitStrc *));
 int32_t CalcTransactionCostThunk(D2UnitStrc *, D2UnitStrc *, int32_t, D2BitBufferStrc *, int32_t, int32_t);
 }
 
@@ -127,6 +132,18 @@ static uint32_t word(uint32_t address)
     return value;
 }
 
+static constexpr uint32_t alwaysRun = 0x7a0660;
+static int savedRun = -1;
+
+// A wait resumes gameplay with the controller still attached.
+void after_pump()
+{
+    if (savedRun < 0 || bot_port_take_stats().connected) return;
+    if (load(global(alwaysRun, 4)) != uint32_t(savedRun))
+        D2Client::UI::CmdTbl::ToggleAlwaysRun();
+    savedRun = -1;
+}
+
 static constexpr uint32_t automapOn = 0x7a27e8; // GFX_bShowUIFlag.Automap
 static constexpr uint32_t clickFields[] = {0x7a6a78, 0x7a6a8c, 0x7a6a94, 0x7a6aac, 0x7a6ab0};
 bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
@@ -136,7 +153,16 @@ bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
         return true;
     }
     if (n == 4) {
-        bool allowed = at == automapOn && load(static_cast<const uint8_t *>(data)) <= 1;
+        const auto value = load(static_cast<const uint8_t *>(data));
+        if (at == alwaysRun && value <= 1 && load(global(0x7a6a70, 4))) {
+            const auto current = load(global(alwaysRun, 4));
+            if (current != value) {
+                if (savedRun < 0) savedRun = current;
+                D2Client::UI::CmdTbl::ToggleAlwaysRun();
+            }
+            return true;
+        }
+        bool allowed = at == automapOn && value <= 1;
         for (auto key : clickFields) allowed |= at == key;
         if (allowed) {
             if (auto p = global(at, 4)) {
@@ -403,6 +429,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
     case 0x61db70:
     case 0x61aaf0:
     case 0x48c060:
+    case 0x62fe60:
     case 0x62fdc0:
     case 0x464a60:
     case 0x524a30:
@@ -427,6 +454,15 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         return data ? load(reinterpret_cast<const uint8_t *>(data) + offset) : 0u;
     };
     using namespace D2Client;
+    auto interacting_npc = []() -> uint32_t {
+        int guid;
+        if (!UI::npcmenu::GetInteractedUnitGuid(&guid)) return 0;
+        const auto npc = uintptr_t(UI::npcmenu::GetInteractedUnit());
+        if (!npc) return 0;
+        return find_unit([&](auto u, auto type) {
+            return type == 1 && u == npc && word(u + 12) == uint32_t(guid);
+        });
+    };
     switch (va) {
     case 0x61a070: case 0x61a0c0:
         if (mask || !room_data(va == 0x61a070, args))
@@ -455,15 +491,7 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         return n == 1 && known(args[0], true) ? stash() : 0;
     case 0x44dcd0: return !n && player ? GAME::Game::GetDificulity() : 0;
     case 0x463dd0: return !n && player ? stash() : 0;
-    case 0x4b1620: {
-        int guid;
-        if (mask || n || !player || !UI::npcmenu::GetInteractedUnitGuid(&guid)) return 0;
-        const auto npc = uintptr_t(UI::npcmenu::GetInteractedUnit());
-        if (!npc) return 0;
-        return find_unit([&](auto u, auto type) {
-            return type == 1 && u == npc && word(u + 12) == uint32_t(guid);
-        });
-    }
+    case 0x4b1620: return !mask && !n && player ? interacting_npc() : 0;
     case 0x467a10: return !n && player ? uintptr_t(GAME::Select::GetSelectedUnit()) : 0;
     case 0x4680a0: return !n && player ? uintptr_t(Cursor::GetCursorItem()) : 0;
     case 0x4538d0:
@@ -522,6 +550,16 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         if (n != 1 || (mask & 6) != 6 || (y & 1) || args[0] < 256 || args[0] > 512 ||
             !in_buffer(y, args[0] * 2) || !known(x, true)) return 0;
         break;
+    case 0x62fe60: {
+        if (mask || !player || n != 6 || args[0] || args[1] != player || args[5] ||
+            args[3] != GAME::Game::GetDificulity()) return 0;
+        auto q = UI::npcmenu::GetQuestInfo();
+        if (!q || args[4] != uintptr_t(q)) return 0;
+        const auto npc = interacting_npc();
+        if (args[2] != (npc ? word(npc + 4) : 0x9a)) return 0;
+        return D2Common::ITEMS::Items::CalcRepairAllCost(nullptr,
+            reinterpret_cast<D2UnitStrc *>(player), args[2], args[3], q, nullptr);
+    }
     case 0x62fdc0: {
         auto q = UI::npcmenu::GetQuestInfo();
         if (!player || !q || n != 6 || args[0] != player || args[2] != GAME::Game::GetDificulity()
@@ -609,7 +647,8 @@ const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
     constexpr uint32_t playerKey = 0x7a6a70, actKey = 0x7a0634;
     const auto player = load(global(playerKey, 4)), act = load(global(actKey, 4));
     for (auto key : clickFields) scalar(key, load(global(key, 4)));
-    for (uint32_t key : {0x7a6a98, 0x7a0660, 0x7a5208, 0x7a520c})
+    constexpr uint32_t keys[] = {0x7a6a98, alwaysRun, 0x7a5208, 0x7a520c};
+    for (uint32_t key : keys)
         scalar(key, load(global(key, 4)));
     field(localeKey, sizeof locale, locale);
     field(monsterNameKey, sizeof monsterName, monsterName);

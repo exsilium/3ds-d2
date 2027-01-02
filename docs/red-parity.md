@@ -225,7 +225,7 @@ each requested record it checks the GUID at +8 with GetRosterOwnerGUID
 those two fields, HP percent at +1c and the next link at +30 are exposed.
 The direct call at 479150 takes only ECX, a roster GUID or a live monster GUID.
 
-Outside scratch these are the complete four-byte writes. Paths start at
+Outside scratch these are the complete set of direct four-byte writes. Paths start at
 Redivivus `Source/`. The five ClickMap fields retain their existing ranges.
 
 | Wire name and address | Redivivus variable and definition | Accepted values and purpose |
@@ -254,6 +254,7 @@ the CIA ticket. Request numbers restart with each connection.
 | Checked room queries | 1514 and 1518 added rooms, 1522–23 removed both. Red logged 25076 KiB free before and after, zero outstanding. 1573 refused the four-byte AlwaysRun write (7a0660). 1611 refused 8da1000. Release 1923. | fillTome / initNPC reached Pather.js:827 → Me.js:26 → 20-unit.ts:669. Town.js:584 then called getQuest through questdata.js:52 and 10-game.ts:129. Misc.js:1060 threw again. Exit 0. |
 | Held quest bits | 1517 and 1522 added rooms, 1526–27 removed both. 1615–17 read 7c0000, 8da1000 and 8737000. AlwaysRun refused at 1577 and 1681. GetCurrentInteractingNPC (4b1620) refused at 1682, status 2. Release 2003. | Both fillTome and buyPotions reached initNPC. Both writes came from Pather.js:827 via Me.js:26. Town.js:1014 (shopItems) asked for the NPC. Misc.js:1060 threw while reporting the error. Exit 0, still in town. |
 | Current NPC | Run requests 1572 and 1675 refused. GetCurrentInteractingNPC answered 1676, 1677 and 1681. GetRepairCost (62fe60) refused at 1683, status 2. Release 1981. | After fillTome and buyPotions / initNPC, Town.js:193 → Town.js:1394 → Me.js:636 → 20-unit.ts:1260 asked for the repair estimate. Misc.js:1060 threw. Exit 0 before Baal. |
+| Run input and repair quote | 1579 accepted run input and 1698 answered GetRepairCost. 1592, 1691, 2240 and 2250 refused SendGamePacket_I (478350, status 2). Two rooms balanced, 25076 KiB free before and after. Release 2565. | Skill.js:523 and Precast.js:238 reached Unit.setSkill at 20-unit.ts:1147. Town chores logged errors. Baal started and tried useWaypoint from Harrogath to Worldstone Keep Level 2. Misc.js:1060 threw from Loader.js:323. Exit 0. No confirmed waypoint travel. |
 
 A separate held probe matched one pet's owner to the direct call and got
 zero with an extra argument. Automap writes of 0 and 1 read back correctly.
@@ -309,8 +310,24 @@ successful wire replies above do not establish a nonzero result.
 D2CLIENT_AlwaysRun maps to gnAlwaysRun (D2Client/Game/Game.cpp:212).
 GetMouseClickFlags at line 324 uses it to set the 0x08 flag on movement input.
 The client also saves the setting (D2Client/UI/ui.cpp:4223 and
-UI/MiniPanel.cpp:55). It stays read-only. I traced refused requests with a local Node preload
-that recorded the worker stack on RPC failure.
+UI/MiniPanel.cpp:55). A four-byte 0 or 1 at 7a0660 with a live player
+requests ToggleAlwaysRun (UI/CmdTbl.cpp:692) only on a change. The port
+never writes gnAlwaysRun directly. It remembers the preference before
+the first change and checks the connection after each pump until it
+can restore that preference on disconnect. The stats query clears its
+interval counters. No other reader uses them in this build.
+
+In Azahar a second request for run left it on across a wait. Reconnecting
+after release, a held socket drop and a free-mode drop showed the original
+0 each time. A byte and the word 2 were refused. The repair quote was 832
+gold. Changing any one of its six arguments returned zero.
+
+The four refused calls above were skill selections (0x3c). The controller
+supplies a skill ID, hand and item ID. ActivateSkillSlot in
+D2Client/UI/SpellSel.cpp:832 takes a bound slot instead. The generic
+sender remains unavailable to scripts. The script error reporter lost
+the underlying exception, so the last refusal alone cannot establish
+why waypoint travel failed.
 
 ### J2 town calls
 
@@ -334,6 +351,8 @@ Unsupported calls fail dispatch. Invalid arguments to an allowed call return zer
 | GetCursorItem | GetCursorItem, D2Client/Engine/Cursor.cpp:272 | In game |
 | GetItemName | GetItemName, D2Client/UI/Inv.cpp:6125 | Live item, aligned scratch for 256–512 UTF-16 units |
 | GetItemText | ItemsGetLine, D2Common/DataTbls/ItemTbls.cpp:411 | Live class index |
+| GetCurrentInteractingNPC | GetInteractedUnit, D2Client/UI/npcmenu.cpp:3636 | Live client monster and matching interaction GUID, no arguments |
+| GetRepairCost | CalcRepairAllCost, D2Common/Items/Items.cpp:5398 | Current player, difficulty, quest buffer and interacting NPC class (154 without an interaction). Null game and callback as in D2Client/UI/Inv.cpp:3829. Quote only |
 | GetItemPrice | CalcTransactionCostThunk, D2Common/Items/Items.cpp:5368 | Akara buy or sell quote for current player and difficulty. The fourth argument is the quest record, also used by D2Client/UI/npcmenu.cpp:4625 |
 | GetLevelText | LevelsGetLine, D2Common/DataTbls/LvlTbls.cpp:320 | Positive level within the table |
 | IsTownByLevelNo | IsTownLevelId, D2Common/Dungeon/Dungeon.cpp:1279 | Same level bounds |

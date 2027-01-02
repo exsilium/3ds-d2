@@ -7,6 +7,10 @@ import path from "node:path";
 const [dir, id, turns, minutes] = process.argv.slice(2);
 const prompt = fs.readFileSync(path.join(dir, "PROMPT.md"), "utf8");
 const began = Date.now();
+// What this worker sees of the variables the agent's own environment carries: the two it sets
+// for everything it starts (proposals 149, 151), D2_IMAGE_TAG and D2_CCACHE_DIR, which must
+// reach it, and the waiter's mark (proposal 163), LAB_UNDER_WAITER, which must not.
+fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify({ D2_IMAGE_TAG: process.env.D2_IMAGE_TAG ?? null, D2_CCACHE_DIR: process.env.D2_CCACHE_DIR ?? null, LAB_UNDER_WAITER: process.env.LAB_UNDER_WAITER ?? null }));
 console.log(`fake view: proposal ${id}, ${turns} turns, ${minutes} minutes; the asking is ${prompt.length} characters`);
 const stance = /against-me/.test(prompt) ? "against" : /unsure-me/.test(prompt) ? "unsure" : "for";
 fs.writeFileSync(path.join(dir, "ANSWER.md"), `${stance}\n\nThe proposal is sound as far as it goes.\n\nI would change nothing but the wording.\n`);

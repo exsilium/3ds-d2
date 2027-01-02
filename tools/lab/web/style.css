@@ -680,6 +680,7 @@ button.chip.issue.on { background: color-mix(in srgb, var(--accent) 18%, transpa
 .floor-machine.is-offline { opacity: 0.65; }
 .floor-idle-badge { color: var(--good); border: 1px solid color-mix(in srgb, var(--good) 45%, transparent); background: color-mix(in srgb, var(--good) 9%, transparent); border-radius: 999px; padding: 1px 9px; font-size: 0.8rem; white-space: nowrap; }
 .floor-host { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 0.9rem; }
+.floor-prs { margin-bottom: 10px; }
 .floor-wait-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .floor-sums { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: 2px; font-size: 0.88rem; }
 .floor-time-scale, .floor-time-row { display: flex; align-items: center; gap: 10px; }

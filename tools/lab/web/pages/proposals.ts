@@ -1,7 +1,8 @@
 // Proposals (#224): what an agent, the chief or the owner thinks the lab or the port should have.
-// An agent proposes and does not build; the chief accepts or declines, or passes one to the owner,
-// whose word is the last. Each has a thread of its own on the board. Decided from the lab's own
-// machine: this page is the owner's, the chief decides through the lab's API.
+// An agent proposes and does not build; the chief accepts or declines an agent's, or passes it to
+// the owner, whose word is the last on every proposal — the owner's own included. Each has a
+// thread of its own on the board. Decided from the lab's own machine: this page is the owner's,
+// the chief decides through the lab's API.
 import { api, h, when } from "../lib.ts";
 import { avatar } from "../talk.ts";
 import { md } from "../md.ts";
@@ -56,7 +57,7 @@ export async function proposalsPage(): Promise<HTMLElement> {
       h("header", null, h("span", { class: `chip about-${p.about === "lab" ? "lab" : "port"}` }, p.about === "lab" ? "the lab" : "3ds-d2"), h("span", { class: "task-id" }, `#${p.id}`),
         h("span", { class: `task-badge is-${BADGE[p.status]}` }, h("i", null, ICON[p.status]), WORD[p.status] ?? p.status), h("span", { class: "spacer" }), h("span", { class: "dim" }, when(p.created))),
       h("h3", null, p.title),
-      h("div", { class: "task-last" }, avatar(p.author), h("span", null, h("b", null, p.author), p.author === "chief" ? h("span", { class: "chip", title: "A proposal of the chief's own: with the owner from its making, and no one decides a proposal of their own" }, "the chief's own") : null, p.session ? h("span", { class: "chip session" }, p.session) : null,
+      h("div", { class: "task-last" }, avatar(p.author), h("span", null, h("b", null, p.author), p.author === "chief" ? h("span", { class: "chip", title: "A proposal of the chief's own: with the owner from its making, and the chief does not decide it" }, "the chief's own") : p.author === "owner" ? h("span", { class: "chip", title: "A proposal of the owner's own: with the owner from its making" }, "the owner's own") : null, p.session ? h("span", { class: "chip session" }, p.session) : null,
         p.task ? [" · from ", h("a", { href: `#/tasks/${p.task}` }, `task ${p.task}`)] : null, p.issue ? [" · adds to ", h("span", { class: "chip issue" }, `#${p.issue}`)] : null)),
       md(p.text),
       p.author === "chief" && (p.views.length || p.awaiting.length) ? h("div", { class: "proposal-views" },
@@ -119,10 +120,10 @@ export async function proposalsPage(): Promise<HTMLElement> {
         h("span", { class: "task-badge is-done" }, h("i", null, "✓"), `${shown.filter((p) => stage(p) === "built" && p.status === "accepted").length} built`), h("span", { class: "task-badge" }, `${count("declined")} declined`)),
       h("div", { class: "board-tabs" }, tab("", `All ${all.length}`), tab("lab", `the lab ${all.filter((p) => p.about === "lab").length}`), tab("3ds-d2", `3ds-d2 ${all.filter((p) => p.about === "3ds-d2").length}`)),
       h("span", { class: "spacer" }), formOpen ? null : h("button", { type: "button", class: "primary", disabled: !own, onclick: () => { formOpen = true; again(); } }, "+ A proposal")),
-    h("p", { class: "dim" }, "An agent that sees something the lab or the port should have proposes it, and does not build it. The chief accepts or declines, or passes it to you; your word is the last, here, on any that is not decided. A proposal of the chief's own is yours from its making, with the agents' word gathered first: each agent with a coding agent is asked for its view between its tasks, and the views are shown here as advice — you may decide before all have answered. No one decides a proposal of their own."),
+    h("p", { class: "dim" }, "An agent that sees something the lab or the port should have proposes it, and does not build it. The chief accepts or declines an agent's, or passes it to you; your word is the last, here, on any that is not decided — your own included. A proposal of the chief's own is yours from its making, with the agents' word gathered first: each agent with a coding agent is asked for its view between its tasks, and the views are shown here as advice — you may decide before all have answered. The chief decides no proposal of its own or of yours; an agent's the chief decides as before."),
     said_ ? h("div", { class: "card pkg note error" }, said_) : null,
     formOpen ? formCard : null,
-    group("Wait for you", " yours to decide — the chief passed these on, or wrote them itself", shown.filter((p) => p.status === "escalated")),
+    group("Wait for you", " yours to decide — the chief passed these on, wrote them itself, or they are your own from their making", shown.filter((p) => p.status === "escalated")),
     group("With the chief", " not looked at yet", shown.filter((p) => p.status === "proposed")),
     group("Accepted, not yet given to anyone", " the chief makes a task of each when an agent is free for it, or builds it itself; a task can be made here too", shown.filter((p) => p.status === "accepted" && stage(p) === "open")),
     group("Accepted, in work", " a task of its is offered, worked on or waits", shown.filter((p) => p.status === "accepted" && stage(p) === "work")),

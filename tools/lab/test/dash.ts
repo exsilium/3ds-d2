@@ -16,6 +16,7 @@ import { parseLog, splitBuildId } from "../src/dash/parse.ts";
 import { METRICS, PLAY_NOISE_PCT, judge, played, stats, summarize } from "../src/dash/metrics.ts";
 import { startServer } from "../src/dash/server.ts";
 import { roundUsage } from "../src/dash/work.ts";
+import { recovery } from "../src/dash/recover.ts";
 import { kindOf, runScript } from "../src/kinds.ts";
 
 let failed = 0, passed = 0;
@@ -44,18 +45,62 @@ function eq(what: string, got: unknown, want: unknown): void {
   const { lanesForFiles, LANE_RULES, usualLanes } = await import("../src/lanes.ts");
   const usual = usualLanes();
   eq("the table's rows", LANE_RULES.length, 4);
-  eq("a commit of the red build's files and its documents alone: the red lane and cia, with the why",
+  eq("a commit of the red build's files and its documents alone: patch-offsets, ctr-judge-test, the red lane and cia, with the why",
     lanesForFiles(["src/red/red_automap.cpp", "tools/redivivus/patches/001-x.patch", "docs/red-parity.md", "docs/redivivus.md"]),
-    { lanes: ["cia", "red"], note: "red and cia: only the red build's files changed" });
-  eq("a commit of the lab's own files and the documents alone: no lanes",
+    { lanes: ["patch-offsets", "ctr-judge-test", "cia", "red"], note: "patch-offsets, ctr-judge-test, red and cia: only the red build's files changed" });
+  eq("a commit of the lab's own files and the documents alone: the paths check",
     lanesForFiles(["tools/lab/web/pages/agents.ts", "docs/bot-lab.md", "README.md", "LICENSE"]),
-    { lanes: [], note: "no lanes: only the lab's own files or the documents changed" });
+    { lanes: ["paths"], note: "paths only: the lab's own files or the documents changed; no build lane tests them, but a machine path must not be committed in one" });
   eq("a commit of the port's own files: the usual lanes", lanesForFiles(["src/game/d2_native.cpp", "src/runtime/x.cpp", "src/app/y.cpp", "src/plugy/z.cpp"]), { lanes: usual, note: null });
   eq("a commit of tests, scripts or a workflow: the usual lanes", lanesForFiles(["tests/x.ts", "scripts/docker.sh", ".github/workflows/ci.yml"]), { lanes: usual, note: null });
   eq("a mixed commit, the red build's files and the port's: everything", lanesForFiles(["src/red/x.cpp", "src/game/y.cpp"]), { lanes: usual, note: null });
   eq("files the table does not name: the usual lanes, as before", lanesForFiles(["Makefile", "third_party/kolbot"]), { lanes: usual, note: null });
   eq("what changed cannot be said: no choice (the usual lanes)", lanesForFiles(null), null);
   eq("no files changed: no choice", lanesForFiles([]), null);
+}
+
+// ---- the rule that chooses what becomes of a task whose machine started again in the middle of
+// a round (task 85): every row of it by table, in the one function that chooses (src/dash/recover.ts) ----
+{
+  const sound = (over: Record<string, unknown> = {}) => ({
+    worker: "gone", report: false, notes: false,
+    clone: { scanned: true, branch: "task/x", detached: false, commit: "abcdef123456", statusOk: true, lockStale: false, lockHeld: false,
+      fsckOk: true, fetched: true, remoteTip: "abcdef123456", behind: 0, unpushed: 0, dirty: 0, files: [], ...over },
+  });
+  const wanted = (over: Record<string, unknown> = {}) => ({ status: "working", branch: "task/x", base: "development", recoveries: 0, merged: false, ...over });
+  const rows: [string, unknown, unknown, string, RegExp?][] = [
+    ["a sound clone at exactly the remote tip, nothing uncommitted: continue, with nothing to keep", sound(), wanted(), "continue", /nothing in it that is not at the remote/],
+    ["a sound clone ahead of its remote, with work not pushed: continue", sound({ unpushed: 2, dirty: 2, files: ["a.txt", "b.txt"] }), wanted(), "continue", /2 commits not pushed, 2 uncommitted changes/],
+    ["a quiet task with a sound clone: continue (quiet is still wanted)", sound(), wanted({ status: "quiet" }), "continue"],
+    ["an interrupted task with a sound clone and no recovery yet: continue", sound(), wanted({ status: "interrupted" }), "continue"],
+    ["the clone behind its remote: start again", sound({ behind: 3, remoteTip: "ffffff000000" }), wanted(), "start-again", /3 commits behind its remote/],
+    ["the clone on another branch: start again", sound({ branch: "task/other" }), wanted(), "start-again", /not the task's task\/x/],
+    ["a detached head: start again", sound({ detached: true, branch: "" }), wanted(), "start-again", /detached/],
+    ["no clone there: start again", { worker: "none", clone: null, report: false, notes: false }, wanted(), "start-again", /not there/],
+    ["nothing left on the machine at all: start again", null, wanted(), "start-again", /not there/],
+    ["git does not answer in the clone: start again", sound({ statusOk: false }), wanted(), "start-again", /git does not answer/],
+    ["fsck does not pass: start again", sound({ fsckOk: false }), wanted(), "start-again", /fsck does not pass/],
+    ["a live process holds the index lock: start again", sound({ lockHeld: true }), wanted(), "start-again", /holds its index lock/],
+    ["a stale index lock, removed at the scan and said: still continue", sound({ lockStale: true }), wanted(), "continue"],
+    ["an older agent's scan, saying nothing of soundness: waits — not judged, not guessed", sound({ scanned: false }), wanted(), "waits", /says nothing of the clone's soundness/],
+    ["the remote not reached at the scan (behind not known), otherwise sound: continue, taken as it is", sound({ fetched: false, behind: null, remoteTip: null }), wanted(), "continue", /not reached at the scan/],
+    ["the branch already merged into its base at the remote: let go", sound(), wanted({ merged: true }), "let-go", /already merged into development/],
+    ["merged wins over the once-only limit: let go, not waits", sound(), wanted({ merged: true, recoveries: 1 }), "let-go"],
+    ["cancelled at the lab while the machine was away: let go", sound(), wanted({ status: "cancelled" }), "let-go", /cancelled at the lab/],
+    ["done at the lab while the machine was away: let go", sound(), wanted({ status: "done" }), "let-go", /done at the lab/],
+    ["the lab's task deleted: let go", sound(), null, "let-go", /no such task/],
+    ["the base branch moved on meanwhile changes nothing: the same outcome on another base", sound(), wanted({ base: "feature/moved-on" }), "continue"],
+    ["merged is judged against the task's own base: let go, naming it", sound(), wanted({ base: "feature/moved-on", merged: true }), "let-go", /merged into feature\/moved-on/],
+    ["recovered by itself once, no round ended since (the second interruption): waits for the chief", sound(), wanted({ recoveries: 1 }), "waits", /once already and no round has ended since/],
+    ["a worker still alive: waits — the agent takes the round up itself, no recovery", { ...sound(), worker: "alive" }, wanted(), "waits", /still alive/],
+    ["offered: no round was running, nothing done", sound(), wanted({ status: "offered" }), "leave"],
+    ["waiting for a decision: nothing done", sound(), wanted({ status: "waiting" }), "leave"],
+    ["failed: nothing done", sound(), wanted({ status: "failed" }), "leave"],
+  ];
+  for (const [what, scan, task, outcome, reason] of rows) {
+    const got = recovery(scan as never, task as never);
+    check(`the rule: ${what} — ${outcome}${reason ? ` (${reason})` : ""}`, got.outcome === outcome && (!reason || reason.test(got.reason)), got);
+  }
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lab-dash-"));
@@ -238,7 +283,8 @@ for (const f of webFiles) {
 // The Floor page's pure functions (#224): the rows made of /api/floor's answer, tested without a
 // browser, as the Agents page's words are.
 {
-  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows, updateWaitingWord } = await import("../web/pages/floor.ts");
+  const { firstLine, ago, workerName, machineRow, machineRows, waitRows, hostRows, todayRows, timelineRows, updateWaitingWord, prsRows } = await import("../web/pages/floor.ts");
+  const { checksWord } = await import("../src/dash/floor.ts");
   const now = 1_000_000;
   eq("the first line of a note", firstLine("\n  Taken.\nand more"), "Taken.");
   eq("how long ago, in words", [ago(now - 60, now), ago(now - 300, now), ago(now - 7200, now)], ["60 s ago", "5 min ago", "2 h ago"]);
@@ -246,15 +292,15 @@ for (const f of webFiles) {
     [workerName({ kind: "vibe", command: "vibe", version: "1" }), workerName({ kind: "codex", command: "codex", version: "1" }), workerName({ kind: null, command: "/usr/local/bin/vibe", version: null }), workerName(null)],
     ["Mistral Vibe", "OpenAI Codex", "Mistral Vibe", ""]);
 
-  const base = { online: true, worker: null, task: null, queued: [], tests: null, tests_queued: 0, experiment: null };
-  const working = { ...base, name: "far", worker: { kind: "vibe", command: "vibe", version: "1.2.3" },
+  const base = { online: true, worker: null, renderer: null, task: null, queued: [], tests: null, tests_queued: 0, experiment: null };
+  const working = { ...base, name: "far", worker: { kind: "vibe", command: "vibe", version: "1.2.3" }, renderer: "software",
     task: { id: 7, title: "A working task", issue: 224, issue_url: "https://example.invalid/224", started: now - 600, minutes: 60, round: 2, last: { author: "far", text: "Took the task.\nsecond line", created: now - 300 },
       cost: { input: 12000, output: 3000 } },
     queued: [{ id: 8, title: "Queued one" }, { id: 9, title: "Queued two" }] };
   const r = machineRow(working as any, now);
-  eq("a working machine's row: what it is at, its progress of the time given, the round's cost so far, its last note, its queue",
-    [r.state, r.idle, r.at, r.href, r.progress, r.cost, r.lastNote, r.queued.map((q: any) => q.id), r.worker],
-    ["working", false, "task #7: A working task", "#/tasks/7", "10:00 of 60 min", "12k in · 3k out", "far: Took the task. · 5 min ago", [8, 9], "Mistral Vibe"]);
+  eq("a working machine's row: what it is at, its progress of the time given, the round's cost so far, its last note, its queue, its renderer",
+    [r.state, r.idle, r.at, r.href, r.progress, r.cost, r.lastNote, r.queued.map((q: any) => q.id), r.worker, r.renderer],
+    ["working", false, "task #7: A working task", "#/tasks/7", "10:00 of 60 min", "12k in · 3k out", "far: Took the task. · 5 min ago", [8, 9], "Mistral Vibe", "software"]);
   eq("a working machine whose round's folder says no cost yet shows none", machineRow({ ...working, task: { ...working.task, cost: null } } as any, now).cost, null);
   const longNote = machineRow({ ...working, task: { ...working.task, last: { author: "far", text: `${"x".repeat(200)}\nsecond line`, created: now - 300 } } } as any, now);
   eq("a long first line of a note is shown short", [longNote.lastNote!.includes("…"), longNote.lastNote!.length < 200], [true, true]);
@@ -272,15 +318,25 @@ for (const f of webFiles) {
     "an update waits: 1 upload in flight — it goes ahead when nothing would be disturbed, or in at most 120 s (asked 30 s ago)");
   eq("no update waiting gives no words", updateWaitingWord(null, now), null);
 
+  eq("a pull request's checks as a phrase: failing where any failed, pending where any is to run, passing where all that ran succeeded",
+    [checksWord([]), checksWord([{ conclusion: "SUCCESS", status: "COMPLETED" }, { conclusion: "SKIPPED" }]),
+      checksWord([{ conclusion: "SUCCESS" }, { conclusion: "FAILURE" }]), checksWord([{ conclusion: "SUCCESS" }, { conclusion: null, status: "IN_PROGRESS" }]),
+      checksWord([{ state: "PENDING" }]), checksWord([{ state: "ERROR" }]), checksWord(null)],
+    ["no checks", "checks passing", "checks failing", "checks pending", "checks pending", "checks failing", "no checks"]);
+  eq("the open pull requests as a line of words with a link each",
+    prsRows([{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }])?.map((p) => [p.word, p.href]),
+    [["#239 A pull request — checks passing", "https://example.test/239"]]);
+  eq("the pull requests not known give no rows, and none open give none", [prsRows(null), prsRows([])], [null, []]);
+
   const answer = { now, from: now - 86400, machines: [working, { ...base, name: "off-one", online: false }, { ...base, name: "idle-one" }, { ...base, name: "wait-one", queued: [{ id: 3, title: "t" }] }] } as any;
   eq("the idle machines come first, then the ones at work, those with work queued, those not heard from",
     machineRows(answer).map((x: any) => x.name), ["idle-one", "far", "wait-one", "off-one"]);
 
   eq("what waits: passed to the owner first, then with the chief, then tasks waiting and failed",
-    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab", author: "far" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2", author: "far" }, { id: 3, title: "P three", status: "escalated", about: "lab", author: "chief" }],
+    waitRows({ proposals: [{ id: 1, title: "P one", status: "proposed", about: "lab", author: "far" }, { id: 2, title: "P two", status: "escalated", about: "3ds-d2", author: "far" }, { id: 3, title: "P three", status: "escalated", about: "lab", author: "chief" }, { id: 6, title: "P six", status: "escalated", about: "lab", author: "owner" }],
       tasks: [{ id: 4, title: "T failed", status: "failed", agent: "far" }, { id: 5, title: "T waiting", status: "waiting", agent: "idle-one" }] })
       .map((x: any) => [x.kind, x.id, x.word, x.who, x.href]),
-    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 3, "the chief's own", "the lab", "#/board/proposal-3"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
+    [["proposal", 2, "passed to the owner", "3ds-d2", "#/board/proposal-2"], ["proposal", 3, "the chief's own", "the lab", "#/board/proposal-3"], ["proposal", 6, "the owner's own", "the lab", "#/board/proposal-6"], ["proposal", 1, "with the chief", "the lab", "#/board/proposal-1"],
      ["task", 5, "waits for an answer", "idle-one", "#/tasks/5"], ["task", 4, "failed", "far", "#/tasks/4"]]);
   eq("nothing waits gives no rows", waitRows({ proposals: [], tasks: [] }), []);
 
@@ -817,7 +873,7 @@ await dash.close();
   const fx = openDb(fdb);
   const agent = (name: string, can: string, spec: string, lastSeen: number) =>
     fx.prepare("INSERT INTO agents (name, local, protocol, spec, can, registered, last_seen) VALUES (?, 0, 1, ?, ?, ?, ?)").run(name, spec, can, t0 - 90000, lastSeen);
-  agent("far", JSON.stringify({ work: true, tests: true, targets: ["lane"] }), JSON.stringify({ worker: { kind: "vibe", command: "vibe", version: "1.2.3" } }), t0);
+  agent("far", JSON.stringify({ work: true, tests: true, targets: ["lane"] }), JSON.stringify({ worker: { kind: "vibe", command: "vibe", version: "1.2.3" }, azahar: { version: "2127.1.1", renderer: { name: "software", api: 0 } } }), t0);
   agent("codex-one", JSON.stringify({ work: true }), JSON.stringify({ worker: { kind: "codex", command: "codex", version: "0.1.0" } }), t0);
   agent("idle-one", JSON.stringify({ work: true }), JSON.stringify({ worker: { kind: "codex", command: "codex", version: "0.1.0" } }), t0);
   agent("off-one", JSON.stringify({ work: true }), "{}", t0 - 3600);
@@ -862,7 +918,9 @@ await dash.close();
   fs.mkdirSync(path.join(tmp, "floor-root/build/lab"), { recursive: true });
   fs.writeFileSync(path.join(tmp, "floor-root/build/lab/lab-update.json"), JSON.stringify({ at: t0 - 50, ok: true, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", said: "Fast-forward", restarts: false, refused: "the new code did not come up on a spare port" }));
 
-  const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } } });
+  let prsAsked = 0;
+  const floorDash = await startServer({ port: 0, db: fdb, root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one", localSpec: { spec: {}, can: { targets: ["lane"] } },
+    prs: () => { prsAsked++; return [{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }]; } });
   base = `http://127.0.0.1:${floorDash.port}`;
   try {
     // (A running experiment of the host's own is inserted after the start: begin() fails the ones
@@ -876,21 +934,27 @@ await dash.close();
     const machines = f.json.machines as any[];
     eq("the machines that take tasks: not the host, not one without a coding agent", machines.map((m) => m.name).sort(), ["codex-one", "far", "idle-one", "off-one"]);
     const far = machines.find((m) => m.name === "far");
-    eq("the working task: title, issue, time given, round, started; the machine online, its coding agent",
-      [far.task.id, far.task.title, far.task.issue, far.task.minutes, far.task.round, far.task.started, far.online, far.worker.kind],
-      [1, "Working task", 224, 60, 2, t0 - 600, true, "vibe"]);
+    eq("the working task: title, issue, time given, round, started; the machine online, its coding agent, its renderer",
+      [far.task.id, far.task.title, far.task.issue, far.task.minutes, far.task.round, far.task.started, far.online, far.worker.kind, far.renderer],
+      [1, "Working task", 224, 60, 2, t0 - 600, true, "vibe", "software"]);
     eq("the last note in its thread", [far.task.last.author, far.task.last.text, far.task.last.created], ["far", "Took the task again (round 2).\nWorking on it.", t0 - 300]);
     eq("a Vibe round's cost is not known yet (its export is written when the round ends)", far.task.cost, null);
     const codexOne = machines.find((m) => m.name === "codex-one");
     eq("a Codex round's cost so far, read from its events", [codexOne.task.id, codexOne.task.cost], [6, { input: 20000, output: 4000 }]);
     eq("the tasks queued behind it, in order", far.queued.map((q: any) => [q.id, q.title]), [[2, "Queued task"], [5, "Queued again"]]);
     const idleOne = machines.find((m) => m.name === "idle-one");
-    eq("an idle machine: connected, nothing at, nothing queued", [idleOne.online, idleOne.task, idleOne.queued.length, idleOne.tests, idleOne.tests_queued, idleOne.experiment], [true, null, 0, null, 0, null]);
+    eq("an idle machine: connected, nothing at, nothing queued, no renderer said", [idleOne.online, idleOne.task, idleOne.queued.length, idleOne.tests, idleOne.tests_queued, idleOne.experiment, idleOne.renderer], [true, null, 0, null, 0, null, null]);
     eq("a machine not heard from is not online", machines.find((m) => m.name === "off-one").online, false);
     eq("a machine whose last update was refused is shown as could not update", machines.find((m) => m.name === "far").could_not_update, "SyntaxError: Unexpected token ';'");
     eq("a machine with no refusal shows none", machines.find((m) => m.name === "idle-one").could_not_update, null);
     eq("no update is waiting", f.json.update_waiting, null);
     eq("the host's own last update refused is shown", f.json.host.could_not_update, "the new code did not come up on a spare port");
+    eq("the host's last update: when, and to which commit", f.json.host.updated, { at: t0 - 50, from: "aaaaaaaaaaaa", to: "bbbbbbbbbbbb", ok: true });
+    eq("the open pull requests, with their checks' state", f.json.prs,
+      [{ number: 239, title: "A pull request", branch: "task/x", url: "https://example.test/239", checks: "checks passing" }]);
+    // (The page redraws every ten seconds; the ask goes out at most once in five minutes.)
+    await get("/api/floor");
+    eq("the pull requests are asked at most once in five minutes", prsAsked, 1);
     eq("the host, and what it runs now", [f.json.host.name, f.json.host.running.map((r: any) => [r.kind, r.id, r.target, r.label])],
       ["host-one", [["experiment", 9, "lane", "host lane run"]]]);
     eq("what waits: the undecided proposals, and the failed task",
@@ -914,6 +978,21 @@ await dash.close();
     eq("an idle machine has no spans", rows.find((r) => r.machine === "idle-one").spans, []);
   } finally {
     await floorDash.close();
+  }
+}
+
+// ---- the Floor's open pull requests where the ask fails: not known, and not asked again ----
+{
+  let asked = 0;
+  const d = await startServer({ port: 0, db: path.join(tmp, "floor.db"), root: path.join(tmp, "floor-root"), sessionCmd: fake, localName: "host-one",
+    prs: () => { asked++; throw new Error("gh is not here"); } });
+  base = `http://127.0.0.1:${d.port}`;
+  try {
+    const f = await get("/api/floor");
+    await get("/api/floor");
+    eq("the pull requests are not known where the ask fails, and the failure is kept for the five minutes", [f.json.prs, asked], [null, 1]);
+  } finally {
+    await d.close();
   }
 }
 

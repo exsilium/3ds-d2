@@ -1,3 +1,4 @@
+#include "red/red_bot.h"
 // The red build's side of what the port's controls, bottom screen and game readers ask of the
 // runtime (issue #206; docs/red-parity.md, rows B1, C1 to C7). In the AOT build those units
 // (src/game/controls.cpp, osk.cpp, menu_nav.cpp, second_screen.cpp, auto_target.cpp,
@@ -59,7 +60,7 @@ void input_char(uint32_t ch) { red_input_char(ch); }
 
 uint64_t now_us();
 uint64_t now_us() { return svcGetSystemTick() * 1000000ull / SYSCLOCK_ARM11; }
-uint64_t now_ms() { return now_us() / 1000; }
+uint64_t now_ms() { return (now_us() - game::bot::paused_us()) / 1000; }
 
 void logf(const char *fmt, ...)
 {
@@ -190,7 +191,6 @@ bool host_path(const std::string &guest, bool write, std::string &host)
 // heap (the game's arena is in it), its stacks. (A wild pointer in the game's data is then a
 // refused read, as it is for the AOT build's readers, and not a fault.)
 bool readable_for_red(uint32_t va, uint32_t n);
-static bool readable(uint32_t va, uint32_t n) { return readable_for_red(va, n); }
 bool readable_for_red(uint32_t va, uint32_t n)
 {
     if (!n || va + n < va) return false;
@@ -204,6 +204,29 @@ bool readable_for_red(uint32_t va, uint32_t n)
         at = next;
     }
     return true;
+}
+
+// How many of the n bytes at va are mapped and readable, counted from va and stopping at the
+// first byte that is not: the rest of the mapping va starts in, and any readable mapping that
+// follows it without a gap, up to n. Zero when va itself is not in mapped readable memory.
+static uint32_t readable_prefix(uint32_t va, uint32_t n)
+{
+    if (!n || va + n < va) return 0;
+    MemInfo m;
+    PageInfo p;
+    uint32_t at = va & ~0xFFFu;
+    const uint32_t stop = va + n;
+    uint32_t got = 0;
+    while (at < stop) {
+        if (R_FAILED(svcQueryMemory(&m, &p, at)) || m.state == MEMSTATE_FREE || !(m.perm & MEMPERM_READ)) break;
+        const uint32_t next = m.base_addr + m.size;
+        if (next <= at) break;
+        const uint32_t lo = at < va ? va : at;
+        const uint32_t hi = next < stop ? next : stop;
+        if (hi > lo) got += hi - lo;
+        at = next;
+    }
+    return got;
 }
 
 bool guest_read(uint32_t va, void *out, uint32_t n)
@@ -276,8 +299,16 @@ bool guest_read(uint32_t va, void *out, uint32_t n)
     // not readable and in that range is a Game.exe address the table has not named: a variable
     // the red build has not named yet, not read as this program's memory at the same number,
     // which holds something else.
-    if (readable(va, n)) {
-        std::memcpy(out, (const void *)(uintptr_t)va, n);
+    // A read that starts in mapped readable memory but runs past the end of the mapping is
+    // answered with the bytes that are there and zeroes for the rest, and succeeds (task 78):
+    // what a read of a C string needs — a string near a segment's end is shorter than the read
+    // that takes it — and it cannot hide a real fault, since the start must be valid. A read
+    // that starts in memory that is not there is refused as before, and logged as before.
+    // Writes are not changed.
+    const uint32_t there = readable_prefix(va, n);
+    if (there) {
+        std::memcpy(out, (const void *)(uintptr_t)va, there);
+        std::memset((uint8_t *)out + there, 0, n - there);
         return true;
     }
     if (va >= red::kExeImageBegin && va < red::kExeImageEnd) {
@@ -335,6 +366,104 @@ bool red_cpu_write(uint32_t va, const void *in, uint32_t n)
     if ((va >= red::kExeImageBegin && va < red::kExeImageEnd) || !rt::readable_for_red(va, n)) return false;
     std::memcpy((void *)(uintptr_t)va, in, n);
     return true;
+}
+
+// ---- the read that runs past a mapping's end, made on purpose (task 78, issue #206) ----
+// Behind a file on the card, /3ds/3ds-d2/red/readpast.txt (ctr-run.sh writes it when
+// RED_READPAST=1, as RED_FAULT writes fault.txt): once the log is open (called from
+// red_start_say in compat.c), read 63 bytes from the last byte of a mapped region whose next
+// page is not mapped, and say what came back; and read from the gap after, which is refused as
+// it has always been. Nothing of the game is touched: the bytes written here to make the case
+// recognizable are put back before the game starts.
+extern "C" void red_readpast_start()
+{
+    FILE *f = std::fopen("/3ds/3ds-d2/red/readpast.txt", "r");
+    if (!f) return;
+    std::fclose(f);
+
+    // guest_read answers some ranges specially; a test address must not be in one.
+    auto collides = [](uint32_t a) {
+        if ((a >= 0x00fe0000u && a < 0x01000000u) || a == 0x007A27A0u) return true;
+        for (size_t i = 0; i < red::globals_count; i++) {
+            const red::Global &g = red::globals[i];
+            if (a >= g.exe && a - g.exe < g.size) return true;
+        }
+        return false;
+    };
+    // A mapped, readable region that ends at a gap: walk the regions from this function's own
+    // page up and take the first whose last bytes are clear of the above and whose region is
+    // not the stack this runs on. A writable region is wanted first, so the bytes read back
+    // can be ones written here and known.
+    MemInfo m;
+    PageInfo p;
+    volatile int here = 0;
+    const uint32_t sp = (uint32_t)(uintptr_t)&here;
+    uint32_t base = 0, end = 0;
+    bool writable = false;
+    for (int pass = 0; pass < 2 && !end; pass++) {
+        uint32_t at = (uint32_t)(uintptr_t)&red_readpast_start & ~0xFFFu;
+        for (unsigned hop = 0; hop < 512 && at < 0x40000000u && !end; hop++) {
+            if (R_FAILED(svcQueryMemory(&m, &p, at))) break;
+            const uint32_t next = m.base_addr + m.size;
+            if (next <= at) break;
+            if (m.state != MEMSTATE_FREE && (m.perm & MEMPERM_READ) && (pass == 1 || (m.perm & MEMPERM_WRITE))) {
+                MemInfo after;
+                PageInfo pa;
+                const bool gap = R_FAILED(svcQueryMemory(&after, &pa, next)) || after.state == MEMSTATE_FREE;
+                if (gap && !collides(next - 1) && !collides(next - 8) && !(sp >= m.base_addr && sp < next)) {
+                    base = m.base_addr;
+                    end = next;
+                    writable = (m.perm & MEMPERM_WRITE) != 0;
+                }
+            }
+            at = next;
+        }
+    }
+    if (!end) {
+        rt::logf("red: readpast: no mapped region ending at a gap found; the case was not made");
+        return;
+    }
+    rt::logf("red: readpast: the region %08lx-%08lx ends at a gap (%s); the case: 63 bytes read from its last byte %08lx",
+             (unsigned long)base, (unsigned long)end, writable ? "writable" : "read-only", (unsigned long)(end - 1));
+    uint8_t buf[63];
+    unsigned nonzero;
+    if (writable) {
+        // The last byte written to be known, and put back at once.
+        const uint8_t was = *(volatile uint8_t *)(uintptr_t)(end - 1);
+        *(volatile uint8_t *)(uintptr_t)(end - 1) = 0xA5;
+        std::memset(buf, 0, sizeof buf);
+        const bool ok1 = red_cpu_read(end - 1, buf, sizeof buf);
+        *(volatile uint8_t *)(uintptr_t)(end - 1) = was;
+        nonzero = 0;
+        for (size_t i = 0; i < sizeof buf; i++) nonzero += buf[i] != 0;
+        rt::logf("red: readpast: 63 bytes from the last byte: %s; %02x %02x %02x %02x %02x %02x %02x %02x, %u non-zero of 63",
+                 ok1 ? "answered" : "REFUSED", buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], nonzero);
+        // The shape of mod_file_native's read: a short string near the end, read long.
+        uint8_t was8[8];
+        std::memcpy(was8, (const void *)(uintptr_t)(end - 8), 8);
+        std::memcpy((void *)(uintptr_t)(end - 8), "READPAST", 8);
+        std::memset(buf, 0, sizeof buf);
+        const bool ok2 = red_cpu_read(end - 8, buf, sizeof buf);
+        std::memcpy((void *)(uintptr_t)(end - 8), was8, 8);
+        nonzero = 0;
+        for (size_t i = 0; i < sizeof buf; i++) nonzero += buf[i] != 0;
+        rt::logf("red: readpast: 63 bytes from %08lx, 8 before the end (\"READPAST\" written there): %s; %02x %02x %02x %02x %02x %02x %02x %02x, %u non-zero of 63",
+                 (unsigned long)(end - 8), ok2 ? "answered" : "REFUSED", buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], nonzero);
+    } else {
+        std::memset(buf, 0, sizeof buf);
+        const bool ok = red_cpu_read(end - 1, buf, sizeof buf);
+        nonzero = 0;
+        for (size_t i = 0; i < sizeof buf; i++) nonzero += buf[i] != 0;
+        rt::logf("red: readpast: 63 bytes from the last byte (read-only region, nothing written): %s; %02x %02x %02x %02x, %u non-zero of 63",
+                 ok ? "answered" : "REFUSED", buf[0], buf[1], buf[2], buf[3], nonzero);
+    }
+    // A read that starts in the gap after the region: refused, before the cure and after it.
+    uint32_t gap_at = end;
+    if (collides(gap_at)) gap_at += 0x800;   // (still inside the gap's first page)
+    std::memset(buf, 0, sizeof buf);
+    const bool ok_gap = red_cpu_read(gap_at, buf, 4);
+    rt::logf("red: readpast: 4 bytes from %08lx, in the gap after: %s",
+             (unsigned long)gap_at, ok_gap ? "ANSWERED (wrong)" : "refused, as before");
 }
 
 // What the red build has not yet: the frame trace (J3). And no guest arena: a pointer is itself.

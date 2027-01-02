@@ -8,6 +8,10 @@
 # With no tag: a rehearsal, from wherever HEAD is, for the draft release ci-release-rehearsal.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# No committed file carries a machine's path or a person's name in one (proposal 139, issue #206):
+# the same check CI's tests job runs, here before a release's files are built. Its output goes to
+# stderr: this script's stdout is the workflow's outputs (the tag=, version=, rehearsal= lines).
+sh tests/paths/run.sh >&2
 tag="${1:-}"
 version="$(sed -n 's/^version=\([0-9.]*\).*/\1/p' scripts/package-cia.sh)"
 [ -n "$version" ] || { echo "release-check.sh: no version= in scripts/package-cia.sh" >&2; exit 1; }

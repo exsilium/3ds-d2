@@ -334,3 +334,38 @@
 # the join packet's szCharName and the .d2s path. Without the row the read is refused, the name
 # comes back empty and the join sends PlugY's empty 14-byte .d2x instead of the character's.
 007A05C4 16 16 D2Game::Save::szSaveCharacterName
+
+# ---- task 77: the "not named" 63-byte reads are not Game.exe addresses -------------------
+# Some red runs log "red: a read of Game.exe's <addr> (63 bytes): not named in the red build
+# yet". These are NOT Game.exe variables needing rows here. The 63-byte read is
+# mod_file_native (src/plugy/extras.cpp): it reads a file-name string through c.read(), which
+# in the red build goes to guest_read. The pointer is a HOST pointer (the red build's own
+# address, passed by RedModFile from the SFileOpenFileEx hook); guest_read treats its numeric
+# value as a Game.exe address. When that value falls in an unmapped gap between the red
+# build's LOAD segments, readable() fails and the refusal is logged. The logged addresses
+# change with every build's link layout — they are build-specific host pointers, not fixed
+# Game.exe addresses, so no row here can name them. The fix belongs in the port's code:
+# natives receiving host pointers should dereference them directly (Cpu::hostptr) instead of
+# routing them through guest_read. See the task 77 report.
+
+# Held bot reads. The NPC table's native stride is 44 (patch 0014).
+007A0634 4 4 D2Client::GAME::Game::sgpDrlgAct
+007A5270 3072 3072 D2Client::UNIT::CUnit::ClientSideUnitHashTables
+00726C48 2112 2112 D2Client::NPC::D2NpcMenuOptions
+0096D470 4 4 D2Common::DATATBLS::ObjectTbls::sgpTxtObjects
+0096D474 4 4 D2Common::DATATBLS::ObjectTbls::nTxtObjectsSize
+0096CA08 4 4 D2Common::DATATBLS::LvlTbls::sgpTxtLvlMaze
+0096CA0C 4 4 D2Common::DATATBLS::LvlTbls::nTxtLvlMazeSize
+0096CA10 4 4 D2Common::DATATBLS::LvlTbls::sgpTxtLvlSub
+0096CA14 4 4 D2Common::DATATBLS::LvlTbls::nTxtLvlSubSize
+0096C9F0 4 4 D2Common::DATATBLS::LvlTbls::pTxtLvlTypes
+0096C9FC 4 4 D2Common::DATATBLS::LvlTbls::nTxtLvlTypesSize
+0096CA98 8 8 D2Common::DATATBLS::ItemTbls::nTxtRunesSize
+0096CA90 8 8 D2Common::DATATBLS::ItemTbls::nTxtGemsSize
+0096D628 4 4 D2Common::Txt::Cube::pTxtCubeMain
+0096D62C 4 4 D2Common::Txt::Cube::nTxtCubeMainSize
+00725A74 4 4 D2Client::NPC::D2NpcMenuOptionsCount
+
+# The controller saves the held selection and chooses the walk/run flag.
+007A6A98 4 4 D2Client::_Selection::bCanSelectUnit
+007A0660 4 4 D2Client::GAME::Game::gnAlwaysRun

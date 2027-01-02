@@ -1,0 +1,15 @@
+# Menu frame cost, spin against work (issue #206, task 69): the opening videos skipped by
+# right clicks, the main menu left standing, and two harmless mouse moves at 40 s and 60 s.
+# The moves are the stops a gdbstub run pokes at (build/redivivus/gdbstub.on with
+# --break Win32Posix::Mouse --poke-at 35 --poke gbWindowIsActive=0): gbWindowIsActive=0 makes
+# the menu pump (D2WinMain.cpp MessagePump) take real nanosleeps instead of Sleep(0), which
+# Win32Posix answers with sched_yield — so the framelog windows before and after the first
+# move measure the yield-spin against the menu's own work. Run with framelog.on and
+# procmon.on present. Pairs with the clean no-gdbstub run of cost-title.txt.
+#   WHAT=game CC=clang SCRIPT=cost69-menu SECONDS_RUN=130 scripts/docker.sh redivivus-arm32-run <game-dir>
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+40000 move 400 300
+60000 move 420 300
+80000 quit

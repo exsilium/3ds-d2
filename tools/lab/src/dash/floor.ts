@@ -10,6 +10,7 @@
 // in today's work is ended minus started (minus created, where it never started). A machine is
 // online as /api/agents says it: heard from in the last minute.
 import type { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
 import { readCost } from "../kinds.ts";
 
 /** A stretch of a machine's time inside the timeline's window: at a task, a tests job or an experiment. */
@@ -17,6 +18,8 @@ export interface FloorSpan { from: number; to: number; kind: "task" | "tests" | 
 export interface FloorTaskLast { author: string; text: string; created: number }
 export interface FloorWorkingTask {
   id: number; title: string; issue: number | null; issue_url: string | null;
+  /** working, or quiet: its agent has not been heard from for a while and the round may be going on. */
+  status: string;
   started: number; minutes: number; round: number; last: FloorTaskLast | null;
   /** The round's cost so far, as its folder says it; null: not known yet (a Vibe round's export is written only when the round ends). */
   cost: { input: number; output: number } | null;
@@ -29,12 +32,14 @@ export interface FloorMachine {
   could_not_update: string | null;
   /** Its coding agent, as its spec says it (kind, command, version); null: none named. */
   worker: { kind: string | null; command: string | null; version: string | null } | null;
+  /** The renderer its Azahar runs with, as its spec says it (software, opengl, vulkan); null: none said. */
+  renderer: string | null;
   /** The task it is at now; null: none. */
   task: FloorWorkingTask | null;
   /** The tasks queued behind it, in the order they are taken. */
   queued: { id: number; title: string }[];
-  /** The tests job it runs now; null: none. */
-  tests: { id: number; commit_asked: string; label: string; started: number | null } | null;
+  /** The tests job it runs now; null: none. status: running, or quiet (its agent not heard from). */
+  tests: { id: number; commit_asked: string; label: string; started: number | null; status: string } | null;
   /** Tests jobs queued for it. */
   tests_queued: number;
   /** The experiment it runs now; null: none. */
@@ -42,6 +47,10 @@ export interface FloorMachine {
 }
 /** What the lab's host runs now: an experiment (its target: lane, azahar, console) or a tests job. */
 export interface FloorRun { kind: "experiment" | "tests"; id: number; target: string | null; label: string }
+/** An open pull request of the repository, as the Floor shows it: its number, title, branch and
+ * address, and its checks' state as one phrase ("checks passing", "checks failing", "checks
+ * pending", "no checks"). */
+export interface FloorPr { number: number; title: string; branch: string; url: string; checks: string }
 export interface FloorWaitProposal { id: number; title: string; status: string; about: string; author: string }
 export interface FloorWaitTask { id: number; title: string; status: string; agent: string }
 export interface FloorDoneTask {
@@ -59,8 +68,13 @@ export interface FloorAnswer {
   /** The machines that take tasks (an agent beside the lab with a coding agent). */
   machines: FloorMachine[];
   /** The lab's own machine, and what it runs now. could_not_update: its own last update refused
-   * (the new code did not come up on a spare port), and the old server stays on its code. */
-  host: { name: string; running: FloorRun[]; could_not_update: string | null };
+   * (the new code did not come up on a spare port), and the old server stays on its code.
+   * updated: its last update, when and to which commit; null: none is kept. */
+  host: { name: string; running: FloorRun[]; could_not_update: string | null;
+    updated: { at: number; from: string; to: string; ok: boolean } | null };
+  /** The repository's open pull requests and their checks' state, for the line at the top;
+   * null: not known (the ask failed). */
+  prs: FloorPr[] | null;
   /** An update asked to wait, holding now: since when, its limit in seconds, and what holds it.
    * Null: no update is waiting. */
   update_waiting: { since: number; limit_s: number; held_by: string[] } | null;
@@ -90,8 +104,12 @@ function roundCostSoFar(dir: string | null): { input: number; output: number } |
 export function floorAnswer(db: DatabaseSync, o: { localName: string; now: number;
   /** An update asked to wait, holding now (the server's own state). */
   updateWaiting?: () => { since: number; limit_s: number; held_by: string[] } | null;
-  /** The lab's own last update, as lab-update.json has it (for its refused why). */
-  labUpdated?: () => unknown }): FloorAnswer {
+  /** The lab's own last update, as lab-update.json has it (for its refused why, and when and to
+   * which commit it went). */
+  labUpdated?: () => unknown;
+  /** The repository's open pull requests and their checks (the server's, asked at most once in
+   * five minutes); null: not known. */
+  prs?: () => FloorPr[] | null }): FloorAnswer {
   const now = o.now, from = now - FLOOR_DAY_S, localName = o.localName;
   const agents = db.prepare("SELECT * FROM agents ORDER BY local DESC, name").all() as Record<string, unknown>[];
 
@@ -102,9 +120,11 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     // (As the Tasks page's form lists them: an agent beside the lab with a coding agent.)
     if (!parse<{ work?: boolean }>(r.can, {}).work) continue;
     const name = r.name as string;
-    const spec = parse<{ worker?: { kind?: string | null; command?: string | null; version?: string | null } | null }>(r.spec, {});
+    const spec = parse<{ worker?: { kind?: string | null; command?: string | null; version?: string | null } | null;
+      azahar?: { renderer?: { name?: string } | null } | null }>(r.spec, {});
     const w = spec.worker ?? null;
-    const t = db.prepare("SELECT * FROM tasks WHERE agent = ? AND status = 'working' ORDER BY id DESC LIMIT 1").get(name) as Record<string, unknown> | undefined;
+    // (A quiet task — its agent not heard from — is shown as at, for the round may be going on.)
+    const t = db.prepare("SELECT * FROM tasks WHERE agent = ? AND status IN ('working', 'quiet') ORDER BY id DESC LIMIT 1").get(name) as Record<string, unknown> | undefined;
     const last = t
       ? (db.prepare("SELECT author, substr(text, 1, 400) AS text, created FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 1").get(`task-${t.id}`) as FloorTaskLast | undefined) ?? null
       : null;
@@ -113,15 +133,17 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
       online: now - (r.last_seen as number) <= 60,
       could_not_update: parse<{ refused?: string } | null>(r.updated, null)?.refused ?? null,
       worker: w ? { kind: w.kind ?? null, command: w.command ?? null, version: w.version ?? null } : null,
+      renderer: spec.azahar?.renderer?.name ?? null,
       task: t ? {
         id: t.id as number, title: t.title as string, issue: (t.issue as number | null) ?? null, issue_url: (t.issue_url as string | null) ?? null,
+        status: t.status as string,
         started: t.started as number, minutes: t.minutes as number, round: t.round as number, last,
         // (Known while the round runs where its kind's own record carries the tokens — Codex's
         // events — and not yet where they are written only when it ends — Vibe's export.)
         cost: roundCostSoFar((t.out_dir as string | null) ?? null),
       } : null,
       queued: db.prepare("SELECT id, title FROM tasks WHERE agent = ? AND status = 'offered' ORDER BY id").all(name) as { id: number; title: string }[],
-      tests: (db.prepare("SELECT id, commit_asked, label, started FROM test_jobs WHERE agent = ? AND status = 'running' ORDER BY id DESC LIMIT 1").get(name) as { id: number; commit_asked: string; label: string; started: number | null } | undefined) ?? null,
+      tests: (db.prepare("SELECT id, commit_asked, label, started, status FROM test_jobs WHERE agent = ? AND status IN ('running', 'quiet') ORDER BY id DESC LIMIT 1").get(name) as { id: number; commit_asked: string; label: string; started: number | null; status: string } | undefined) ?? null,
       tests_queued: (db.prepare("SELECT COUNT(*) AS n FROM test_jobs WHERE agent = ? AND status = 'queued'").get(name) as { n: number }).n,
       experiment: (db.prepare("SELECT id, label, target FROM experiments WHERE agent = ? AND status = 'running' ORDER BY id DESC LIMIT 1").get(name) as { id: number; label: string; target: string } | undefined) ?? null,
     });
@@ -139,7 +161,7 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
   // ---- what waits for a decision ----
   const waits = {
     proposals: db.prepare("SELECT id, title, status, about, author FROM proposals WHERE status IN ('proposed', 'escalated') ORDER BY id").all() as FloorWaitProposal[],
-    tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting') ORDER BY id DESC").all() as FloorWaitTask[],
+    tasks: db.prepare("SELECT id, title, status, agent FROM tasks WHERE status IN ('failed', 'waiting', 'interrupted') ORDER BY id DESC").all() as FloorWaitTask[],
   };
 
   // ---- today: tasks ended in the last 24 hours, and the sum by machine ----
@@ -192,7 +214,43 @@ export function floorAnswer(db: DatabaseSync, o: { localName: string; now: numbe
     return { machine: name, local, spans };
   });
 
-  return { now, from, machines, host: { name: localName, running, could_not_update: (o.labUpdated?.() as { refused?: string } | null)?.refused ?? null },
+  // (The lab's own last update, as lab-update.json has it: the refused why, and when and to
+  // which commit it went.)
+  const labUpd = (o.labUpdated?.() ?? null) as { at?: unknown; ok?: unknown; from?: unknown; to?: unknown; refused?: unknown } | null;
+  const updated = labUpd && typeof labUpd.at === "number" && typeof labUpd.to === "string"
+    ? { at: labUpd.at, from: typeof labUpd.from === "string" ? labUpd.from : "", to: labUpd.to, ok: labUpd.ok !== false }
+    : null;
+  return { now, from, machines, host: { name: localName, running, could_not_update: typeof labUpd?.refused === "string" ? labUpd.refused : null, updated },
+    prs: o.prs?.() ?? null,
     update_waiting: o.updateWaiting?.() ?? null,
     waits, today: { tasks, by_machine: [...sums.values()] }, timeline: { rows } };
+}
+
+/** One pull request's checks as a phrase: "checks failing" where any check failed, "checks
+ * pending" where any is still to run, "checks passing" where all that ran succeeded (a skipped
+ * check is fine), "no checks" where the rollup is empty. */
+export function checksWord(rollup: unknown): string {
+  const checks = (Array.isArray(rollup) ? rollup : []) as Record<string, unknown>[];
+  if (!checks.length) return "no checks";
+  const state = (c: Record<string, unknown>) => String(c.conclusion ?? c.state ?? c.status ?? "").toUpperCase();
+  if (checks.some((c) => ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "ERROR", "STARTUP_FAILURE"].includes(state(c)))) return "checks failing";
+  if (checks.some((c) => ["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"].includes(state(c)))) return "checks pending";
+  return "checks passing";
+}
+
+/** The repository's open pull requests and their checks' state, asked of the "gh" command the
+ * lab's machine has (in the checkout, so gh knows the repository); null: not known — gh not
+ * there, not signed in, or the ask failed. */
+export function ghOpenPrs(root: string): FloorPr[] | null {
+  try {
+    const j = JSON.parse(execFileSync("gh", ["pr", "list", "--state", "open", "--limit", "30",
+      "--json", "number,title,headRefName,url,statusCheckRollup"], { cwd: root, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] })) as Record<string, unknown>[];
+    return j.map((p) => ({
+      number: Number(p.number) || 0,
+      title: String(p.title ?? "").slice(0, 200),
+      branch: String(p.headRefName ?? "").slice(0, 120),
+      url: String(p.url ?? "").slice(0, 300),
+      checks: checksWord(p.statusCheckRollup),
+    })).filter((p) => p.number > 0);
+  } catch { return null; }
 }

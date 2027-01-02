@@ -153,6 +153,14 @@ RUN git clone -q --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SD
 # 3DS (SDL3 has a port to it: video, audio, threads, timers, files), as a static library, at the
 # same release as above.
 FROM toolchain AS redivivus-ctr
+# ccache (issue #206, task 82): a second build of the same sources compiles nothing, and a new
+# clone starts from a kept set of objects. The cache directory is mounted at run time
+# (scripts/docker.sh redivivus-ctr, CCACHE_DIR); cc-skip.sh routes the compiler through ccache
+# where CCACHE_DIR is set.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ccache \
+ && rm -rf /var/lib/apt/lists/* \
+ && ccache --version | head -1
 ARG SDL3_TAG=release-3.2.10
 ARG SDL3_COMMIT=877399b2b2cf21e67554ed9046410f268ce1d1b2
 RUN git clone -q --depth 1 --branch "$SDL3_TAG" https://github.com/libsdl-org/SDL.git /tmp/sdl \

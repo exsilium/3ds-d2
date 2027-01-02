@@ -74,6 +74,9 @@ struct Knobs {
     uint32_t bot_port = 0;         // botport=<n>: a controller plays through that port (issue #189); a measurement's, never kept
     uint32_t beyond_mb = ~0u;      // beyondmb=<MiB>: so much linear memory for the guest at the most (0: none), issue #187
     uint32_t sprite_mb = 0;        // spritemb=<MiB>: the sprite cache's size, for a measurement with a cache that churns
+    // poolblock=<KiB>: the pool system's block size for units of 1 KiB and more
+    // (the game's own 512; the AOT build's 128, kCtrPoolBlock). Task 99, row D5.
+    uint32_t pool_block_kib = 128;
     bool draw_miss = true;         // drawmiss=0: a sprite missing at its draw read there, as the game does (issue #183)
     bool sound_first = true;       // soundfirst=0: a sound's read queued by its place in the archive, as the game does (issue #190)
     bool class_ahead = true;       // classahead=0: a class's sprites loaded before its monsters come read at once, as the game does (issue #190)

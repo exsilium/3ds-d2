@@ -1,0 +1,448 @@
+#include "red/red_bot.h"
+#include "game/bot_backend.h"
+#include "red/red_globals.h"
+#include "runtime/rt_host.h"
+#include "runtime/cpu.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+
+extern "C" int red_arena_read(uint32_t address, void *out, uint32_t size);
+
+namespace rt { bool readable_for_red(uint32_t, uint32_t); }
+
+// Win32PosixClock.h. Leave wall time and the port's own timeout clock alone.
+extern "C" uint64_t (*gpfnWin32PosixClockHook)(uint32_t, uint64_t, const void *);
+namespace game::bot {
+static std::atomic<uint64_t> paused{0};
+uint64_t paused_us() { return paused.load(); }
+static uint64_t adjusted(uint32_t clock, uint64_t value, const void *)
+{
+    if (clock == 1 || clock == 2) return value - paused_us() / 1000;
+    if (clock == 3) return value - paused_us() * 10;
+    return value;
+}
+void install_clock() { gpfnWin32PosixClockHook = adjusted; }
+void held(uint64_t us) { paused.fetch_add(us); }
+
+static std::vector<uint8_t> buffer;
+uint32_t scratch(uint32_t size)
+{
+    if (buffer.empty()) buffer.resize(size);
+    return reinterpret_cast<uint32_t>(buffer.data());
+}
+static bool in_buffer(uint32_t at, uint32_t n)
+{
+    const auto offset = at - reinterpret_cast<uint32_t>(buffer.data());
+    return offset < buffer.size() && n <= buffer.size() - offset;
+}
+bool allowed(uint8_t op)
+{
+    switch (op) {
+    case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8:
+    case 10: case 11: case 12: case 13: case 18: case 19:
+        return true;
+    default:
+        rt::logf("bot port: refused op %u", unsigned(op));
+        return false;
+    }
+}
+bool allow_free() { return true; }
+uint32_t base() { return red::kExeImageBegin; }
+// Wire addresses select fields, never native pointers. Only named globals
+// and committed allocations reached through them supply bytes.
+static const uint8_t *global(uint32_t key, uint32_t size)
+{
+    for (size_t i = 0; i < red::globals_count; ++i) {
+        const auto &g = red::globals[i];
+        if (g.exe <= key && key - g.exe < g.have && size <= g.have - (key - g.exe) && g.at)
+            return reinterpret_cast<const uint8_t *>(g.at) + (key - g.exe);
+    }
+    return nullptr;
+}
+
+static uint32_t load(const uint8_t *p)
+{
+    uint32_t value = 0;
+    if (p) std::memcpy(&value, p, 4);
+    return value;
+}
+
+static uint32_t word(uint32_t address)
+{
+    uint32_t value = 0;
+    red_arena_read(address, &value, 4);
+    return value;
+}
+
+static constexpr uint32_t clickFields[] = {0x7a6a78, 0x7a6a8c, 0x7a6a94, 0x7a6aac, 0x7a6ab0};
+bool write(d2rt::Cpu &, uint32_t at, const void *data, uint32_t n)
+{
+    if (in_buffer(at, n)) {
+        std::memcpy(reinterpret_cast<void *>(at), data, n);
+        return true;
+    }
+    for (auto key : clickFields) {
+        if (at != key || n != 4) continue;
+        auto p = global(key, 4);
+        if (!p) return false;
+        std::memcpy(const_cast<uint8_t *>(p), data, 4);
+        return true;
+    }
+    return false;
+}
+
+// Only the first option of Warriv's Act I row is Talk. A wire token
+// indexes that table, never an address supplied by the controller.
+using Option = int (*)();
+static Option talk(uint32_t token)
+{
+    if (!token || token > 48 * 5 || (token - 1) % 5) return nullptr;
+    auto row = global(0x726c48 + (token - 1) / 5 * 44, 44);
+    if (!row || load(row) != 155 || (load(row + 8) & 0xffff) != 0xd35) return nullptr;
+    return reinterpret_cast<Option>(load(row + 20));
+}
+// Legacy calls and stubs in docs/red-rest.md section 1.7. These names
+// are diagnostic only. A port wrapper elsewhere does not authorize a call.
+static const char *refused_name(uint32_t va)
+{
+    switch (va) {
+    case 0x0044C6B0: return "CloseInteract";
+    case 0x0044DCD0: return "GetDifficulty";
+    case 0x0044DD60: return "ExitGame";
+    case 0x004538D0: return "GetUiVar_I";
+    case 0x00454080: return "PerformGoldDialogAction";
+    case 0x00455F20: return "SetUIVar";
+    case 0x00457B00: return "AddAutomapCell";
+    case 0x00457C30: return "NewAutomapCell";
+    case 0x00458D40: return "InitAutomapLayer_I";
+    case 0x00458F40: return "RevealAutomapRoom";
+    case 0x0045ADF0: return "GetUnitX";
+    case 0x0045AE20: return "GetUnitY";
+    case 0x00463DD0: return "GetPlayerUnit";
+    case 0x00467A10: return "GetSelectedUnit";
+    case 0x004680A0: return "GetCursorItem";
+    case 0x00479080: return "GetUnitHPPercent";
+    case 0x00479150: return "GetMonsterOwner";
+    case 0x00479FC0: return "LeaveParty";
+    case 0x0048A0D0: return "Transmute";
+    case 0x0048C060: return "GetItemName";
+    case 0x0048DD90: return "LoadItemDesc";
+    case 0x0048FFE0: return "LeftClickItem_I";
+    case 0x004A17D0: return "CloseNPCTalk";
+    case 0x004B1620: return "GetCurrentInteractingNPC";
+    case 0x004B2370: return "SubmitItem";
+    case 0x004B32D0: return "GetQuestInfo";
+    case 0x004B3870: return "ShopAction";
+    case 0x004B3F10: return "CloseNPCInteract";
+    case 0x004B4620: return "ClearScreen";
+    case 0x004B8A30: return "TradeOK";
+    case 0x004B9070: return "AcceptTrade";
+    case 0x004B90B0: return "CancelTrade";
+    case 0x004DC440: return "TestPvpFlag";
+    case 0x004F5160: return "GetScreenSize";
+    case 0x004F59A0: return "GetHwnd";
+    case 0x00524A30: return "GetLocaleText";
+    case 0x0052AEB0: return "ReceivePacket";
+    case 0x0052B920: return "GetPacketSize";
+    case 0x0061A070: return "AddRoomData";
+    case 0x0061A0C0: return "RemoveRoomData";
+    case 0x0061AAF0: return "IsTownByLevelNo";
+    case 0x0061DB70: return "GetLevelText";
+    case 0x0061E470: return "GetLayer";
+    case 0x00620BB0: return "GetRoomFromUnit";
+    case 0x00622AA0: return "CheckUnitCollision";
+    case 0x00625480: return "GetUnitStat";
+    case 0x006257D0: return "GetStatList";
+    case 0x0062BA60: return "GetItemLevelRequirement";
+    case 0x0062FDC0: return "GetItemPrice";
+    case 0x0062FE60: return "GetRepairCost";
+    case 0x006335F0: return "GetItemText";
+    case 0x00633EE0: return "GetItemMagicalMods";
+    case 0x00639DF0: return "GetUnitState";
+    case 0x0063B2C0: return "GetItemFromInventory";
+    case 0x0063DFA0: return "GetNextItemFromInventory";
+    case 0x00640E90: return "GetObjectText";
+    case 0x006424A0: return "InitLevel";
+    case 0x00643510: return "AbsScreenToMap";
+    case 0x006442A0: return "GetSkillLevel";
+    case 0x0065C310: return "GetQuestFlag";
+    case 0x00660E50: return "CheckWaypoint";
+    case 0x00661110: return "GenerateOverheadMsg";
+    case 0x006675D0: return "FreePresetUnit";
+    case 0x00464A60: return "GetUnitName_I";
+    case 0x00478350: return "SendGamePacket_I";
+    case 0x004785B0: return "MercItemAction_I";
+    case 0x00478EE0: return "GetMinionCount_I";
+    case 0x00479EB0: return "ClickParty_I";
+    case 0x0047CBDA: return "Say_I";
+    case 0x00487740: return "ClickItemRight_I";
+    case 0x00498870: return "ClickBelt_I";
+    case 0x00498A90: return "ClickBeltRight_I";
+    case 0x0049B990: return "ClickParty_II";
+    case 0x00721E58: return "BodyClickTable";
+    default: return va && va <= 240 ? "NPC menu callback" : "unknown";
+    }
+}
+bool mapped(d2rt::Cpu &, uint32_t va)
+{
+    if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || talk(va)) return true;
+    rt::logf("bot port: refused call %s (%08lx)", refused_name(va), (unsigned long)va);
+    return false;
+}
+uint32_t call_game(d2rt::Cpu &, uint32_t va, uint32_t mask, const uint32_t *regs,
+                   const std::vector<uint32_t> &args, uint32_t &)
+{
+    if (auto callback = talk(va))
+        return args.empty() && load(global(0x7a27e0, 4)) ? callback() : 0;
+    if (va == 0x52ae50) {
+        // SendPacketAfterChecks halts on oversized local packets.
+        if (args.size() != 3 || !args[0] || args[0] > 0x204 || !in_buffer(args[2], args[0]))
+            return 0;
+    } else if (va == 0x466de0) {
+        // The controller only uses SetSelectedUnit(NULL).
+        if (regs[0] || regs[1] || !args.empty()) return 0;
+        va = 0x466fe0;
+    } else if (va != 0x462d00 || (mask & 6) != 6 || args.size() != 2 || regs[1] > 5) {
+        return 0;
+    }
+    for (size_t i = 0; i < red::calls_count; ++i)
+        if (red::calls[i].exe == va)
+            return red::calls[i].call(regs[1], regs[2], args.data(), args.size());
+    return 0;
+}
+
+const uint8_t *Ranges::get(d2rt::Cpu &, uint32_t va, uint32_t n, uint8_t *dest)
+{
+    if (!n || n > 4096 || va + n < va || bytes + n > (1u << 20))
+        return nullptr;
+    uint8_t *out = nullptr;
+    auto overlaps = [&](uint32_t at, uint32_t size) {
+        return at && size && at + size >= at && at < va + n && at + size > va;
+    };
+    auto field = [&](uint32_t at, uint32_t size, const void *source = nullptr) {
+        if (!overlaps(at, size)) return;
+        const uint32_t lo = std::max(at, va), len = std::min(at + size, va + n) - lo;
+        if (!out) {
+            if (dest) {
+                out = dest;
+                std::memset(out, 0, n);
+            } else {
+                pages.emplace_back(n);
+                out = pages.back().data();
+                bytes += n;
+            }
+        }
+        if (source)
+            std::memcpy(out + (lo - va), static_cast<const uint8_t *>(source) + (lo - at), len);
+        else if (!red_arena_read(lo, out + (lo - va), len))
+            out = nullptr;
+    };
+    if (in_buffer(va, n)) {
+        field(va, n, reinterpret_cast<const void *>(va));
+        return out;
+    }
+    auto scalar = [&](uint32_t at, uint32_t value) { field(at, 4, &value); };
+    constexpr uint32_t playerKey = 0x7a6a70, actKey = 0x7a0634;
+    const auto player = load(global(playerKey, 4)), act = load(global(actKey, 4));
+    for (auto key : clickFields) scalar(key, load(global(key, 4)));
+    for (uint32_t key : {0x7a6a98, 0x7a0660, 0x7a5208, 0x7a520c})
+        scalar(key, load(global(key, 4)));
+    scalar(playerKey, player);
+    scalar(actKey, act);
+    scalar(0x7d55bc, load(global(0x7d55bc, 4)));
+    if (auto flags = global(0x7a27c0, 152)) field(0x7a27c0, 152, flags);
+
+    constexpr uint32_t menu = 0x726c48, rows = 48;
+    if (auto table = global(menu, rows * 44)) {
+        scalar(0x725a74, std::min(rows, load(global(0x725a74, 4))));
+        if (overlaps(menu, rows * 39)) {
+            for (unsigned i = 0; i < rows; ++i, table += 44) {
+                const auto row = menu + i * 39;
+                field(row, 18, table);
+                // Opaque nonzero identifiers for present callbacks. Only Talk is callable.
+                for (unsigned j = 0; j < 5; ++j)
+                    scalar(row + 18 + j * 4, load(table + 20 + j * 4) ? 1 + i * 5 + j : 0);
+                field(row + 38, 1, table + 40);
+            }
+        }
+    }
+
+    // sgptDataTable points into static storage. Give it a protocol
+    // address so its offsets never alias a linked image or arena page.
+    constexpr uint32_t header = 0xe0000000;
+    const auto data = load(global(0x744304, 4));
+    scalar(0x744304, data ? header : 0);
+    auto member = [&](uint32_t offset) {
+        return data ? load(reinterpret_cast<const uint8_t *>(uintptr_t(data)) + offset) : 0u;
+    };
+    // Pointer, count and row stride from docs/red-bot-structs.md.
+    struct Table { uint32_t ptr, count, stride; };
+    static constexpr Table tables[] = {
+        {0x8426f0, 0x8426ec, 424}, // items
+        {0xa78, 0xa80, 424}, // monstats
+        {0xb8c, 0xb94, 288}, // skilldesc
+        {0xb98, 0xba0, 572}, // skills
+        {0x96d470, 0x96d474, 448}, // objects
+        {0xb64, 0xb6c, 420}, // missiles
+        {0xa90, 0xa98, 308}, // monstats2
+        {0xbcc, 0xbd4, 324}, // itemstatcost
+        {0xc58, 0xc5c, 544}, // levels
+        {0xc60, 0xc5c, 156}, // leveldefs
+        {0x96ca08, 0x96ca0c, 28}, // lvlmaze
+        {0x96ca10, 0x96ca14, 348}, // lvlsub
+        {0x96ca00, 0x96ca04, 48}, // lvlwarp
+        {0xc64, 0xc68, 432}, // lvlprest
+        {0x96c9f0, 0x96c9fc, 1928}, // lvltypes
+        {0xbc4, 0xbc8, 196}, // charstats
+        {0xc18, 0xc1c, 440}, // setitems
+        {0xc24, 0xc28, 332}, // uniqueitems
+        {0xc0c, 0xc10, 296}, // sets
+        {0xbf8, 0xbfc, 228}, // itemtypes
+        {0x96ca9c, 0x96ca98, 288}, // runes
+        {0x96d628, 0x96d62c, 328}, // cubemain
+        {0x96ca94, 0x96ca90, 192}, // gems
+        {0x96c8a8, 0x0, 32}, // experience
+        {0xbe8, 0xbf0, 224}, // pettable
+        {0xad4, 0xadc, 52}, // superuniques
+        {0xb70, 0xb74, 120}, // monlvl
+    };
+    for (const auto &t : tables) {
+        const bool relative = t.ptr < 0x10000;
+        const auto base = relative ? header : 0u;
+        const auto alias = t.ptr == 0x8426f0 ? 0x96ca5c : t.ptr;
+        const auto records = relative ? member(t.ptr) :
+            !t.count ? member(0xc78) : load(global(alias, 4));
+        scalar(base + t.ptr, records);
+        uint32_t count = 0;
+        if (t.count) {
+            count = relative ? member(t.count) :
+                load(global(t.count == 0x8426ec ? 0x96ca58 : t.count, 4));
+            scalar(base + t.count, count);
+        } else if (records && rt::readable_for_red(records, 28)) {
+            for (unsigned i = 0; i < 7; ++i)
+                count = std::max(count, load(reinterpret_cast<const uint8_t *>(uintptr_t(records)) + 4 * i));
+            count += 2;
+        }
+        // CompileTxt also allocates outside the VirtualAlloc arena. Check
+        // only the requested intersection of the named table's live rows.
+        if (count > UINT32_MAX / t.stride || !overlaps(records, count * t.stride))
+            continue;
+        const auto first = std::max(records, va);
+        const auto length = std::min(records + count * t.stride, va + n) - first;
+        if (rt::readable_for_red(first, length))
+            field(first, length, reinterpret_cast<const void *>(uintptr_t(first)));
+    }
+
+    constexpr uint32_t client = 0x7a5270, server = 0x7a5e70;
+    for (auto key : {client, server})
+        if (auto buckets = global(key, 3072)) field(key, 3072, buckets);
+
+    if (player && va >= 0x1000000 && va < 0xf0000000) {
+        // Keep the 136-byte controller view separate from the 116-byte
+        // allocation. A held walk visits buckets in a fixed order.
+        uint32_t slot = 0xe1000000;
+        auto unit = [&](uint32_t u, uint32_t type) {
+            field(u, 0x14);
+            field(u + 0x18, 1);
+            field(u + 0x1c, 4);
+            field(u + 0x2c, 4);
+            field(u + 0x5c, 8);
+            field(u + 0x94, 8);
+            field(u + 0xc8, 4);
+            field(u + 0xe4, 8);
+            const auto info = word(u + 0x14);
+            if (type == 4 && info) {
+                scalar(u + 0x14, slot);
+                if (overlaps(slot, 0x88)) {
+                    uint8_t view[0x88] = {};
+                    if (red_arena_read(info, view, 116)) {
+                        const auto inv = load(view + 0x5c);
+                        const auto owner = inv ? word(inv + 8) : 0;
+                        std::memcpy(view + 0x84, &owner, 4);
+                        field(slot, sizeof view, view);
+                    }
+                }
+                slot += 0x100;
+            } else {
+                field(u + 0x14, 4);
+                if (type == 0) field(info, 16);
+                if (type == 1 && info) {
+                    field(info + 0x16, 1);
+                    field(info + 0x1c, 9);
+                    field(info + 0x26, 2);
+                }
+                if (type == 2 && info) {
+                    field(info, 5);
+                    field(info + 0x28, 16);
+                }
+            }
+            const auto path = word(u + 0x2c);
+            const bool dynamic = type < 2 || type == 3;
+            if (path) {
+                field(path, dynamic ? 0x20 : 0x14);
+                if (dynamic) field(path + 0x64, 1);
+            }
+            const auto inv = word(u + 0x60);
+            if (inv) {
+                field(inv, 4);
+                field(inv + 8, 8);
+                field(inv + 0x28, 4);
+            }
+            // clientState also checks FirstControl, loaded act, inventory
+            // and level. Never return the client's sound flag as pUpdateUnit.
+            scalar(u + 0x70, u == player && (!act || act != word(u + 0x1c) || !path || !inv));
+            const auto stats = word(u + 0x5c);
+            if (stats) {
+                field(stats + 0x10, 4);
+                auto vector = [&](uint32_t at) {
+                    field(at, 8);
+                    field(word(at), (word(at + 4) & 0xffff) * 8);
+                };
+                vector(stats + 0x24);
+                if (word(stats + 0x10) & 0x80000000u) vector(stats + 0x48);
+            }
+        };
+        unit(player, 0);
+        if (act) {
+            field(act + 0xc, 9);
+            field(act + 0x48, 4);
+            auto room = word(act + 0x10);
+            for (unsigned i = 0; room && i < 256; ++i, room = word(room + 0x7c)) {
+                field(room + 0x10, 4);
+                field(room + 0x4c, 16);
+                field(room + 0x74, 4);
+                field(room + 0x7c, 4);
+                const auto ex = word(room + 0x10);
+                if (!ex) continue;
+                field(ex + 0x58, 4);
+                const auto level = word(ex + 0x58);
+                if (level) field(level + 0x1d0, 4);
+            }
+        }
+        unsigned remaining = 4096;
+        for (unsigned type = 0; type < 6 && remaining; ++type) {
+            const auto buckets = global((type == 3 ? client : server) + type * 512, 512);
+            if (!buckets) continue;
+            for (unsigned i = 0; i < 128 && remaining; ++i) {
+                auto u = load(buckets + 4 * i);
+                while (u && remaining && word(u) == type) {
+                    --remaining;
+                    if (u != player) unit(u, type);
+                    u = word(u + 0xe4);
+                }
+            }
+        }
+    }
+    if (!out)
+        rt::logf("bot port: refused range %08lx +%lu", (unsigned long)va, (unsigned long)n);
+    return out;
+}
+}  // namespace game::bot
+
+extern "C" void red_bot_packet(const char *data, uint32_t size)
+{
+    d2rt::Cpu cpu;
+    game::bot::packet(cpu, reinterpret_cast<uint32_t>(data), size);
+}

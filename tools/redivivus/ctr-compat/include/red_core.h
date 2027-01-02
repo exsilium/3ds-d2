@@ -78,6 +78,16 @@ uint32_t RedSaveClient(uint32_t eax);
  * as a BMP (Win32Posix_TakeShotRequest), at the verified game state the autoplay reached. */
 void RedScriptShot(const char *path);
 
+/* The gold pickup (patches/0017; docs/red-parity.md row C6). The server frame's turn, beside
+ * RedStashFrame and RedExtrasFrame: the GoldSweep native src/game/gold_pickup.cpp registers,
+ * invoked with the game in EDI as the AOT build's site at ServerGameLoop+0xFC has it. The native
+ * makes the frame's expiry sweep itself (answered by red_calls.cpp's 0x52d310 case) — the game's
+ * own call at the end of ServerGameLoop still runs, and the sweep's own every-1500-frames check
+ * makes the two calls' work fall in adjacent frames, not twice in one — then PlugY's frames (also
+ * called by the two hooks above; both consume their asks, so the second call is a no-op), and
+ * every fifth frame, with the GAMEPLAY row on, the scans for gold near the player. */
+void RedGoldSweepFrame(void *game);
+
 /* PlugY's extras (patches/0008; docs/red-plugy.md's sites E1-E30). The AOT build keeps the
  * option flags as bytes at 0x6cbfe0-0x6cbfe8 in Game.exe's .text slack; here they are the
  * port's own array (src/red/red_extras.cpp), written by the unchanged src/plugy/extras.cpp
@@ -168,6 +178,10 @@ void red_request_quit(void);
  * (compat.c; src/red/red_main.cpp calls them around the game's main). */
 void red_start_say(void);
 void red_end_say(void);
+
+/* The read-past-the-end case made on purpose (task 78, issue #206): behind red/readpast.txt on
+ * the card, said once the log is open (called from red_start_say in compat.c; src/red/red_rt.cpp). */
+void red_readpast_start(void);
 
 /* What the port has run from the pump (one function; NULL for none). */
 void red_set_pump(void (*pump)(void));

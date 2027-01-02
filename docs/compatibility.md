@@ -7,6 +7,7 @@ Results come from the probe logs in [evidence/](evidence/). Every row names the 
 | Target | Details |
 | --- | --- |
 | Azahar | 2127.0.1, git `fd4c9ab`, macOS arm64 bundle. New 3DS mode on, CPU JIT on, clock 100%, graphics API 2 (Vulkan via MoltenVK), hardware shaders on. Host: Apple M1 Max, macOS 27.0.1. |
+| Azahar | 2127.1.1, git `5f88522`, macOS universal bundle. New 3DS extended mode, CPU JIT on, clock 100%, graphics API 0 (software — the default for an Intel Mac), hardware shaders on. Host: Intel Mac (x86_64), macOS 26.7.5. Checked against 2127.0.1 on the same host (#224): the red lane's result line, five fixture scripts and the AOT CIA run in Azahar all came out the same, and a first start on a fresh settings folder brought no update dialog; the old-against-new table is in the task's thread. The probe checks below were not run on this row. |
 | New 3DS | — (model, system version, Luma3DS version and launch method to be recorded) |
 
 ## Launch and platform basics (M0)

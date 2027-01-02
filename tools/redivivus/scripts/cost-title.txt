@@ -1,0 +1,9 @@
+# Frame cost, the main menu (issue #206, task 51): the opening videos skipped by a right click
+# each, then the menu left standing. The red build under qemu-arm (WHAT=game); pairs with
+# tests/m4/scripts/cost-title.txt (the AOT build's lane). Run with build/redivivus/framelog.on
+# present: patches/0011 logs the presented frames and the process's CPU every 10 s.
+#   WHAT=game CC=clang SCRIPT=cost-title SECONDS_RUN=130 scripts/docker.sh redivivus-arm32-run <game-dir>
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+80000 quit

@@ -1,0 +1,9 @@
+# Load the fixture's first character and stay in camp for the held read test.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+37000 click 400 285
+75000 shot camp.bmp
+90000 quit

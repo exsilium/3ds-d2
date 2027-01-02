@@ -9,6 +9,7 @@ import path from "node:path";
 import { Port } from "./port.ts";
 import { Broker } from "./d2bs/broker.ts";
 import { loadHeaders } from "./d2bs/headers.ts";
+import { copySetup } from "./kolbot-setup.ts";
 import { png, apng, type Picture } from "./png.ts";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -22,26 +23,13 @@ const most = Number(arg("ms", "0")), charName = arg("char", "Exile");
 const experiment = arg("experiment", "");   // a file of profiles/: the character's settings for kolbot
 let entry = arg("entry", "default.dbj");
 
-/** kolbot's +setup files, where its setup.ps1 puts them (a copy under build/, made again each run). */
+/** kolbot's +setup files, where its setup.ps1 puts them (a copy under build/, made again each
+ * run). The mapping of the files to their places is kolbot-setup.ts's, called here and by
+ * test/kolbot-load.ts. */
 function setupLayer(): string {
-  const from = path.join(repo, "third_party/kolbot/+setup");
   const to = path.join(repo, "build/lab/setup");
   fs.rmSync(to, { recursive: true, force: true });
-  const put = (src: string, dst: string) => {
-    const s = path.join(from, src);
-    if (!fs.existsSync(s)) return;
-    fs.mkdirSync(path.dirname(path.join(to, dst)), { recursive: true });
-    fs.copyFileSync(s, path.join(to, dst));
-  };
-  for (const dir of fs.readdirSync(from, { withFileTypes: true })) {
-    if (!dir.isDirectory()) continue;
-    for (const f of fs.readdirSync(path.join(from, dir.name))) {
-      const src = `${dir.name}/${f}`;
-      if (dir.name === "config" || dir.name === "starter") put(src, `libs/${dir.name}/${f}`);
-      else if (dir.name === "automule") put(src, `libs/systems/automule/config/${f}`);
-      else if (dir.name !== "data" && dir.name !== "logs") put(src, `libs/systems/${dir.name}/${f}`);
-    }
-  }
+  copySetup(path.join(repo, "third_party/kolbot/+setup"), to);
   // kolbot-SoloPlay's own (its setup puts its settings beside its code), when it is there.
   const solo = path.join(repo, "third_party/kolbot/d2bs/kolbot/libs/SoloPlay/+setup");
   if (fs.existsSync(solo)) {

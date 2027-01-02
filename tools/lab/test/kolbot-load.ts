@@ -1,9 +1,9 @@
 // kolbot's own entry script loads in the lab's engine with every library it includes (against a
 // stand-in port with no game: its main then waits for a game that does not come, and the run is
 // cut after two seconds of the stand-in's clock). The script tree is what a real session's is:
-// kolbot's setup files where its setup script puts them (src/run.ts's setup layer places them
-// for a run; default.dbj's system includes ask for them — automule's config module among them —
-// and no checkout has them), over kolbot itself, untouched.
+// kolbot's setup files where its setup script puts them (src/kolbot-setup.ts places them, as
+// src/run.ts's setup layer does for a run; default.dbj's system includes ask for them —
+// automule's config module among them — and no checkout has them), over kolbot itself, untouched.
 //   node test/kolbot-load.ts
 import fs from "node:fs";
 import os from "node:os";
@@ -11,32 +11,32 @@ import path from "node:path";
 import { fakePort } from "../src/fakeport.ts";
 import { Port } from "../src/port.ts";
 import { Broker } from "../src/d2bs/broker.ts";
+import { copySetup } from "../src/kolbot-setup.ts";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const repo = path.resolve(here, "../../..");
-const rw = fs.mkdtempSync(path.join(os.tmpdir(), "lab-kolbot-"));
-// kolbot's +setup files, copied where setup.ps1 puts them (the mapping src/run.ts's setupLayer
-// uses: automule goes to libs/systems/automule/config, config and starter to libs/, the rest of
-// the code to libs/systems/<dir>; data and logs are not code).
-const setup = fs.mkdtempSync(path.join(os.tmpdir(), "lab-kolbot-setup-"));
+// The mapping of kolbot's +setup files to their places is one module's (src/kolbot-setup.ts):
+// neither this file nor src/run.ts carries a copy of it. The words looked for are joined from
+// parts here, so that this check does not find them in its own file; a copy back in either file
+// fails the lane.
 {
-  const from = path.join(repo, "third_party/kolbot/+setup");
-  const put = (src: string, dst: string) => {
-    const s = path.join(from, src);
-    if (!fs.existsSync(s)) return;
-    fs.mkdirSync(path.dirname(path.join(setup, dst)), { recursive: true });
-    fs.copyFileSync(s, path.join(setup, dst));
-  };
-  for (const dir of fs.readdirSync(from, { withFileTypes: true })) {
-    if (!dir.isDirectory()) continue;
-    for (const f of fs.readdirSync(path.join(from, dir.name))) {
-      const src = `${dir.name}/${f}`;
-      if (dir.name === "config" || dir.name === "starter") put(src, `libs/${dir.name}/${f}`);
-      else if (dir.name === "automule") put(src, `libs/systems/automule/config/${f}`);
-      else if (dir.name !== "data" && dir.name !== "logs") put(src, `libs/systems/${dir.name}/${f}`);
-    }
+  const self = path.basename(new URL(import.meta.url).pathname);
+  const words = ["libs/" + "systems/", 'dir.name === ' + '"config"'];
+  const carried: string[] = [];
+  for (const f of ["../src/run.ts", self]) {
+    const text = fs.readFileSync(path.join(here, f), "utf8");
+    for (const w of words) if (text.includes(w)) carried.push(`${f} (${w})`);
+  }
+  if (carried.length) {
+    console.log(`FAIL: a copy of the +setup mapping is still in ${carried.join(", ")}: it is src/kolbot-setup.ts's alone`);
+    process.exit(1);
   }
 }
+const rw = fs.mkdtempSync(path.join(os.tmpdir(), "lab-kolbot-"));
+// kolbot's +setup files, copied where setup.ps1 puts them (kolbot-setup.ts's mapping, the same
+// one src/run.ts's setup layer uses for a run).
+const setup = fs.mkdtempSync(path.join(os.tmpdir(), "lab-kolbot-setup-"));
+copySetup(path.join(repo, "third_party/kolbot/+setup"), setup);
 const server = await fakePort(47992);
 const port = await Port.connect("127.0.0.1", 47992);
 const lines: string[] = [];

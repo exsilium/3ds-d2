@@ -1,0 +1,12 @@
+# Probe (task 127): Act 2 town probe. Enter from the DuringCh5Mid save, waypoint to
+# this act's town, log its presets (units all) and take a picture of the waypoint panel
+# (the save's activated waypoints for this act). One hop per run: hopping several towns
+# in one run exhausts the red ELF's arena by the third town (see docs/red-tour.md).
+# The quit is a fixed step (the layer reads its script once on a 3DS).
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+37000 click 400 285
+130000 quit

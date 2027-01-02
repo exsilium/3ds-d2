@@ -1,0 +1,11 @@
+# Probe (task 127): enter the game from the DuringCh5Mid save and hop all five
+# towns by waypoint, logging each town's presets ("units all") to find its way
+# out. The quit is a fixed step (the layer reads its script once on a 3DS),
+# sized for five town hops with their preset logs.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+37000 click 400 285
+480000 quit

@@ -1,0 +1,99 @@
+# The red build beyond Act I: a tour of the five acts, measured
+
+Issue #206, task 127. Every scripted run of the red build before this one stayed in Act I
+with a new character; task 125 reached the waypoint panel once from the DuringCh5Mid save
+and found a three-minute pause at an act change (fixed on this branch by patch
+0021-preset-automap). This page is the tour that looks at the rest the same way: for each
+act, from that save, arrive in its town by waypoint, get into an outdoor level, stay and move
+there two minutes fighting, and come back to town — on the red build and, as the reference
+column, on the AOT CIA with the same save and inputs. Act I walks out through the gate (the
+Rogue Encampment to the Blood Moor); acts II-V take the waypoint to an outdoor level the save
+has (the task allows it), because the pad script's `leave` cannot walk the towns' gates — its
+target is the closest point of the next level's coordinate rectangle, not the exit tile, and
+in Lut Gholein that point lies inside the town (the stalled attempt is kept in the findings).
+It measures and reports; it fixes nothing.
+
+## How the tour runs
+
+- The save is the lab's DuringCh5Mid fixture (mid Act V, Normal); nothing of it is committed
+  and the character is named nowhere here. Each run starts from a fresh copy of it, so every
+  act's run begins in Harrogath with the same character state.
+- Red runs: `tools/redivivus/ctr-run.sh <cap> tour<N>-ctr` (the ELF, in Azahar on one of the
+  lab's machines), with the scripts `tools/redivivus/scripts/tour<N>-ctr.{txt,autoplay.txt,settings.txt}`.
+  The `.txt` is the Win32Posix layer's script (it enters the game, as task 125's waypoint-ctr
+  does, and quits at a fixed step — the layer reads its script once on a 3DS, patch 0003, so
+  nothing can be appended during a run); the `.autoplay.txt` is the port's pad script (the
+  tour); the `.settings.txt` is the run's settings (`sdmodel=0`, `padcontrols=1`, `maphelp=0`).
+- AOT runs: `scripts/measure-smoothness.sh --cia <aot-cia> --save DuringCh5Mid --script
+  tools/redivivus/scripts/tour<N>-aot.txt --seconds <n> --setting sdmodel=0 --setting
+  padcontrols=1 --setting maphelp=0`, the same tour as one autoplay file (the AOT runner has
+  no layer script), with the profiler's frame trace and sound options on (`profile
+  frames,sound` in the script).
+- Both builds read the same settings lines, so the columns compare like with like. Azahar is
+  slower than the console per guest instruction, so its figures compare the builds with each
+  other, not the console's own. The machine is shared: the load beside each run is noted in
+  the run's `load.txt`.
+- The waypoint panel interaction is task 125's proven one: a timed circle-pad walk to
+  Harrogath's waypoint, `tapobject 429 ui20` (Harrogath's waypoint object class), then the
+  act's tab (the panel's top row, y<30; x centres 32/96/160/224/288 for acts I-V) and row 0
+  at (110,75) — the town waypoint, the first activated entry in every act. The panel opens on
+  the act the player is in, so the same-act hops (town to outdoor level, and back) need no tab
+  tap: `seek Waypoint` (it walks the hero to the waypoint and waits until within 8 subtiles)
+  + `tapobject last ui20` (it re-taps the waypoint until the panel opens) + the row tap —
+  row i sits at (110, 75+36i) inside its hit box, and every row in this save's panels is
+  activated (drawn white; the current level's row is blue and untappable). The waypoint
+  object's class differs per town (119 in the Rogue Encampment, 156 in Lut Gholein, 429 in
+  Harrogath), which is why the return legs use `seek` + `tapobject last`, not a hardcoded
+  class. Act V's run hops straight from Harrogath to the Frigid Highlands (the save has that
+  waypoint; proven on this save by tests/m4/scripts/act5-siege.txt) and back.
+- Pictures: the pad script's `shot` steps save the session's screenshot pair (the game's
+  640x480 frame into the DCIM album, and the bottom screen as its own JPEG under
+  `3ds/d2/screenshots/`, whose file name carries the wall time) plus the scripted run's
+  `auto-NNN.bmp`. They are kept with the run's output, not committed: the character's name
+  shows in the game's own UI.
+
+## What the red log gives, and how each number is read
+
+The red log's lines carry no timestamps, so each number says how it was read:
+
+- **Time from the tap to the first frame in the new area.** The pad script logs each event
+  with its script time (`autoplay 48500 tap 110 75`), and the first frame in a new area logs
+  `red: area <level> reserved ... committed ... malloc ... KiB`. The area line follows the tap
+  within one ~10 s frames window; that window's `red: frames:` line gives the longest frame
+  gap in it. Where the travel stalls frames, that gap is the load; where it does not, the
+  area line simply follows the tap and the gap bounds the wait. The AOT column reads the same
+  moment exactly from its frame trace (`logs/frames.trc`).
+- **Longest frame gap and where it fell**: the `red: frames:` line every ~10 s (`fps`, draw
+  ms, longest gap), read per window against the pad script's events around it.
+- **Frames per second standing and moving**: the same lines, segmented by the script's phases
+  (a ~12 s standing phase after each arrival, then the two minutes of pushes).
+- **Arena peak and free memory at the lowest**: `red: the game's memory: ... KiB reserved ...`
+  at each new 8 MiB peak and the exit line (`red: ended; ... at most X KiB reserved and Y KiB
+  committed of an arena of Z KiB`), plus `sprite cache: ... arena free N KiB` every 10 s for
+  the lowest free.
+- **Sprite cache evictions**: `sprite cache: <held> of <limit> KiB, <evicted> evicted, arena
+  free N KiB` every 10 s, and `sprite cache limit ...` when the governor moves the limit.
+- **The pool's held memory**: the red build has no hook into Fog's memory pool (parity row
+  D5), so what the log gives is malloc beside the arena (`red: area ... malloc N KiB`,
+  `red: peak sampled malloc beside arena N KiB` at exit) and the sound pool
+  (`[rt] sound loads: ... the sounds held X of Y KiB at most`).
+- **Sound**: the red build's own lines are `[rt] sound loads: ...` (loads for a play, median
+  and longest, how many over 250 ms and 1 s, ahead of a play, and the sounds held). The
+  `sondiag` lines (mix peaks, clipping) are the AOT build's profiler option; the red build
+  has no sondiag line yet (parity row F3), which is itself a finding.
+- **Faults, unmapped accesses, stall watcher lines, refusals**: `red: fault:`/`crash:` lines,
+  unmapped-access lines in stderr.txt, and `red:` refusals (`red: no room in the arena ...`,
+  `red: a read of Game.exe's ... not named in the red build yet`, ...). The stall watcher is
+  an AOT-side worker; the red build has no stall watcher line yet (parity row D8).
+
+## The table
+
+(Act by act, red beside AOT; filled in as the runs complete.)
+
+## Findings, ordered by how much a player would feel them
+
+(Filled in as the runs complete; each rests on the lines named.)
+
+## What could not be reached, and why
+
+(Filled in at the end.)

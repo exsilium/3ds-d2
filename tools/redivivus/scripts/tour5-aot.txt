@@ -1,0 +1,160 @@
+# Act 5 of the five-act tour on the AOT CIA, from the DuringCh5Mid save (issue #206,
+# task 127): the reference column beside tour5-ctr (the red build). The same tour:
+# waypoint straight to the Frigid Highlands, two minutes of circle-pad pushes,
+# back to Harrogath by the waypoint.
+# The entry is act5-siege.txt's (this save, this runner); the profiler run carries the
+# frame trace and the sondiag lines (a no-op on the red build). The run ends by the
+# runner's stop (--seconds), not by an in-game quit.
+#   scripts/measure-smoothness.sh --cia <aot-cia> --save DuringCh5Mid \
+#       --script tools/redivivus/scripts/tour5-aot.txt --seconds 540 \
+#       --setting sdmodel=0 --setting padcontrols=1 --setting maphelp=0 \
+#       --out build/smooth/tour5-aot
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+41000 expect act5
+41000 expect level109
+42000 profile frames,sound
+43000 seek Waypoint
+44000 tapobject last ui20
+45500 expect ui20
+46000 tapuntil level111 110 111
+48000 expect act5
+48000 expect level111
+49000 shot
+49000 units all
+50000 circle 0 0
+62000 units
+63000 shot
+64000 circle 50 0
+65000 circle 35 35
+66000 circle 0 50
+67000 circle -35 35
+68000 circle -50 0
+69000 circle -35 -35
+70000 circle 0 -50
+71000 circle 35 -35
+72000 circle 50 0
+73000 circle 35 35
+74000 circle 0 50
+75000 circle -35 35
+76000 circle -50 0
+77000 circle -35 -35
+78000 circle 0 -50
+79000 circle 35 -35
+80000 circle 50 0
+81000 circle 35 35
+82000 circle 0 50
+83000 circle -35 35
+84000 circle -50 0
+85000 circle -35 -35
+86000 circle 0 -50
+87000 circle 35 -35
+88000 circle 50 0
+89000 circle 35 35
+90000 circle 0 50
+91000 circle -35 35
+92000 circle -50 0
+93000 circle -35 -35
+94000 circle 0 -50
+95000 circle 35 -35
+96000 circle 50 0
+97000 circle 35 35
+98000 circle 0 50
+99000 circle -35 35
+100000 circle -50 0
+101000 circle -35 -35
+102000 circle 0 -50
+103000 circle 35 -35
+104000 circle 50 0
+105000 circle 35 35
+106000 circle 0 50
+107000 circle -35 35
+108000 circle -50 0
+109000 circle -35 -35
+110000 circle 0 -50
+111000 circle 35 -35
+112000 circle 50 0
+113000 circle 35 35
+114000 circle 0 50
+115000 circle -35 35
+116000 circle -50 0
+117000 circle -35 -35
+118000 circle 0 -50
+119000 circle 35 -35
+120000 circle 50 0
+121000 circle 35 35
+122000 circle 0 50
+123000 circle -35 35
+124000 circle -50 0
+125000 circle -35 -35
+126000 circle 0 -50
+127000 circle 35 -35
+128000 circle 50 0
+129000 circle 35 35
+130000 circle 0 50
+131000 circle -35 35
+132000 circle -50 0
+133000 circle -35 -35
+134000 circle 0 -50
+135000 circle 35 -35
+136000 circle 50 0
+137000 circle 35 35
+138000 circle 0 50
+139000 circle -35 35
+140000 circle -50 0
+141000 circle -35 -35
+142000 circle 0 -50
+143000 circle 35 -35
+144000 circle 50 0
+145000 circle 35 35
+146000 circle 0 50
+147000 circle -35 35
+148000 circle -50 0
+149000 circle -35 -35
+150000 circle 0 -50
+151000 circle 35 -35
+152000 circle 50 0
+153000 circle 35 35
+154000 circle 0 50
+155000 circle -35 35
+156000 circle -50 0
+157000 circle -35 -35
+158000 circle 0 -50
+159000 circle 35 -35
+160000 circle 50 0
+161000 circle 35 35
+162000 circle 0 50
+163000 circle -35 35
+164000 circle -50 0
+165000 circle -35 -35
+166000 circle 0 -50
+167000 circle 35 -35
+168000 circle 50 0
+169000 circle 35 35
+170000 circle 0 50
+171000 circle -35 35
+172000 circle -50 0
+173000 circle -35 -35
+174000 circle 0 -50
+175000 circle 35 -35
+176000 circle 50 0
+177000 circle 35 35
+178000 circle 0 50
+179000 circle -35 35
+180000 circle -50 0
+181000 circle -35 -35
+182000 circle 0 -50
+183000 circle 35 -35
+184000 circle 0 0
+185000 units
+186000 shot
+187000 seek Waypoint
+188000 tapobject last ui20
+190000 expect ui20
+190500 tapuntil level109 110 75
+192500 expect act5
+192500 expect level109
+193500 shot
+194500 profile off

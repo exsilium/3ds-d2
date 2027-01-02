@@ -1,0 +1,156 @@
+# Act 5 tour on the red build, from Harrogath (the DuringCh5Mid save): waypoint
+# straight to the Frigid Highlands. The save has that waypoint; Harrogath's walk-out
+# gate is not reachable with the pad script's leave (its target is
+# the closest point of the next level's coordinate rectangle; see
+# docs/red-tour.md). Two minutes of circle-pad pushes (the pad holds the
+# left button: a push at a monster attacks it), back to town by the
+# waypoint. Times are on the pad script's clock; a met wait re-anchors
+# the ones after it. The walk to Harrogath's waypoint and the panel taps
+# are waypoint-ctr's proven ones (issue #206, task 125); a panel row i
+# sits at (110, 75+36i) inside its hit box, and the panel opens on the
+# act the player is in.
+37000 wait ingame
+39000 expect act5
+39000 expect level109
+39500 circle -98 -100
+44000 circle 0 0
+44800 tapobject 429 ui20
+46500 expect ui20
+47000 tapuntil level111 110 111
+49000 expect act5
+49000 expect level111
+50000 shot
+50000 units all
+51000 circle 0 0
+63000 units
+64000 shot
+65000 circle 50 0
+66000 circle 35 35
+67000 circle 0 50
+68000 circle -35 35
+69000 circle -50 0
+70000 circle -35 -35
+71000 circle 0 -50
+72000 circle 35 -35
+73000 circle 50 0
+74000 circle 35 35
+75000 circle 0 50
+76000 circle -35 35
+77000 circle -50 0
+78000 circle -35 -35
+79000 circle 0 -50
+80000 circle 35 -35
+81000 circle 50 0
+82000 circle 35 35
+83000 circle 0 50
+84000 circle -35 35
+85000 circle -50 0
+86000 circle -35 -35
+87000 circle 0 -50
+88000 circle 35 -35
+89000 circle 50 0
+90000 circle 35 35
+91000 circle 0 50
+92000 circle -35 35
+93000 circle -50 0
+94000 circle -35 -35
+95000 circle 0 -50
+96000 circle 35 -35
+97000 circle 50 0
+98000 circle 35 35
+99000 circle 0 50
+100000 circle -35 35
+101000 circle -50 0
+102000 circle -35 -35
+103000 circle 0 -50
+104000 circle 35 -35
+105000 circle 50 0
+106000 circle 35 35
+107000 circle 0 50
+108000 circle -35 35
+109000 circle -50 0
+110000 circle -35 -35
+111000 circle 0 -50
+112000 circle 35 -35
+113000 circle 50 0
+114000 circle 35 35
+115000 circle 0 50
+116000 circle -35 35
+117000 circle -50 0
+118000 circle -35 -35
+119000 circle 0 -50
+120000 circle 35 -35
+121000 circle 50 0
+122000 circle 35 35
+123000 circle 0 50
+124000 circle -35 35
+125000 circle -50 0
+126000 circle -35 -35
+127000 circle 0 -50
+128000 circle 35 -35
+129000 circle 50 0
+130000 circle 35 35
+131000 circle 0 50
+132000 circle -35 35
+133000 circle -50 0
+134000 circle -35 -35
+135000 circle 0 -50
+136000 circle 35 -35
+137000 circle 50 0
+138000 circle 35 35
+139000 circle 0 50
+140000 circle -35 35
+141000 circle -50 0
+142000 circle -35 -35
+143000 circle 0 -50
+144000 circle 35 -35
+145000 circle 50 0
+146000 circle 35 35
+147000 circle 0 50
+148000 circle -35 35
+149000 circle -50 0
+150000 circle -35 -35
+151000 circle 0 -50
+152000 circle 35 -35
+153000 circle 50 0
+154000 circle 35 35
+155000 circle 0 50
+156000 circle -35 35
+157000 circle -50 0
+158000 circle -35 -35
+159000 circle 0 -50
+160000 circle 35 -35
+161000 circle 50 0
+162000 circle 35 35
+163000 circle 0 50
+164000 circle -35 35
+165000 circle -50 0
+166000 circle -35 -35
+167000 circle 0 -50
+168000 circle 35 -35
+169000 circle 50 0
+170000 circle 35 35
+171000 circle 0 50
+172000 circle -35 35
+173000 circle -50 0
+174000 circle -35 -35
+175000 circle 0 -50
+176000 circle 35 -35
+177000 circle 50 0
+178000 circle 35 35
+179000 circle 0 50
+180000 circle -35 35
+181000 circle -50 0
+182000 circle -35 -35
+183000 circle 0 -50
+184000 circle 35 -35
+185000 circle 0 0
+186000 units
+187000 shot
+188000 seek Waypoint
+189000 tapobject last ui20
+191000 expect ui20
+191500 tapuntil level109 110 75
+193500 expect act5
+193500 expect level109
+194500 shot

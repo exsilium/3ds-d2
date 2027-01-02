@@ -1,0 +1,157 @@
+# Act 1 of the five-act tour on the AOT CIA, from the DuringCh5Mid save (issue #206,
+# task 127): the reference column beside tour1-ctr (the red build). The same tour:
+# waypoint to the Rogue Encampment, out to the Blood Moor, two minutes of circle-pad pushes,
+# back to town. The entry is act5-siege.txt's (this save, this runner); the profiler
+# run carries the frame trace and the sondiag lines (a no-op on the red build).
+#   scripts/measure-smoothness.sh --cia <aot-cia> --save DuringCh5Mid \
+#       --script tools/redivivus/scripts/tour1-aot.txt --seconds 600 \
+#       --setting sdmodel=0 --setting padcontrols=1 --setting maphelp=0 \
+#       --out build/smooth/tour1-aot
+0 skipvideos
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+40500 wait ingame
+41000 expect act5
+41000 expect level109
+42000 profile frames,sound
+43000 seek Waypoint
+44000 tapobject last ui20
+45500 expect ui20
+46000 tap 32 15
+47500 tap 110 75
+48500 wait level1
+49500 expect act1
+50500 shot
+51500 leave 2
+52500 shot
+52500 circle 0 0
+64500 units
+65500 shot
+66500 circle 50 0
+67500 circle 35 35
+68500 circle 0 50
+69500 circle -35 35
+70500 circle -50 0
+71500 circle -35 -35
+72500 circle 0 -50
+73500 circle 35 -35
+74500 circle 50 0
+75500 circle 35 35
+76500 circle 0 50
+77500 circle -35 35
+78500 circle -50 0
+79500 circle -35 -35
+80500 circle 0 -50
+81500 circle 35 -35
+82500 circle 50 0
+83500 circle 35 35
+84500 circle 0 50
+85500 circle -35 35
+86500 circle -50 0
+87500 circle -35 -35
+88500 circle 0 -50
+89500 circle 35 -35
+90500 circle 50 0
+91500 circle 35 35
+92500 circle 0 50
+93500 circle -35 35
+94500 circle -50 0
+95500 circle -35 -35
+96500 circle 0 -50
+97500 circle 35 -35
+98500 circle 50 0
+99500 circle 35 35
+100500 circle 0 50
+101500 circle -35 35
+102500 circle -50 0
+103500 circle -35 -35
+104500 circle 0 -50
+105500 circle 35 -35
+106500 circle 50 0
+107500 circle 35 35
+108500 circle 0 50
+109500 circle -35 35
+110500 circle -50 0
+111500 circle -35 -35
+112500 circle 0 -50
+113500 circle 35 -35
+114500 circle 50 0
+115500 circle 35 35
+116500 circle 0 50
+117500 circle -35 35
+118500 circle -50 0
+119500 circle -35 -35
+120500 circle 0 -50
+121500 circle 35 -35
+122500 circle 50 0
+123500 circle 35 35
+124500 circle 0 50
+125500 circle -35 35
+126500 circle -50 0
+127500 circle -35 -35
+128500 circle 0 -50
+129500 circle 35 -35
+130500 circle 50 0
+131500 circle 35 35
+132500 circle 0 50
+133500 circle -35 35
+134500 circle -50 0
+135500 circle -35 -35
+136500 circle 0 -50
+137500 circle 35 -35
+138500 circle 50 0
+139500 circle 35 35
+140500 circle 0 50
+141500 circle -35 35
+142500 circle -50 0
+143500 circle -35 -35
+144500 circle 0 -50
+145500 circle 35 -35
+146500 circle 50 0
+147500 circle 35 35
+148500 circle 0 50
+149500 circle -35 35
+150500 circle -50 0
+151500 circle -35 -35
+152500 circle 0 -50
+153500 circle 35 -35
+154500 circle 50 0
+155500 circle 35 35
+156500 circle 0 50
+157500 circle -35 35
+158500 circle -50 0
+159500 circle -35 -35
+160500 circle 0 -50
+161500 circle 35 -35
+162500 circle 50 0
+163500 circle 35 35
+164500 circle 0 50
+165500 circle -35 35
+166500 circle -50 0
+167500 circle -35 -35
+168500 circle 0 -50
+169500 circle 35 -35
+170500 circle 50 0
+171500 circle 35 35
+172500 circle 0 50
+173500 circle -35 35
+174500 circle -50 0
+175500 circle -35 -35
+176500 circle 0 -50
+177500 circle 35 -35
+178500 circle 50 0
+179500 circle 35 35
+180500 circle 0 50
+181500 circle -35 35
+182500 circle -50 0
+183500 circle -35 -35
+184500 circle 0 -50
+185500 circle 35 -35
+186500 circle 0 0
+187500 units
+188500 shot
+189500 leave 1
+190500 expect act1
+191500 shot
+192500 expect level1
+193500 profile off

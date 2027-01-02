@@ -170,7 +170,7 @@ const bridge = {
 };
 sandbox.__d2 = bridge;
 
-function fail(where: string, e: unknown) {
+function fail(where: string, e: unknown): string {
   const text = e instanceof Error || (e && typeof e === "object" && "stack" in (e as object))
     ? `${(e as Error).name}: ${(e as Error).message}\n${String((e as Error).stack)}` : String(e);
   try {
@@ -178,11 +178,12 @@ function fail(where: string, e: unknown) {
   } catch {
     /* the broker is gone */
   }
+  return text;
 }
 
 // The first asking: the script's turn to start.
 rpc.ask(Kind.delay, Buffer.from(JSON.stringify({ ms: 0 })));
-let code = 0;
+let code = 0, errorLine = "";
 try {
   const apiDir = new URL("./api/", import.meta.url);
   for (const name of fs.readdirSync(apiDir).filter((n) => /\.ts$/.test(n) && !/\.d\.ts$/.test(n)).sort()) {
@@ -193,11 +194,12 @@ try {
   const main = vm.runInContext("typeof main === 'function' ? main : null", ctx) as null | (() => unknown);
   if (main) vm.runInContext("main.apply(this, JSON.parse(__d2.args))", ctx);
 } catch (e) {
-  fail("ended on an error", e);
+  errorLine = fail("ended on an error", e).split("\n")[0];
   code = 1;
 }
 try {
-  rpc.ask(Kind.exit, null);
+  // The error's first line goes with the exit, so the broker can say what failed (broker.ts).
+  rpc.ask(Kind.exit, code ? Buffer.from(JSON.stringify({ error: errorLine })) : null);
 } catch {
   /* nothing to tell */
 }

@@ -656,4 +656,10 @@ try {
   /* the game is gone */
 }
 p.close();
+// A script that ended nonzero without being asked to makes the run a failure: the run's last line
+// says which script and its first error line, and the exit status is set after the cleanup, so the
+// game is let go either way.
+const failed = lab.failures;
+if (failed.length) log(`[lab] the run failed: ${failed.map((f) => `${f.file}: ${f.error || `exit code ${f.code}`}`).join("; ")}`);
 logFile.end();
+if (failed.length) process.exitCode = 1;

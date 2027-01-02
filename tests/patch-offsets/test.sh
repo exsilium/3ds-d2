@@ -29,16 +29,17 @@ if [ "$code" -ne 0 ] || ! echo "$out" | grep -q '^RESULT patch-offsets PASS'; th
 fi
 
 # The old 0022, behind the 21 patches before it, must fail at its first hunk for reason (a):
-# more context before the change than after, away from the end of the file. 0023 is left out
-# with 0022; the run stops being meaningful past a patch that did not apply. The old 0022 comes
-# from the fixture beside this test, not from a commit: CI's checkout is shallow and stays so.
+# more context before the change than after, away from the end of the file. The 21 before it are
+# picked by inclusion, as the third case picks its own (proposal 173), so a patch added to the
+# series after 0023 (a 0024) is not swept into this run: the run stops being meaningful past a
+# patch that did not apply. The old 0022 comes from the fixture beside this test, not from a
+# commit: CI's checkout is shallow and stays so.
 tmp="$(mktemp -d "$here/build/patch-offsets-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 for p in tools/redivivus/patches/*.patch; do
     b="$(basename "$p")"
     case "$b" in
-        0022-*|0023-*) ;;
-        *) cp "$p" "$tmp/" ;;
+        000[1-9]-*|001[0-9]-*|002[01]-*) cp "$p" "$tmp/" ;;
     esac
 done
 cp tests/patch-offsets/fixtures/old-0022-pool-state.patch.txt "$tmp/0022-pool-state.patch"

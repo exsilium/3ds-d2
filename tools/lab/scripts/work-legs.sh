@@ -29,6 +29,16 @@
 #   limit (90 seconds unless given) — a fetch that hangs counts as a failed try and the next is
 #   made, after a wait of 10 then 20 seconds (none after the last: there is no next try).
 #   Returns 0 where a fetch succeeded, 3 where none did.
+#
+# branch_tracks_itself <clone> <branch>: the clone's branch tracks its own name at origin, so
+#   that a bare `git push` in the clone goes to origin/<branch> and nowhere else — never to the
+#   base the branch was cut from. (A branch cut with `git checkout -b <branch> origin/<base>`
+#   tracks the base by default, and a bare push would send the task's commits to the base
+#   branch: proposal 164.) Where origin/<branch> is there, the upstream is set to it. Before the
+#   first push it is not there yet and cannot be tracked: the branch is left tracking nothing —
+#   any tracking the checkout gave it, the base's above all, is taken out — and push.default
+#   with the branch's own config say where a bare push goes instead. Returns nonzero where the
+#   tracking was not set.
 
 ltmux() {
   local socket="$1"; shift
@@ -91,4 +101,18 @@ fetch_remote() {
     if [ "$try" -lt 3 ]; then sleep $((try * 10)); fi
   done
   return 3
+}
+
+branch_tracks_itself() {
+  local clone="$1" branch="$2"
+  if git -C "$clone" rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null 2>&1; then
+    git -C "$clone" branch --set-upstream-to="origin/$branch" "$branch" >/dev/null
+  else
+    # (Before the first push there is no origin/<branch> to track: what the checkout set — the
+    # base's tracking — is taken out, and a bare push is aimed at the branch's own name.)
+    git -C "$clone" config --unset-all "branch.$branch.remote" 2>/dev/null || true
+    git -C "$clone" config --unset-all "branch.$branch.merge" 2>/dev/null || true
+    git -C "$clone" config push.default current &&
+    git -C "$clone" config "branch.$branch.pushRemote" origin
+  fi
 }

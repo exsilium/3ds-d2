@@ -52,6 +52,18 @@ check("work.sh defines no ltmux of its own", !/ltmux\(\) \{/.test(workSh));
 // there — so work.sh takes it out before the coding agent is started, however that is started.
 check("work.sh takes LAB_UNDER_WAITER out before the coding agent is started",
   /^unset LAB_UNDER_WAITER$/m.test(workSh) && workSh.indexOf("unset LAB_UNDER_WAITER") < workSh.indexOf("round_tmux_start \"$session\""));
+// A branch cut from the base at the remote tracks the base by default, and a bare `git push` in
+// the clone would send the task's commits to the base branch — so work.sh runs the leg that aims
+// the branch at its own name (proposal 164), after the checkout, in the one place.
+check("work.sh calls branch_tracks_itself and the file defines it (the leg is not inlined again)",
+  /\bbranch_tracks_itself\b/.test(workSh) && /^branch_tracks_itself\(\) \{/m.test(legsSh));
+check("work.sh sets no tracking of its own (the leg is the one place)",
+  !/set-upstream-to|push\.default|pushRemote/.test(workSh));
+{
+  const call = workSh.indexOf('branch_tracks_itself "$clone" "$branch"');
+  const cut = workSh.indexOf('checkout --quiet -b "$branch" "origin/$base"');
+  check("work.sh runs the leg after the branch is checked out", call > 0 && cut > 0 && call > cut);
+}
 
 // ---- the round's tmux leg ----
 const tmuxVersion = spawnSync("tmux", ["-V"], { encoding: "utf8" });
@@ -192,6 +204,71 @@ check("work.sh gives the fetch no limit of its own, so the default applies", /fe
   check("each failed try is said", [1, 2, 3].every((n) => said.includes(`the remote was not reached (try ${n} of 3)`)), said.slice(0, 300));
   check("three failed tries take the two waits (10 s and 20 s), not a third after the last",
     ms >= 28000 && ms < 45000, ms);
+}
+
+// ---- the clone's branch tracks its own name at origin (proposal 164) ----
+// A branch cut with `git checkout -b <branch> origin/<base>` tracks the base by default, and a
+// bare `git push` in the clone would send the task's commits to the base branch. The leg work.sh
+// runs after the checkout — branch_tracks_itself, in work-legs.sh, run here as the very lines —
+// aims the branch at its own name instead. A bare repository stands for the remote.
+{
+  const git = (args: string[], cwd: string) => spawnSync("git", args, { cwd, encoding: "utf8" });
+  const out = (r: { stdout: string | null; stderr: string | null }) => `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  const remote = path.join(tmp, "remote.git"), seed = path.join(tmp, "seed");
+  const baseName = "development", branch = "task/164-check";
+  const atRemote = (name: string) => (git(["-C", remote, "rev-parse", "--short=12", `refs/heads/${name}`], tmp).stdout ?? "").trim();
+  // The remote: a bare repository with the base branch at a commit of its own.
+  git(["init", "--bare", "-q", remote], tmp);
+  git(["-C", remote, "symbolic-ref", "HEAD", `refs/heads/${baseName}`], tmp);
+  git(["init", "-q", seed], tmp);
+  git(["checkout", "-q", "-b", baseName], seed);
+  git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"], seed);
+  git(["remote", "add", "origin", remote], seed);
+  git(["push", "-q", "origin", baseName], seed);
+  const baseAt = atRemote(baseName);
+  check("the bare remote has the base branch", /^[0-9a-f]{12}$/.test(baseAt), baseAt);
+
+  // Before the first push: the clone's branch is cut from the base at the remote, as work.sh cuts
+  // a fresh task's branch — which leaves it tracking the base (the canary: the danger is really
+  // there) — and the leg then aims it at its own name.
+  const clone1 = path.join(tmp, "clone1");
+  git(["clone", "-q", remote, clone1], tmp);
+  git(["checkout", "-q", "-b", branch, `origin/${baseName}`], clone1);
+  eq("a branch cut from the base tracks the base (what the leg takes out)",
+    (git(["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], clone1).stdout ?? "").trim(), `origin/${baseName}`);
+  const leg1 = runBash("track-1.sh", `branch_tracks_itself "${clone1}" "${branch}"\necho "leg exit=$?"\n`);
+  check("the leg runs clean where the remote has no branch of that name yet", /leg exit=0/.test(out(leg1)), out(leg1).slice(0, 300));
+  check("the branch tracks nothing before the first push",
+    git(["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], clone1).status !== 0);
+  eq("a bare push is aimed at the branch's own name (push.default)", (git(["config", "push.default"], clone1).stdout ?? "").trim(), "current");
+  eq("and at origin (the branch's own config)", (git(["config", `branch.${branch}.pushRemote`], clone1).stdout ?? "").trim(), "origin");
+  // A commit of the task's, and a bare `git push` — no refspec, as a worker might run.
+  git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "task work"], clone1);
+  const taskAt = (git(["rev-parse", "--short=12", "HEAD"], clone1).stdout ?? "").trim();
+  const push1 = git(["push"], clone1);
+  check("a bare git push goes through", push1.status === 0, out(push1).slice(0, 300));
+  eq("and lands on the task's branch at the remote", atRemote(branch), taskAt);
+  eq("and the base branch at the remote is where it was", atRemote(baseName), baseAt);
+
+  // A round after the first: the remote has the branch now, and the clone's branch still tracks
+  // the base — cut from it, as a clone made before the leg existed would be. The leg re-aims the
+  // upstream at the branch's own name.
+  const clone2 = path.join(tmp, "clone2");
+  git(["clone", "-q", remote, clone2], tmp);
+  git(["checkout", "-q", "-b", branch, `origin/${baseName}`], clone2);
+  git(["merge", "-q", "--ff-only", `origin/${branch}`], clone2);   // as work.sh does in a round after the first
+  eq("the clone's branch still tracks the base before the leg",
+    (git(["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], clone2).stdout ?? "").trim(), `origin/${baseName}`);
+  const leg2 = runBash("track-2.sh", `branch_tracks_itself "${clone2}" "${branch}"\necho "leg exit=$?"\n`);
+  check("the leg runs clean where the remote has the branch", /leg exit=0/.test(out(leg2)), out(leg2).slice(0, 300));
+  eq("the branch now tracks its own name at origin",
+    (git(["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], clone2).stdout ?? "").trim(), `origin/${branch}`);
+  git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "more task work"], clone2);
+  const taskAt2 = (git(["rev-parse", "--short=12", "HEAD"], clone2).stdout ?? "").trim();
+  const push2 = git(["push"], clone2);
+  check("a bare git push goes through again", push2.status === 0, out(push2).slice(0, 300));
+  eq("and lands on the task's branch at the remote", atRemote(branch), taskAt2);
+  eq("and the base branch at the remote is still where it was", atRemote(baseName), baseAt);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

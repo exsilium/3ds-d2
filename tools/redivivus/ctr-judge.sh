@@ -28,8 +28,10 @@
 #                              "walk did not arrive on this layout".
 #   # fixture-mark: sound    — the script asks for sound: the run's sondiag-raw line must show
 #                              callbacks going on through the run and samples that are not zero
-#                              (task 96, proposal 148). A run on a card without the DSP firmware
-#                              reads zero counters; the check fails says so.
+#                              (task 96, proposal 148), and — where the run played a cinematic —
+#                              the video sink's close lines must show its own channel carried
+#                              sound (task 113, row F2). A run on a card without the DSP
+#                              firmware reads zero counters; the check fails says so.
 # A script whose last step is not a quit waits for commands appended while it runs
 # (cost-moor2.txt): it has no quit of its own, and the runner says so instead of failing it.
 
@@ -216,6 +218,18 @@ judge_run() {
                 problems="$problems${problems:+; }sound mark: $raw_line (callbacks but no non-zero samples: silent output)"
             fi
         fi
+        # The video's own channel (row F2, task 113): where the run played a
+        # cinematic, the sink's close lines must show the channel carried
+        # sound — a run whose videos played silent fails here even when the
+        # game's mixer sounds. A run that played no video has no close lines
+        # and is not failed on this.
+        if grep -q 'video audio: close' "$log" 2>/dev/null; then
+            local vmax
+            vmax="$(grep 'video audio: close' "$log" | sed -n 's/.*nonzero \([0-9][0-9]*\).*/\1/p' | sort -n | tail -1)"
+            if [ -z "$vmax" ] || [ "$vmax" = 0 ]; then
+                problems="$problems${problems:+; }sound mark: the video's channel carried no sound: $(grep 'video audio: close' "$log" | head -1)"
+            fi
+        fi
     fi
     if [ -n "$problems" ]; then
         echo "verdict $name: FAIL ($problems)$busy"
@@ -235,6 +249,9 @@ judge_run() {
         local raw_line
         raw_line="$(grep 'sondiag-raw: callbacks=' "$log" 2>/dev/null | tail -1 || true)"
         line="$line; sound: $raw_line"
+        local vline
+        vline="$(grep 'video audio: close' "$log" 2>/dev/null | tail -1 || true)"
+        [ -n "$vline" ] && line="$line; $vline"
     fi
     line="$line; no red: fault; no unmapped access in stderr)"
     echo "$line"

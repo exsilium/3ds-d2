@@ -1,0 +1,16 @@
+# Standing in the Rogue Encampment with the sound diagnostics on, the AOT CIA in
+# Azahar (issue #206 row F1, task 113): the same measure as the red build's
+# sondiag-world-ctr. The first character of the save's list into the game, then
+# left standing; "profile sound" starts the profiler's sound row, the sondiag
+# line each 10 s. For a save such as dist/save/BeforeCh1End's. Run:
+#   scripts/run-game-azahar.sh --cia <cia> --save <save> --autoplay tests/m4/scripts/sound-camp.txt --timeout 240
+0 skipvideos
+1000 profile sound
+# Single Player, then OK on the character list (tapped again until in game).
+35000 tap 400 307
+40000 tapuntil ingame 690 555
+# Standing: the pad centered, the camp's units logged every 25 s.
+45000 circle 0 0
+50000 units all
+75000 units all
+100000 units all

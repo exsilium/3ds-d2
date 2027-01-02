@@ -1,0 +1,10 @@
+# The opening cinematics skipped on red (issue #206 row F2, task 113): a right click each, as
+# title-ctr does, then the menu stood in — the video's channel silent after the skip, the
+# game's own channel taking over — and quit.
+# fixture-mark: sound
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 shot skip-menu-1.bmp
+45000 shot skip-menu-2.bmp
+60000 quit

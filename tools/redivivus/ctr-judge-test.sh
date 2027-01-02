@@ -139,6 +139,21 @@ with_autoplay "$d"
 line=$(run_case "$d"); code=$?
 check "quit not seen" 1 "$code" "$line" "was not seen in stderr.txt"
 
+# A clean game alone cannot pass a leg with a host controller.
+d=$(case_dir controller "$SCRIPT" "$LOG_CLOSED" "$ERR_QUIT" "$STATUS_OK" a.bmp b.bmp)
+touch "$d/script.controller.sh"
+line=$(run_case "$d"); code=$?
+check "controller missing" 1 "$code" "$line" "controller exit status missing"
+controller_case() {
+    printf '%s\ncontroller=%s\n' "$STATUS_OK" "$1" > "$d/out/run-status.txt"
+    line=$(run_case "$d"); code=$?
+    check "controller $1" "$2" "$code" "$line" "$3"
+}
+controller_case 0 0 "controller exited 0"
+controller_case 7 1 "controller exited 7"
+controller_case cap 1 "controller did not finish by the cap"
+controller_case gone 1 "emulator exited before the controller finished"
+
 check_eq() { # <name> <want> <got>
     local name="$1" want="$2" got="$3"
     if [ "$got" = "$want" ]; then

@@ -132,7 +132,7 @@ if [ "${1:-}" = --fixture ]; then
         if [ "$run_code" != 0 ]; then echo "fixture $i-$name: the run itself exited $run_code"; fi
         case "$vcode" in
         0) npass=$((npass + 1)) ;;
-        1) nfail=$((nfail + 1)); if [ "$suite_status" = 0 ]; then suite_status=1; fi ;;
+        1) nfail=$((nfail + 1)); suite_status=1 ;;
         2) case "$verdict" in
            *LAYOUT*) nlayout=$((nlayout + 1)) ;;
            *) ncut=$((ncut + 1)) ;;
@@ -233,7 +233,23 @@ end_mine() {
     [ -z "$(mine)" ] || echo "ctr-run.sh: an Azahar of this run is still there: $(mine | tr '\n' ' ')" >&2
     [ -n "${keep_run:-}" ] || rm -f "$run"
 }
-trap end_mine EXIT
+# A fixture's optional <script>.controller.sh runs from the repository root
+# with the leg's output directory as $1. Use exec so its PID is the controller's.
+controller="$ROOT/tools/redivivus/scripts/$script.controller.sh"
+controller_pid="" result=""
+if [ -n "${RED_FIXTURE:-}" ] && [ -f "$controller" ]; then result=pending; fi
+end_controller() {
+    [ -n "$controller_pid" ] || return 0
+    kill "$controller_pid" 2>/dev/null || true
+    for _ in 1 2 3; do
+        kill -0 "$controller_pid" 2>/dev/null || break
+        sleep 1
+    done
+    kill -9 "$controller_pid" 2>/dev/null || true
+    wait "$controller_pid" 2>/dev/null || true
+    controller_pid=""
+}
+trap 'end_controller; end_mine' EXIT
 trap 'exit 130' INT TERM HUP
 if [ -n "$cia" ]; then
     # The CIA installed (azahar -i stays open after: ended once the title's content is there), and
@@ -259,26 +275,46 @@ case "$AZ" in
 *) "$AZ" "$run" & ;;
 esac
 sleep 1
-echo "Azahar pid: $(mine)"
+pids="$(mine)"
+echo "Azahar pid: $pids"
 echo "the red build in Azahar for $secs s (script $script)"
 # The loop ends when the session closed, when this run's emulator is gone (after it was seen:
 # a run whose program faulted does not sleep out the cap), or when the cap expires. What
 # happened is recorded in run-status.txt for the judging (ctr-judge.sh).
 closed=0 capped=0 gone=0 seen=0 wall=0
+[ -z "$pids" ] || seen=1
 for tick in $(seq 1 "$secs"); do
     sleep 1
     wall=$tick
     if [ -f "$logs/game.log" ] && grep -q '^session: closed' "$logs/game.log" 2>/dev/null; then
-        closed=1; break
+        closed=1
     fi
     pids="$(mine)"
     if [ -n "$pids" ]; then
         seen=1
+        if [ "$result" = pending ] && [ "$closed" = 0 ] && [ -s "$logs/game.log" ]; then
+            (cd "$ROOT" && exec bash "$controller" "$out") > "$out/controller.log" 2>&1 &
+            controller_pid=$!; result=running
+            echo "Controller pid: $controller_pid"
+        fi
     elif [ "$seen" = 1 ]; then
-        gone=1; break
+        gone=1
     fi
+    if [ -n "$controller_pid" ] && ! kill -0 "$controller_pid" 2>/dev/null; then
+        result=0
+        wait "$controller_pid" || result=$?
+        controller_pid=""
+    fi
+    [ "$gone" = 0 ] || break
+    if [ "$closed" = 1 ] && [ -z "$controller_pid" ]; then break; fi
 done
-if [ "$closed" = 0 ] && [ "$gone" = 0 ]; then capped=1; fi
+if [ "$result" = pending ] || [ "$result" = running ]; then
+    if [ "$gone" = 1 ]; then result=gone
+    elif [ -n "$controller_pid" ] || [ "$closed" = 0 ]; then result=cap
+    else result=unstarted; fi
+fi
+if [ "$gone" = 0 ] && { [ "$closed" = 0 ] || [ "$result" = cap ]; }; then capped=1; fi
+end_controller
 end_mine
 # A session run to its close on the project's own copy (not a fixture's card, not an AZAHAR named
 # from outside): an earlier Azahar version this one's card was copied from has done its part.
@@ -288,6 +324,7 @@ if [ "$closed" = 1 ] && [ -z "${AZAHAR:-}" ]; then "$ROOT/scripts/fetch-azahar.s
     echo "capped=$capped"
     echo "gone=$gone"
     echo "wall=$wall"
+    if [ -n "$result" ]; then echo "controller=$result"; fi
 } > "$out/run-status.txt"
 cp "$logs/game.log" "$logs/stderr.txt" "$out"/ 2>/dev/null || true
 rm -f "$ap"; [ ! -f "$ap.aside" ] || mv "$ap.aside" "$ap"

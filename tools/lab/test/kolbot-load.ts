@@ -32,6 +32,20 @@ const repo = path.resolve(here, "../../..");
     process.exit(1);
   }
 }
+// The lane reads the bot's own submodules (third_party/kolbot and third_party/d2bs), which an
+// ordinary clone leaves out (update = none in .gitmodules) and a task clone has only where a
+// source gave them (work.sh's leg says so in one line and the round goes on). Where they are not
+// here, say in one line what is missing where it is, and stop, as test/engine.ts does: every
+// check below would drown in it.
+const missing: string[] = [];
+const d2bsMissing = ["D2Structs.h", "D2Ptrs.h"].filter((f) => !fs.existsSync(path.join(repo, "third_party/d2bs", f)));
+if (d2bsMissing.length) missing.push(`third_party/d2bs is not checked out in this clone (${d2bsMissing.join(" and ")} not there)`);
+const kolbotMissing = ["+setup", "d2bs/kolbot/default.dbj"].filter((f) => !fs.existsSync(path.join(repo, "third_party/kolbot", f)));
+if (kolbotMissing.length) missing.push(`third_party/kolbot is not checked out in this clone (${kolbotMissing.join(" and ")} not there)`);
+if (missing.length) {
+  console.log(`FAIL: ${missing.join("; ")}: bring the submodules in at their pinned commits (git submodule update --init third_party/kolbot third_party/d2bs, or work.sh's leg where a source gives them)`);
+  process.exit(1);
+}
 const rw = fs.mkdtempSync(path.join(os.tmpdir(), "lab-kolbot-"));
 // kolbot's +setup files, copied where setup.ps1 puts them (kolbot-setup.ts's mapping, the same
 // one src/run.ts's setup layer uses for a run).

@@ -37,9 +37,9 @@
 # of its own (the socket named as the session), never on the one the machine's owner works in:
 # whatever a coding agent does to the tmux it finds itself in, even ending its server, ends its
 # own round alone: the owner's sessions and other agents' rounds are on other servers. The legs'
-# lines — the tmux leg, the fetch with its time limit, and the branch's tracking at origin — are
-# functions in tools/lab/scripts/work-legs.sh, sourced here and by tools/lab/test/work.ts, which
-# runs the very lines so that the two cannot drift.
+# lines — the tmux leg, the fetch with its time limit, the branch's tracking at origin, and the
+# bot's own submodules — are functions in tools/lab/scripts/work-legs.sh, sourced here and by
+# tools/lab/test/work.ts, which runs the very lines so that the two cannot drift.
 #
 # In <task-dir> afterwards: worker.log (what was said, this script's and the coding agent's),
 # worker.json (the kind, the command and its version, the run's start and end), what the coding
@@ -104,6 +104,11 @@ branch_tracks_itself "$clone" "$branch" || { echo "work.sh: the branch's trackin
 if git -C "$clone" submodule status 2>/dev/null | grep -v '/kolbot\|/d2bs' | grep -q '^[-+]'; then
   submodules_at "$clone" || { echo "work.sh: the submodules were not checked out"; exit 3; }
 fi
+# (The bot's own submodules — third_party/kolbot and third_party/d2bs, which .gitmodules marks
+# update = none so that the leg above leaves them out — brought in at their pinned commits where
+# a source gives them; where none does, the leg says so in one line and the round goes on: a
+# task that needs them says so itself. Proposal 179.)
+bot_submodules_at "$clone" "$ROOT"
 echo "work.sh: task $id in $clone on $branch (at $(git -C "$clone" rev-parse --short=12 HEAD), from $base)"
 
 prompt="$dir/PROMPT.md"

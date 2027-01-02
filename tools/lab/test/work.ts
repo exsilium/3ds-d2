@@ -1,7 +1,9 @@
 // work.sh's legs, run as the very lines work.sh runs: tools/lab/scripts/work-legs.sh is sourced
 // by both, so that the script and this test cannot drift (#224, proposal 158). The round's tmux
 // server carries what the lab's agent set for everything it starts (D2_IMAGE_TAG, D2_CCACHE_DIR)
-// into the session, and the server and its socket are gone after, nothing else touched.
+// into the session, and the server and its socket are gone after, nothing else touched. The bot's
+// own submodules leg is run against stand-in repositories: the clone ends with both at their
+// pinned commits, and with no source the one line is said and the leg ends zero (proposal 179).
 //   node test/work.ts
 import fs from "node:fs";
 import os from "node:os";
@@ -57,6 +59,8 @@ check("work.sh takes LAB_UNDER_WAITER out before the coding agent is started",
 // the branch at its own name (proposal 164), after the checkout, in the one place.
 check("work.sh calls branch_tracks_itself and the file defines it (the leg is not inlined again)",
   /\bbranch_tracks_itself\b/.test(workSh) && /^branch_tracks_itself\(\) \{/m.test(legsSh));
+check("work.sh calls bot_submodules_at and the file defines it (the leg is not inlined again)",
+  /\bbot_submodules_at\b/.test(workSh) && /^bot_submodules_at\(\) \{/m.test(legsSh));
 check("work.sh sets no tracking of its own (the leg is the one place)",
   !/set-upstream-to|push\.default|pushRemote/.test(workSh));
 {
@@ -269,6 +273,89 @@ check("work.sh gives the fetch no limit of its own, so the default applies", /fe
   check("a bare git push goes through again", push2.status === 0, out(push2).slice(0, 300));
   eq("and lands on the task's branch at the remote", atRemote(branch), taskAt2);
   eq("and the base branch at the remote is still where it was", atRemote(baseName), baseAt);
+}
+
+// ---- the bot's own submodules (proposal 179) ----
+// Stand-in repositories: two content repositories (what third_party/kolbot and third_party/d2bs
+// hold at their pinned commits), a main repository whose tree names the pins and whose
+// .gitmodules marks both update = none, an agent's own checkout with .git/modules copies of the
+// two, and the worker's clone. The .gitmodules urls name nothing reachable, so only the local
+// source can give them; a clone with no source at all hears the one line and the leg ends zero;
+// a third main, whose urls name a reachable remote, is served by that remote under the limit.
+{
+  const git = (args: string[], cwd: string) => spawnSync("git", args, { cwd, encoding: "utf8" });
+  const out = (r: { stdout: string | null; stderr: string | null }) => `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  const content = (name: string, file: string) => {
+    const dir = path.join(tmp, name);
+    git(["init", "-q", dir], tmp);
+    fs.writeFileSync(path.join(dir, file), `${name}\n`);
+    git(["add", file], dir);
+    git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name], dir);
+    return { dir, pin: (git(["rev-parse", "HEAD"], dir).stdout ?? "").trim() };
+  };
+  const kolbot = content("kolbot-src", "default.dbj"), d2bs = content("d2bs-src", "D2Structs.h");
+  const dead = path.join(tmp, "no-such-remote");
+  const makeMain = (dir: string, kolbotUrl: string, d2bsUrl: string) => {
+    git(["init", "-q", dir], tmp);
+    fs.writeFileSync(path.join(dir, ".gitmodules"),
+      `[submodule "third_party/kolbot"]\n\tpath = third_party/kolbot\n\turl = ${kolbotUrl}\n\tupdate = none\n` +
+      `[submodule "third_party/d2bs"]\n\tpath = third_party/d2bs\n\turl = ${d2bsUrl}\n\tupdate = none\n`);
+    git(["add", ".gitmodules"], dir);
+    git(["update-index", "--add", "--cacheinfo", `160000,${kolbot.pin},third_party/kolbot`], dir);
+    git(["update-index", "--add", "--cacheinfo", `160000,${d2bs.pin},third_party/d2bs`], dir);
+    git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "the pins"], dir);
+  };
+  // The submodule status of a clone, as [status char, pin, path] per line, sorted by path. (No
+  // trim: the first line's leading space is its status char.)
+  const atPin = (clone: string) => (git(["-C", clone, "submodule", "status"], tmp).stdout ?? "").split("\n")
+    .filter((l) => l.length > 42).map((l) => [l.slice(0, 1), l.slice(1, 41), l.slice(42).split(" ")[0]])
+    .sort((a, b) => a[2].localeCompare(b[2]));
+  const wantPins = [[" ", d2bs.pin, "third_party/d2bs"], [" ", kolbot.pin, "third_party/kolbot"]];
+  const main = path.join(tmp, "subs-main"), root = path.join(tmp, "subs-root"), clone = path.join(tmp, "subs-clone");
+  makeMain(main, path.join(dead, "kolbot.git"), path.join(dead, "d2bs.git"));
+  // The agent's own checkout: a clone of the main with .git/modules copies of the two.
+  git(["clone", "-q", main, root], tmp);
+  fs.mkdirSync(path.join(root, ".git/modules/third_party"), { recursive: true });
+  git(["clone", "-q", kolbot.dir, path.join(root, ".git/modules/third_party/kolbot")], tmp);
+  git(["clone", "-q", d2bs.dir, path.join(root, ".git/modules/third_party/d2bs")], tmp);
+  git(["clone", "-q", main, clone], tmp);
+
+  const leg1 = runBash("bot-subs-local.sh", `bot_submodules_at "${clone}" "${root}" 5\necho "leg exit=$?"\n`);
+  check("the leg ends zero where the agent's own checkout gives both", /leg exit=0/.test(out(leg1)), out(leg1).slice(0, 300));
+  eq("the clone ends with both at the pinned commits", atPin(clone), wantPins);
+  check("the worktrees have the content", fs.existsSync(path.join(clone, "third_party/kolbot/default.dbj")) && fs.existsSync(path.join(clone, "third_party/d2bs/D2Structs.h")));
+  check("no line is said where a source gave them", !/not brought in/.test(out(leg1)), out(leg1).slice(0, 300));
+  // (The urls are put back to .gitmodules' own — unreachable here — so the clone names no
+  // machine's path, here or in the submodule's origin.)
+  eq("the kolbot url is put back to .gitmodules'",
+    (git(["-C", clone, "config", "submodule.third_party/kolbot.url"], tmp).stdout ?? "").trim(), path.join(dead, "kolbot.git"));
+  eq("and the submodule's origin with it",
+    (git(["-C", path.join(clone, ".git/modules/third_party/kolbot"), "remote", "get-url", "origin"], tmp).stdout ?? "").trim(), path.join(dead, "kolbot.git"));
+  // A round after the first: already at the pins, the leg leaves them alone.
+  const leg1b = runBash("bot-subs-again.sh", `bot_submodules_at "${clone}" "${root}" 5\necho "leg exit=$?"\n`);
+  check("the leg ends zero again where both are already at their pins", /leg exit=0/.test(out(leg1b)) && !/not brought in/.test(out(leg1b)), out(leg1b).slice(0, 300));
+  eq("and the clone is still at the pinned commits", atPin(clone), wantPins);
+
+  // No source at all: no copy in the agent's own checkout, the remotes naming nothing.
+  const clone2 = path.join(tmp, "subs-clone-2"), root2 = path.join(tmp, "subs-root-2");
+  git(["clone", "-q", main, clone2], tmp);
+  fs.mkdirSync(root2, { recursive: true });
+  const leg2 = runBash("bot-subs-none.sh", `bot_submodules_at "${clone2}" "${root2}" 5\necho "leg exit=$?"\n`);
+  check("with no source the leg ends zero", /leg exit=0/.test(out(leg2)), out(leg2).slice(0, 300));
+  check("the one line is said, naming what is missing",
+    /not brought in/.test(out(leg2)) && out(leg2).includes("third_party/kolbot") && out(leg2).includes("third_party/d2bs"), out(leg2).slice(0, 300));
+  check("and both are still not at their pins", atPin(clone2).every(([st]) => st !== " "), atPin(clone2));
+
+  // The remote as the source: urls naming a reachable remote (a local path standing in for it,
+  // so the file transport is allowed for this run, as an https remote needs no allowing).
+  const main3 = path.join(tmp, "subs-main-3"), clone3 = path.join(tmp, "subs-clone-3"), root3 = path.join(tmp, "subs-root-3");
+  makeMain(main3, kolbot.dir, d2bs.dir);
+  git(["clone", "-q", main3, clone3], tmp);
+  fs.mkdirSync(root3, { recursive: true });
+  const leg3 = runBash("bot-subs-remote.sh", `bot_submodules_at "${clone3}" "${root3}" 5\necho "leg exit=$?"\n`, { GIT_ALLOW_PROTOCOL: "file" });
+  check("the leg ends zero where the remote gives both", /leg exit=0/.test(out(leg3)), out(leg3).slice(0, 300));
+  eq("and the clone ends with both at the pinned commits", atPin(clone3), wantPins);
+  check("no line is said", !/not brought in/.test(out(leg3)), out(leg3).slice(0, 300));
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

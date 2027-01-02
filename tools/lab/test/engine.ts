@@ -15,6 +15,15 @@ import { Broker } from "../src/d2bs/broker.ts";
 const here = path.dirname(new URL(import.meta.url).pathname);
 const scripts = path.join(here, "scripts");
 const d2bsDir = path.join(here, "../../../third_party/d2bs");
+// The test reads D2BS's headers where they stand (third_party/d2bs), which an ordinary clone
+// leaves out (update = none in .gitmodules) and a task clone has only where a source gave them
+// (work.sh's leg says so in one line and the round goes on). Where they are not here, say in
+// one line what is missing where it is, and stop: every check below would drown in it.
+const headersMissing = ["D2Structs.h", "D2Ptrs.h"].filter((f) => !fs.existsSync(path.join(d2bsDir, f)));
+if (headersMissing.length) {
+  console.log(`FAIL: third_party/d2bs is not checked out in this clone (${headersMissing.join(" and ")} not there): bring the submodule in at its pinned commit (git submodule update --init third_party/d2bs, or work.sh's leg where a source gives it)`);
+  process.exit(1);
+}
 
 /** One run of the engine against a stand-in port of its own (47992 is kolbot-load.ts's): the broker, the log's lines, the scripts started, and every script the run started (a loaded second too; lab.scripts is emptied when the run ends). */
 async function engine(at: number, files: string[], tick?: (now: number) => boolean) {

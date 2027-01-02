@@ -52,7 +52,7 @@ jobs:
         run: sh tests/version/run.sh
       - name: test paths (no machine path or person's name in a committed file, proposal 130)
         run: sh tests/paths/run.sh
-      - name: test patch-offsets (every red patch hunk at offset 0, no fuzz, proposal 131)
+      - name: test patch-offsets (every red patch hunk at offset 0, no fuzz, every hunk read by the check itself, proposal 131)
         run: sh tests/patch-offsets/run.sh
       - name: test patch-offsets test.sh (the hunk reading's own test, proposal 170)
         run: sh tests/patch-offsets/test.sh

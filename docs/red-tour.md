@@ -88,8 +88,8 @@ The red log's lines carry no timestamps, so each number says how it was read:
 
 ## The table
 
-One row per act and build; the red column is measured, the AOT column is filled in as its
-runs complete. "Tap → first frame" is the entry load's long frame gap and, for each hop, the
+One row per act and build; the red column is measured, the AOT column is not reached (see
+below). "Tap → first frame" is the entry load's long frame gap and, for each hop, the
 longest gap in the ~10 s frames window the area line fell in (the log lines carry no
 timestamps; the window is the bound). fps are the `red: frames:` windows segmented by the
 script's phases. Arena figures are KiB of the 55872 KiB arena.
@@ -97,20 +97,26 @@ script's phases. Arena figures are KiB of the 55872 KiB arena.
 | Act | Build | Route (how into the outdoor level) | Tap → first frame | Longest gap, where | fps standing / moving | Arena peak reserved; free min | Sprite cache peak; evictions | Sound | Faults / refusals |
 |---|---|---|---|---|---|---|---|---|---|
 | I | red | Rogue Encampment → Blood Moor, **walked out** through the gate (`leave 2`) and back | entry load 2499 ms (one window, fps 1.1); the waypoint travel's area line inside one window (gap 109 ms) — no stall | 281 ms walking out; 141–167 ms fighting | 23.1 standing / 8.6–12.2 fighting; 21–24 back in town | 45200 reserved, 43356 committed at exit; free min 10932 | 11386 of 16384; **0** | load medians ≤ 382 ms; held ≤ 3994 of 5120 | none |
-| I | AOT | same, walked out | run pending | | | | | | |
+| I | AOT | same, walked out | not reached — see below | | | | | | |
 | II | red | Lut Gholein → Dry Hills, **waypoint** (panel row 2) and back | entry load 2431 ms; each of the three hops' area line inside one window (gaps 100–147 ms) — no stall | 183 ms idle in town after the tour (the refusal window) | 17.6–19.4 standing / 14.8–18.9 fighting; 20.3 back in town | 52172 reserved, 50212 committed at the return; free min 3764; then `no room in the arena for 320 KiB` | 16344 of 16384, governor shrank the limit to 4096; ~895 evicted | held ≤ 5119 of 5120; town load medians up to 1717 ms | arena refusal, fatal SFILE.CPP 4668 after the tour completed |
-| II | AOT | same, waypoint | run pending | | | | | | |
+| II | AOT | same, waypoint | not reached — see below | | | | | | |
 | III | red | Kurast Docks → Spider Forest, **waypoint** (panel row 1) and back; full loop PASS (11 checks) | entry load 2509 ms (one window, fps 1.1); each of the three hops' area line inside one window (gaps 91–108 ms) — no stall | 2509 ms at entry; 94–157 ms during the pushes; 966 ms in the final window (the crash below) | 18.1–18.8 standing in town / 15.1–19.9 fighting; 17.9–22.0 back in town | 52620 reserved, 50344 committed at exit (printed by the crash handler); area lines climb to 52108 at the return; free min 3636 | governor shrank the limit to 4096; 1746 evicted in total (up to 807 in one beat); working set 15252 | held ≤ 4989 of 5120; town load medians up to 1795 ms | no refusal line; **[HALT] line 1316, call site 0x117ee8** during the idle after the tour, before the scripted quit could fire — inside `SpriteCache::sLoadAndCacheDC6` by the ELF's own symbols; crash report written, the exit handlers closed the session (wall 325 s, not capped) |
-| III | AOT | same | run pending | | | | | | |
+| III | AOT | same | not reached — see below | | | | | | |
 | IV | red | Pandemonium Fortress → City of the Damned, **waypoint** (panel row 1) and back; full loop PASS (11 checks), ended by its scripted quit (360011 ms), clean exit | entry load 2501 ms (one window, fps 1.2); hops' area lines inside one window each: 113 ms (fortress), 225 ms (the City), **1067 ms on the return hop** — the first hop over 1 s | 2501 ms at entry; 335–684 ms during the City pushes; 1067 ms on the return hop | 19.9 at arrival / 9.8–11.8 standing / **2.0–3.7 during the City pushes**; 19.7–25.7 back in the fortress | 50828 reserved, 48784 committed at exit; area lines to 50636 at the return; free min 5172 | filled to 16357 of 16384; governor trimmed the limit once to 15831; 384 evicted in total (max 83 in a beat) | held ≤ 5119 of 5120; load medians up to 1106 ms | none — clean quit, orderly exit |
-| IV | AOT | same | run pending | | | | | | |
-| V | red | Harrogath → Frigid Highlands, waypoint (row 1) and back | run pending | | | | | | |
-| V | AOT | same | run pending | | | | | | |
+| IV | AOT | same | not reached — see below | | | | | | |
+| V | red | Harrogath → Frigid Highlands, **waypoint** (panel row 1) and back; full loop PASS (8 checks), ended by its scripted quit (360038 ms), clean exit | entry load 2439 ms (one window, fps 1.2); the way out's area line fell in the window with a **1340 ms** gap — the tour's biggest travel stall; the return hop's window gap 117 ms | 2439 ms at entry; 1340 ms on the way out; 195–223 ms during the pushes | 15.5 at arrival / 5.9–6.8 during the pushes; 17.0–18.6 back in Harrogath | 45260 reserved, 43168 committed at exit — the lowest peak of the tour; area lines 14208 → 20044 → 34892 → 45068; free min 10676 | never filled; **0** evicted | held ≤ 3564 of 5120; load medians up to 1283 ms | none — clean quit, orderly exit |
+| V | AOT | same | not reached — see below | | | | | | |
+
+Each act's run is its own fresh start of the game — a fresh process and a fresh copy of the
+save, so every act's run begins in Harrogath with the same character state. One run cannot
+hold more than one act's tour (acts II and III hit the arena wall during or after theirs),
+so the five acts are five runs, not one session; the AOT rows are marked not reached for the
+reason given below.
 
 ## Findings, ordered by how much a player would feel them
 
-(Acts I-IV measured so far; the list grows as the later acts' runs complete. Each finding
-rests on the lines named; a cause is named only where the lines show it.)
+(All five acts measured on red. Each finding rests on the lines named; a cause is named
+only where the lines show it.)
 
 1. **The arena never gives memory back across area changes, and a session that changes area
    enough times fatal-exits.** In act II's run the reserved KiB climb at every area change and
@@ -130,16 +136,19 @@ rests on the lines named; a cause is named only where the lines show it.)
    its clean exit — its levels are smaller) but its area lines climb the same way
    (14208 → 20044 → 34316 → 36364 → 39116 → 50636). Each act reached from a fresh start
    works (the one-town-per-run probes, all PASS), so the wall is the cumulative area changes
-   in one session, not any one act. A player who waypoints between acts would crash in Act
-   II-III; this is the decisive number for #206's "memory in play within the console's
-   budget" row.
+   in one session, not any one act. Act V's run is the contrast that shows it: the fewest
+   area changes of the tour (four area lines: boot, Harrogath, the Frigid Highlands, back),
+   the lowest peak (45260 KiB reserved at a clean exit), free never below 10676 KiB, and
+   zero sprite evictions. A player who waypoints between acts would crash in Act II-III;
+   this is the decisive number for #206's "memory in play within the console's budget" row.
 2. **Act IV's City of the Damned runs at 2-4 fps with half-second frame gaps.** During the
    two minutes of pushes there the `red: frames:` windows read fps 2.0-3.7 with the longest
    gap 335-684 ms (act IV's run, win09-win18); even standing after the arrival was 9.8-11.8
-   fps, against 19.9 in the arrival window and 19.7-25.7 back in the fortress. The other
-   acts' outdoor levels ran 8-20 fps. A player would feel this one immediately: the fight in
-   the City of the Damned is a slideshow on the red build in Azahar. (Azahar is slower than
-   the console per guest instruction; the AOT column is the reference once its runs
+   fps, against 19.9 in the arrival window and 19.7-25.7 back in the fortress. Act V's
+   Frigid Highlands fight was also slow (5.9-6.8 fps, gaps 195-223 ms), like act I's Blood
+   Moor (8.6-12.2); the other outdoor levels ran 14-20 fps. A player would feel the City
+   one immediately: that fight is a slideshow on the red build in Azahar. (Azahar is slower
+   than the console per guest instruction; the AOT column is the reference once its runs
    complete.)
 3. **The sprite cache fills mid-fight and the governor shrinks it, evicting hundreds of
    sprites.** In the Dry Hills fight the cache reached 16344 of 16384 KiB and the governor
@@ -156,23 +165,24 @@ rests on the lines named; a cause is named only where the lines show it.)
    after the entry shows fps 1.1-1.2 with the longest gap 2499 ms (act I), 2431 ms (act II),
    2509 ms (act III) and 2501 ms (act IV) — the load into Harrogath. The AOT column gives
    the reference once its runs complete.
-5. **Waypoint travels do not stall frames on the red build.** Every hop's `red: area` line
-   fell inside one ~10 s frames window, whose longest gaps were 91-225 ms (acts I-IV, all
-   hops but one); the load's cost shows in the read path and the `[rt] sound loads` lines
-   instead. The one exception is act IV's return hop out of the City of the Damned, whose
-   window showed a 1067 ms gap — the biggest level of the tour streaming its load with a
-   one-second hitch. This is the contrast with task 125's three-minute act-change pause,
-   fixed on this branch by patch 0021-preset-automap.
+5. **Waypoint travels do not stall frames on the red build, with two exceptions over 1 s.**
+   Nearly every hop's `red: area` line fell inside one ~10 s frames window whose longest gap
+   was 91-225 ms (acts I-V); the load's cost shows in the read path and the `[rt] sound
+   loads` lines instead. The two exceptions are both big levels: act IV's return hop out of
+   the City of the Damned (window gap 1067 ms) and act V's way out to the Frigid Highlands
+   (window gap 1340 ms — the tour's biggest travel stall). This is the contrast with task
+   125's three-minute act-change pause, fixed on this branch by patch 0021-preset-automap.
 6. **Outdoor frame rates on red in Azahar are low.** Blood Moor: 6.6 fps walking out, 8.6-12.2
    fighting; Dry Hills: 17.6-19.4 standing, 14.8-18.9 during the pushes; Spider Forest:
-   15.1-19.9 during the pushes, 18.1-18.8 standing in Kurast Docks; the City of the Damned
-   is finding 2 above; towns 20-26 standing. Azahar is slower than the console per guest
-   instruction, so these figures compare the builds with each other, not the console's own;
-   the AOT column is the reference.
+   15.1-19.9 during the pushes, 18.1-18.8 standing in Kurast Docks; Frigid Highlands: 5.9-6.8
+   during the pushes; the City of the Damned is finding 2 above; towns 17-26 standing.
+   Azahar is slower than the console per guest instruction, so these figures compare the
+   builds with each other, not the console's own; the AOT column is the reference.
 7. **Sound loads run late in town.** The `[rt] sound loads` lines in Lut Gholein show a median
-   of 1717 ms for a play while the waypoint panel opens, in Kurast Docks 1795 ms, and in
-   act IV's run up to 1106 ms, with loads over 1 s; outdoors the medians stay under ~400 ms.
-   A player hears town sounds late.
+   of 1717 ms for a play while the waypoint panel opens, in Kurast Docks 1795 ms, in act IV's
+   run up to 1106 ms and in act V's up to 1283 ms, with loads over 1 s; outdoors the medians
+   stay under ~400 ms. A player hears town sounds late. The pool itself filled to 5119 of
+   5120 KiB in acts II and IV, and stayed low (3564 of 5120) in act V's shorter run.
 8. **The red build has no sondiag lines and no stall watcher** (parity rows F3 and D8), so the
    sound gaps and clipping this tour asks for cannot be read on red the way the AOT build
    gives them; only the `[rt] sound loads` lines exist. The absence is itself a finding for
@@ -203,7 +213,37 @@ the character's name shows in the game's own UI). One pair per `shot` step: the 
   burning braziers, "THE PANDEMONIUM FORTRESS WAYPOINT" — and the City of the Damned — dark
   cavern floor, red-lit burning walls, rubble, "CITY OF THE DAMNED WAYPOINT"; both draw
   correctly (the City is dark by its own look, not a palette fault).
+- Act V (`tour5-red`, HNI_0032–0035): the Frigid Highlands — rocky highland ground, torches,
+  the waypoint circle, "FRIGID HIGHLANDS WAYPOINT", an NPC nearby — and back in Harrogath
+  ("HARROGATH WAYPOINT", the shrine, torches, NPCs); both draw correctly.
 
 ## What could not be reached, and why
 
-(Filled in at the end.)
+- **The AOT reference column.** No AOT CIA exists on this machine — only the red one
+  (installed on the card under its own title ID) — and the reference runs need
+  `scripts/docker.sh package-cia dist/game` first: the full hardware pipeline (the Rust
+  recompiler over Game.exe, the ARM compile, the link, the packaging), which this round did
+  not start on the shared machine. The five AOT scripts
+  (`tools/redivivus/scripts/tour<N>-aot.txt`) and their `measure-smoothness.sh` commands are
+  ready in their headers; proposed in the task's thread as its own task.
+- **The pool-release extra measurement** (the chief's round-2 ask). Not cheap: the pass
+  exists only on `task/red-integrate-6`, whose patch series diverged before
+  0021-preset-automap, so a tour built from that branch would re-introduce the three-minute
+  act-change stalls task 125 fixed and confound the memory measurement; rebasing that patch
+  stack onto this branch is patch work with `tests/patch-offsets/run.sh` to keep PASS, not a
+  switch. Proposed in the task's thread as its own task.
+- **Act II's exit-time peak line.** Its run fatal-exited on the arena refusal while idle
+  after the tour and sat on the dialog until the cap; the peak marks and the area lines
+  carry the numbers (52172 KiB reserved at the return), but the `red: ended` line is missing
+  for act II. Acts I, IV and V exited cleanly by their scripted quit; act III's exit line
+  was printed by the crash handler.
+- **Walked walk-outs for acts II-V.** The pad script's `leave` cannot walk the towns' gates
+  (its target is the closest point of the next level's coordinate rectangle, not the exit
+  tile; the stalled attempt in Lut Gholein is kept in the round-1 run data), so acts II-V
+  enter their outdoor level by waypoint, as the task allows. Only act I's Blood Moor was
+  walked out through the gate.
+- **Sound gaps and clipping (sondiag) on red, and the stall watcher on red.** The red build
+  has neither line yet (parity rows F3 and D8); only the `[rt] sound loads` lines exist.
+- **On-console figures.** Everything here is Azahar on one of the lab's machines, under the
+  other agent's load (noted in each run's `load.txt`); the console's own numbers are not
+  measured by this tour.

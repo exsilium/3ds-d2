@@ -58,7 +58,7 @@ no_update_check() {
     mv "$tmp" "$cfg"
 }
 
-# --fixture GAME_DIR SCRIPT ... runs an ELF suite on one fresh portable card (world first, then
+# --fixture GAME_DIR [--save DIR] SCRIPT ... runs an ELF suite on one fresh portable card (world first, then
 # the scripts in order), judges each run and gives the suite an exit status (the judging is
 # tools/redivivus/ctr-judge.sh): 0 where every script PASSes, 1 where one plainly FAILs, 2 where
 # the runs are only inconclusive (cut by the cap, or a layout-marked walk miss). Keep the
@@ -69,9 +69,25 @@ no_update_check() {
 # update check off and the renderer this machine runs with are written into the fresh card's
 # qt-config.ini by the same helpers every run uses below (scripts/azahar-renderer.sh).
 if [ "${1:-}" = --fixture ]; then
-    [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR SCRIPT ..." >&2; exit 1; }
+    [ "$#" -ge 3 ] || { echo "usage: $0 --fixture GAME_DIR [--save DIR] SCRIPT ..." >&2; exit 1; }
     game="$(cd "$2" && pwd)"
     shift 2
+    seed=""
+    character=Tester.d2s
+    if [ "${1:-}" = --save ]; then
+        [ "$#" -ge 3 ] && [ -n "$2" ] || { echo "fixture: FAIL (need --save DIR and a script)" >&2; exit 1; }
+        seed="$2"
+        shift 2
+        character=""
+        for file in "$seed/Diablo II/Save/"*.[dD]2[sS]; do
+            [ -f "$file" ] && [ -s "$file" ] || continue
+            character="${file##*/}"
+            break
+        done
+        [ -n "$character" ] || { echo "fixture: FAIL (missing save in $seed/Diablo II/Save)" >&2; exit 1; }
+    else
+        set -- world "$@"
+    fi
     az="${AZAHAR:-$("$ROOT/scripts/fetch-azahar.sh")}"
     base="$ROOT/build/redivivus/ctr"
     mkdir -p "$base"
@@ -99,9 +115,13 @@ if [ "${1:-}" = --fixture ]; then
     mkdir -p "$root"
     ln -s "$game" "$root/game"
     save="$root/save/Diablo II/Save"
+    if [ -n "$seed" ]; then
+        mkdir "$root/save"
+        cp -RL "$seed/." "$root/save/"
+    fi
     . "$ROOT/tools/redivivus/ctr-judge.sh"
     i=0 npass=0 nfail=0 ncut=0 nlayout=0 suite_status=0
-    for name in world "$@"; do
+    for name in "$@"; do
         [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
         script_file="$ROOT/tools/redivivus/scripts/$name.txt"
         [ -f "$script_file" ] || { echo "fixture: no script $script_file" >&2; exit 1; }
@@ -124,7 +144,7 @@ if [ "${1:-}" = --fixture ]; then
         export CTR_RUN_OUT="$suite/$i-$name"
         run_code=0
         RED_FIXTURE=1 "$ROOT/tools/redivivus/ctr-run.sh" "$cap" "$name" || run_code=$?
-        [ -s "$save/Tester.d2s" ] || { echo "Missing fixture character" >&2; exit 1; }
+        [ -s "$save/$character" ] || { echo "fixture: FAIL (missing fixture character)" >&2; exit 1; }
         (cd "$save" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort) > "$CTR_RUN_OUT/save.sha256"
         verdict=""; vcode=0
         if verdict="$(judge_run "$name" "$script_file" "$CTR_RUN_OUT")"; then vcode=0; else vcode=$?; fi

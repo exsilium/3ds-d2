@@ -214,8 +214,11 @@ requests still came from monster-class units near the camp.
 ### The fixture suite judges itself (#206, task 87, proposal 132)
 
 `tools/redivivus/ctr-run.sh --fixture <game-dir> <script> ...` runs world first and then the
-named scripts on one fresh portable card, and now judges each run itself instead of leaving the
-reading of the logs to a person. The judging lives in `tools/redivivus/ctr-judge.sh`, sourced by
+named scripts on one fresh portable card. To start from an existing save, run
+`tools/redivivus/ctr-run.sh --fixture dist/game --save dist/save/DuringCh5Mid/save waypoint-ctr`.
+This skips world and copies the save tree into the disposable card once for the suite.
+A missing or empty character file with no other usable .d2s fails before Azahar starts.
+The scripts share changes on that card. Start a new suite to repeat from the original save. The judging lives in `tools/redivivus/ctr-judge.sh`, sourced by
 `ctr-run.sh` and by the red lane (`ctr-lane.sh`, whose own checks — Azahar's log, the read-past
 self-test — stay beside it); `tools/redivivus/ctr-judge-test.sh` checks the log checks against
 made-up runs. Each run gets one verdict line and the suite an exit status: **0** where every

@@ -5,4 +5,5 @@
 20000 click 400 307
 31000 click 690 555
 37000 click 400 285
+54000 key Escape
 95000 quit

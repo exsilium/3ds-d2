@@ -1,6 +1,6 @@
 --- a/Source/D2Client/Game/SCmd.cpp
 +++ b/Source/D2Client/Game/SCmd.cpp
-@@ -1149,4 +1149,7 @@
+@@ -1152,4 +1152,7 @@
  
  namespace D2Client::GAME::SCmd {
 +#ifdef __3DS__
@@ -8,7 +8,7 @@
 +#endif
  
  void __fastcall ReceiveIgnoreShared(char * pBytes) {
-@@ -3639,4 +3642,8 @@
+@@ -3648,4 +3651,8 @@
  
        if (pEntry->nExpectedSize == -1 || (uint16_t)nPacketSize == pEntry->nExpectedSize) {
 +#ifdef __3DS__

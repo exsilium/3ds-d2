@@ -1,0 +1,13 @@
+# Act 2 of the five-act tour from the DuringCh5Mid save (issue #206, task 127).
+# The layer's script enters the game, as waypoint-ctr's does; the pad script
+# (tour2-ctr.autoplay.txt) does the tour. The quit is a fixed step: the layer
+# reads its script once on a 3DS (0003 leaves the re-read out), so it cannot be
+# appended during the run; 360000 ms covers the tour's timeline with margin for
+# slower walks and the waypoint travels, and the run's cap ends an overrun.
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+37000 click 400 285
+360000 quit

@@ -1,0 +1,166 @@
+# Act 2 tour on the red build, from Harrogath (the DuringCh5Mid save): waypoint
+# to Lut Gholein, then by the same panel to the Dry Hills.
+# The save has that waypoint; the town's walk-out gate is not reachable with the
+# pad script's leave (its target is
+# the closest point of the next level's coordinate rectangle; see
+# docs/red-tour.md). Two minutes of circle-pad pushes (the pad holds the
+# left button: a push at a monster attacks it), back to town by the
+# waypoint. Times are on the pad script's clock; a met wait re-anchors
+# the ones after it. The walk to Harrogath's waypoint and the panel taps
+# are waypoint-ctr's proven ones (issue #206, task 125); a panel row i
+# sits at (110, 75+36i) inside its hit box, and the panel opens on the
+# act the player is in.
+37000 wait ingame
+39000 expect act5
+39000 expect level109
+39500 circle -98 -100
+44000 circle 0 0
+44800 tapobject 429 ui20
+46500 expect ui20
+47000 tap 96 15
+48500 tapuntil level40 110 75
+50500 expect act2
+50500 expect level40
+51500 shot
+51500 units all
+53500 seek Waypoint
+54500 tapobject last ui20
+56500 expect ui20
+57000 tapuntil level42 110 147
+59000 expect act2
+59000 expect level42
+60000 shot
+60000 units all
+61000 circle 0 0
+73000 units
+74000 shot
+75000 circle 50 0
+76000 circle 35 35
+77000 circle 0 50
+78000 circle -35 35
+79000 circle -50 0
+80000 circle -35 -35
+81000 circle 0 -50
+82000 circle 35 -35
+83000 circle 50 0
+84000 circle 35 35
+85000 circle 0 50
+86000 circle -35 35
+87000 circle -50 0
+88000 circle -35 -35
+89000 circle 0 -50
+90000 circle 35 -35
+91000 circle 50 0
+92000 circle 35 35
+93000 circle 0 50
+94000 circle -35 35
+95000 circle -50 0
+96000 circle -35 -35
+97000 circle 0 -50
+98000 circle 35 -35
+99000 circle 50 0
+100000 circle 35 35
+101000 circle 0 50
+102000 circle -35 35
+103000 circle -50 0
+104000 circle -35 -35
+105000 circle 0 -50
+106000 circle 35 -35
+107000 circle 50 0
+108000 circle 35 35
+109000 circle 0 50
+110000 circle -35 35
+111000 circle -50 0
+112000 circle -35 -35
+113000 circle 0 -50
+114000 circle 35 -35
+115000 circle 50 0
+116000 circle 35 35
+117000 circle 0 50
+118000 circle -35 35
+119000 circle -50 0
+120000 circle -35 -35
+121000 circle 0 -50
+122000 circle 35 -35
+123000 circle 50 0
+124000 circle 35 35
+125000 circle 0 50
+126000 circle -35 35
+127000 circle -50 0
+128000 circle -35 -35
+129000 circle 0 -50
+130000 circle 35 -35
+131000 circle 50 0
+132000 circle 35 35
+133000 circle 0 50
+134000 circle -35 35
+135000 circle -50 0
+136000 circle -35 -35
+137000 circle 0 -50
+138000 circle 35 -35
+139000 circle 50 0
+140000 circle 35 35
+141000 circle 0 50
+142000 circle -35 35
+143000 circle -50 0
+144000 circle -35 -35
+145000 circle 0 -50
+146000 circle 35 -35
+147000 circle 50 0
+148000 circle 35 35
+149000 circle 0 50
+150000 circle -35 35
+151000 circle -50 0
+152000 circle -35 -35
+153000 circle 0 -50
+154000 circle 35 -35
+155000 circle 50 0
+156000 circle 35 35
+157000 circle 0 50
+158000 circle -35 35
+159000 circle -50 0
+160000 circle -35 -35
+161000 circle 0 -50
+162000 circle 35 -35
+163000 circle 50 0
+164000 circle 35 35
+165000 circle 0 50
+166000 circle -35 35
+167000 circle -50 0
+168000 circle -35 -35
+169000 circle 0 -50
+170000 circle 35 -35
+171000 circle 50 0
+172000 circle 35 35
+173000 circle 0 50
+174000 circle -35 35
+175000 circle -50 0
+176000 circle -35 -35
+177000 circle 0 -50
+178000 circle 35 -35
+179000 circle 50 0
+180000 circle 35 35
+181000 circle 0 50
+182000 circle -35 35
+183000 circle -50 0
+184000 circle -35 -35
+185000 circle 0 -50
+186000 circle 35 -35
+187000 circle 50 0
+188000 circle 35 35
+189000 circle 0 50
+190000 circle -35 35
+191000 circle -50 0
+192000 circle -35 -35
+193000 circle 0 -50
+194000 circle 35 -35
+195000 circle 0 0
+196000 units
+197000 shot
+198000 seek Waypoint
+199000 tapobject last ui20
+201000 expect ui20
+201500 tapuntil level40 110 75
+203500 expect act2
+203500 expect level40
+204500 shot

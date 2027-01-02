@@ -1,0 +1,47 @@
+# Probe (task 127): from Harrogath, waypoint to each act's town in turn and log its
+# presets (units all: the tile presets are the ways to another level) to find each
+# town's way out. The panel is opened at each town's own waypoint (seek Waypoint,
+# tapobject last) after the first trip, which uses waypoint-ctr's proven walk.
+37000 wait ingame
+39000 expect level109
+39500 circle -98 -100
+44000 circle 0 0
+44800 tapobject 429 ui20
+46500 expect ui20
+47000 tap 32 15
+48500 tap 110 75
+49500 wait level1
+50500 expect act1
+51500 units all
+52500 seek Waypoint
+53500 tapobject last ui20
+55500 expect ui20
+56000 tap 96 15
+57500 tap 110 75
+58500 wait level40
+59500 expect act2
+60500 units all
+61500 seek Waypoint
+62500 tapobject last ui20
+64500 expect ui20
+65000 tap 160 15
+66500 tap 110 75
+67500 wait level75
+68500 expect act3
+69500 units all
+70500 seek Waypoint
+71500 tapobject last ui20
+73500 expect ui20
+74000 tap 224 15
+75500 tap 110 75
+76500 wait level103
+77500 expect act4
+78500 units all
+79500 seek Waypoint
+80500 tapobject last ui20
+82500 expect ui20
+83000 tap 288 15
+84500 tap 110 75
+85500 wait level109
+86500 expect act5
+87500 units all

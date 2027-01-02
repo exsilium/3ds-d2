@@ -1,0 +1,150 @@
+# Act 1 tour on the red build, from Harrogath (the DuringCh5Mid save): waypoint
+# to the Rogue Encampment, out to the Blood Moor by the room links,
+# two minutes of circle-pad pushes (the pad holds the left button: a push at a monster
+# attacks it), back to town. Times are on the pad script's clock; a met wait re-anchors
+# the ones after it. The walk to Harrogath's waypoint and the panel taps are
+# waypoint-ctr's proven ones (issue #206, task 125).
+37000 wait ingame
+39000 expect act5
+39000 expect level109
+39500 circle -98 -100
+44000 circle 0 0
+44800 tapobject 429 ui20
+46500 expect ui20
+47000 tap 32 15
+48500 tap 110 75
+49500 wait level1
+50500 expect act1
+51500 shot
+52500 leave 2
+53500 shot
+53500 circle 0 0
+65500 units
+66500 shot
+67500 circle 50 0
+68500 circle 35 35
+69500 circle 0 50
+70500 circle -35 35
+71500 circle -50 0
+72500 circle -35 -35
+73500 circle 0 -50
+74500 circle 35 -35
+75500 circle 50 0
+76500 circle 35 35
+77500 circle 0 50
+78500 circle -35 35
+79500 circle -50 0
+80500 circle -35 -35
+81500 circle 0 -50
+82500 circle 35 -35
+83500 circle 50 0
+84500 circle 35 35
+85500 circle 0 50
+86500 circle -35 35
+87500 circle -50 0
+88500 circle -35 -35
+89500 circle 0 -50
+90500 circle 35 -35
+91500 circle 50 0
+92500 circle 35 35
+93500 circle 0 50
+94500 circle -35 35
+95500 circle -50 0
+96500 circle -35 -35
+97500 circle 0 -50
+98500 circle 35 -35
+99500 circle 50 0
+100500 circle 35 35
+101500 circle 0 50
+102500 circle -35 35
+103500 circle -50 0
+104500 circle -35 -35
+105500 circle 0 -50
+106500 circle 35 -35
+107500 circle 50 0
+108500 circle 35 35
+109500 circle 0 50
+110500 circle -35 35
+111500 circle -50 0
+112500 circle -35 -35
+113500 circle 0 -50
+114500 circle 35 -35
+115500 circle 50 0
+116500 circle 35 35
+117500 circle 0 50
+118500 circle -35 35
+119500 circle -50 0
+120500 circle -35 -35
+121500 circle 0 -50
+122500 circle 35 -35
+123500 circle 50 0
+124500 circle 35 35
+125500 circle 0 50
+126500 circle -35 35
+127500 circle -50 0
+128500 circle -35 -35
+129500 circle 0 -50
+130500 circle 35 -35
+131500 circle 50 0
+132500 circle 35 35
+133500 circle 0 50
+134500 circle -35 35
+135500 circle -50 0
+136500 circle -35 -35
+137500 circle 0 -50
+138500 circle 35 -35
+139500 circle 50 0
+140500 circle 35 35
+141500 circle 0 50
+142500 circle -35 35
+143500 circle -50 0
+144500 circle -35 -35
+145500 circle 0 -50
+146500 circle 35 -35
+147500 circle 50 0
+148500 circle 35 35
+149500 circle 0 50
+150500 circle -35 35
+151500 circle -50 0
+152500 circle -35 -35
+153500 circle 0 -50
+154500 circle 35 -35
+155500 circle 50 0
+156500 circle 35 35
+157500 circle 0 50
+158500 circle -35 35
+159500 circle -50 0
+160500 circle -35 -35
+161500 circle 0 -50
+162500 circle 35 -35
+163500 circle 50 0
+164500 circle 35 35
+165500 circle 0 50
+166500 circle -35 35
+167500 circle -50 0
+168500 circle -35 -35
+169500 circle 0 -50
+170500 circle 35 -35
+171500 circle 50 0
+172500 circle 35 35
+173500 circle 0 50
+174500 circle -35 35
+175500 circle -50 0
+176500 circle -35 -35
+177500 circle 0 -50
+178500 circle 35 -35
+179500 circle 50 0
+180500 circle 35 35
+181500 circle 0 50
+182500 circle -35 35
+183500 circle -50 0
+184500 circle -35 -35
+185500 circle 0 -50
+186500 circle 35 -35
+187500 circle 0 0
+188500 units
+189500 shot
+190500 leave 1
+191500 expect act1
+192500 shot
+193500 expect level1

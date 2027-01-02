@@ -1,0 +1,17 @@
+# Probe (task 127): Act 2 town probe autoplay (see probe2-ctr.txt).
+37000 wait ingame
+39000 expect level109
+39500 circle -98 -100
+44000 circle 0 0
+44800 tapobject 429 ui20
+46500 expect ui20
+47000 tap 96 15
+48500 tap 110 75
+49500 wait level40
+50500 expect act2
+51500 units all
+52500 seek Waypoint
+53500 tapobject last ui20
+55500 expect ui20
+56000 shot
+56500 units all

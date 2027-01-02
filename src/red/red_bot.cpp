@@ -38,6 +38,7 @@ namespace D2Client::Waypoint { extern D2WaypointStrc *pWaypoint; }
 namespace D2Client::UI::ui { int32_t GetUIFlag(uint32_t); }
 namespace D2Client::UI::npcmenu {
 D2BitBufferStrc *GetQuestInfo();
+D2UnitStrc *GetInteractedUnit();
 int32_t GetInteractedUnitGuid(int *);
 void CloseNPCInteract();
 }
@@ -246,7 +247,6 @@ static const char *refused_name(uint32_t va)
     case 0x0048A0D0: return "Transmute";
     case 0x0048DD90: return "LoadItemDesc";
     case 0x0048FFE0: return "LeftClickItem_I";
-    case 0x004B1620: return "GetCurrentInteractingNPC";
     case 0x004B2370: return "SubmitItem";
     case 0x004B32D0: return "GetQuestInfo";
     case 0x004B3870: return "ShopAction";
@@ -376,6 +376,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
     if (va == 0x462d00 || va == 0x466de0 || va == 0x52ae50 || option(va, false)) return true;
     switch (va) {
     case 0x61a070: case 0x61a0c0:
+    case 0x4b1620:
     case 0x4b3f10:
     case 0x4a17d0:
     case 0x44c6b0:
@@ -454,6 +455,15 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
         return n == 1 && known(args[0], true) ? stash() : 0;
     case 0x44dcd0: return !n && player ? GAME::Game::GetDificulity() : 0;
     case 0x463dd0: return !n && player ? stash() : 0;
+    case 0x4b1620: {
+        int guid;
+        if (mask || n || !player || !UI::npcmenu::GetInteractedUnitGuid(&guid)) return 0;
+        const auto npc = uintptr_t(UI::npcmenu::GetInteractedUnit());
+        if (!npc) return 0;
+        return find_unit([&](auto u, auto type) {
+            return type == 1 && u == npc && word(u + 12) == uint32_t(guid);
+        });
+    }
     case 0x467a10: return !n && player ? uintptr_t(GAME::Select::GetSelectedUnit()) : 0;
     case 0x4680a0: return !n && player ? uintptr_t(Cursor::GetCursorItem()) : 0;
     case 0x4538d0:

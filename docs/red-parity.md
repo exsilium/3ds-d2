@@ -253,6 +253,7 @@ the CIA ticket. Request numbers restart with each connection.
 | Character config and loaded map | 1874 read 7bb000 and 2998 wrote 7a27e8. 3273 refused AddRoomData (61a070, status 2). After SendPacket and a read of 7c0000, 3287 refused 8da1000 (status 1). Release 3562. | Town chores cleared inventory and reached fillTome / initNPC. Loader.js:323 called Misc.errorReport, which threw at Misc.js:1060. The controller exited 0 before a Baal fight. |
 | Checked room queries | 1514 and 1518 added rooms, 1522–23 removed both. Red logged 25076 KiB free before and after, zero outstanding. 1573 refused the four-byte AlwaysRun write (7a0660). 1611 refused 8da1000. Release 1923. | fillTome / initNPC reached Pather.js:827 → Me.js:26 → 20-unit.ts:669. Town.js:584 then called getQuest through questdata.js:52 and 10-game.ts:129. Misc.js:1060 threw again. Exit 0. |
 | Held quest bits | 1517 and 1522 added rooms, 1526–27 removed both. 1615–17 read 7c0000, 8da1000 and 8737000. AlwaysRun refused at 1577 and 1681. GetCurrentInteractingNPC (4b1620) refused at 1682, status 2. Release 2003. | Both fillTome and buyPotions reached initNPC. Both writes came from Pather.js:827 via Me.js:26. Town.js:1014 (shopItems) asked for the NPC. Misc.js:1060 threw while reporting the error. Exit 0, still in town. |
+| Current NPC | Run requests 1572 and 1675 refused. GetCurrentInteractingNPC answered 1676, 1677 and 1681. GetRepairCost (62fe60) refused at 1683, status 2. Release 1981. | After fillTome and buyPotions / initNPC, Town.js:193 → Town.js:1394 → Me.js:636 → 20-unit.ts:1260 asked for the repair estimate. Misc.js:1060 threw. Exit 0 before Baal. |
 
 A separate held probe matched one pet's owner to the direct call and got
 zero with an extra argument. Automap writes of 0 and 1 read back correctly.
@@ -297,6 +298,13 @@ bot port: room release: 1 added, 1 outstanding, arena free 28148 -> 28148 KiB
 bot port: room release: 1 added, 1 outstanding, arena free 28148 -> 28148 KiB
 bot port: room release: 1 added, 0 outstanding, arena free 27636 -> 27636 KiB
 ```
+
+GetCurrentInteractingNPC (4b1620) takes no registers or arguments. With a
+player present it returns GetInteractedUnit (D2Client/UI/npcmenu.cpp:3636)
+only for a monster in the client's unit tables with the GUID reported by
+GetInteractedUnitGuid. In town without an interaction the plain call, an
+extra stack argument and an ECX argument each returned zero. The three
+successful wire replies above do not establish a nonzero result.
 
 D2CLIENT_AlwaysRun maps to gnAlwaysRun (D2Client/Game/Game.cpp:212).
 GetMouseClickFlags at line 324 uses it to set the 0x08 flag on movement input.

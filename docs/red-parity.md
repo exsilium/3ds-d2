@@ -251,6 +251,8 @@ the CIA ticket. Request numbers restart with each connection.
 | Roster and automap | 1740 read 7bb000 and 2282 wrote 7a27e8 successfully. 2287 refused GetScreenSize at 4f5160, status 2. Release 2727. | Loader.js:323 tried to report the error. Misc.js:1060 threw on an undefined filename. The controller exited 0. |
 | Resolution | 1874 read 7bb000, 2411 wrote 7a27e8, 2416–17 called GetScreenSize successfully. 3096 refused 8ba5000. | LabTelemetry.js:152 stopped in getCollision at 40-map.ts:265, reading ActMisc.pLevelFirst. The main script started UserAddon after the character config lookup failed. I stopped this run. |
 | Character config and loaded map | 1874 read 7bb000 and 2998 wrote 7a27e8. 3273 refused AddRoomData (61a070, status 2). After SendPacket and a read of 7c0000, 3287 refused 8da1000 (status 1). Release 3562. | Town chores cleared inventory and reached fillTome / initNPC. Loader.js:323 called Misc.errorReport, which threw at Misc.js:1060. The controller exited 0 before a Baal fight. |
+| Checked room queries | 1514 and 1518 added rooms, 1522–23 removed both. Red logged 25076 KiB free before and after, zero outstanding. 1573 refused the four-byte AlwaysRun write (7a0660). 1611 refused 8da1000. Release 1923. | fillTome / initNPC reached Pather.js:827 → Me.js:26 → 20-unit.ts:669. Town.js:584 then called getQuest through questdata.js:52 and 10-game.ts:129. Misc.js:1060 threw again. Exit 0. |
+| Held quest bits | 1517 and 1522 added rooms, 1526–27 removed both. 1615–17 read 7c0000, 8da1000 and 8737000. AlwaysRun refused at 1577 and 1681. GetCurrentInteractingNPC (4b1620) refused at 1682, status 2. Release 2003. | Both fillTome and buyPotions reached initNPC. Both writes came from Pather.js:827 via Me.js:26. Town.js:1014 (shopItems) asked for the NPC. Misc.js:1060 threw while reporting the error. Exit 0, still in town. |
 
 A separate held probe matched one pet's owner to the direct call and got
 zero with an extra argument. Automap writes of 0 and 1 read back correctly.
@@ -264,6 +266,43 @@ experiment's configuration. The launcher view now includes szNAME at bd
 and password fields stay unmapped. The map reader follows the current
 act's existing levels and rooms with back-pointer checks, up to 256 levels
 and 4096 rooms in all. It reads collision bounds without loading rooms.
+
+The held quest reader follows GetQuestInfo at 7c0d43 to the buffer
+pointer and its 96 bytes (D2Common/QuestRecord/QuestRecord.cpp:98).
+It reads Fog::BitBuffer::gadwBitMasks at 6ce268. In a separate hold
+all 768 bit tests matched GetQuestState at 65c310.
+
+#### Room queries and movement
+
+AddRoomData (61a070) and RemoveRoomData (61a0c0) call
+D2Common/Dungeon/Dungeon.cpp:692,708. Both require the current client
+act, a level linked to its generator, exact room origin and a null
+or active room hint from that act. The native lookup uses a null hint.
+D2Common/Drlg/Activate.cpp:368 skips an existing reference in
+awRoomsInList[1]. Red tracks only references it acquired and removes
+each at most once. Ending a hold (including wait, release or disconnect)
+returns any outstanding references before the game can change acts.
+Preset writes and FreePresetUnit remain refused.
+
+On DuringCh5Mid I changed each of the five add arguments in turn to
+ffffffff and tried a removal without a load. Red refused all six.
+I then checked the active room pointer after each add and removal.
+The four holds below ended with 20 pairs, a disconnected socket, an
+explicit release and one more pair on the same room. Outstanding counts
+are before cleanup, the second free reading after it.
+
+```text
+bot port: room release: 20 added, 0 outstanding, arena free 28148 -> 28148 KiB
+bot port: room release: 1 added, 1 outstanding, arena free 28148 -> 28148 KiB
+bot port: room release: 1 added, 1 outstanding, arena free 28148 -> 28148 KiB
+bot port: room release: 1 added, 0 outstanding, arena free 27636 -> 27636 KiB
+```
+
+D2CLIENT_AlwaysRun maps to gnAlwaysRun (D2Client/Game/Game.cpp:212).
+GetMouseClickFlags at line 324 uses it to set the 0x08 flag on movement input.
+The client also saves the setting (D2Client/UI/ui.cpp:4223 and
+UI/MiniPanel.cpp:55). It stays read-only. I traced refused requests with a local Node preload
+that recorded the worker stack on RPC failure.
 
 ### J2 town calls
 

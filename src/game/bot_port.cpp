@@ -982,8 +982,15 @@ bool bot_port_listening() { return g_listen >= 0; }
 
 void bot_port_pump(d2rt::Cpu &c)
 {
-    if (g_listen < 0)
+    // A key request can poll events again while checking modifier keys.
+    // Only the outer pump may read the next request or charge held time.
+    static bool pumping = false;
+    if (g_listen < 0 || pumping)
         return;
+    pumping = true;
+    struct Reset {
+        ~Reset() { pumping = false; }
+    } reset;
     g_cpu = &c;
     if (!g_scratch)
         g_scratch = bot::scratch(kScratch);   // (here: the port's own thread may not ask for it)

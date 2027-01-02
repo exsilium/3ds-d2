@@ -230,8 +230,6 @@ static const char *refused_name(uint32_t va)
     case 0x0062BA60: return "GetItemLevelRequirement";
     case 0x0062FE60: return "GetRepairCost";
     case 0x00633EE0: return "GetItemMagicalMods";
-    case 0x0063B2C0: return "GetItemFromInventory";
-    case 0x0063DFA0: return "GetNextItemFromInventory";
     case 0x00640E90: return "GetObjectText";
     case 0x006424A0: return "InitLevel";
     case 0x00643510: return "AbsScreenToMap";
@@ -260,6 +258,7 @@ bool mapped(d2rt::Cpu &, uint32_t va)
     case 0x44c6b0:
     case 0x4b4620:
     case 0x455f20:
+    case 0x63b2c0: case 0x63dfa0:
     case 0x44dcd0:
     case 0x463dd0:
     case 0x467a10:
@@ -315,6 +314,12 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
     case 0x455f20:
         return player && n == 1 && (mask & 6) == 6 && x == 1 && y <= 2 && args[0] <= 1 ?
             UI::ui::SetUIFlag(x, y, args[0]) : 0;
+    case 0x63b2c0:
+        return n == 1 && args[0] && find_unit([&](auto u, auto) {
+            return word(u + 0x60) == args[0];
+        }) ? stash() : 0;
+    case 0x63dfa0:
+        return n == 1 && known(args[0], true) ? stash() : 0;
     case 0x44dcd0: return !n && player ? GAME::Game::GetDificulity() : 0;
     case 0x463dd0: return !n && player ? stash() : 0;
     case 0x467a10: return !n && player ? uintptr_t(GAME::Select::GetSelectedUnit()) : 0;

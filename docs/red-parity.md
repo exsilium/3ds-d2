@@ -137,6 +137,29 @@ First checked at `737103a`, and each row brought up to date by the task that cha
 | J3 | Traces and profiler runs: sprite, file and frame traces, the guest code profile, the SD benchmark, the controls trace, the heartbeat and hitch counters, the stall watcher | `src/game/sprite_trace.cpp`, `draw_census.cpp`, `frame_trace.cpp`, `storm_reads.cpp`, `src/app/ctr_game.cpp` (profiler_switch, profiler_heartbeat, hitch_heartbeat, stall_main) | sites, plus reads at addresses, plus host counters | **working** — The profiled red-speed Azahar run produced function timings (RED_PROF and RED_UNITS in compat.c and ctr-build.sh). INFO logs frame gaps. | medium — share trace collectors, SD benchmark, heartbeat and stall watcher. Wire profiler controls and game hooks (A6, D group). Instrumentation inflates small calls. |
 | J4 | Checking the game's code against a reference — the lanes' oracle (Box86 and the image today) | `tests/`, `scripts/docker.sh test aot`, `docs/aot.md` | nothing of the game in the app (host lanes) | **attached but not shown** — the uncapped cost is measured on the host (docs/red-speed.md, the 2026-12-31 sections: host CPU per presented frame under qemu, both builds, in the menu, standing and walking in the Rogue Encampment; the red build is in the same range in game, ~9x dearer at the menu; repeated in round 3 with the red build at `-O2` — clang, since the gcc `-O2` fault on entering a game is the Linux arm32 build's under qemu, not the console build's: the console build is gcc Release/`-O2` and plays, corrected in task 69 — with the same figures, so the optimisation level does not move them). No correctness oracle yet; no instruction counts (qemu's user mode has none); no console figures. | large — add reference checks, instruction counts and console behaviour before choosing speed work. |
 
+### J2 lab engine
+
+On red at `b27b0ba`, Azahar with the DuringCh5Mid fixture, `play=stash`,
+`botport=4777` and `tests/m4/scripts/bot.txt`, I ran the first documented
+experiment unchanged from `tools/lab` with
+`node src/run.ts --experiment hammerdin-baal --profile azahar --ms 480000`.
+The runner needed the red title folder `0d2d3e00`. These are all the wire
+requests in order on the near link. Addresses and locale IDs are hex.
+Answered means the port accepted the request. No subsequent step proved
+an accepted result wrong. The script ended before its first wait.
+
+| Request | Operation | Red |
+|---|---|---|
+| 1–10 | Info, including nine timing probes | Answered |
+| 11 | Read 64 KiB at 401000 | Refused. The optional bandwidth probe exceeds the 4096-byte read limit. The engine continued. |
+| 12 | Info | Answered |
+| 13–14 | Read 4096 bytes each at 7a6000, 7d5000 | Answered both |
+| 15–27 | GetLocaleString (524a30), IDs b4c, b4b, b4e, b4d, b4f, bd1, bcf, bd6, bd7, bd2, bd4, c2a, bd0 | Answered each |
+| 28–40 | GetLocaleString, IDs 3f3, 3f2, 3f1, 3f0, 3f8, 3f9, 3f5, 57ce, 57cd, 57cc, 57d0, 57d3, b4a | Answered each |
+| 41 | Read 4096 bytes at 7a0000 | Answered |
+| 42 | Read 4096 bytes at 779000 | Refused (status 1). NTItemParser asked for `me.realm`. The D2BS getter failed reading `D2LAUNCH_BnData` at 7795d4. |
+| 43 | Release | Answered |
+
 ### J2 town calls
 
 Paths below start in Redivivus `Source/` at the pinned revision. Wire numbers select operations.

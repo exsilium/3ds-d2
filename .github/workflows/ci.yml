@@ -1,16 +1,23 @@
 # Issue #25. Everything runs through scripts/docker.sh in the pinned images, as on a developer's machine.
 #
-# Runs at a push to development or to a feature/ branch; a fork's pull request gets the tests alone.
-#
-# tests: no game files.
-# game, aot: with the game's files and the test saves (scripts/fetch-test-data.sh: the repository
-#   variable S3_BASE and the secret S3_SECRET). Not for a fork's pull request, which has no secrets.
-#   The game's files are fetched at each run and removed at its end: they go into no cache, artifact
-#   or log.
-# cia: at a push to development, the AOT build's CIA (the game's files on the SD card, none inside)
-#   as the public pre-release "dev" (3ds-d2-dev.cia), replaced at each push: the tag and the name never
-#   change, so one QR code in FBI always installs the latest. By hand (workflow_dispatch with "cia")
-#   from another branch: the same as a draft, ci-<branch>, which nobody else sees, to try the job.
+# tests: no game files. At a push to development or to a feature/ branch; a fork's pull request gets
+#   these alone.
+# game: with the game's files and the test saves (scripts/fetch-test-data.sh: the repository variable
+#   S3_BASE and the secret S3_SECRET). The archive is fetched ONCE a run, by this one job, and a run
+#   has this job only
+#     - at a push to development (a pull request landed) that changed more than the lab and the docs,
+#     - at a release (release.yml calls this workflow),
+#     - by hand (workflow_dispatch), on any branch.
+#   Not at a push to a feature/ branch and not for a pull request: each fetch is paid for by the byte,
+#   and a branch's lanes are run before its merge on the lab's agents, which have the files already.
+#   The game's files are removed at the job's end: they go into no cache, artifact or log.
+#   In the job, in order: the lanes on the compiled code, the compiled code checked against Box86,
+#   and (at a push to development, or by hand with "cia") the AOT build's CIA, each from an empty
+#   build folder as when they were three jobs.
+# cia: the CIA the game job built (the game's files on the SD card, none inside) as the public
+#   pre-release "dev" (3ds-d2-dev.cia), replaced at each push: the tag and the name never change, so
+#   one QR code in FBI always installs the latest. By hand from another branch: the same as a draft,
+#   ci-<branch>, which nobody else sees, to try the job.
 name: CI
 
 on:
@@ -33,6 +40,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Whether the game's files are needed
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      game: ${{ steps.decide.outputs.game }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A release and a run by hand: yes. A push to development: yes, unless every file it changed
+          # is the lab's or a document (no lane with the game's files reads those). Anything else: no.
+          game=false
+          case "$EVENT" in
+            release|workflow_dispatch) game=true ;;
+            push)
+              if [ "$GITHUB_REF" = refs/heads/development ]; then
+                game=true
+                if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+                   && git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null \
+                   && files="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")" && [ -n "$files" ]; then
+                  echo "$files" | grep -qvE '^(tools/lab/|docs/|[^/]*\.md$)' || game=false
+                fi
+              fi ;;
+          esac
+          echo "game=$game" >> "$GITHUB_OUTPUT"
+          echo "The game's files in this run: $game" >> "$GITHUB_STEP_SUMMARY"
+
   tests:
     name: Tests without game files
     # (a branch of this repository is run by its push; its pull request would run the same again)
@@ -75,8 +113,9 @@ jobs:
         run: scripts/docker.sh build release
 
   game:
-    name: The game in the lane (the compiled code)
-    if: github.event_name != 'pull_request'
+    name: The game in the lane, the check against Box86, the CIA (one fetch of the game's files)
+    needs: changes
+    if: needs.changes.outputs.game == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 330
     env:
@@ -127,7 +166,7 @@ jobs:
           ! grep -a "floor queue: frame [0-9]* drawn again differs" build/m4-act4-queue/err.txt
       - name: test net (two games, one hosts and one joins, on the compiled code)
         run: NET_BIN=build/m4-aot-bin scripts/docker.sh test net dist/game dist/save/BeforeCh1End/save
-      - name: Logs
+      - name: Logs of the lanes
         if: always()
         run: |
           for f in build/m4/err.txt build/m4-touch/err.txt build/m4-act4/err.txt build/m4-act4-queue/err.txt build/m4-net/host/err.txt build/m4-net/join/err.txt; do
@@ -136,32 +175,17 @@ jobs:
             tail -60 "$f" | cut -c1-240
             echo "::endgroup::"
           done
-      - name: Remove the game's files
-        if: always()
-        run: rm -rf dist/game dist/.game-*
-
-  aot:
-    name: The compiled code checked against Box86
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 330
-    env:
-      S3_BASE: ${{ vars.S3_BASE }}
-    steps:
-      - uses: actions/checkout@v4
-      # The submodules a build reads. third_party/redivivus (a reference: its address maps, for the tools
-      # and for a word on function starts, issue #197) is not fetched: no lane here needs it, and the
-      # recompiler writes the same C without it. kolbot and d2bs are the lab's (update = none).
-      - name: Submodules
-        run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY
-      - name: Test data
-        env:
-          S3_SECRET: ${{ secrets.S3_SECRET }}
-        run: scripts/fetch-test-data.sh
-      - name: test aot (town walk, fight, Act II)
-        run: scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save
-      - name: Logs
-        if: always()
+      # The check and the CIA were jobs of their own, each with its own fetch of the game's files. They
+      # are steps here, each from an empty build folder and without the lanes' settings (env -u), so
+      # each builds what it built then. The check runs whatever the lanes said, so a run shows both.
+      - name: test aot (town walk, fight, Act II; the compiled code checked against Box86)
+        if: ${{ !cancelled() }}
+        run: |
+          sudo rm -rf build
+          env -u AOT_CPU -u D2_AOT_SET -u D2_AOT_BUILD -u AOT_VARIANTS -u M4_LAYOUT -u D2_AOT -u M4_BIN_OUT \
+            scripts/docker.sh test aot dist/game dist/save/BeforeCh1End/save
+      - name: Logs of the check
+        if: ${{ !cancelled() }}
         run: |
           for f in build/m4-aot/*.txt; do
             [ -f "$f" ] || continue
@@ -169,36 +193,48 @@ jobs:
             grep -a "RESULT\|aot check\|aot: \|STOP\|signal" "$f" | tail -40 | cut -c1-240
             echo "::endgroup::"
           done
+      - name: The AOT CIA
+        id: cia
+        if: success() && ((github.event_name == 'push' && github.ref == 'refs/heads/development') || (github.event_name == 'workflow_dispatch' && inputs.cia))
+        run: |
+          set -euo pipefail
+          sudo rm -rf build
+          env -u AOT_CPU -u D2_AOT_SET -u D2_AOT_BUILD -u AOT_VARIANTS -u M4_LAYOUT -u D2_AOT -u M4_BIN_OUT \
+            D2_CIA_CPU=aot D2_AOT_BUILD=1 AOT_JOBS=4 scripts/docker.sh package-cia dist/game
+          cia="$(ls dist/cia/3ds-d2-aot-*.cia)"
+          [ "$(echo "$cia" | wc -l)" = 1 ] || { echo "not one AOT CIA in dist/cia"; exit 1; }
+          # What may leave this job (docs/build-and-run.md): the app alone, the game's files read from the SD card.
+          grep -q '^mode: sdcard' "$cia.txt" || { echo "the CIA's mode is not sdcard: not published"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/cia"
+          cp "$cia" "$cia.txt" "${cia%.cia}.elf" "$RUNNER_TEMP/cia/"
       - name: Remove the game's files
         if: always()
-        run: rm -rf dist/game dist/.game-*
+        run: sudo rm -rf dist/game dist/.game-*
+      - name: The CIA to the job that publishes it
+        if: steps.cia.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aot-cia
+          path: ${{ runner.temp }}/cia/
+          retention-days: 1
+          if-no-files-found: error
 
   cia:
     name: The AOT CIA as a pre-release
+    needs: game
     if: (github.event_name == 'push' && github.ref == 'refs/heads/development') || (github.event_name == 'workflow_dispatch' && inputs.cia)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 330
+    timeout-minutes: 30
     permissions:
       contents: write
     env:
-      S3_BASE: ${{ vars.S3_BASE }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      # The submodules a build reads. third_party/redivivus (a reference: its address maps, for the tools
-      # and for a word on function starts, issue #197) is not fetched: no lane here needs it, and the
-      # recompiler writes the same C without it. kolbot and d2bs are the lab's (update = none).
-      - name: Submodules
-        run: git submodule update --init --recursive third_party/winx86 third_party/d2d third_party/d2spec third_party/PlugY
-      - name: Test data
-        env:
-          S3_SECRET: ${{ secrets.S3_SECRET }}
-        run: scripts/fetch-test-data.sh
-      - name: The AOT CIA
-        run: D2_CIA_CPU=aot D2_AOT_BUILD=1 AOT_JOBS=4 scripts/docker.sh package-cia dist/game
-      - name: Remove the game's files
-        if: always()
-        run: rm -rf dist/game dist/.game-*
+      - uses: actions/download-artifact@v4
+        with:
+          name: aot-cia
+          path: dist/cia
       - name: The draft release
         run: |
           set -euo pipefail

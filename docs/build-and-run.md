@@ -93,14 +93,13 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` (issue #25) runs the same commands on `ubuntu-24.04-arm`, at a push to `development` or to a `feature/` branch. A fork's pull request gets the first job alone.
+`.github/workflows/ci.yml` (issue #25) runs the same commands on `ubuntu-24.04-arm`. The tests without game files run at a push to `development` or to a `feature/` branch, and for a fork's pull request. The job with the game's files runs once a pull request has landed on `development` (a push there that changed more than `tools/lab/`, `docs/` and the top folder's `.md` files), at a release, and by hand (Actions, "CI", Run workflow, on any branch). It does not run at a push to a `feature/` branch: the archive's transfer is paid for by the byte, 908 GB of it in December 2026, and a branch's lanes are run before its merge on the lab's agents, which have the files already. The three parts that need the files are steps of one job, so a run fetches the archive once.
 
 | Job | What it runs | Game files |
 |---|---|---|
 | Tests without game files | `sh tests/version/run.sh`, `sh tests/paths/run.sh` (no machine path or person's name in a committed file, proposal 130), `sh tests/patch-offsets/run.sh` (every red patch hunk at offset 0, no fuzz, and every hunk read by the check itself, so the verdict does not depend on the machine's patch(1), proposal 131, task 114) and `sh tests/patch-offsets/test.sh` (the reading's own test, proposal 170); `test host`, `x86`, `report`, `governor`, `gameexe`, `frames`, `pad`, `pool`, `link`, `settings`, `aim`, `menu`, `controls`; `build release` (`cpu` and `m3`, the Box86 port's own lanes, are run by name, not on every push) | none |
-| The game in the lane (the compiled code) | the program built once (the whole game compiled, `CpuAot`), then `test m4 dist/game 60000`, the bottom-screen touch, Act IV and floor-queue scripts, and `test net` (two games, one hosts and one joins), all on the compiled code | yes |
-| The compiled code checked against Box86 | `test aot` (town walk, fight, Act II) | yes |
-| The AOT CIA as a pre-release | `package-cia` for the AOT build, at a push to `development` | yes |
+| The game in the lane, the check against Box86, the CIA | the program built once (the whole game compiled, `CpuAot`), then `test m4 dist/game 60000`, the bottom-screen touch, Act IV and floor-queue scripts, and `test net` (two games, one hosts and one joins), all on the compiled code; then `test aot` (town walk, fight, Act II) from an empty build folder, whatever the lanes said; then, at a push to `development` and if all passed, `package-cia` for the AOT build | yes, fetched once |
+| The AOT CIA as a pre-release | publishes the CIA the job above built (it has none of the game's files inside) | no |
 
 **The test data.** `scripts/fetch-test-data.sh` fetches the test saves from `<S3_BASE>/<name>.zip` into `dist/save/` and, with `S3_SECRET`, the game's files from `<S3_BASE>/dist-game-<S3_SECRET>.zip` into `dist/game/` (the archive holds `game/*`). `S3_BASE` is a repository variable and `S3_SECRET` a repository secret; the archive's name is its access token. The game's files are fetched at each run and removed at its end, and go into no cache, artifact or log. The same script fills a fresh clone's `dist/`. A fork sets its own two values to run the game's jobs.
 
@@ -127,9 +126,9 @@ d2decomped (`third_party/d2d`, GPL-3.0-or-later, #105) is used the same way, for
 
 **What each push sets off.**
 
-- A push to `development` (step 6's among them) runs `ci.yml`: its last job builds the AOT CIA and makes the `dev` pre-release again, **with its tag `dev` at the commit pushed**.
+- A push to `development` (step 6's among them) runs `ci.yml`: unless it changed the lab and documents alone, its last job makes the `dev` pre-release again from the CIA the job before built, **with its tag `dev` at the commit pushed**.
 - A release published runs `release.yml` at the tag's commit, with that commit's own scripts and workflow.
-- A push to `master` by itself runs nothing.
+- A push to `master` by itself runs nothing: the release published on it is what tests and builds `master`.
 
 So `development` moved up before the release is published puts the tag `dev` on the commit the release is then made from. `scripts/version.sh` reads the tags on the commit; since #201 it looks for `v<version>` among them, and a second tag there no longer makes the check fail, but the order above keeps the release's commit with one tag.
 

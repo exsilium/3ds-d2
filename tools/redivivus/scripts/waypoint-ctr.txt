@@ -1,0 +1,8 @@
+# DuringCh5Mid, Normal. The pad script handles the waypoint trip (#206).
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+31000 click 690 555
+37000 click 400 285
+95000 quit

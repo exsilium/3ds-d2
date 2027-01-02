@@ -18,25 +18,25 @@ namespace D2Client::GAME::Game { uint8_t GetDificulity(); }
 namespace D2Client::GAME::Select { D2UnitStrc *GetSelectedUnit(); }
 namespace D2Client::Cursor { D2UnitStrc *GetCursorItem(); }
 namespace D2Client::Waypoint { extern D2WaypointStrc *pWaypoint; }
-namespace D2Client::UI::ui { int GetUIFlag(uint32_t); }
+namespace D2Client::UI::ui { int32_t GetUIFlag(uint32_t); }
 namespace D2Client::UI::npcmenu {
 D2BitBufferStrc *GetQuestInfo();
-int GetInteractedUnitGuid(int *);
+int32_t GetInteractedUnitGuid(int *);
 void CloseNPCInteract();
 }
 namespace D2Client::UI::Text { void CloseNpcInteraction(); int HandleEscapeKey(); }
 namespace D2Client::UI::ui {
 uint32_t SetUIFlag(uint32_t, uint32_t, uint32_t);
-int CloseActivePanels(int, int);
+int32_t CloseActivePanels(int32_t, int32_t);
 }
 namespace D2Common::Units { void GetCoords(D2UnitStrc *, tagPOINT *); }
-namespace D2Common::QuestRecord { int GetQuestState(D2BitBufferStrc *, uint32_t, uint32_t); }
+namespace D2Common::QuestRecord { int32_t GetQuestState(D2BitBufferStrc *, uint32_t, uint32_t); }
 namespace D2Common::Waypoints { uint32_t CheckWaypoint(D2WaypointStrc *, uint16_t); }
-namespace D2Common::DATATBLS::ItemStats { int StatsGetState(D2UnitStrc *, uint32_t); }
+namespace D2Common::DATATBLS::ItemStats { int32_t StatsGetState(D2UnitStrc *, uint32_t); }
 namespace D2Common::DATATBLS::LvlTbls { D2LevelsTxt *LevelsGetLine(uint32_t); }
-namespace D2Common::DUNGEON::Dungeon { int IsTownLevelId(int32_t); }
+namespace D2Common::DUNGEON::Dungeon { int32_t IsTownLevelId(int32_t); }
 namespace D2Common::ITEMS::Items {
-int CalcTransactionCostThunk(D2UnitStrc *, D2UnitStrc *, int, D2BitBufferStrc *, int, int);
+int32_t CalcTransactionCostThunk(D2UnitStrc *, D2UnitStrc *, int32_t, D2BitBufferStrc *, int32_t, int32_t);
 }
 
 namespace D2Lang::StrTable::strtable { uint16_t *GetLocaleString(uint16_t); }
@@ -312,8 +312,9 @@ uint32_t call_game(d2rt::Cpu &cpu, uint32_t va, uint32_t mask, const uint32_t *r
     case 0x4b4620:
         return player && !n ? UI::ui::CloseActivePanels(0, 0) : 0;
     case 0x455f20:
-        return player && n == 1 && (mask & 6) == 6 && x == 1 && y <= 2 && args[0] <= 1 ?
-            UI::ui::SetUIFlag(x, y, args[0]) : 0;
+        // The controller sends 1 to open, Redivivus UI_SET is zero.
+        return player && n == 1 && (mask & 6) == 6 && x == 1 && y <= 1 && args[0] <= 1 ?
+            UI::ui::SetUIFlag(x, 1 - y, args[0]) : 0;
     case 0x63b2c0:
         return n == 1 && args[0] && find_unit([&](auto u, auto) {
             return word(u + 0x60) == args[0];

@@ -23,11 +23,15 @@
 #       and refuses it with -F0 anywhere else; less context before than after it accepts
 #       anywhere, and more context before at the end of the file (both verified case by case
 #       against GNU patch 2.7.6); or
-#   (b) the header's counts do not match the hunk's own lines.
-# An empty line inside a hunk is a context line with no content, as patch(1) reads it. Each hunk
-# is read against the file as the earlier patches left it, so the reading runs in the same order
-# as the applying. The patches folder may be given as PATCHES; the test beside this script uses
-# that to run a copy of an old patch.
+#   (b) the header's counts do not match the hunk's own lines; or
+#   (c) it has a bare empty line inside it. The format's empty context line is a single space;
+#       patch(1) leniently reads a bare empty line as a context line with no content, and the
+#       check did too until proposal 171 (issue #206: 0015-read-path.patch had fourteen such
+#       lines, and is regenerated without them). An empty line once the hunk's counts are met
+#       is only a separator between hunks and is not failed.
+# Each hunk is read against the file as the earlier patches left it, so the reading runs in the
+# same order as the applying. The patches folder may be given as PATCHES; the test beside this
+# script uses that to run a copy of an old patch.
 #
 # Where the machine has GNU patch (patch --version says GNU, or gpatch), that patch applies the
 # series and the RESULT line says which one ran.
@@ -63,13 +67,16 @@ git -C "$sub" archive "$pin" | tar -x -C "$tmp"
 # The hunk reading, in awk (POSIX awk, so mawk in CI and the awk of the Macs both run it; the
 # script itself is POSIX sh, bash 3.2 on the Macs). Read with: awk -v root=<tree> -v patchname=<name> "$hunk_check" <patch>
 hunk_check='
-# Fail a hunk where GNU patch would refuse it with -F0:
+# Fail a hunk where GNU patch would refuse it with -F0, or that is not written as the format has
+# it:
 #   (a) more lines of context before the changes than after, and the old lines do not end at
 #       the last line of the file (GNU patch takes such a hunk to sit at the end of the file);
-#   (b) the header counts do not match the lines of the hunk itself.
-# An empty line inside a hunk is a context line with no content, as patch(1) reads it. Each hunk
-# is read against the target file as root/ has it, so this runs before the patch is applied.
-# One FAIL line per bad hunk, naming the patch, the file and the hunk; exit 1 if any failed.
+#   (b) the header counts do not match the lines of the hunk itself;
+#   (c) a bare empty line inside the hunk (the empty context line of the format is a single
+#       space).
+# Each hunk is read against the target file as root/ has it, so this runs before the patch is
+# applied. One FAIL line per bad hunk, naming the patch, the file and the hunk; exit 1 if any
+# failed.
 function cutpath(f,   i, t) {
     i = index(f, " ")
     t = index(f, "\t")
@@ -104,10 +111,15 @@ BEGIN { inbody = 0; nfail = 0; hunk = 0; file = ""; oldfile = ""; newfile = "" }
     line = $0
     if (inbody) {
         c = substr(line, 1, 1)
-        if (c == " " || line == "") {
-            # An empty line inside a hunk is a context line with no content. Once the counts
-            # of the hunk are met the hunk is over and an empty line is only a separator.
-            if (line == "" && oldlines >= oldcount && newlines >= newcount) { endhunk(); next }
+        if (c == " ") { oldlines++; newlines++; if (changed) ca++; else cb++; next }
+        if (line == "") {
+            # Once the counts of the hunk are met the hunk is over and an empty line is only a
+            # separator. Inside the hunk a bare empty line fails (c); it is still counted as a
+            # context line, so the counts of the hunk itself stay readable and one bare line
+            # makes one FAIL line.
+            if (oldlines >= oldcount && newlines >= newcount) { endhunk(); next }
+            printf "FAIL %s: %s hunk %d: bare empty line inside the hunk (an empty context line is a single space)\n", patchname, file, hunk
+            nfail++
             oldlines++; newlines++; if (changed) ca++; else cb++; next
         }
         if (c == "+") { newlines++; changed = 1; ca = 0; next }

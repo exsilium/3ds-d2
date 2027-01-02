@@ -92,8 +92,12 @@ void feed_nonzero(unsigned long long samples);
 int raw_line(char *out, unsigned n);
 
 // The 10 s window line, in the AOT build's own format (ds_emul.cpp's
-// diag_line). Returns bytes written, 0 when diagnostics are off. Takes the
-// window: each counter reads as its value since the last call and resets.
+// diag_line), with one field dropped (proposal 176, issue #206): sortie-vite.
+// On red every write returns at once, so the figure would count every write
+// and show nothing; the gap between callbacks (trou>35ms, trou-max) is what
+// shows lateness there. Returns bytes written, 0 when diagnostics are off.
+// Takes the window: each counter reads as its value since the last call and
+// resets.
 int diag_line(char *out, unsigned n);
 
 }  // namespace sondiag

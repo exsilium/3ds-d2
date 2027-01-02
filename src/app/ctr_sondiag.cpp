@@ -140,21 +140,28 @@ int diag_line(char *out, unsigned n)
     const unsigned long long omin = take(d_outMin, 0xffffffffull);
     char ob[24];
     if (omin == 0xffffffffull) std::snprintf(ob, sizeof ob, "-"); else std::snprintf(ob, sizeof ob, "%llu", omin);
-    const unsigned long long late = take(d_late, 0), g35 = take(d_gap35, 0), gmax = take(d_gapMax, 0),
+    // sortie-vite (d_late) is taken and dropped: proposal 176 (issue #206) —
+    // on red every SDL_PutAudioStreamData write returns at once, so the
+    // counter counts every write and says nothing about lateness. What shows
+    // lateness here is the gap between callbacks (trou>35ms, trou-max).
+    take(d_late, 0);
+    const unsigned long long g35 = take(d_gap35, 0), gmax = take(d_gapMax, 0),
         lk = take(d_lockMax, 0), mx = take(d_mixMax, 0), cl = take(d_clip, 0), clg = take(d_clipGr, 0),
         og = take(d_overGr, 0), om = take(d_overMax, 0), lg = take(d_limGr, 0), lmin = take(d_limMin, 65536);
     const unsigned long long pk = take(c_peak, 0);
     // The AOT build's format (ds_emul.cpp's diag_line), with the fields this
     // core's mixer does not have — streaming-voice events (flux:), stale-byte
     // replay (rejoue:), the minimum lead (avance-min) — at zero, so the line
-    // reads the same beside the AOT build's.
+    // reads the same beside the AOT build's. sortie-vite is the one field
+    // dropped (proposal 176): on red the write never blocks, so the figure
+    // would count every write and show nothing.
     int r = std::snprintf(out, n,
-        "sondiag(10s): sortie-vite=%llu trou>35ms=%llu trou-max=%lluus sortie-min=%sus verrou-max=%lluus"
+        "sondiag(10s): trou>35ms=%llu trou-max=%lluus sortie-min=%sus verrou-max=%lluus"
         " melange-max=%lluus ecretes=%llu/%llugrains | flux: depasse=0 reprise=0 fin=0"
         " rejoue=0Kio avance-min=- | rejoue: crete=0 nonnul=0/0 reprise-ms=0/max0 fin-ms=0/max0"
         " | somme>pleine-echelle=%llugrains max=%llu limiteur=%llugrains gain-min=%llu%%"
         " | crete=%llu",
-        late, g35, gmax, ob, lk, mx, cl, clg, og, om, lg, lmin * 100 / 65536, pk);
+        g35, gmax, ob, lk, mx, cl, clg, og, om, lg, lmin * 100 / 65536, pk);
     return r < 0 ? 0 : r;
 }
 

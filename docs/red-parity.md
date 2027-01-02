@@ -250,6 +250,7 @@ the CIA ticket. Request numbers restart with each connection.
 |---|---|---|
 | Roster and automap | 1740 read 7bb000 and 2282 wrote 7a27e8 successfully. 2287 refused GetScreenSize at 4f5160, status 2. Release 2727. | Loader.js:323 tried to report the error. Misc.js:1060 threw on an undefined filename. The controller exited 0. |
 | Resolution | 1874 read 7bb000, 2411 wrote 7a27e8, 2416–17 called GetScreenSize successfully. 3096 refused 8ba5000. | LabTelemetry.js:152 stopped in getCollision at 40-map.ts:265, reading ActMisc.pLevelFirst. The main script started UserAddon after the character config lookup failed. I stopped this run. |
+| Character config and loaded map | 1874 read 7bb000 and 2998 wrote 7a27e8. 3273 refused AddRoomData (61a070, status 2). After SendPacket and a read of 7c0000, 3287 refused 8da1000 (status 1). Release 3562. | Town chores cleared inventory and reached fillTome / initNPC. Loader.js:323 called Misc.errorReport, which threw at Misc.js:1060. The controller exited 0 before a Baal fight. |
 
 A separate held probe matched one pet's owner to the direct call and got
 zero with an extra argument. Automap writes of 0 and 1 read back correctly.

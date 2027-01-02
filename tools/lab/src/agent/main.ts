@@ -178,6 +178,19 @@ export function startAgent(o: AgentOpts): Running {
   // and two agents on a machine each have their own. A folder set by whoever started the
   // agent is left as it is.
   if (!o.described && !process.env.D2_CCACHE_DIR) process.env.D2_CCACHE_DIR = ccacheDir(root);
+  // The sound firmware for the emulated console (scripts/azahar-dspfirm.sh reads DSPFIRM before
+  // its own fallback): this checkout's own dist/dspfirm.cdc, where that file is there. A task
+  // clone has no dist of its own, so without this every run in a clone would find no firmware
+  // and the emulated console would have no sound. Set only where the file is there — where it is
+  // not, nothing is set and a run says "no firmware file" as before — and left as it is where
+  // whoever started the agent set it. The file is this machine's own: nothing here fetches,
+  // copies or sends it, and its path is made from this root, not written into anything. (Unlike
+  // the two above it is set for a described machine too — a test's: the setting is only a path
+  // inside the agent's own root, and a test's root is a folder the test fills or leaves empty.)
+  if (!process.env.DSPFIRM) {
+    const firm = path.join(root, "dist", "dspfirm.cdc");
+    if (fs.existsSync(firm)) process.env.DSPFIRM = firm;
+  }
   // The Docker containers a run starts belong to the daemon, not to the run's process group: when
   // the run is stopped they keep running orphaned, and once two containers from a stopped run
   // compiled in the same build directory as a new run (proposal 85). They are this agent's own by

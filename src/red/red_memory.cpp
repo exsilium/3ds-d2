@@ -4,10 +4,13 @@
 // Task 99 (row D5): RedPoolBlockSize answers the patch's ask in InitPoolSystem
 // for the pool system's block size (poolblock= knob, the AOT build's 128 KiB).
 #include "app/ctr_settings.h"
+#include "app/ctr_present.h"
 #include "game/d2_memory.h"
 #include "game/sprite_governor.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace {
 game::SpriteGovernor governor;
@@ -48,6 +51,32 @@ extern "C" uint32_t RedPoolBlockSize(uint32_t original, uint32_t unit)
 
 extern "C" uint32_t RedSpriteBeat(decltype(&step), uint32_t);
 extern "C" void RedPoolStateSay();
+extern "C" uint32_t RedPoolRelease();
+
+namespace {
+// poolrelease= (task 104, row D5): the pool's empty blocks given back during a
+// session, on every 10 s beat. Read from settings.txt directly, as
+// red_app.cpp's load_settings reads sondiag= — a red-only measurement knob,
+// not in the settings struct both builds share. 0 (or absent) off.
+bool pool_release_on()
+{
+    static const bool on = [] {
+        FILE *f = std::fopen("sdmc:/3ds/3ds-d2/settings.txt", "r");
+        if (!f) return false;
+        char line[256];
+        bool v = false;
+        while (std::fgets(line, sizeof line, f)) {
+            if (std::strncmp(line, "poolrelease=", 12) == 0) {
+                v = std::atoi(line + 12) != 0;
+                break;
+            }
+        }
+        std::fclose(f);
+        return v;
+    }();
+    return on;
+}
+}
 
 namespace red {
 void sprite_beat(unsigned free_kib)
@@ -64,8 +93,21 @@ void sprite_beat(unsigned free_kib)
 // Task 100 (proposal 154, row D5): the pool's state over a session, said every
 // 10 s from the port's beat beside the arena figures. RedPoolStateSay is
 // defined in the patch (0022-pool-state.patch) for the D2PoolManagerStrc type.
+// Task 104 (proposal 155, row D5): with poolrelease= on, the release pass after
+// it — RedPoolRelease, defined in the patch (0023-pool-release.patch), takes
+// each lock only where it is free and leaves what it cannot take for the next
+// pass. The pass's cost is said with the longest seen, for the frame's cost of
+// a pass.
 void pool_beat()
 {
     RedPoolStateSay();
+    if (!pool_release_on()) return;
+    const uint64_t t0 = present::host_us();
+    const uint32_t freed = RedPoolRelease();
+    const uint64_t cost = present::host_us() - t0;
+    static uint64_t longest = 0;
+    if (cost > longest) longest = cost;
+    std::printf("red: pool release pass: %u blocks freed, %llu us (longest %llu us)\n",
+                (unsigned)freed, (unsigned long long)cost, (unsigned long long)longest);
 }
 }

@@ -1,0 +1,13 @@
+# Sound diagnostics on red, walking outdoors (issue #206 row F1, task 113): way-out-ctr's
+# walk — a new Barbarian, out of the camp into the Blood Moor and back — with sondiag=1 in
+# the settings beside it, on a card that carries the DSP firmware, so the lines show the
+# mixer's peaks, the clipping and the voices through a walking session, not only standing.
+# fixture-mark: sound
+3000 click 400 300 right
+6000 click 400 300 right
+9000 click 400 300 right
+20000 click 400 307
+30000 click 400 330
+33000 type Tester
+37000 click 690 555
+215000 quit

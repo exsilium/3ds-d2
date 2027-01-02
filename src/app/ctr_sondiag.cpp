@@ -21,6 +21,8 @@ std::atomic<unsigned long long> d_late{0}, d_gap35{0}, d_gapMax{0}, d_lockMax{0}
     d_overGr{0}, d_overMax{0}, d_limGr{0}, d_limMin{65536};
 // The mixer's peaks: the window's (reset by diag_line) and the session's.
 std::atomic<unsigned long long> c_peak{0}, c_peakall{0};
+// The voices census (row F1, task 113): window maxima, reset by voices_line.
+std::atomic<unsigned> v_playing{0}, v_sounding{0}, v_fed{0}, v_fedSounding{0};
 // Starved grains since start (the host differences it itself).
 std::atomic<unsigned long long> c_famine{0};
 // The plain counters: fed whatever the setting (the header says why).
@@ -102,6 +104,19 @@ void feed_peak(unsigned peak)
     d_max(c_peakall, peak);
 }
 
+void feed_voices(unsigned playing, unsigned sounding, unsigned fed, unsigned fed_sounding)
+{
+    if (!g_diag.load(std::memory_order_relaxed)) return;
+    auto bmax = [](std::atomic<unsigned> &a, unsigned v) {
+        unsigned c = a.load(std::memory_order_relaxed);
+        while (v > c && !a.compare_exchange_weak(c, v)) {}
+    };
+    bmax(v_playing, playing);
+    bmax(v_sounding, sounding);
+    bmax(v_fed, fed);
+    bmax(v_fedSounding, fed_sounding);
+}
+
 void feed_cb_call() { c_cb.fetch_add(1, std::memory_order_relaxed); }
 void feed_mix_call() { c_mix.fetch_add(1, std::memory_order_relaxed); }
 void feed_nonzero(unsigned long long samples)
@@ -143,6 +158,17 @@ int diag_line(char *out, unsigned n)
     return r < 0 ? 0 : r;
 }
 
+int voices_line(char *out, unsigned n)
+{
+    if (!g_diag.load(std::memory_order_relaxed) || !out || !n) return 0;
+    const unsigned p = v_playing.exchange(0, std::memory_order_relaxed),
+        s = v_sounding.exchange(0, std::memory_order_relaxed),
+        f = v_fed.exchange(0, std::memory_order_relaxed),
+        fs = v_fedSounding.exchange(0, std::memory_order_relaxed);
+    int r = std::snprintf(out, n, "sondiag-voices: playing=%u sounding=%u fed=%u fed-sounding=%u", p, s, f, fs);
+    return r < 0 ? 0 : r;
+}
+
 }  // namespace sondiag
 
 // ---- the red build's seam ----------------------------------------------------
@@ -163,5 +189,9 @@ void RedSondiagPeak(unsigned peak) { sondiag::feed_peak(peak); }
 void RedSondiagCbCall() { sondiag::feed_cb_call(); }
 void RedSondiagMixCall() { sondiag::feed_mix_call(); }
 void RedSondiagNonZero(unsigned long long n) { sondiag::feed_nonzero(n); }
+void RedSondiagVoices(unsigned playing, unsigned sounding, unsigned fed, unsigned fed_sounding)
+{
+    sondiag::feed_voices(playing, sounding, fed, fed_sounding);
+}
 
 }

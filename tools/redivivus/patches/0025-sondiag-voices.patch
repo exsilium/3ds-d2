@@ -1,0 +1,141 @@
+diff --git a/Source/StormMac/Win32Posix/DirectSound.cpp b/Source/StormMac/Win32Posix/DirectSound.cpp
+index 376b5ad..9c9c3c9 100644
+--- a/Source/StormMac/Win32Posix/DirectSound.cpp
++++ b/Source/StormMac/Win32Posix/DirectSound.cpp
+@@ -74,6 +74,9 @@ void RedSondiagPeak(unsigned peak);
+ void RedSondiagCbCall();
+ void RedSondiagMixCall();
+ void RedSondiagNonZero(unsigned long long samples);
++// Row F1 (task 113): one mix call's census of the playing buffers — how many,
++// how many added a non-zero sample, and how many of those are fed streams.
++void RedSondiagVoices(unsigned playing, unsigned sounding, unsigned fed, unsigned fed_sounding);
+ }
+ #endif
+ 
+@@ -344,6 +347,14 @@ struct SoundBufferObject {
+     // Guarded by the device's lock: what the mixer reads.
+     bool bPlaying;
+     bool bLooping;
++#if defined(__3DS__)
++    // Row F1 (task 113): set when the game locks this buffer while it plays in
++    // a chunk smaller than a half buffer — the SFile stream pump's 16 KiB
++    // feeds, which mark the music/ambience stream against one-shot effects
++    // (written whole before they play, cleared in half-buffer chunks). Atomic:
++    // Buffer_Lock runs on the stream's thread without the device's lock.
++    std::atomic<bool> bFedStream{false};
++#endif
+     uint64_t nPosition;  // frames, 32.32 fixed point
+     LONG lVolume;
+     LONG lPan;
+@@ -564,16 +575,29 @@ inline void ReadFrame(const SoundBufferObject* pBuffer, DWORD nFrame, float* pLe
+     }
+ }
+ 
++#if defined(__3DS__)
++// Row F1 (task 113): returns whether the buffer added a non-zero sample this
++// call, for the voices census in MixLocked.
++bool MixBuffer(SoundBufferObject* pBuffer, float* pOut, int nFrames, int nMixRate) {
++#else
+ void MixBuffer(SoundBufferObject* pBuffer, float* pOut, int nFrames, int nMixRate) {
++#endif
+     if (pBuffer->nFrames == 0) {
+         pBuffer->bPlaying = false;
++#if defined(__3DS__)
++        return false;
++#else
+         return;
++#endif
+     }
+     DWORD dwRate = pBuffer->dwFrequency ? pBuffer->dwFrequency : pBuffer->tFormat.nSamplesPerSec;
+     uint64_t nStep = ((uint64_t)dwRate << 32) / (uint64_t)nMixRate;
+     uint64_t nEnd = (uint64_t)pBuffer->nFrames << 32;
+     float fLeftLevel = pBuffer->fLevelLeft;
+     float fRightLevel = pBuffer->fLevelRight;
++#if defined(__3DS__)
++    bool made = false;   // row F1: did this buffer add a non-zero sample
++#endif
+     for (int i = 0; i < nFrames; i++) {
+         DWORD nFrame = (DWORD)(pBuffer->nPosition >> 32);
+         float fFrac = (float)(uint32_t)pBuffer->nPosition * (1.0f / 4294967296.0f);
+@@ -584,8 +608,16 @@ void MixBuffer(SoundBufferObject* pBuffer, float* pOut, int nFrames, int nMixRat
+         float fL0, fR0, fL1, fR1;
+         ReadFrame(pBuffer, nFrame, &fL0, &fR0);
+         ReadFrame(pBuffer, nNext, &fL1, &fR1);
++#if defined(__3DS__)
++        const float addL = (fL0 + (fL1 - fL0) * fFrac) * fLeftLevel;
++        const float addR = (fR0 + (fR1 - fR0) * fFrac) * fRightLevel;
++        pOut[2 * i] += addL;
++        pOut[2 * i + 1] += addR;
++        if (addL != 0.0f || addR != 0.0f) made = true;
++#else
+         pOut[2 * i] += (fL0 + (fL1 - fL0) * fFrac) * fLeftLevel;
+         pOut[2 * i + 1] += (fR0 + (fR1 - fR0) * fFrac) * fRightLevel;
++#endif
+         pBuffer->nPosition += nStep;
+         if (pBuffer->nPosition >= nEnd) {
+             if (pBuffer->bLooping) {
+@@ -594,10 +626,17 @@ void MixBuffer(SoundBufferObject* pBuffer, float* pOut, int nFrames, int nMixRat
+                 // A one-shot buffer stops at its end and its cursor goes back to the start.
+                 pBuffer->bPlaying = false;
+                 pBuffer->nPosition = 0;
++#if defined(__3DS__)
++                return made;
++#else
+                 return;
++#endif
+             }
+         }
+     }
++#if defined(__3DS__)
++    return made;
++#endif
+ }
+ 
+ void MixLocked(DirectSoundObject* pDevice, float* pOut, int nFrames) {
+@@ -607,12 +646,31 @@ void MixLocked(DirectSoundObject* pDevice, float* pOut, int nFrames) {
+     const uint64_t tMix0 = SDL_GetPerformanceCounter();
+ #endif
+     memset(pOut, 0, sizeof(pOut[0]) * nSamples);
++#if defined(__3DS__)
++    // Row F1 (task 113): the voices census — the buffers playing this call,
++    // how many added a non-zero sample, and how many of those are fed streams
++    // (the music/ambience pump) against one-shot effects.
++    unsigned nPlaying = 0, nSounding = 0, nFed = 0, nFedSounding = 0;
++#endif
+     for (size_t i = 0; i < pDevice->nBuffers; i++) {
+         SoundBufferObject* pBuffer = pDevice->apBuffers[i];
+         if (pBuffer->bPlaying) {
++#if defined(__3DS__)
++            const bool sounded = MixBuffer(pBuffer, pOut, nFrames, pDevice->nMixRate);
++            nPlaying++;
++            if (sounded) nSounding++;
++            if (pBuffer->bFedStream.load(std::memory_order_relaxed)) {
++                nFed++;
++                if (sounded) nFedSounding++;
++            }
++#else
+             MixBuffer(pBuffer, pOut, nFrames, pDevice->nMixRate);
++#endif
+         }
+     }
++#if defined(__3DS__)
++    RedSondiagVoices(nPlaying, nSounding, nFed, nFedSounding);
++#endif
+ #if defined(__3DS__)
+     // The port's sound diagnostics (issue #206 row F3): what the clamp below
+     // cuts, the grains whose sum exceeded full scale, and the grain's peak —
+@@ -1267,6 +1325,14 @@ HRESULT Buffer_Lock(void* pThis, DWORD dwOffset, DWORD dwBytes, void** ppv1, DWO
+     if (dwOffset >= pBuffer->nSize || dwBytes == 0 || dwBytes > pBuffer->nSize) {
+         return kInvalidParam;
+     }
++#if defined(__3DS__)
++    // Row F1 (task 113): a lock while the buffer plays, smaller than a half
++    // buffer (the smallest half is 64 KiB), is the SFile stream pump feeding
++    // the music/ambience stream in its 16 KiB chunks; the game's own writes
++    // and clears are half-buffer or whole-buffer chunks.
++    if (pBuffer->bPlaying && dwBytes < 65536)
++        pBuffer->bFedStream.store(true, std::memory_order_relaxed);
++#endif
+     DWORD dwFirst = pBuffer->nSize - dwOffset < dwBytes ? pBuffer->nSize - dwOffset : dwBytes;
+     *ppv1 = pBuffer->pData + dwOffset;
+     *pdw1 = dwFirst;
